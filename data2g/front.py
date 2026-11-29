@@ -56,8 +56,8 @@ FLOOR_MID_AT = 12800 + 11 * 640  # 19840, 2.48 s
 
 # The floor header: 12 bits + CRC-8 on FLOOR_HDR_SYMS of FLOOR_GRID's tones, a binary linear code read by
 # exhaustive ML (front_floor.py: the random-codebook bound exactly; polar SCL lost 0.5-1.5 dB).
-# ponytail: a seeded random code, not a searched one; replace with a scripts/design_header.py-style search
-# before the format freezes.
+# The generator: codes_data/floor_header_code.npy (scripts/design_floor_header.py), else a seeded random one
+# (FLOOR_CODE_SEED; symbol d_min 14).
 FLOOR_HDR_SYMS = 24
 HDR_K, HDR_CRC = 12, 8
 CRC8_POLY, CRC8_INIT = 0x07, 0xFF
@@ -116,7 +116,9 @@ def crc8(bits: np.ndarray) -> np.ndarray:
 def _book() -> np.ndarray:
     """(2^20, FLOOR_HDR_SYMS) uint8: every word's tones (Gray, as cpm.to_tones), word index = info bits | CRC."""
     k, b = HDR_K + HDR_CRC, FLOOR_GRID.bits
-    G = np.random.default_rng(FLOOR_CODE_SEED).integers(0, 2, (k, FLOOR_HDR_SYMS * b)).astype(np.uint8)
+    path = config.data_path("floor_header_code.npy")
+    G = (np.load(path) if path.exists()
+         else np.random.default_rng(FLOOR_CODE_SEED).integers(0, 2, (k, FLOOR_HDR_SYMS * b)).astype(np.uint8))
     words = ((np.arange(1 << k)[:, None] >> np.arange(k - 1, -1, -1)) & 1).astype(np.uint8)
     cw = np.zeros((1 << k, FLOOR_HDR_SYMS * b), np.uint8)
     for i in range(k):
