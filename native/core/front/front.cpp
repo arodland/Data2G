@@ -2,14 +2,17 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <functional>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <tuple>
 
+#include "config/config.hpp"
 #include "dsp/dsp.hpp"
 
 namespace data2g::front {
@@ -58,6 +61,26 @@ std::string_view Hit::light() const {
                                                                                      : std::string_view{};
 }
 
+namespace {
+std::atomic<bool> on{[] {
+    const char* v = std::getenv("DATA2G_FRONT");
+    return v && std::string_view(v) == "1" && config::PROFILE == "hf";
+}()};
+}  // namespace
+
+bool enabled() { return on.load(std::memory_order_relaxed); }
+void set_enabled(bool v) { on.store(v, std::memory_order_relaxed); }
+
+bool is_light(std::string_view grid) {
+    return std::find(LIGHT_GRIDS.begin(), LIGHT_GRIDS.end(), grid) != LIGHT_GRIDS.end();
+}
+
+std::pair<int, int> floor_copy_rows(const cpm::Grid& g) {
+    const int n = floor_head_samples(), first = FLOOR_MID_AT - n;
+    if (n % g.T || first % g.T) throw std::logic_error("floor copy not on the grid's rows");
+    return {first / g.T, n / g.T};
+}
+
 const cpm::Grid& floor_grid() {
     static const cpm::Grid& g = *cpm::grid("c16r25");
     return g;
@@ -70,7 +93,23 @@ int band_front(std::string_view sync_band) {
     throw std::invalid_argument("no front for sync band");
 }
 
+std::vector<double> tones_audio(const cpm::Grid& g, std::span<const std::uint8_t> sym, double peak) {
+    const std::vector<int> t(sym.begin(), sym.end());
+    auto x = cpm::tones(g, t);
+    for (auto& v : x) v *= peak / std::numbers::sqrt2;
+    return x;
+}
+
+std::span<const std::uint8_t> light_front(std::string_view grid) {
+    const auto it = std::find(LIGHT_GRIDS.begin(), LIGHT_GRIDS.end(), grid);
+    if (it == LIGHT_GRIDS.end()) throw std::invalid_argument("not a light grid");
+    return FAMILY[FAMILY_BAND.size() + static_cast<std::size_t>(it - LIGHT_GRIDS.begin())];
+}
+
+std::int64_t ofdm_end(const Hit& h) { return h.start + ofdm_samples(); }
+
 int ofdm_samples() { return static_cast<int>(FAMILY[0].size()) * OFDM_GRID.T; }
+int front_tail() { return (FRONT_LEN + 1) * floor_grid().T; }
 int floor_head_samples() { return (FRONT_LEN + FLOOR_HDR_SYMS) * floor_grid().T; }
 
 double lam(const cpm::Grid& g, std::span<const std::uint8_t> pat, std::span<const double> x, std::int64_t s0,
@@ -271,6 +310,111 @@ std::pair<double, std::optional<Hit>> prime_score(std::span<const double> x, std
         if (sc > best.first) best = {sc, Hit{Kind::floor, 0, c.s0, c.f, 0.0, c.fl}};
     }
     return best;
+}
+
+namespace {
+Mat<double> plus(Mat<double> a, const Mat<double>& b) {
+    for (std::size_t i = 0; i < a.data.size(); ++i) a.data[i] += b.data[i];
+    return a;
+}
+
+std::optional<FloorHeader> dup_only(const std::optional<FloorHeader>& h) {
+    return h && h->dup ? h : std::nullopt;
+}
+
+bool has(std::span<const std::string_view> grids, std::string_view g) {
+    return std::find(grids.begin(), grids.end(), g) != grids.end();
+}
+}  // namespace
+
+std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit) {
+    const cpm::Grid& g = floor_grid();
+    const int T = g.T;
+    std::int64_t s0;
+    double f = hit.cfo;
+    if (hit.kind == Kind::floor) s0 = hit.start;
+    else if (hit.kind == Kind::mid) s0 = hit.start - FLOOR_MID_AT;
+    else throw std::invalid_argument("floor_lock: not a floor hit");
+    const std::int64_t c2 = s0 + FLOOR_MID_AT + FRONT_LEN * T;  // copy 2's header, if the burst has one
+    const bool have2 = c2 + FLOOR_HDR_SYMS * T <= static_cast<std::int64_t>(x.size());
+    std::optional<Mat<double>> m1;
+    if (s0 >= 0) m1 = hdr_metric(x, s0 + FRONT_LEN * T, f);
+    std::optional<FloorHeader> h;
+    if (hit.kind == Kind::floor) {
+        if (!m1) return std::nullopt;  // its head starts before x
+        h = read_floor_header(*m1).header;
+        if (!h && have2) h = dup_only(read_floor_header(plus(*m1, hdr_metric(x, c2, f))).header);
+    } else if (have2) {
+        const Mat<double> m2 = hdr_metric(x, c2, f);
+        h = dup_only(read_floor_header(m1 ? plus(*m1, m2) : m2).header);
+    }
+    if (!h || h->version != VERSION || h->reserved) return std::nullopt;
+    const bool connect = h->mode == MODE_CONNECT;
+    const cpm::Spec* spec = nullptr;
+    if (connect) {
+        const int gi = h->n_data >> cpm::CONNECT_HASH_BITS;
+        if (gi >= static_cast<int>(CONNECT_GRIDS.size())) return std::nullopt;
+        spec = cpm::connect_spec_for(CONNECT_GRIDS[gi]);
+    } else if (h->mode < static_cast<int>(FLOOR_MODES.size()) && h->n_data <= tables::CPM.max_data) {
+        spec = cpm::spec(FLOOR_MODES[h->mode]);
+    }
+    if (!spec) return std::nullopt;  // a reserved mode (a newer station's) or length
+    const int n_data = connect ? 0 : h->n_data;
+    const bool dup = connect ? false : h->dup;
+    if (hit.kind == Kind::floor) {
+        std::tie(s0, f) = refine(g, floor_head_symbols(*h), x, s0, f);
+    } else {  // the copy's 40 known symbols: the head may be the part that faded
+        std::int64_t sc;
+        std::tie(sc, f) = refine(g, floor_copy_symbols(*h), x, hit.start, f);
+        s0 = sc - FLOOR_MID_AT;
+    }
+    const std::int64_t start = s0 + floor_head_samples();
+    const cpm::Grid& gr = cpm::grid_of(*spec);
+    const cpm::Layout lay = cpm::layout(gr, cpm::stream_symbols(gr, n_data, dup));
+    cpm::Lock l{spec, n_data, dup, start, f, hit.score, hit.lam, 0.0, start + static_cast<std::int64_t>(lay.n) * gr.T,
+                hit.kind == Kind::floor ? start : c2 + FLOOR_HDR_SYMS * T};
+    l.copies = hit.kind == Kind::floor ? 1 : 2;
+    l.head = s0;
+    if (connect) l.connect_hash = h->n_data & ((1 << cpm::CONNECT_HASH_BITS) - 1);
+    return l;
+}
+
+std::optional<cpm::Lock> light_lock(std::span<const double> x, const Hit& hit, int copies) {
+    const cpm::Grid& g = *cpm::grid(hit.light());
+    const std::int64_t s0 = ofdm_end(hit);
+    if (s0 + cpm::hdr_span(g, copies) > static_cast<std::int64_t>(x.size())) return std::nullopt;
+    auto l = cpm::lock_at(g, x, s0, hit.cfo, hit.score, copies);
+    if (l) l->head = hit.start;
+    return l;
+}
+
+std::optional<cpm::Lock> prime_lock(std::span<const double> x, std::int64_t lo, std::int64_t hi, double cfo) {
+    const auto [sc, hit] = prime_score(x, lo, hi, cfo);
+    if (!hit || sc < PRIME_THR) return std::nullopt;
+    return floor_lock(x, *hit);
+}
+
+std::int64_t prime_need(std::span<const std::string_view> grids) {
+    std::int64_t n = std::any_of(grids.begin(), grids.end(), [](std::string_view g) { return !is_light(g); })
+                         ? floor_head_samples() : 0;
+    for (const auto g : grids)
+        if (is_light(g)) n = std::max<std::int64_t>(n, ofdm_samples() + cpm::hdr_span(*cpm::grid(g), 2));
+    return n + floor_grid().T;
+}
+
+std::optional<cpm::Lock> prime_any(std::span<const double> x, std::int64_t lo, std::int64_t hi, double cfo,
+                                   std::span<const std::string_view> grids) {
+    if (std::any_of(grids.begin(), grids.end(), [](std::string_view g) { return !is_light(g); }))
+        if (auto l = prime_lock(x, lo, hi, cfo); l && has(grids, l->spec->grid)) return l;
+    for (const auto g : grids)
+        if (is_light(g)) {
+            const int n = ofdm_samples();
+            if (auto l = cpm::prime_lock(*cpm::grid(g), x, lo + n, hi + n, cfo)) {
+                l->head = l->start - n;
+                return l;
+            }
+        }
+    return std::nullopt;
 }
 
 }  // namespace data2g::front

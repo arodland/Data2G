@@ -342,6 +342,13 @@ void bind_modem(py::module_& m) {
                               std::optional<int> connect_hash) {
         return np(mo::modulate_bits(view(bits), spec_of(s), tx_path, connect_hash));
     }, py::arg("bits"), py::arg("spec"), py::arg("tx_path") = "", py::arg("connect_hash") = py::none());
+    d.def("with_front", [](const In<double>& y, const py::object& s) { return np(mo::with_front(vec(y), spec_of(s))); });
+    d.def("find_front", [](const In<double>& x, std::int64_t start, double cfo, const std::string& band) {
+        return modem_lock_dict(mo::find_front(view(x), start, cfo, config::band(band).name));
+    });
+    d.def("receive_front", [](const In<double>& x, std::int64_t start, double cfo, const std::string& band) {
+        return modem_received_dict(mo::receive_front(view(x), start, cfo, config::band(band).name));
+    });
     d.def("tx_path", [] { return std::string(mo::tx_path()); });
     d.def("set_tx_path", [](const std::string& p) { mo::set_tx_path(p); });
     d.def("burst_waveform", [](const In<cd>& data, const py::object& s, std::optional<int> connect_hash) {

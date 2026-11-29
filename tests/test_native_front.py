@@ -6,7 +6,7 @@ CFOs in noise, and the primed floor score. None of it reads DATA2G_FRONT."""
 import numpy as np
 import pytest
 
-from data2g import cpm, front, hfchannel
+from data2g import cpm, front, hfchannel, modem
 
 F = front
 
@@ -102,3 +102,160 @@ def test_prime_score(native):
             continue
         assert nsc == pytest.approx(sc, rel=1e-9)
         assert (nhit["start"], nhit["cfo"], nhit["lam"]) == pytest.approx((hit.start, hit.cfo, hit.lam), rel=1e-9)
+
+
+# --- the switch on (N2): layouts, TX, locks and receive_any, native as Python -----------------------------------
+
+def _clear():
+    import sys
+
+    import native_subs
+
+    fns = [v for name, mod in list(sys.modules.items()) if name == "data2g" or name.startswith("data2g.")
+           for v in list(vars(mod).values())] + list(native_subs.originals.values())  # the substituted Pythons' too
+    for v in fns:
+        if callable(getattr(v, "cache_clear", None)):
+            v.cache_clear()
+
+
+@pytest.fixture
+def on(native, monkeypatch):
+    monkeypatch.setattr(F, "ENABLED", True)
+    native.front.set_enabled(True)
+    _clear()
+    yield
+    native.front.set_enabled(False)
+    _clear()
+
+
+def _coded(spec, n_data, dup, rng):
+    ctl = cpm.CTL[spec.grid]
+    c = [rng.integers(0, 2, ctl.coded_bits).astype(np.uint8)]
+    return c * (1 + dup) + [rng.integers(0, 2, spec.coded_bits).astype(np.uint8) for _ in range(n_data)]
+
+
+def test_front_layouts_and_lengths(native, reference, on):
+    from data2g import config
+
+    layout = reference(cpm, "layout")
+    for g in cpm.GRIDS:
+        for n_sym in sorted({cpm.stream_symbols(g, n, d) for n in range(cpm.MAX_DATA + 1) for d in (False, True)}):
+            a, b = native.cpm.layout(g, n_sym), layout(g, n_sym)
+            assert (a["n"], a["front"]) == (b.n, b.front)
+            for k in ("sync_rows", "sync_tones", "data_rows"):
+                np.testing.assert_array_equal(a[k], getattr(b, k))
+            assert [list(r) for r in a["hdr_rows"]] == [list(r) for r in b.hdr_rows]
+    for s in cpm.SPECS.values():
+        for n_cw, dup in ((1, False), (2, True), (4, False)):
+            assert native.cpm.burst_seconds(s.name, n_cw, dup) == reference(cpm, "burst_seconds")(s, n_cw, dup)
+    for name in ("ack-1f", "n10-ack-4f", "w48-qpsk-r1/2"):
+        assert native.timing.burst_seconds(name, 2) == pytest.approx(
+            reference(modem, "burst_seconds")(config.SUBMODES[name], 2), abs=1e-12)
+
+
+def test_front_tx_audio(native, reference, on):
+    from data2g import config
+
+    rng = np.random.default_rng(21)
+    for s in cpm.SPECS.values():
+        for n_data, dup in ((0, False), (1, True), (2, False)):
+            coded = _coded(s, n_data, dup, rng)
+            np.testing.assert_allclose(native.cpm.tx_audio(s.name, coded, dup),
+                                       reference(cpm, "modulate")(s, coded, dup), rtol=0, atol=1e-9)
+    for grid, name in cpm.CONNECT_HEADER.items():
+        s = cpm.SPECS[name]
+        coded = _coded(s, 0, False, rng)
+        np.testing.assert_allclose(native.cpm.tx_audio(name, coded, False, connect_hash=5),
+                                   reference(cpm, "modulate")(s, coded, False, connect_hash=5), rtol=0, atol=1e-9)
+    for name in ("ack-1f", "n4-ack-2f", "w48-qpsk-r1/2"):
+        spec = config.SUBMODES[name]
+        pl = [rng.bytes(_payload(spec))]
+        np.testing.assert_allclose(native.modem.modulate(pl, name, [], "", None),
+                                   reference(modem, "modulate")(pl, spec), rtol=0, atol=1e-9)
+
+
+def _payload(spec):
+    from data2g import codes
+
+    return codes.payload_bytes(spec)
+
+
+def _floor_air(name, n_data, dup, seed, snr=-2.0, cfo=-13.0, cut_head=False):
+    s = cpm.SPECS[name]
+    x = cpm.modulate(s, _coded(s, n_data, dup, np.random.default_rng(seed)), dup)
+    if cut_head:
+        x[:F.floor_head_samples()] = 0.0
+    y = np.concatenate([np.zeros(3000), x, np.zeros(cpm.FS // 2)])
+    return hfchannel.apply_channel(y, snr_db=snr, freq_offset_hz=cfo, seed=seed)
+
+
+def _hit(h):
+    return dict(kind=h.kind, index=h.index, start=h.start, cfo=h.cfo, score=h.score, lam=h.lam)
+
+
+def _same_lock(a, b):
+    if b is None:
+        assert a is None
+        return
+    assert a is not None
+    for k in ("n_data", "dup", "start", "end", "header_end", "copies", "head"):
+        assert a.get(k) == b.get(k), k
+    assert a["spec"] == b["spec"].name and a.get("connect_hash") == b.get("connect_hash")
+    assert (a["cfo"], a["score"], a["header_score"]) == pytest.approx((b["cfo"], b["score"], b["header_score"]), rel=1e-9)
+
+
+def test_front_locks(native, on):
+    cases = [("fsk16r25-r1/2", 1, True, 1, False), ("fsk8w50-r1/3", 0, False, 2, False),
+             ("fsk8r50-r1/2", 2, True, 3, True), ("fsk32r62-r1/2", 1, False, 4, False),
+             ("fsk32r62-r2/3", 0, True, 5, False)]
+    seen = set()
+    for name, n_data, dup, seed, cut in cases:
+        y = _floor_air(name, n_data, dup, seed, cut_head=cut)
+        for h in F.scan(y):
+            seen.add(h.kind if h.light is None else "light")
+            if h.light is not None:
+                for c in (1, 2):
+                    _same_lock(native.front.light_lock(y, _hit(h), c), F.light_lock(y, h, c))
+            elif h.kind in ("floor", "mid"):
+                _same_lock(native.front.floor_lock(y, _hit(h)), F.floor_lock(y, h))
+        grids = [cpm.SPECS[name].grid]
+        for lo, hi, cfo in ((2600, 3400, -12.0), (8000, 9000, 0.0)):
+            _same_lock(native.front.prime_lock(y, lo, hi, cfo), F.prime_lock(y, lo, hi, cfo))
+            _same_lock(native.front.prime_any(y, lo, hi, cfo, grids), F.prime_any(y, lo, hi, cfo, grids))
+        assert native.front.prime_need(grids) == F.prime_need(grids)
+    assert {"floor", "mid", "light"} <= seen
+
+
+def test_front_receive_any(native, reference, on):
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
+    sys.path.insert(0, str(Path(__file__).parent))
+    import outcome_data as O
+    from test_native_receiver import same
+
+    from data2g import config, receiver
+    from data2g.arq import phy as PHY
+    from data2g.waveform import sync
+
+    py_any = reference(receiver, "receive_any")
+    FS = cpm.FS
+    for name, n, seed in (("qpsk-r1/3", 2, 1), ("n10-ack-4f", 1, 2), ("w48-qpsk-r1/2", 2, 3), ("fsk16r25-r1/2", 2, 4),
+                          ("fsk32r62-r1/2", 2, 5), ("fsk8w50-r1/2", 1, 6)):
+        rng = np.random.default_rng(seed)
+        x = PHY.tx_audio(O.burst(name, n, rng))
+        y = hfchannel.awgn(np.concatenate([np.zeros(FS // 2), x, np.zeros(FS // 2)]), 6, seed=seed,
+                           s_power=hfchannel.active_power(x))
+        want = py_any(y, lead=FS)
+        got = native.receiver.receive_any(y, FS, None)
+        assert want is not None and got is not None, name
+        if want.get("family") == "cpm":
+            got = dict(got, spec=cpm.SPECS[got["spec"]])
+        else:
+            s, f, m, alts = got["acq"]
+            got = dict(got, spec=config.SUBMODES[got["spec"]],
+                       acq=sync.Acquisition(preamble_start=s, freq_offset=f, metric=m, alternatives=alts))
+        same(got, want)
+    noise = np.random.default_rng(9).normal(size=4 * FS)
+    assert native.receiver.receive_any(noise, 0, None) is None and py_any(noise) is None

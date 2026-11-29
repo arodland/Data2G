@@ -82,6 +82,10 @@ std::vector<double> tones(const Grid& g, std::span<const int> sym, double glide 
 // TX bandpass, with the bandwidth cap's glide (tx_filter).
 std::vector<double> modulate(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded, bool dup, int cap = 0,
                              std::optional<int> connect_hash = std::nullopt);
+// cpm.modulate as Python's: bandpass(modulate), and under the universal front a LIGHT_GRIDS burst's family
+// front ahead of it at the burst's peak (a floor grid's head is modulate's).
+std::vector<double> tx_audio(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded, bool dup, int cap = 0,
+                             std::optional<int> connect_hash = std::nullopt);
 // cpm.tx_filter: the grid's TX filter under bandwidth cap code `cap` (0..2).
 const tables::CpmTxFilter& tx_filter(const Grid& g, int cap);
 // cpm.TxFilter.overshoot: CLIP_OVERSHOOT, its last factor repeated to `passes`.
@@ -222,7 +226,15 @@ struct Lock {
     bool wait = false;
     int copies = 0;  // header copies the lock was read from (an early lock: 1)
     std::optional<int> connect_hash{};  // set for CONNECT_HEADER words (docs/pending-header.md)
+    // the universal front (front.hpp): its transmission's first sample (the head or family front before start)
+    std::optional<std::int64_t> head{};
 };
+// cpm._lock_header then _lock: the lock of a burst of g at a known s0 and cfo from its first `copies` header
+// copies, nullopt unless the header passes the lock gates (front::light_lock).
+std::optional<Lock> lock_at(const Grid& g, std::span<const double> x, std::int64_t s0, double cfo, double score,
+                            int copies);
+// The CONNECT_HEADER spec of a grid (cpm.CONNECT_HEADER), nullptr if it has none.
+const Spec* connect_spec_for(std::string_view grid_name);
 // threshold: nullopt = SYNC_THRESHOLD plus the lock floors (lock_llr, hdr_margin). hi: nullopt = len(x).
 // wait: a candidate instead of nullopt while the second header copy is still arriving.
 std::optional<Lock> find(const Grid& g, std::span<const double> x, std::optional<double> threshold = std::nullopt,

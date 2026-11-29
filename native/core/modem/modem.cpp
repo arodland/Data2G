@@ -17,6 +17,7 @@
 #include "codes/codes.hpp"
 #include "constellation/constellation.hpp"
 #include "dsp/dsp.hpp"
+#include "front/front.hpp"
 #include "modem/scattered.hpp"
 #include "util/simd.hpp"
 #include "waveform/dsp.hpp"
@@ -633,7 +634,16 @@ std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads
     }
     const auto bits = codes::spread<std::uint8_t>(coded, static_cast<int>(payloads.size()), spec.bits_per_cu,
                                                   spread_group(spec));
-    return modulate_bits(bits, spec, tx_path, connect_hash);
+    return with_front(modulate_bits(bits, spec, tx_path, connect_hash), spec);
+}
+
+std::vector<double> with_front(std::vector<double> y, const Spec& spec) {
+    if (!front::enabled() || config::PROFILE != "hf") return y;
+    double peak = 0.0;
+    for (const double v : y) peak = std::max(peak, std::abs(v));
+    const auto f = front::tones_audio(front::OFDM_GRID, front::FAMILY[front::band_front(spec.sync_band)], peak);
+    y.insert(y.begin(), f.begin(), f.end());
+    return y;
 }
 
 // --- receive ------------------------------------------------------------------
@@ -1047,6 +1057,31 @@ BestHeader best_header(std::span<const cd> z0, std::span<const std::string_view>
         if (good[i].rank > good[best].rank) best = i;
     if (waiting && good[best].rank < STREAM_COMMIT_SCORE) throw SyncError("a header is still arriving");
     return {std::move(good[best].hd), std::move(good[best].acq), good[best].z};
+}
+
+Lock find_front(std::span<const double> x, std::int64_t start, double cfo, std::string_view band,
+                const Accept* accept) {
+    const auto z = waveform::to_baseband(x);
+    const auto [st, f] = waveform::refine(z, waveform::band(band), start + LEADIN_SAMPLES, cfo);
+    const auto hd = read_header(waveform::freq_correct(z, f), st, band, accept);
+    if (!hd.valid) throw SyncError("front: " + std::string(band) + " header failed");
+    Lock l;
+    l.spec = hd.hdr.spec;
+    l.n_cw = hd.hdr.n_cw;
+    l.start = st;
+    l.score = hd.hdr.score;
+    l.band = band;
+    l.end = burst_end(hd.p0, *l.spec, l.n_cw);
+    l.p0 = hd.p0;
+    l.cfo = f;
+    l.connect_hash = connect_hash_of(hd.hdr.word, band);
+    return l;
+}
+
+Received receive_front(std::span<const double> x, std::int64_t start, double cfo, std::string_view band,
+                       const Accept* accept) {
+    const Lock l = find_front(x, start, cfo, band, accept);
+    return receive_known(x, l.start, l.cfo, *l.spec, l.n_cw);
 }
 
 Lock find_burst(std::span<const double> x, std::span<const std::string_view> bands, const Accept* accept,

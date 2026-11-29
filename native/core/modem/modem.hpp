@@ -102,6 +102,9 @@ void set_tx_path(std::string_view path);  // throws std::invalid_argument unless
 std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads, const Spec& spec,
                              std::span<const int> rvs = {}, std::string_view tx_path = {},
                              std::optional<int> connect_hash = std::nullopt);
+// modem.with_front: under the universal front (front::enabled(), HF) the sync band's front ahead of the lead-in,
+// PEP-equal (y's peak). modulate adds it; modulate_bits stays front-free (_sc_cal reads it at fixed offsets).
+std::vector<double> with_front(std::vector<double> y, const Spec& spec);
 // Coded bits in burst order (codes::spread) -> unit-RMS audio.
 std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec& spec,
                                   std::string_view tx_path = {}, std::optional<int> connect_hash = std::nullopt);
@@ -399,9 +402,16 @@ double resolve_alias(double fine, double coarse);
 std::pair<Mat<cd>, Mat<double>> sc_refine(const Received& r, const Mat<cd>& z, const Mat<double>& w);
 // Empties the joint estimate's weights cache (modem._SC_WEIGHTS.clear()): benchmarks' cold start.
 void sc_clear_weights();
+// modem.find_front: the Lock of the burst behind a universal front whose audio starts at `start`
+// (front::ofdm_end): the preamble refines timing and CFO from the front's, then its own header is read.
+// x must hold head_samples(band) from the preamble. Throws SyncError if the header fails.
+Lock find_front(std::span<const double> x, std::int64_t start, double cfo, std::string_view band,
+                const Accept* accept = nullptr);
 // receive(known=...): a burst whose start, CFO, submode and length the receiver knows (data2g.bulk, _sc_cal): no
 // search, the header not read for its word. Throws SyncError past the buffer.
 Received receive_known(std::span<const double> x, std::int64_t start, double cfo, const Spec& spec, int n_cw);
+Received receive_front(std::span<const double> x, std::int64_t start, double cfo, std::string_view band,
+                       const Accept* accept = nullptr);
 
 // var (rows, nc): n0_k (n0 if empty) per carrier + clip_ratio |h|^2.
 Mat<double> noise_var(const Mat<cd>& h, const DataEstimate& est);

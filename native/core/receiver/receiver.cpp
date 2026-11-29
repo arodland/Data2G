@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "dsp/dsp.hpp"
+#include "front/front.hpp"
 #include "util/pool.hpp"
 #include "waveform/dsp.hpp"
 
@@ -36,16 +37,104 @@ double mean(std::span<const double> v) { return dsp::pairwise_sum(v) / static_ca
 int64_t search_span(std::span<const std::string_view> bands, std::span<const std::string_view> cpm_grids) {
     int64_t n = 0;
     for (const auto b : bands) n = std::max<int64_t>(n, modem::head_samples(b));
+    if (front::enabled())  // a front and what reads it: the band's head, or the floor head
+        return std::max<int64_t>(n + front::ofdm_samples() + config::LEADIN_SAMPLES,
+                                 cpm_grids.empty() ? 0 : front::floor_head_samples() + front::front_tail());
     for (const auto g : cpm_grids) n = std::max(n, grid_span(grid_named(g)));
     return n;
 }
 
+namespace {
+
+// receiver._ofdm_search: receive_any's OFDM paths alone over `bands` (empty: all; as their sync bands), starts
+// within `lead`: the preamble and header search over the head, then the header copy (a suspect header stands).
+std::optional<Rx> ofdm_search(std::span<const double> y, int64_t lead, std::vector<std::string_view> bands = {}) {
+    if (bands.empty())
+        for (const auto& b : config::BANDS) bands.push_back(b.name);
+    std::vector<std::string_view> sync;
+    for (const auto b : bands) {
+        const auto sb = config::band(b).sync_band;
+        if (std::find(sync.begin(), sync.end(), sb) == sync.end()) sync.push_back(sb);
+    }
+    const auto len = static_cast<int64_t>(y.size());
+    int64_t hs = 0;
+    for (const auto b : sync) hs = std::max<int64_t>(hs, modem::head_samples(b));
+    std::optional<modem::Received> r;
+    try {
+        r = modem::receive(y, sync, nullptr, std::min(lead + hs, len));
+        if (r->score >= Receiver::SUSPECT_SCORE) return Rx(std::move(*r));
+    } catch (const modem::SyncError&) {
+        r.reset();
+    }
+    if (!r) {
+        std::optional<modem::Lock> best;
+        for (const auto b : sync) {
+            if (std::find(config::HEADER_COPY_BANDS.begin(), config::HEADER_COPY_BANDS.end(), b) ==
+                config::HEADER_COPY_BANDS.end())
+                continue;
+            const auto c = modem::find_copy(y, b);
+            if (c && c->start <= lead && c->end <= len && (!best || c->score > best->score)) best = c;
+        }
+        if (best) {
+            try {
+                return Rx(modem::receive(y, {}, nullptr, std::nullopt, &*best));
+            } catch (const modem::SyncError&) {
+            }
+        }
+    }
+    if (r) return Rx(std::move(*r));
+    return std::nullopt;
+}
+
+bool in(std::span<const std::string_view> v, std::string_view s) { return std::find(v.begin(), v.end(), s) != v.end(); }
+
+// receiver._receive_any_front: the fronts starting within `lead` (a mid front within lead + FLOOR_MID_AT),
+// earliest first; the first whose burst reads wins.
+std::optional<Rx> receive_any_front(std::span<const double> y, int64_t lead, std::span<const std::string_view> grids) {
+    const auto len = static_cast<int64_t>(y.size());
+    for (const auto& hit : front::scan(y, 0, std::min<int64_t>(len, lead + front::FLOOR_MID_AT + 1))) {
+        try {
+            if (!hit.light().empty() && hit.start <= lead) {
+                auto lock = front::light_lock(y, hit, 1);
+                if (!lock) lock = front::light_lock(y, hit, 2);
+                if (lock && in(grids, lock->spec->grid)) return Rx(cpm::receive(y, *lock));
+                continue;
+            }
+            if (!hit.band().empty() && hit.start <= lead) {
+                try {
+                    return Rx(modem::receive_front(y, front::ofdm_end(hit), hit.cfo, hit.band()));
+                } catch (const modem::SyncError&) {  // its own header read failed: the band's search and copy
+                    if (auto r = ofdm_search(y, front::ofdm_end(hit) + config::LEADIN_SAMPLES + 2 * config::NSYM,
+                                             {hit.band()}))
+                        return r;
+                    continue;
+                }
+            }
+            if ((hit.kind == front::Kind::floor && hit.start <= lead) || hit.kind == front::Kind::mid) {
+                const auto lock = front::floor_lock(y, hit);
+                if (lock && in(grids, lock->spec->grid) && lock->start <= lead + front::floor_head_samples())
+                    return Rx(cpm::receive(y, *lock));
+            }
+        } catch (const modem::SyncError&) {
+            continue;
+        }
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
 std::optional<Rx> receive_any(std::span<const double> y, int64_t lead,
-                              std::optional<std::vector<std::string_view>> cpm_grids) {
+                              std::optional<std::vector<std::string_view>> cpm_grids, bool band_search) {
     std::vector<std::string_view> grids;
     if (cpm_grids) grids = *cpm_grids;
     else
         for (const auto* g : cpm::grids()) grids.push_back(g->name);
+    if (front::enabled()) {
+        auto r = receive_any_front(y, lead, grids);
+        // band_search: a CAP_NOFRONT session's OFDM burst without its front
+        return r || !band_search ? std::move(r) : ofdm_search(y, lead);
+    }
     std::vector<std::string_view> all_bands;
     for (const auto& b : config::BANDS) all_bands.push_back(b.name);
     const int64_t head = lead + search_span(all_bands, grids);
@@ -100,6 +189,7 @@ void Pending::shift(int64_t d) {
         auto& l = std::get<1>(lock);
         l.start += d;
         l.end += d;
+        if (l.head) *l.head += d;
     } else {
         auto& l = std::get<0>(lock);
         l.start += d;

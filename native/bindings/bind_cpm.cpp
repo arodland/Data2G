@@ -123,6 +123,13 @@ void bind_cpm(py::module_& m) {
         return np(cpm::modulate(cspec(s), v, dup, cap, connect_hash));
     }, "audio before the TX bandpass", py::arg("spec"), py::arg("coded"), py::arg("dup"), py::arg("cap") = 0,
        py::arg("connect_hash") = py::none());
+    c.def("tx_audio", [](const std::string& s, const std::vector<In<std::uint8_t>>& coded, bool dup, int cap,
+                         std::optional<int> connect_hash) {
+        std::vector<std::vector<std::uint8_t>> v;
+        for (const auto& a : coded) v.push_back(vec(a));
+        return np(cpm::tx_audio(cspec(s), v, dup, cap, connect_hash));
+    }, "cpm.modulate's audio (bandpass included)", py::arg("spec"), py::arg("coded"), py::arg("dup"),
+       py::arg("cap") = 0, py::arg("connect_hash") = py::none());
     c.def("bandpass", [](const std::string& g, const In<double>& x, int cap) {
         return np(cpm::bandpass(grid(g), view(x), cap));
     }, py::arg("g"), py::arg("x"), py::arg("cap") = 0);

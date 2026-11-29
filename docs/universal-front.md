@@ -54,14 +54,19 @@ Two grids, both inside the 500 Hz core around 1500 Hz:
 
 | Front | Grid | Length | Use |
 |---|---|---|---|
-| `F0`..`F7` | 8 tones, 50 Hz apart (20 ms symbols) | 16 symbols, 0.32 s | OFDM bursts: `F0` w, `F1` n10 (and n4), `F2` w48; `F3`..`F7` reserved |
-| `C` | 16 tones, 25 Hz apart (40 ms symbols) | 16 symbols, 0.64 s | Floor bursts: c16r25's front as today |
+| `F0`..`F7` | 8 tones, 50 Hz apart (20 ms symbols) | 16 symbols, 0.32 s | OFDM bursts: `F0` w, `F1` n10 (and n4), `F2` w48. Light front: `F3` c32r62. `F4`..`F7` reserved |
+| `C` | 16 tones, 25 Hz apart (40 ms symbols) | 16 symbols, 0.64 s | Floor bursts (c16r25, c8r50, c8w50): c16r25's front as today |
 | `C'` | the same grid | 16 symbols, 0.64 s | Mid front, dup floor bursts only: `C` reversed |
 
 - The family (`front_ofdm.FAMILY`, `front_search.py --family 8`): no
   pattern matches itself at another placement, or another pattern at any
   placement, on more than 4 of 16 symbols, within the +-150 Hz search.
   Each tone is used twice. Non-periodic, per AGENTS.md section 8.
+- The light front (`front.LIGHT_GRIDS`): a c32r62 burst opens with `F3`,
+  then its own burst less its front block (header copies and mid block
+  kept), not the floor head. Its own sync and headers are 1.25 s against
+  the head's 1.6 s; up to +17% on floor and severe loss-study cells
+  (section 8a).
 - Why 8 x 50 Hz for OFDM: at 0.32 s it found bursts 1.2-5.9 dB lower than
   today's OFDM acquisition. 4 tones at 100 Hz lost at equal length.
 - Why 16 x 25 Hz for floor: at equal length the 8 x 50 Hz grid was about
@@ -179,7 +184,7 @@ End to end, the burst's own sync removed (control codeword decoded, seeds
 
 ## 6. Extensibility
 
-- An unknown OFDM waveform uses a reserved pattern (`F3`..`F7`). A 1.0
+- An unknown OFDM waveform uses a reserved pattern (`F4`..`F7`). A 1.0
   receiver knows something is on air and holds off, but not for how long
   (energy BUSY).
 - Floor bursts carry the version in the clear and reserved mode values.

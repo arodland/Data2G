@@ -1,6 +1,7 @@
 // data2g.front over native/core/front, for tests/test_native_front.py's parity checks.
 #include "convert.hpp"
 #include "front/front.hpp"
+#include "modem_dicts.hpp"
 
 #include <stdexcept>
 
@@ -24,6 +25,25 @@ py::dict hit_dict(const front::Hit& h) {
 py::object header_obj(const std::optional<front::FloorHeader>& h) {
     if (!h) return py::none();
     return py::make_tuple(h->mode, h->n_data, h->dup, h->version, h->reserved);
+}
+
+front::Hit hit_of(const py::dict& d) {
+    const auto k = d["kind"].cast<std::string>();
+    const front::Kind kind = k == "ofdm" ? front::Kind::ofdm : k == "floor" ? front::Kind::floor : front::Kind::mid;
+    return {kind, d["index"].cast<int>(), d["start"].cast<std::int64_t>(), d["cfo"].cast<double>(),
+            d["score"].cast<double>(), d["lam"].cast<double>()};
+}
+
+py::object lock_obj(const std::optional<cpm::Lock>& l) { return l ? py::object(cpm_lock_dict(*l)) : py::object(py::none()); }
+
+std::vector<std::string_view> grid_names(const std::vector<std::string>& names) {
+    std::vector<std::string_view> out;
+    for (const auto& n : names) {
+        const auto* g = cpm::grid(n);
+        if (!g) throw std::invalid_argument("no grid " + n);
+        out.push_back(g->name);
+    }
+    return out;
 }
 
 front::FloorHeader header_of(int mode, int n_data, bool dup, int version, int reserved) {
@@ -62,6 +82,20 @@ void bind_front(py::module_& m) {
     f.def("prime_score", [](const In<double>& x, std::int64_t lo, std::int64_t hi, double cfo) {
         const auto [sc, hit] = front::prime_score(view(x), lo, hi, cfo);
         return py::make_tuple(sc, hit ? py::object(hit_dict(*hit)) : py::object(py::none()));
+    });
+    f.def("enabled", &front::enabled);
+    f.def("set_enabled", &front::set_enabled);
+    f.def("floor_lock", [](const In<double>& x, const py::dict& hit) { return lock_obj(front::floor_lock(view(x), hit_of(hit))); });
+    f.def("light_lock", [](const In<double>& x, const py::dict& hit, int copies) {
+        return lock_obj(front::light_lock(view(x), hit_of(hit), copies));
+    }, py::arg("x"), py::arg("hit"), py::arg("copies") = 1);
+    f.def("prime_lock", [](const In<double>& x, std::int64_t lo, std::int64_t hi, double cfo) {
+        return lock_obj(front::prime_lock(view(x), lo, hi, cfo));
+    });
+    f.def("prime_need", [](const std::vector<std::string>& grids) { return front::prime_need(grid_names(grids)); });
+    f.def("prime_any", [](const In<double>& x, std::int64_t lo, std::int64_t hi, double cfo,
+                          const std::vector<std::string>& grids) {
+        return lock_obj(front::prime_any(view(x), lo, hi, cfo, grid_names(grids)));
     });
     f.def("ofdm_samples", &front::ofdm_samples);
     f.def("floor_head_samples", &front::floor_head_samples);

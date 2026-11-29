@@ -33,6 +33,8 @@ modem::Accept accept_or_all(const py::object& a) {
     return *acc;
 }
 
+}  // namespace
+
 py::dict cpm_lock_dict(const cpm::Lock& l) {
     py::dict d;
     d["spec"] = std::string(l.spec->name);
@@ -50,8 +52,11 @@ py::dict cpm_lock_dict(const cpm::Lock& l) {
     d["family"] = "cpm";
     d["n_cw"] = 1 + l.dup + l.n_data;
     if (l.connect_hash) d["connect_hash"] = *l.connect_hash;
+    if (l.head) d["head"] = *l.head;
     return d;
 }
+
+namespace {
 
 py::dict pending_dict(const receiver::Pending& p) { return p.is_cpm() ? cpm_lock_dict(p.cpm()) : modem_lock_dict(p.ofdm()); }
 
@@ -118,16 +123,16 @@ void bind_receiver(py::module_& m) {
         return receiver::search_span(band_views(bands), grid_views(grids));
     }, py::arg("bands"), py::arg("cpm_grids") = std::vector<std::string>{});
     rcv.def("receive_any", [](const In<double>& y, std::int64_t lead,
-                            const std::optional<std::vector<std::string>>& grids) -> py::object {
+                            const std::optional<std::vector<std::string>>& grids, bool band_search) -> py::object {
         std::optional<std::vector<std::string_view>> g;
         if (grids) g = grid_views(*grids);
         std::optional<receiver::Rx> r;
         {
             py::gil_scoped_release nogil;
-            r = receiver::receive_any({y.data(), static_cast<std::size_t>(y.size())}, lead, g);
+            r = receiver::receive_any({y.data(), static_cast<std::size_t>(y.size())}, lead, g, band_search);
         }
         return r ? py::object(rx_dict(*r)) : py::object(py::none());
-    }, py::arg("y"), py::arg("lead") = 0, py::arg("cpm_grids") = py::none());
+    }, py::arg("y"), py::arg("lead") = 0, py::arg("cpm_grids") = py::none(), py::arg("band_search") = false);
 
     py::class_<receiver::NoiseProfile>(rcv, "NoiseProfile")
         .def(py::init<>())

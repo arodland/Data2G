@@ -4,13 +4,17 @@ at what CFO, and what kind it is, so idle listening scores a few templates
 instead of every band's preamble and every CPM grid.
 
 A study switch, off by default: DATA2G_FRONT=1 (read at import, like the
-other DATA2G_ study switches). Python only; native has none of it, so
-tests that set it are python_only. HF only: FM omits the fronts.
+other DATA2G_ study switches; native: front::enabled(), the same variable).
+Native (native/core/front) has the detector, the floor header, the locks
+and the offline receive; the streaming Receiver and sessions under the
+switch are still Python only, so tests of those are python_only. HF only:
+FM omits the fronts.
 
 Fronts (scripts/front_search.py, scripts/front_floor.py):
 - FAMILY[0..7]: 16 symbols on 8 tones 50 Hz apart around 1500 Hz (0.32 s).
-  FAMILY[i] names OFDM sync band FAMILY_BAND[i]; the rest are reserved
-  (a hit is "unknown waveform", no header read).
+  FAMILY[i] names OFDM sync band FAMILY_BAND[i], then LIGHT_GRIDS' grids
+  (FAMILY[3]: c32r62); the rest are reserved (a hit is "unknown
+  waveform", no header read).
 - FLOOR: c16r25's front, 16 symbols on its 16 tones 25 Hz apart (0.64 s),
   then the floor header (FLOOR_HDR_SYMS). FLOOR_MID, FLOOR reversed, starts
   a dup burst's second header copy.

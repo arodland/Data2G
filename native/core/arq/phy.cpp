@@ -190,7 +190,7 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
         if (!burst.connect_callee.empty() && n_ctl == 1 && n == 1)
             if (const auto info = cpm::connect_header_for(md.cpm->name))
                 ch = config::connect_hash(burst.connect_callee, info->bits);
-        return cpm::bandpass(cpm::grid_of(*md.cpm), cpm::modulate(*md.cpm, coded, n_ctl == 2, burst.cap, ch), burst.cap);
+        return cpm::tx_audio(*md.cpm, coded, n_ctl == 2, burst.cap, ch);
     }
     const auto& s = codes::spec(*md.ofdm);
     std::vector<std::uint8_t> bits;
@@ -206,6 +206,7 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
     auto x = modem::modulate_bits(
         codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm)), *md.ofdm,
         tx_path, ch);
+    if (burst.front) x = modem::with_front(std::move(x), *md.ofdm);
     const double g = level.value_or(burst.level);
     if (g != 1.0)
         for (double& v : x) v *= g;

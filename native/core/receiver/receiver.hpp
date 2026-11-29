@@ -36,9 +36,12 @@ std::int64_t search_span(std::span<const std::string_view> bands, std::span<cons
 using Rx = std::variant<modem::Received, cpm::Received>;
 
 // receiver.receive_any: one burst starting within `lead` samples of y's start,
-// OFDM first; nullopt if none. cpm_grids nullopt: every grid.
+// OFDM first; nullopt if none. cpm_grids nullopt: every grid. Under the universal front
+// (front::enabled()): the fronts found, earliest first; band_search: then a CAP_NOFRONT session's
+// OFDM burst without its front (the band's preamble and header search, then the header copy).
 std::optional<Rx> receive_any(std::span<const double> y, std::int64_t lead = 0,
-                              std::optional<std::vector<std::string_view>> cpm_grids = std::nullopt);
+                              std::optional<std::vector<std::string_view>> cpm_grids = std::nullopt,
+                              bool band_search = false);
 
 // A burst being received: find_burst's / find_copy's lock or a CPM early
 // lock. A CPM lock's header_end stays the buffer index it was found at (as
