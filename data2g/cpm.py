@@ -1520,7 +1520,7 @@ def prime_lock(g: Grid, x: np.ndarray, lo: int, hi: int, cfo: float):
     hold the second header copy of a start at hi."""
     words = _all_words(g.name)
     rows = header_rows(g.name, HDR_COPIES)
-    f, mb, H = preamble_pattern(g), mid_block(g), hdr_len(g)
+    f, mb, H = _front_block(g), mid_block(g), hdr_len(g)
     n = max(r[-1] for r in rows) + 1
     # a start a whole symbol later reads the same symbols one row on: per
     # phase (a fraction of T) and CFO, one run of tone_llr over the window

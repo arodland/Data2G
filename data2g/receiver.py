@@ -542,11 +542,12 @@ class Receiver:
         grids, lo, hi, cfo = self.expected
         g = cpm.GRIDS[grids[0]]
         if front.ENABLED:  # every grid opens with the same head: one primed read for all of them
-            if self.off + len(self.buf) < hi + front.floor_head_samples() + g.T:
+            if self.off + len(self.buf) < hi + front.prime_need(grids):
                 return None
             self.expected = None
-            lock = None if hi < self.off else front.prime_lock(self.buf, max(0, lo - self.off), hi - self.off, cfo)
-            if lock is None or lock["band"] not in grids:
+            lock = None if hi < self.off else front.prime_any(self.buf, max(0, lo - self.off), hi - self.off, cfo,
+                                                               tuple(grids))
+            if lock is None:
                 return None
             log.info("expected slot: %s locked (front, score %.1f) where no blind path did", lock["spec"].name,
                      lock["header_score"])

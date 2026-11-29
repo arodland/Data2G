@@ -415,6 +415,32 @@ def prime_lock(x: np.ndarray, lo: int, hi: int, cfo: float) -> dict | None:
     return None if lock is None else dict(lock, primed=True)
 
 
+def prime_need(grids) -> int:
+    """Samples past an expected window's last start that prime_any reads."""
+    n = floor_head_samples() if any(g not in LIGHT_GRIDS for g in grids) else 0
+    for g in grids:
+        if g in LIGHT_GRIDS:
+            n = max(n, ofdm_samples() + cpm.hdr_span(g, 2))
+    return n + FLOOR_GRID.T
+
+
+def prime_any(x: np.ndarray, lo: int, hi: int, cfo: float, grids) -> dict | None:
+    """The expected reply's primed lock over [lo, hi] (transmission starts) in any of `grids`: the floor head
+    (prime_lock) for the floor grids, and for a LIGHT_GRIDS grid cpm.prime_lock over its own mid block and
+    header copies after its front (a light front missed at mpg -12: c32r62 bursts 84 of 356, today 4 of 357)."""
+    if any(g not in LIGHT_GRIDS for g in grids):
+        lock = prime_lock(x, lo, hi, cfo)
+        if lock is not None and lock["band"] in grids:
+            return lock
+    for g in grids:
+        if g in LIGHT_GRIDS:
+            n = ofdm_samples()
+            lock = cpm.prime_lock(cpm.GRIDS[g], x, lo + n, hi + n, cfo)
+            if lock is not None:
+                return dict(lock, head=int(lock["start"] - n))
+    return None
+
+
 FRONT_TAIL = (len(FLOOR) + 1) * FLOOR_GRID.T  # a stream scans starts this far behind its newest sample
 
 

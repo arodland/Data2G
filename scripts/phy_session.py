@@ -364,9 +364,9 @@ class RealPhy:
         lo, hi = (max(0, int(round((t - t0) * FS)) + int(PAD_S * FS)) for t in w)
         from data2g import front
 
-        if front.ENABLED:  # one head for every grid (front.prime_lock)
-            lock = front.prime_lock(y, lo, hi, self.slots[rx].cfo) if grids else None
-            return cpm.receive(y, lock) if lock is not None and lock["band"] in grids else None
+        if front.ENABLED:  # the floor head for the floor grids, a light grid's own copies (front.prime_any)
+            lock = front.prime_any(y, lo, hi, self.slots[rx].cfo, tuple(grids)) if grids else None
+            return cpm.receive(y, lock) if lock is not None else None
         for g in grids:
             lock = cpm.prime_lock(cpm.GRIDS[g], y, lo, hi, self.slots[rx].cfo)
             if lock is not None:
