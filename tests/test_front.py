@@ -138,3 +138,14 @@ def test_streaming_receiver_hears_every_kind_of_burst(on):
     rx = receiver.Receiver(modem.Accept.of(), cpm_grids=tuple(cpm.GRIDS))
     got = [d for i in range(0, len(y), 160) for k, d in rx.feed(y[i:i + 160]) if k == "burst"]
     assert [d["header"]["spec"].name for d in got] == sent and all(d["rx"] is not None for d in got)
+
+
+def test_prime_lock_reads_a_head_in_its_window_and_not_noise(on):
+    spec = cpm.SPECS["fsk8w50-r1/2"]
+    ctl = cpm.CTL[spec.grid]
+    x = cpm.modulate(spec, [codes.encode(ctl, bytes(codes.payload_bytes(ctl)))], False)
+    y = _air(x, 0.0, 9.0, 13)
+    lock = front.prime_lock(y, LEAD - 400, LEAD + 400, 8.0)
+    assert lock is not None and lock["primed"] and lock["spec"] == spec and abs(lock["head"] - LEAD) <= 16
+    noise = np.random.default_rng(14).normal(size=4 * FS)
+    assert front.prime_lock(noise, LEAD - 1200, LEAD + 1200, 0.0) is None

@@ -329,10 +329,51 @@ def floor_lock(x: np.ndarray, hit: Hit) -> dict | None:
     out = dict(spec=spec, n_data=n_data, dup=dup, start=int(start), cfo=float(f), score=hit.score,
                header_score=hit.lam, header_margin=0.0, end=int(start + lay.n * gr.T),
                header_end=int(start if hit.kind == "floor" else c2 + FLOOR_HDR_SYMS * T), band=spec.grid,
-               family="cpm", copies=1 if hit.kind == "floor" else 2)
+               family="cpm", copies=1 if hit.kind == "floor" else 2, head=int(s0))  # head: its transmission's start
     if connect:
         out["connect_hash"] = h.n_data & ((1 << cpm.CONNECT_HASH_BITS) - 1)
     return out
+
+
+# Priming (the expected reply, receiver.Receiver.expect / cpm.prime_lock's role): in the expected window, the
+# PRIME_TOP placements with the best FLOOR tone LLRs (starts T / 4 apart, CFO within R / 16 of the peer's), their
+# header read (ML, CRC-8), and the front's and the header's tone LLRs summed over PRIME_THR. PRIME_THR: over
+# the largest such sum on noise and on other grids' data windows (scripts/front_prime_fa.py).
+PRIME_TOP = 3
+PRIME_CFO = (-1 / 16, 0.0, 1 / 16)
+# 6000 windows (2026-11-29): noise max 17.1, other grids' data max 14.7; true heads the blind scan missed read
+# 21.4 at their 10th percentile (awgn -16 dB), 19.3 (mpp -12)
+PRIME_THR = 20.0
+
+
+def prime_score(x: np.ndarray, lo: int, hi: int, cfo: float) -> tuple[float, Hit | None]:
+    """(best primed score, its FLOOR hit) for a floor head starting in [lo, hi] at a CFO near `cfo`; (-inf, None)
+    if no candidate's header passes its CRC. x must hold the head of a start at hi."""
+    g, T = FLOOR_GRID, FLOOR_GRID.T
+    nf, n = len(FLOOR), len(FLOOR) + FLOOR_HDR_SYMS
+    cands = []
+    for s0 in range(max(0, lo), min(hi, len(x) - n * T) + 1, T // 4):
+        for df in PRIME_CFO:
+            L = cpm.tone_llr(g, cpm._energies(g, x, s0, n, cfo + df * g.rate))
+            cands.append((float(L[np.arange(nf), FLOOR].sum()), s0, cfo + df * g.rate, L))
+    best = (-np.inf, None)
+    for fl, s0, f, L in sorted(cands, key=lambda c: -c[0])[:PRIME_TOP]:
+        h, _ = read_floor_header(_hdr_metric(x, s0 + nf * T, f))
+        if h is None:
+            continue
+        sc = fl + float(L[nf + np.arange(FLOOR_HDR_SYMS), floor_header_tones(h)].sum())
+        if sc > best[0]:
+            best = (sc, Hit("floor", 0, s0, f, 0.0, fl))
+    return best
+
+
+def prime_lock(x: np.ndarray, lo: int, hi: int, cfo: float) -> dict | None:
+    """floor_lock's dict for a floor burst whose head starts in [lo, hi] near `cfo`, or None (under PRIME_THR)."""
+    sc, hit = prime_score(x, lo, hi, cfo)
+    if hit is None or sc < PRIME_THR:
+        return None
+    lock = floor_lock(x, hit)
+    return None if lock is None else dict(lock, primed=True)
 
 
 FRONT_TAIL = (len(FLOOR) + 1) * FLOOR_GRID.T  # a stream scans starts this far behind its newest sample

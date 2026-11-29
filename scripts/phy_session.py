@@ -357,6 +357,11 @@ class RealPhy:
             return None
         grids = dict.fromkeys(MODES[m].grid for m in s.expecting() if m in MODES and is_cpm(MODES[m]))
         lo, hi = (max(0, int(round((t - t0) * FS)) + int(PAD_S * FS)) for t in w)
+        from data2g import front
+
+        if front.ENABLED:  # one head for every grid (front.prime_lock)
+            lock = front.prime_lock(y, lo, hi, self.slots[rx].cfo) if grids else None
+            return cpm.receive(y, lock) if lock is not None and lock["band"] in grids else None
         for g in grids:
             lock = cpm.prime_lock(cpm.GRIDS[g], y, lo, hi, self.slots[rx].cfo)
             if lock is not None:

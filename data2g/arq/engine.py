@@ -992,7 +992,7 @@ class Engine:
                 self.session_snr = meas["snr_est"]
                 # its start from my burst's end (the receiver was reset there): the expected slot learns
                 if r.get("family") == "cpm":
-                    self.slot.heard(h["start"] / FS, r["cfo"])
+                    self.slot.heard(h.get("head", h["start"]) / FS, r["cfo"])  # (head: a front's, data2g.front)
             if self.kiss is not None and not ours:
                 frames = self.kiss.on_burst(r, rx)
                 if frames is not None:  # a broadcast burst: not the session's

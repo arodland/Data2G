@@ -54,11 +54,14 @@ log = logging.getLogger("data2g.receiver")
 
 
 def _shift(lock: dict, k: int) -> dict:
-    """`lock` with every sample position moved by k: start, end, and p0 and
-    copy's pc where it has them (native Pending::shift)."""
+    """`lock` with every sample position moved by k: start, end, and p0,
+    copy's pc and head where it has them (native Pending::shift; head is
+    Python only, data2g.front)."""
     q = dict(lock, start=lock["start"] + k, end=lock["end"] + k)
     if "p0" in q:
         q["p0"] += k
+    if "head" in q:  # a universal front's floor lock (data2g.front)
+        q["head"] += k
     if "copy" in q:
         q["copy"] = dict(q["copy"], pc=q["copy"]["pc"] + k)
     return q
@@ -496,10 +499,20 @@ class Receiver:
     def _primed(self) -> dict | None:
         """expect()'s lock in its next grid, buffer indices, once the window
         is complete for it."""
-        from . import cpm
+        from . import cpm, front
 
         grids, lo, hi, cfo = self.expected
         g = cpm.GRIDS[grids[0]]
+        if front.ENABLED:  # every grid opens with the same head: one primed read for all of them
+            if self.off + len(self.buf) < hi + front.floor_head_samples() + g.T:
+                return None
+            self.expected = None
+            lock = None if hi < self.off else front.prime_lock(self.buf, max(0, lo - self.off), hi - self.off, cfo)
+            if lock is None or lock["band"] not in grids:
+                return None
+            log.info("expected slot: %s locked (front, score %.1f) where no blind path did", lock["spec"].name,
+                     lock["header_score"])
+            return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"])
         if self.off + len(self.buf) < hi + cpm.hdr_span(g.name, 2) + g.T:
             return None
         self.expected = (grids[1:], lo, hi, cfo) if len(grids) > 1 else None
@@ -1028,8 +1041,10 @@ class Receiver:
                 from . import front
 
                 if front.ENABLED:
-                    # ponytail: no find_copy, priming or supersede under the front yet (docs/universal-front.md)
+                    # ponytail: no find_copy or supersede under the front yet (docs/universal-front.md)
                     p = self._find_front()
+                    if p is None and self.expected is not None:
+                        p = self._primed()
                 else:
                     try:
                         try:
