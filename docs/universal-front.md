@@ -212,9 +212,11 @@ lost. Keep or drop by its own measurement.
 
 ## 8. Versions
 
-- PHY: `PROTOCOL_VERSION` HF 16 -> 17, with a history note. It seeds the
-  header CRCs, so every word changes.
-- ARQ session `VERSION`: unchanged (no session fields move).
+- PHY: no bump of its own. `next` opened with `PROTOCOL_VERSION` HF 16,
+  and that covers every incompatible change on the branch (the user,
+  2026-11-29). Its history note gains a line for the front.
+- ARQ session `VERSION`: unchanged. `CAP_NOFRONT` is an ignorable caps
+  bit; a peer that doesn't know it never drops its fronts.
 - FM: no fronts, by assumption (2026-11-29). The FM profile has no CPM
   modes and listens cheaply already (a narrow CFO search, no CPM tracks),
   so a front would buy it little. Study it before final integration.
@@ -267,4 +269,4 @@ lost. Keep or drop by its own measurement.
 3. Native port of the detector and both receive paths; parity tests;
    `tools/build_native.sh --test`.
 4. Pi bench, then the paired loss study.
-5. Make it the default: protocol bump, generated tables, retrain.
+5. Make it the default: the history note under `next`'s protocol 16, generated tables, retrain.
