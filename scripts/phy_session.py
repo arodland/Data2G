@@ -331,8 +331,12 @@ class RealPhy:
         self.last_y = y = self.ch.apply(x, t0, rx)
         self.last_rx = rx
         try:
-            s = self.sessions.get(rx) if rx is not None else None
-            r = receive_any(y, lead=int(PAD_S * FS) + FS // 2, band_search=s is not None and s.band_search())
+            from data2g import front
+
+            # (the front is Python only: native's Session and receive_any know no band_search)
+            s = self.sessions.get(rx) if rx is not None and front.ENABLED else None
+            kw = dict(band_search=s.band_search()) if s is not None else {}
+            r = receive_any(y, lead=int(PAD_S * FS) + FS // 2, **kw)
         except modem.SyncError:  # ponytail: an OFDM header read past the audio
             r = None
         if r is None and rx is not None:

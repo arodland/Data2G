@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import codes, config, cpm, cwid, hand, modem
+from .. import codes, config, cpm, cwid, front, hand, modem
 from ..config import FS, LEADIN_SAMPLES, PROFILE, SPREAD_WINDOW, max_codewords
 from ..receiver import NoiseProfile, Receiver, ReplySlot
 from . import burst as B
@@ -925,7 +925,8 @@ class Engine:
     def _hear(self, x: np.ndarray, t: float):
         if self._nod is not None:
             self._nod_feed(x, t)
-        self.receiver.band_search = self.session.band_search()  # (CAP_NOFRONT: the peer may drop its fronts)
+        if front.ENABLED:  # (CAP_NOFRONT: the peer may drop its fronts; Python only: native's Session has none)
+            self.receiver.band_search = self.session.band_search()
         for kind, ev in self.receiver.feed(x):
             if kind == "header":
                 self.session.on_header(ev["spec"].name, ev["n_cw"], t)
