@@ -562,6 +562,8 @@ class Station:
     # same as decoded and which burst of mine it acted on
     nod: bool = False
     nod_peer: bool = False  # the peer hears nods (CAP_NODS in CONNECT/CONNECT_ACK): mine may go to it
+    # the peer runs its band searches in this session (CAP_NOFRONT): my OFDM bursts go without the front
+    nofront_peer: bool = False
     _sent_ctl: dict = field(default_factory=dict)  # my bn -> (cum, recommend, acted-on seq, new end | None, _kept)
     _peer_ctl_core: dict = field(default_factory=dict)  # seq -> (cum 7-bit, recommend, my bn acted on, new end | None)
     _rx_new_end: int | None = None  # the last peer burst's new data end (1 + its highest new seq)
@@ -682,7 +684,8 @@ class Station:
         assert core.n_ctl <= n_ctl, (core.n_ctl, n_ctl)  # T_COMP stayed in the padding
         self._asked_dup = F.T_DUPCTL in ext
 
-        burst = TxBurst(submode, self._slots(ctl, dup, resend, rvs, new), self.bursts_sent, self.cap)
+        burst = TxBurst(submode, self._slots(ctl, dup, resend, rvs, new), self.bursts_sent, self.cap,
+                        front=not (self.nofront_peer and not is_cpm(MODES[submode])))
         news = [c.seq for c in new] + ([inline.seq] if inline else [])
         if nod and fresh and not (resend or news) and dup == 1 and len(ctl) == 1:
             burst.nod = self._nod_of(bn, submode, core, said, ext)

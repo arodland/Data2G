@@ -331,7 +331,8 @@ class RealPhy:
         self.last_y = y = self.ch.apply(x, t0, rx)
         self.last_rx = rx
         try:
-            r = receive_any(y, lead=int(PAD_S * FS) + FS // 2)
+            s = self.sessions.get(rx) if rx is not None else None
+            r = receive_any(y, lead=int(PAD_S * FS) + FS // 2, band_search=s is not None and s.band_search())
         except modem.SyncError:  # ponytail: an OFDM header read past the audio
             r = None
         if r is None and rx is not None:

@@ -925,6 +925,7 @@ class Engine:
     def _hear(self, x: np.ndarray, t: float):
         if self._nod is not None:
             self._nod_feed(x, t)
+        self.receiver.band_search = self.session.band_search()  # (CAP_NOFRONT: the peer may drop its fronts)
         for kind, ev in self.receiver.feed(x):
             if kind == "header":
                 self.session.on_header(ev["spec"].name, ev["n_cw"], t)

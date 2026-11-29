@@ -84,7 +84,7 @@ def search_span(bands, cpm_grids=()) -> int:
     return n
 
 
-def receive_any(y: np.ndarray, lead: int = 0, cpm_grids=None) -> dict | None:
+def receive_any(y: np.ndarray, lead: int = 0, cpm_grids=None, band_search: bool = False) -> dict | None:
     """One burst starting within `lead` samples of y's start, whichever
     family (OFDM first, as Receiver tries them) -> modem.receive's or
     cpm.receive's dict, or None. Offline use (sessions through the real
@@ -92,7 +92,14 @@ def receive_any(y: np.ndarray, lead: int = 0, cpm_grids=None) -> dict | None:
     from . import cpm, front
 
     if front.ENABLED:
-        return _receive_any_front(y, lead, cpm_grids)
+        r = _receive_any_front(y, lead, cpm_grids)
+        if r is not None or not band_search:
+            return r
+        try:  # band_search: a CAP_NOFRONT session's OFDM burst without its front, as below
+            r = modem.receive(y, head=min(lead + search_span(tuple(BANDS)), len(y)))
+            return r if r["score"] >= Receiver.SUSPECT_SCORE else None
+        except modem.SyncError:
+            return None
     grids = tuple(cpm.GRIDS) if cpm_grids is None else tuple(cpm_grids)
     head = lead + search_span(tuple(BANDS), grids)
     try:
@@ -412,6 +419,7 @@ class Receiver:
             sense_sc.append("n4")
         self.sense_combs = {b: (modem.CombStream(b), modem.FoldTrack()) for b in sense_sc}
         self.blanker = audio.Blanker() if blank else None
+        self.band_search = False  # under the front: the band searches too (a CAP_NOFRONT session; the engine sets it)
         self.sense = False  # read data2g_on_air (arq.engine turns it on; offline searches leave it off)
         self.reset()
 
@@ -1043,6 +1051,13 @@ class Receiver:
                 if front.ENABLED:
                     # ponytail: no find_copy or supersede under the front yet (docs/universal-front.md)
                     p = self._find_front()
+                    if p is None and self.band_search:  # a session peer's OFDM bursts without their fronts
+                        try:
+                            p = modem.find_burst(self.buf, self.bands, self.accept, stats=self._stats())
+                        except modem.SyncError:
+                            p = None
+                        finally:
+                            self._searched()
                     if p is None and self.expected is not None:
                         p = self._primed()
                 else:

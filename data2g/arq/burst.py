@@ -50,6 +50,8 @@ class TxBurst:
     probe: bool = False  # FM: the sounding probe follows on the same PTT (arq.probe; a ping)
     # CONNECT burst: callee callsign for the header's callee hash (docs/pending-header.md); empty for all other bursts
     connect_callee: str = ""
+    # the universal front ahead of an OFDM burst (data2g.front): False to a CAP_NOFRONT peer in a session
+    front: bool = True
 
 
 def dup_ctl(burst) -> bool:

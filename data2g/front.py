@@ -34,6 +34,8 @@ from .config import FS
 
 ENABLED = os.environ.get("DATA2G_FRONT", "") == "1" and config.PROFILE == "hf"
 
+# CAP_NOFRONT (data2g.arq.frames): advertise it, so a session peer may drop its OFDM fronts (study switch)
+NOFRONT = ENABLED and os.environ.get("DATA2G_FRONT_NOFRONT", "") == "1"
 REACH_HZ = 150.0  # the CFO search, as cpm.detect's
 OFDM_GRID = cpm.Grid("f8r50", 8, 50.0)
 FLOOR_GRID = cpm.GRIDS["c16r25"]
@@ -43,13 +45,37 @@ FAMILY = ((4, 5, 2, 7, 0, 3, 3, 4, 1, 1, 6, 0, 7, 5, 6, 2), (3, 2, 0, 1, 7, 0, 1
           (2, 0, 6, 4, 7, 2, 0, 6, 1, 3, 4, 5, 5, 7, 1, 3), (6, 4, 5, 0, 5, 7, 4, 1, 7, 1, 6, 2, 2, 3, 0, 3),
           (5, 2, 7, 4, 6, 6, 5, 4, 1, 0, 2, 0, 1, 3, 7, 3), (3, 1, 5, 6, 0, 7, 6, 2, 7, 2, 1, 5, 0, 4, 3, 4),
           (2, 6, 5, 3, 0, 3, 5, 6, 2, 1, 0, 7, 1, 4, 7, 4), (4, 6, 0, 1, 2, 6, 1, 5, 7, 3, 4, 7, 0, 5, 2, 3))
+# Study variants (DATA2G_FRONT_OFDM, 2026-11-29: the 16-symbol front's 0.32 s cost 5% of throughput at awgn 0):
+# "8", eight 8-symbol patterns (0.16 s; front_search --family 8 --length 8: at most 3 of 8 symbols match at any
+# placement); "8x4", four (at most 2 of 8). Each tone once a pattern.
+FAMILY_8 = ((2, 0, 4, 6, 5, 7, 3, 1), (2, 3, 6, 1, 0, 5, 7, 4), (4, 5, 3, 6, 0, 1, 7, 2), (2, 6, 7, 1, 0, 3, 4, 5),
+            (7, 6, 3, 0, 5, 1, 2, 4), (5, 3, 1, 7, 4, 0, 2, 6), (1, 6, 0, 2, 3, 7, 5, 4), (6, 2, 1, 3, 0, 7, 5, 4))
+FAMILY_8X4 = ((0, 5, 1, 3, 2, 6, 7, 4), (4, 2, 0, 5, 7, 6, 1, 3), (1, 5, 7, 0, 4, 2, 3, 6), (5, 4, 7, 3, 0, 6, 1, 2))
+OFDM_VARIANT = os.environ.get("DATA2G_FRONT_OFDM", "16")
+FAMILY = {"16": FAMILY, "8": FAMILY_8, "8x4": FAMILY_8X4}[OFDM_VARIANT]
 FAMILY_BAND = ("w", "n10", "w48")  # n4 syncs on n10, so it opens with n10's front
 FLOOR = tuple(int(t) for t in cpm.preamble_pattern(FLOOR_GRID))
 FLOOR_MID = FLOOR[::-1]  # still Costas
 # Share thresholds: 0.0026 reads/s each on white noise (front_floor.hop_scores, 20000 s; the family's 8 within
 # 0.1767-0.1792, FLOOR 0.092, FLOOR_MID 0.091). Second stage: front_false.py, 2026-11-29.
-THRESHOLD = {"ofdm": 0.178, "floor": 0.092, "mid": 0.091}
+# The 8-symbol patterns: 0.2309-0.2342 at the same rate (2026-11-29).
+THRESHOLD = {"ofdm": 0.178 if OFDM_VARIANT == "16" else 0.234, "floor": 0.092, "mid": 0.091}
 LAMBDA_THR = 10.0
+# Which floor bursts carry the second header copy (study switch DATA2G_FRONT_COPY, a rule both ends know, so
+# no header bit): "dup" (default) dup bursts; "ctl" those and control-only bursts (polls, acks: dup never covers
+# them, and the loss study found fsk16r25 missing 29 of 368 of them at mpg -12); "all" every one.
+COPY_RULE = os.environ.get("DATA2G_FRONT_COPY", "dup")
+
+
+def has_copy(n_data: int, dup: bool) -> bool:
+    return {"dup": dup, "ctl": dup or n_data == 0, "all": True}[COPY_RULE]
+
+
+def _header_copy(h) -> bool:
+    """has_copy for a read header (CONNECT: control-only, never dup)."""
+    return has_copy(0, False) if h.mode == MODE_CONNECT else has_copy(h.n_data, h.dup)
+
+
 # A dup floor burst's mid front, samples from the head's start: about today's CPM SPACING_S (2.5 s), the head (12800
 # samples) plus a multiple of 640, every grid's symbol (320, 160, 128) dividing it, so one offset holds on all grids
 FLOOR_MID_AT = 12800 + 11 * 640  # 19840, 2.48 s
@@ -297,14 +323,16 @@ def floor_lock(x: np.ndarray, hit: Hit) -> dict | None:
     m1 = _hdr_metric(x, s0 + nf * T, f) if s0 >= 0 else None
     h = None
     if hit.kind == "floor":
+        if m1 is None:
+            return None  # its head starts before x (refined off a front at x's first samples)
         h, _ = read_floor_header(m1)
         if h is None and have2:
             h, _ = read_floor_header(m1 + _hdr_metric(x, c2, f))
-            h = h if h is not None and h.dup else None
+            h = h if h is not None and _header_copy(h) else None
     elif have2:
         m2 = _hdr_metric(x, c2, f)
         h, _ = read_floor_header(m2 if m1 is None else m1 + m2)
-        h = h if h is not None and h.dup else None
+        h = h if h is not None and _header_copy(h) else None
     if h is None or h.version != VERSION or h.reserved:
         return None
     connect = h.mode == MODE_CONNECT

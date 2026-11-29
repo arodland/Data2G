@@ -43,24 +43,25 @@ def cost(a: np.ndarray, b: np.ndarray) -> tuple:
 
 
 def family_cost(ps: list) -> tuple:
-    c = [_shift_counts(a, a[None], True).ravel() / SHORT for a in ps]
-    c += [_shift_counts(a, b[None], False).ravel() / SHORT for i, a in enumerate(ps) for j, b in enumerate(ps) if i != j]
+    n = len(ps[0])
+    c = [_shift_counts(a, a[None], True).ravel() / n for a in ps]
+    c += [_shift_counts(a, b[None], False).ravel() / n for i, a in enumerate(ps) for j, b in enumerate(ps) if i != j]
     c = np.concatenate(c)
     worst = float(c.max())
     return round(worst, 4), int(np.isclose(c, worst).sum()), round(float((c ** 2).sum()), 4)
 
 
 def anneal_family(args):
-    seed, seconds, P = args
+    seed, seconds, P, n = args
     rng = np.random.default_rng(seed)
     best = None
     t_end = time.time() + seconds
     while time.time() < t_end:
-        p = [rng.permutation(np.repeat(np.arange(M), SHORT // M)) for _ in range(P)]
+        p = [rng.permutation(np.repeat(np.arange(M), n // M)) for _ in range(P)]
         c, temp = family_cost(p), 2.0
         for _ in range(3000):
             w = int(rng.integers(P))
-            i, j = rng.integers(SHORT, size=2)
+            i, j = rng.integers(n, size=2)
             if p[w][i] == p[w][j]:
                 continue
             q = [x.copy() for x in p]
@@ -105,10 +106,11 @@ if __name__ == "__main__":
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--seconds", type=float, default=120.0)
     ap.add_argument("--family", type=int, default=0)
+    ap.add_argument("--length", type=int, default=SHORT, help="--family: symbols a pattern (each tone length / 8 times)")
     a = ap.parse_args()
     if a.family:
         with Pool(a.workers) as pool:
-            res = sorted(pool.map(anneal_family, [(s, a.seconds, a.family) for s in range(a.workers)]))
+            res = sorted(pool.map(anneal_family, [(s, a.seconds, a.family, a.length) for s in range(a.workers)]))
         c, ps = res[0]
         print("best cost", c, "(all:", [r[0] for r in res], ")")
         for p in ps:

@@ -149,3 +149,38 @@ def test_prime_lock_reads_a_head_in_its_window_and_not_noise(on):
     assert lock is not None and lock["primed"] and lock["spec"] == spec and abs(lock["head"] - LEAD) <= 16
     noise = np.random.default_rng(14).normal(size=4 * FS)
     assert front.prime_lock(noise, LEAD - 1200, LEAD + 1200, 0.0) is None
+
+
+def test_floor_lock_of_a_head_starting_before_the_buffer_is_none(on):
+    h = front.FloorHeader(1, 0, False)
+    x = front.tones_audio(front.FLOOR_GRID, front.floor_head_symbols(h), 1.0)[40:]
+    hit = front.Hit("floor", 0, -40, 0.0, 0.5, 30.0)
+    assert front.floor_lock(x, hit) is None
+
+
+def test_nofront_cap_and_frontless_tx(on, monkeypatch):
+    import random
+
+    from data2g.arq import frames as F
+    from data2g.arq import phy as PHY
+    from data2g.arq import session as S
+    from data2g.arq.burst import Slot, TxBurst, ctl_mask
+    from data2g.arq.policy import GearShifter
+
+    assert not S.Session("W1AW", GearShifter(), rng=random.Random(1)).local_caps() & F.CAP_NOFRONT
+    monkeypatch.setattr(front, "NOFRONT", True)
+    assert S.Session("W1AW", GearShifter(), rng=random.Random(1)).local_caps() & F.CAP_NOFRONT
+    pl = bytes(codes.payload_bytes(SUBMODES["ack-1f"]))
+    with_f = PHY.tx_audio(TxBurst("ack-1f", [Slot(ctl_mask(0, 0, 5), 0, pl)], 0, 2))
+    bare = PHY.tx_audio(TxBurst("ack-1f", [Slot(ctl_mask(0, 0, 5), 0, pl)], 0, 2, front=False))
+    assert len(with_f) - len(bare) == front.ofdm_samples()
+
+
+def test_band_search_finds_a_frontless_ofdm_burst(on):
+    spec = SUBMODES["n10-ack-4f"]
+    pl = [np.random.default_rng(15).bytes(codes.payload_bytes(spec))]
+    bare = modem.modulate_bits(codes.spread(np.stack([codes.encode(spec, pl[0], index=0)]), spec.bits_per_cu), spec)
+    y = _air(bare, 5.0, 11.0, 16)
+    assert receiver.receive_any(y, lead=FS) is None
+    b = modem.decode_received(receiver.receive_any(y, lead=FS, band_search=True))
+    assert b.crc_ok == [True] and b.payloads == pl

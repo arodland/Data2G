@@ -169,8 +169,9 @@ def tx_audio(burst, tx_path: str | None = None, level: float | None = None) -> n
         info = modem.connect_header_for(spec.name)
         if info is not None:
             ch = config.connect_hash(burst.connect_callee, info[2])
-    x = modem.with_front(modem.modulate_bits(codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec)), spec,
-                                             tx_path, connect_hash=ch), spec)
+    x = modem.modulate_bits(codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec)), spec, tx_path,
+                            connect_hash=ch)
+    x = modem.with_front(x, spec) if getattr(burst, "front", True) else x
     g = getattr(burst, "level", 1.0) if level is None else level
     x = x if g == 1.0 else x * g
     if getattr(burst, "probe", False):

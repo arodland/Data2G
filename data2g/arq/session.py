@@ -591,11 +591,18 @@ class Session:
             else:
                 self._queue(b, now)
 
+    def band_search(self) -> bool:
+        """In a session where I advertised CAP_NOFRONT: my receiver also runs its band searches (the peer's
+        OFDM bursts may come without the front)."""
+        return self.state in (CONNECTED, DISCONNECTING) and bool(self.local_caps() & F.CAP_NOFRONT)
+
     def local_caps(self) -> int:
         """This station's 16-bit capability bitmask for CONNECT / CONNECT_ACK."""
+        from .. import front
+
         if self.caps is not None:
             return self.caps
-        return F.CAP_NODS if (L.NOD and self.nods) else 0
+        return (F.CAP_NODS if (L.NOD and self.nods) else 0) | (F.CAP_NOFRONT if front.NOFRONT else 0)
 
     # session frames: CONNECT uses the unified 20-byte COMPACT_CONNECT format
     # on all modes (key 0); CONNECT_ACK, CONNECT_NAK, DISC and DISC_ACK use a
@@ -825,7 +832,8 @@ class Session:
             self.peer_caps, self.peer_req = c.caps, c.req
             self.station = L.Station(1, self.policy, master=False, key=session_key(caller, self.call, nonce),
                                      cap=self.cap, max_misses=None, chat=self.chat,
-                                     nod=self.nods, nod_peer=bool(c.caps & F.CAP_NODS))
+                                     nod=self.nods, nod_peer=bool(c.caps & F.CAP_NODS),
+                                     nofront_peer=bool(c.caps & F.CAP_NOFRONT))
             self._follow_start = False
             self._robust_start(f["mode"])
             self._flush_writes()
@@ -845,7 +853,8 @@ class Session:
             self.peer_caps, self.peer_req = a.caps, a.req
             self.station = L.Station(0, self.policy, master=True, key=session_key(self.call, self.peer, self._nonce),
                                      cap=self.cap, max_misses=None, chat=self.chat,
-                                     nod=self.nods, nod_peer=bool(a.caps & F.CAP_NODS))
+                                     nod=self.nods, nod_peer=bool(a.caps & F.CAP_NODS),
+                                     nofront_peer=bool(a.caps & F.CAP_NOFRONT))
             self._follow_start = False
             self._robust_start(f["mode"])
             self._flush_writes()
