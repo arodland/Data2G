@@ -203,8 +203,9 @@ lost. Keep or drop by its own measurement.
 - PHY: `PROTOCOL_VERSION` HF 16 -> 17, with a history note. It seeds the
   header CRCs, so every word changes.
 - ARQ session `VERSION`: unchanged (no session fields move).
-- FM: out of this proposal. Its bands (`f55`, `f108`) would need their
-  own patterns or the profile tag in them. Decide separately.
+- FM: no fronts, by assumption (2026-11-29). The FM profile has no CPM
+  modes and listens cheaply already (a narrow CFO search, no CPM tracks),
+  so a front would buy it little. Study it before final integration.
 
 ## 9. Not measured yet
 
