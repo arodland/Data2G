@@ -49,6 +49,7 @@
 #include "arq/phy.hpp"
 #include "arq/policy.hpp"
 #include "cpm/cpm.hpp"
+#include "front/front.hpp"
 #include "arq/nod.hpp"
 #include "receiver/receiver.hpp"
 #include "modem/modem.hpp"
@@ -148,7 +149,51 @@ Run run(const Burst& b, std::optional<double> dd_budget) {
     Run out;
     arq::Heard h;
     int n_cw = 0;
-    if (const cpm::Grid* g = cpm::grid(b.band)) {
+    if (front::enabled()) {  // the universal front (#375): acq = the front scan and the lock (a streaming
+        // receiver does both while the burst arrives), receive = what is left at its end (receiver::receive_any)
+        const cpm::Grid* g = cpm::grid(b.band);
+        std::vector<std::string_view> grids;
+        if (g) grids.push_back(g->name);
+        const std::string_view bands[1] = {b.band};
+        // the file's head is the transmission's latest start plus search_span (scripts/pi_genburst.py)
+        const auto span = g ? receiver::search_span({}, grids) : receiver::search_span(bands, {});
+        const std::int64_t lead = std::max<std::int64_t>(0, b.head - span), len = static_cast<std::int64_t>(b.audio.size());
+        const std::span<const double> x(b.audio);
+        double t = now();
+        std::optional<cpm::Lock> cl;
+        std::optional<modem::Lock> ol;
+        for (const auto& hit : front::scan(x, 0, std::min<std::int64_t>(len, lead + front::FLOOR_MID_AT + 1))) {
+            if (g && !hit.light().empty() && hit.start <= lead) {
+                cl = front::light_lock(x, hit, 1);
+                if (!cl) cl = front::light_lock(x, hit, 2);
+            } else if (!g && hit.band() == config::band(b.band).sync_band && hit.start <= lead) {
+                try {
+                    ol = modem::find_front(x, front::ofdm_end(hit), hit.cfo, hit.band());
+                } catch (const modem::SyncError&) {
+                }
+            } else if (g && ((hit.kind == front::Kind::floor && hit.start <= lead) || hit.kind == front::Kind::mid)) {
+                cl = front::floor_lock(x, hit);
+            }
+            if (cl && cl->spec->grid != b.band) cl.reset();
+            if (cl || ol) break;
+        }
+        out.acq = now() - t;
+        if (!cl && !ol) {  // (no rescues here: the bench times the paths a burst usually takes)
+            out.lost = true;
+            return out;
+        }
+        t = now();
+        if (cl) {
+            auto r = cpm::receive(x, *cl);
+            n_cw = r.n_cw;
+            h.cpm = std::make_shared<const cpm::Received>(std::move(r));
+        } else {
+            auto r = modem::receive_known(x, ol->start, ol->cfo, *ol->spec, ol->n_cw);
+            n_cw = r.n_cw;
+            h.ofdm = std::make_shared<const modem::Received>(std::move(r));
+        }
+        out.receive = now() - t;
+    } else if (const cpm::Grid* g = cpm::grid(b.band)) {
         const std::span<const double> x(b.audio);
         double t = now();
         auto lock = cpm::find(*g, x.first(static_cast<std::size_t>(std::min<std::int64_t>(b.head, x.size()))),

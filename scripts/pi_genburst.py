@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from data2g import codes, cpm
+from data2g import codes, cpm, front
 from data2g.arq import phy as PHY
 from data2g.arq.burst import Slot, TxBurst, ctl_mask, data_mask
 from data2g.arq.modes import MODES, ctl_spec, is_cpm
@@ -49,7 +49,10 @@ def make(out: Path, mode: str, n: int, chan: str, snr: float, seed: int, dup: bo
         for sl in slots:  # the control payload is shorter: padded (the bench compares slot 0 against it)
             f.write(sl.payload.ljust(pb, b"\0")[:pb])
         if is_cpm(s):
-            f.write(mode.encode().ljust(16, b"\0") + struct.pack("<qdi", int(PS.PAD_S * FS), PS.CFO_HZ * 1.0, n_ctl))
+            start = int(PS.PAD_S * FS)
+            if front.ENABLED:  # the burst's own rows start after its head (or light front): the lock's start
+                start += front.ofdm_samples() if s.grid in front.LIGHT_GRIDS else front.floor_head_samples()
+            f.write(mode.encode().ljust(16, b"\0") + struct.pack("<qdi", start, PS.CFO_HZ * 1.0, n_ctl))
 
 
 if __name__ == "__main__":
