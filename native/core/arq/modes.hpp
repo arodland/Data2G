@@ -24,7 +24,8 @@ std::span<const Mode> modes();  // MODES' order
 const Mode* mode(std::string_view name);  // nullptr: no such mode
 const Mode& mode_at(std::string_view name);  // throws std::out_of_range
 
-double burst_seconds(const Mode& m, int n_cw, bool dup = false);
+// front: an OFDM burst carries the universal front (front.hpp), as it does but in a CAP_NOFRONT session.
+double burst_seconds(const Mode& m, int n_cw, bool dup = false, bool front = true);
 int payload_bytes(const Mode& m);
 int ctl_payload_bytes(const Mode& m);  // its control codeword's (CPM: the grid's short one)
 int max_ctl(const Mode& m);

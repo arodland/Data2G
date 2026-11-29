@@ -71,6 +71,13 @@ public:
     double airtime(const std::string& m, int n_cw, bool dup) override {
         return (dup ? obj.attr("airtime")(m, n_cw, true) : obj.attr("airtime")(m, n_cw)).cast<double>();
     }
+    void set_front(bool on) override {
+        if (py::hasattr(obj, "front")) obj.attr("front") = on;
+    }
+    std::optional<bool> front() const override {
+        if (!py::hasattr(obj, "front")) return std::nullopt;
+        return obj.attr("front").cast<bool>();
+    }
     // last only when set: a Python policy written before it takes (cap, tries)
     std::string connect_mode(int cap, int tries, bool last) override {
         return (last ? obj.attr("connect_mode")(cap, tries, true) : obj.attr("connect_mode")(cap, tries)).cast<std::string>();
@@ -287,6 +294,7 @@ protected:
     std::shared_ptr<Station> make_station(int direction, bool master_, int key) override {
         auto st = std::make_shared<PyStation>(direction, policy, master_, key, std::nullopt, cap, chat);
         st->nod = nods;  // as Session::make_station
+        policy->set_front((peer_caps & CAP_NOFRONT) == 0);
         st->nod_peer = (peer_caps & CAP_NODS) != 0;
         st->nofront_peer = (peer_caps & CAP_NOFRONT) != 0;
         return st;

@@ -309,7 +309,7 @@ class Session:
         if (self.master and self.state in (CONNECTING, CONNECTED)) or self.state == DISCONNECTING:
             wait = REPLY_START_S
             if self.state == DISCONNECTING:
-                ack = self.policy.airtime(burst.submode, len(burst.slots)) or 0.0
+                ack = self._airtime(burst.submode, len(burst.slots), front=burst.front) or 0.0
                 if self._tries == 0:
                     self._disc_from = now - ack
                 self._disc_last = not self._disc_retry_fits(now, ack, burst)
@@ -337,7 +337,7 @@ class Session:
         if self._tries + 1 >= DISC_TRIES:
             return False
         mode = burst.submode if self.policy.robust(burst.submode) else self.policy.connect_mode(self.cap, self._tries + 1)
-        nxt = self.policy.airtime(mode, len(burst.slots)) or 0.0
+        nxt = self._airtime(mode, len(burst.slots), front=True) or 0.0  # (a session frame: its front kept)
         window = self.peer_turn() + REPLY_START_S
         return end + window + ack + nxt + window <= self._disc_from + DISC_BUDGET_S
 
@@ -354,7 +354,7 @@ class Session:
     def on_header(self, submode: str, n_cw: int, now: float):
         """A burst started arriving: wait for its end instead of timing out
         (caller), or hold a wake past it (callee)."""
-        end = now + self.policy.airtime(submode, n_cw)
+        end = now + self._airtime(submode, n_cw, front=True)  # (my peer's: with its front, the safe side)
         if self._deadline is not None:
             # a peer's ID burst (one codeword in the connect mode) runs straight
             # into its reply, whose header must still be found (engine.ID_INTERVAL_S)
@@ -523,6 +523,8 @@ class Session:
                 self._log_stats("session", max(now, self._now), self._connected_at, {})
         self.state, self.close_reason = CLOSED, why
         self._out, self._due = (final, now) if final is not None else (None, None)
+        if hasattr(self.policy, "front"):
+            self.policy.front = True
         self._deadline = None
         return None
 
@@ -587,12 +589,25 @@ class Session:
             # instead of the whole burst again (linksim: repeats of 12 s
             # bursts took 30% of the time on mpg)
             last = self.station.last_sent
-            short = last is None or self.policy.airtime(last.submode, len(last.slots), B.dup_ctl(last)) <= REPEAT_MAX_S
+            short = last is None or self._airtime(last.submode, len(last.slots), B.dup_ctl(last), last.front) <= REPEAT_MAX_S
             b = self.station.on_timeout(allow_repeat=short)
             if b is None:
                 self._close(f"LINK_FAILED {self.station.fail_reason}")
             else:
                 self._queue(b, now)
+
+    def _airtime(self, submode: str, n_cw: int, dup: bool = False, front: bool | None = None) -> float | None:
+        """policy.airtime (my link's bursts: policy.front), for a burst with or without the universal front
+        (data2g.front; None: as policy.front): an OFDM burst's front added or taken off."""
+        from .. import front as FR
+        from ..config import FS
+        from .modes import MODES, is_cpm
+
+        t = self.policy.airtime(submode, n_cw, dup) if dup else self.policy.airtime(submode, n_cw)
+        if (t is None or front is None or not hasattr(self.policy, "front") or front == self.policy.front
+                or not FR.ENABLED or submode not in MODES or is_cpm(MODES[submode])):
+            return t  # (a policy without the flag: its own lengths)
+        return t + (FR.ofdm_samples() if front else -FR.ofdm_samples()) / FS
 
     def band_search(self) -> bool:
         """In a session where I advertised CAP_NOFRONT: my receiver also runs its band searches (the peer's
@@ -837,6 +852,8 @@ class Session:
                                      cap=self.cap, max_misses=None, chat=self.chat,
                                      nod=self.nods, nod_peer=bool(c.caps & F.CAP_NODS),
                                      nofront_peer=bool(c.caps & F.CAP_NOFRONT))
+            if hasattr(self.policy, "front"):  # (my link's OFDM bursts: data2g.front)
+                self.policy.front = not (c.caps & F.CAP_NOFRONT)
             self._follow_start = False
             self._robust_start(f["mode"])
             self._flush_writes()
@@ -858,6 +875,8 @@ class Session:
                                      cap=self.cap, max_misses=None, chat=self.chat,
                                      nod=self.nods, nod_peer=bool(a.caps & F.CAP_NODS),
                                      nofront_peer=bool(a.caps & F.CAP_NOFRONT))
+            if hasattr(self.policy, "front"):  # (my link's OFDM bursts: data2g.front)
+                self.policy.front = not (a.caps & F.CAP_NOFRONT)
             self._follow_start = False
             self._robust_start(f["mode"])
             self._flush_writes()

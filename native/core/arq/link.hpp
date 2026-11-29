@@ -94,7 +94,12 @@ public:
     virtual std::optional<double> snr_est() { return std::nullopt; }
     virtual std::string measured_extra() { return {}; }  // after snr_est: spread, delay, MI
     // session
+    // as my link sends it (set_front: the universal front on its OFDM bursts)
     virtual double airtime(const std::string&, int /*n_cw*/, bool /*dup*/) { return 0.0; }
+    // my link's OFDM bursts carry the universal front (Session: off to a CAP_NOFRONT peer); has_front: the
+    // policy keeps the flag (Session::airtime_of adjusts by it)
+    virtual void set_front(bool) {}
+    virtual std::optional<bool> front() const { return std::nullopt; }
     virtual std::string connect_mode(int /*cap*/, int /*tries*/, bool /*last*/) { return {}; }  // last: a CONNECT's last try
     // Session::robust_start, the caller's: the peer's last burst as measured says the path is why the cap's
     // connect mode was not answered (no opinion: it was not, as robust()); and whether a submode is a robust control mode

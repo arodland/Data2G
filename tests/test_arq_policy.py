@@ -163,11 +163,16 @@ def test_outcome_ensemble_averages_member_probabilities(tmp_path):
 
 def test_cpm_airtime_counts_a_duplicated_control_as_control():
     """ARQ_DUP's second control copy is a short control codeword: an
-    fsk32r62-r1/2 x10 burst is 28.1 s on air, not the 30.1 s of 9 data."""
+    fsk32r62-r1/2 x10 burst is 28.1 s on air, not the 30.1 s of 9 data (28.0
+    and 29.9 behind the universal front: c32r62's light front is shorter than
+    its own front block)."""
     from data2g.arq.link import Slot, TxBurst, ctl_mask, data_mask, dup_ctl
+    from data2g import front
+
     g = G.GearShifter()
-    assert abs(g.airtime("fsk32r62-r1/2", 10, True) - 28.1) < 0.1
-    assert abs(g.airtime("fsk32r62-r1/2", 10) - 30.1) < 0.1
+    dup, single = (28.0, 29.9) if front.ENABLED else (28.1, 30.1)
+    assert abs(g.airtime("fsk32r62-r1/2", 10, True) - dup) < 0.1
+    assert abs(g.airtime("fsk32r62-r1/2", 10) - single) < 0.1
     ctl, data = [Slot(ctl_mask(0, 0), 0, b"")], [Slot(data_mask(0, i), 0, b"") for i in range(8)]
     assert dup_ctl(TxBurst("fsk32r62-r1/2", ctl + [Slot(ctl_mask(0, 0), 1, b"")] + data, 0))
     assert not dup_ctl(TxBurst("fsk32r62-r1/2", ctl + data, 0))

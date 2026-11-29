@@ -148,8 +148,8 @@ class Policy:
         return str(rec)
 
     def airtime(self, submode: str, n_cw: int, dup: bool = False) -> float | None:
-        """A burst's seconds on air (`dup`: its control twice); None:
-        unknown, left out of the log. Session needs it."""
+        """A burst's seconds on air (`dup`: its control twice), as my link sends it (GearShifter.front: the
+        universal front on OFDM bursts); None: unknown, left out of the log. Session needs it."""
         return None
 
     # -- session.Session

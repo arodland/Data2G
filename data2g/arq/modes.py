@@ -6,6 +6,7 @@ on air (the core word's 6-bit recommend, docs/arq.md §4, §8).
 Native: arq/modes.hpp."""
 
 from .. import codes, cpm, modem
+from .. import front as _front
 from ..config import PROFILE, SUBMODES
 from .frames import BANDS_CODE, MAX_CTL
 
@@ -26,9 +27,13 @@ SELECTABLE = frozenset(n for n, s in MODES.items() if not is_cpm(s) and s.sync_b
                        ) if FM else frozenset(MODES)
 
 
-def burst_seconds(spec, n_cw: int, dup: bool = False) -> float:
-    """On air, n_cw slots (control included; `dup`: a CPM burst's control twice)."""
-    return cpm.burst_seconds(spec, n_cw, dup) if is_cpm(spec) else modem.burst_seconds(spec, n_cw)
+def burst_seconds(spec, n_cw: int, dup: bool = False, front: bool = True) -> float:
+    """On air, n_cw slots (control included; `dup`: a CPM burst's control twice). `front`: an OFDM burst
+    carries the universal front (data2g.front), as it does but in a CAP_NOFRONT session."""
+    if is_cpm(spec):
+        return cpm.burst_seconds(spec, n_cw, dup)
+    s = modem.burst_seconds(spec, n_cw)
+    return s if front or not _front.ENABLED else s - _front.ofdm_samples() / modem.FS
 
 
 def ctl_spec(spec):

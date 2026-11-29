@@ -79,7 +79,7 @@ inline constexpr double HARQ_BOOST_STEP_DB = 0.25;
 std::string_view fallback(int cap);
 std::string_view connect_mode(int cap, int tries = 0, bool last = false);
 int ctl_slots(const Mode& m);
-int slots_for(const Mode& m, double seconds, bool data = true, bool dup = false);
+int slots_for(const Mode& m, double seconds, bool data = true, bool dup = false, bool front = true);
 
 // What the shifter reads from its link.Station (policy.py StationView, which
 // also carries the timeouts its Python-only link history reads).
@@ -121,6 +121,9 @@ public:
     std::optional<double> noise_rule = NOISE_RULE;  // nullopt: off (DATA2G_NOISE_RULE=off)
     double gap_s = 2.5;  // the gap input without a clock (StationView::tx_end nullopt: KISS, tests)
     bool use_cpm = true;
+    // my link's OFDM bursts carry the universal front (front.hpp): false once my peer advertised CAP_NOFRONT
+    // (the session sets it, Policy::set_front). My peer's are taken to carry it (the safe side)
+    bool front = true;
     double min_success = 0.0;
     std::optional<Measured> measured;  // the peer's last burst
     std::string measured_band = "w";
@@ -209,6 +212,8 @@ public:
     std::optional<double> snr_est() override;
     std::string measured_extra() override;
     double airtime(const std::string& submode, int n_cw, bool dup) override;
+    void set_front(bool on) override { shifter.front = on; }
+    std::optional<bool> front() const override { return shifter.front; }
     std::string connect_mode(int cap, int tries, bool last) override;
     bool weak_path() override { return shifter.weak_path(); }
     void robust_started() override { shifter.start_bound = true; }

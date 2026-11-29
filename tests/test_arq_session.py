@@ -921,11 +921,14 @@ def test_every_try_of_a_robust_disc_keeps_its_mode():
 
     if G.ROBUST_FAST == G.ROBUST_CONNECT:
         pytest.skip("one robust mode on this profile")
+    from data2g import front
+
+    drop = 1 if front.ENABLED else 2  # (two tries fit DISC_BUDGET_S behind the front: the second answered)
     a, b, t = _robust_connected(2, fast=True)
-    log = _exchange(a, b, t, "a", 0, drop_disc=2)
+    log = _exchange(a, b, t, "a", 0, drop_disc=drop)
     assert G.ROBUST_FAST in {m for who, m, st in log if who == "a" and st == S.CONNECTED}
     discs = [m for who, m, st in log if who == "a" and st == S.DISCONNECTING]
-    assert discs == [G.ROBUST_FAST] * 3
+    assert discs == [G.ROBUST_FAST] * (drop + 1)
     assert a.events[-1] == "DISCONNECTED CLIENT"
 
 

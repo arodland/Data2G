@@ -222,3 +222,17 @@ def test_c32r62_opens_with_its_light_front_and_keeps_its_own_copies(on):
     assert lay.front == 0 and len(lay.hdr_rows[0]) and len(lay.sync_rows)  # its own copies and mid block stay
     hit = next(h for h in front.scan(_air(x, 0.0, 5.0, 18)) if h.kind == "ofdm")
     assert hit.light == "c32r62" and abs(hit.start - LEAD) <= front.OFDM_GRID.T // 4
+
+
+def test_a_nofront_link_times_its_ofdm_bursts_without_the_front(on):
+    """GearShifter.front (off once the peer advertised CAP_NOFRONT): my OFDM bursts' airtime and SIZE_S fit
+    lose the front's 0.32 s; a CPM burst keeps its head either way."""
+    from data2g.arq.policy import SIZE_S, GearShifter, slots_for
+    from data2g.arq.modes import MODES
+
+    g = GearShifter()
+    with_f = g.airtime("qpsk-r1/3", 10), g.airtime("fsk16r25-r1/2", 3)
+    g.front = False
+    assert with_f[0] - g.airtime("qpsk-r1/3", 10) == pytest.approx(front.ofdm_samples() / FS)
+    assert g.airtime("fsk16r25-r1/2", 3) == with_f[1]
+    assert slots_for(MODES["qpsk-r1/3"], SIZE_S[3], front=False) == slots_for(MODES["qpsk-r1/3"], SIZE_S[3]) + 1

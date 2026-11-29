@@ -121,8 +121,8 @@ void bind_arq(py::module_& m) {
         return out;
     });
     a.def("is_cpm", [](const std::string& n) { return amode(n).is_cpm(); });
-    a.def("burst_seconds", [](const std::string& n, int n_cw, bool dup) { return arq::burst_seconds(amode(n), n_cw, dup); },
-          py::arg("name"), py::arg("n_cw"), py::arg("dup") = false);
+    a.def("burst_seconds", [](const std::string& n, int n_cw, bool dup, bool front) { return arq::burst_seconds(amode(n), n_cw, dup, front); },
+          py::arg("name"), py::arg("n_cw"), py::arg("dup") = false, py::arg("front") = true);
     a.def("payload_bytes", [](const std::string& n) { return arq::payload_bytes(amode(n)); });
     a.def("ctl_payload_bytes", [](const std::string& n) { return arq::ctl_payload_bytes(amode(n)); });
     a.def("max_ctl", [](const std::string& n) { return arq::max_ctl(amode(n)); });
@@ -206,14 +206,15 @@ void bind_arq(py::module_& m) {
         return md ? std::optional<std::string>(md->name) : std::nullopt;
     });
     a.def("ctl_slots", [](const std::string& n) { return arq::ctl_slots(amode(n)); });
-    a.def("slots_for", [](const std::string& n, double seconds, bool data, bool dup) {
-        return arq::slots_for(amode(n), seconds, data, dup);
-    }, py::arg("name"), py::arg("seconds"), py::arg("data") = true, py::arg("dup") = false);
+    a.def("slots_for", [](const std::string& n, double seconds, bool data, bool dup, bool front) {
+        return arq::slots_for(amode(n), seconds, data, dup, front);
+    }, py::arg("name"), py::arg("seconds"), py::arg("data") = true, py::arg("dup") = false, py::arg("front") = true);
 
     py::class_<Shifter>(a, "GearShifter")
         .def(py::init<>())
         .def_readwrite("gap_s", &Shifter::gap_s)
         .def_readwrite("use_cpm", &Shifter::use_cpm)
+        .def_readwrite("front", &Shifter::front)
         .def_readwrite("min_success", &Shifter::min_success)
         .def_readwrite("measured_band", &Shifter::measured_band)
         .def_readwrite("measured_at", &Shifter::measured_at)
