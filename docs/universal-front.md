@@ -1,10 +1,12 @@
 # Universal front (#375): wire proposal for 1.0
 
 Status: approved 2026-11-29. Step 1 in progress: `data2g/front.py` behind
-`DATA2G_FRONT=1` (Python only, off by default). TX, the offline
-`receiver.receive_any` and the streaming `Receiver` read it. Under it the
-Receiver has no `find_copy`, priming or supersede yet (section 7). Python
-idle CPU on noise, 120 s: 0.021 s per audio s against 0.125 today. Every number
+`DATA2G_FRONT=1` (Python only, off by default), with study switches
+`DATA2G_FRONT_NOFRONT`, `DATA2G_FRONT_LIGHT`, `DATA2G_FRONT_OFDM` and
+`DATA2G_FRONT_COPY`. TX, `receiver.receive_any`, the streaming `Receiver`
+and priming read them; supersede is still off under the front. Python idle
+CPU on noise, 120 s: 0.021 s per audio s against 0.125 today. The
+configuration measured last is in section 8a. Every number
 below is from the offline screens on branch `study-universal-front`
 (`scripts/front_floor.py`, `front_search.py`, `front_ofdm.py`,
 `front_cpm.py`, `front_false.py`; each docstring has its seeds and full
@@ -261,6 +263,31 @@ lost. Keep or drop by its own measurement.
   - What is left against today is mostly at the floor (-9 to -16% in the
     -10 to -14 dB cells). Those cells run on the floor head, and the outcome
     model has not been retrained for it.
+
+- Current configuration (2026-11-29): the front with CAP_NOFRONT, the c32r62
+  light front (DATA2G_FRONT_LIGHT=c32r62: a family pattern, then c32r62's own
+  burst less its front block), the OFDM rescues (a failed front read tries the
+  band's header search and copy lock; a suspect header stands, as in
+  receive_any), and priming for floor and light grids. Paired against today,
+  24 seeds x 600 s, PEP 5, 22 cells, %:
+
+  | cell | % | cell | % | cell | % |
+  |---|---|---|---|---|---|
+  | awgn -14 | -4.0 | mpp -12 | -1.1 | nvis-d -6 | +13.4 |
+  | awgn -8 | -4.4 | mpp -8 | +8.7 | nvis-d 0 | -3.4 |
+  | awgn 0 | -1.3 | mpp -4 | -0.8 | nvis-d +6 | -4.8 |
+  | mpg -12 | -4.4 | mpp 0 | -0.7 | lowlat-d 0 | +6.3 |
+  | mpg -8 | +5.0 | mpd -10 | +2.9 | lowlat-d +8 | +0.6 |
+  | mpg -4 | -2.1 | mpd -4 | -1.2 | hilat-m 0 | -0.6 |
+  | mpg 0 | -2.3 | hilat-d +4 | +1.6 | hilat-m +8 | -1.2 |
+  | | | hilat-d +12 | +2.8 | | |
+
+  The steps that got here, each paired against the one before:
+  - The rescues: hilat-m +8 went from -43% to -18%, lowlat-d +8 from -46% to
+    -28%. Fast fading needs the header search's alternatives and the copy lock.
+  - The suspect-header fix: hilat-m +8 +20.9%, lowlat-d +8 +38.0%.
+  - The light front: up to +17% on floor and severe cells. It cost mpg -12
+    and mpp -12 until priming covered it (+32.7% and +26.4%).
 
 ## 9. Not measured yet
 
