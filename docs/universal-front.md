@@ -1,0 +1,234 @@
+# Universal front (#375): wire proposal for 1.0
+
+Status: proposal, 2026-11-29, for approval. Not implemented. Every number
+below is from the offline screens on branch `study-universal-front`
+(`scripts/front_floor.py`, `front_search.py`, `front_ofdm.py`,
+`front_cpm.py`, `front_false.py`; each docstring has its seeds and full
+tables) against `next` at ee34886.
+
+TLDR: every burst starts with one short FSK front from a small fixed
+family, and idle listening runs only those templates, plus a cheap second
+stage, instead of every band's preamble search and every CPM grid's track.
+- OFDM bursts: a 0.32 s front whose pattern names the sync band. The band
+  keeps its preamble (fine timing and CFO, no search) and its own header.
+  Decoding is within 0.3 dB of today; airtime is +0.32 s a burst.
+- Floor (CPM) bursts: c16r25's front and a new 12-bit header (1.6 s). They
+  replace the burst's own front, header copies and mid block. Within
+  0.3 dB of today except mpg, at about today's airtime.
+- Dup floor bursts also carry a second header copy behind a mid front,
+  2.5 s on: 2.4-3.1 dB on mpg for 1.6 s.
+- Reserved patterns let a 1.0 receiver tell an unknown waveform from
+  noise.
+
+All dB figures are 10% failure points, average power in 2500 Hz, AWGN /
+MPG / MPP / MPD, unless marked. A constant-envelope front sits a further
+3.0-4.3 dB above an OFDM body at equal PEP; that credit is not in the
+figures.
+
+## 1. Why
+
+- Idle listening searches every OFDM sync band (`w`, `n10`, `w48`) and
+  every CPM grid at full cadence (AGENTS.md section 8). It is the main
+  idle cost on a Pi, and optimisation (#279, #280, #349) is at diminishing
+  returns.
+- The PHY header can't say "a newer station" or "skip this long": the
+  version is only a CRC seed, and an unknown mode looks like silence.
+- 1.0 is the one compatibility break with goodwill to spare.
+
+Python proxy for the change (noise, CPU s per audio s): the full receiver
+0.135, the OFDM bands alone 0.066, one front template 0.003-0.004 naively
+streamed. Ten templates are still about a quarter of the OFDM bands' cost
+before any native work. Not a Pi number (section 9).
+
+## 2. The fronts
+
+Two grids, both inside the 500 Hz core around 1500 Hz:
+
+| Front | Grid | Length | Use |
+|---|---|---|---|
+| `F0`..`F7` | 8 tones, 50 Hz apart (20 ms symbols) | 16 symbols, 0.32 s | OFDM bursts: `F0` w, `F1` n10 (and n4), `F2` w48; `F3`..`F7` reserved |
+| `C` | 16 tones, 25 Hz apart (40 ms symbols) | 16 symbols, 0.64 s | Floor bursts: c16r25's front as today |
+| `C'` | the same grid | 16 symbols, 0.64 s | Mid front, dup floor bursts only: `C` reversed |
+
+- The family (`front_ofdm.FAMILY`, `front_search.py --family 8`): no
+  pattern matches itself at another placement, or another pattern at any
+  placement, on more than 4 of 16 symbols, within the +-150 Hz search.
+  Each tone is used twice. Non-periodic, per AGENTS.md section 8.
+- Why 8 x 50 Hz for OFDM: at 0.32 s it found bursts 1.2-5.9 dB lower than
+  today's OFDM acquisition. 4 tones at 100 Hz lost at equal length.
+- Why 16 x 25 Hz for floor: at equal length the 8 x 50 Hz grid was about
+  1 dB worse there.
+- Mid fronts shorter than 16 symbols (8, 6) kept little of the second
+  copy's gain (mpg -8.7 and -8.8 against -10.6), so `C'` is full length.
+
+## 3. Detection
+
+Per template, on one decimated tone-energy spectrogram per grid:
+
+1. Share score: cpm.detect's coarse stage (mean energy share on the
+   pattern, T / 4 hops, quarter-bin CFO, whole bins to +-150 Hz). The
+   thresholds below give 0.002-0.003 reads/s on white noise:
+   - `F*`: 0.178.
+   - `C`: 0.092.
+   - `C'`: 0.091.
+2. Second stage, needed: the pattern's tone LLRs (`cpm.tone_llr`) summed
+   at the coarse placement, over 10 (scaled by length for shorter
+   patterns).
+   - Without it, other modes' FSK data on the same tones cleared stage 1
+     116-146 times a second per pattern. A hard-decided row is a share of
+     1 or 0, so 3 coincidences of 16 pass.
+   - With it, every source stays within 4x of white noise's rate:
+     interference presets, CPM and OFDM data at 20 dB, and 139725 s of
+     recordings (0.0008/s for the family).
+   - End to end it costs at most 0.1 dB.
+3. Fine timing and CFO, as cpm.detect's fine stage. The front's CFO is
+   noise-limited: 90% within 3 Hz at -7 dB. That cost n10 and n4 1-2 dB
+   when the OFDM receiver used it directly, hence the preamble refine in
+   section 4.
+
+A hit on a reserved pattern is logged as "unknown waveform" and holds BUSY
+by energy; no header is read.
+
+## 4. OFDM bursts
+
+On air: `F<band>` (0.32 s), then the burst exactly as today (preamble,
+header, frames). Receive:
+
+1. A front over both thresholds names the band.
+2. The band's preamble refines timing and CFO from the front's estimate
+   (`sync._refine`: no search).
+3. The band's own header is read as today (CRC-6 and score floor). Noise
+   passes it on 15 of 3000 reads for n10 (w 3, w48 0), so at 2e-3 reads/s
+   per pattern false accepts run about 1e-5/s.
+
+End to end (first codeword decoded, seeds 375000..375299), new against
+today:
+
+| Mode | New | Today |
+|---|---|---|
+| ack-1f | -4.1 / 1.7 / 0.9 / 1.5 | -4.1 / 1.7 / 1.0 / 1.6 |
+| n10-ack-4f | -8.7 / -2.6 / -3.2 / -2.8 | -8.9 / -2.6 / -3.1 / -2.8 |
+| n4-ack-2f | -4.4 / 3.2 / 5.9 / 3.8 | -4.4 / 3.4 / 5.9 / 3.7 |
+| qpsk-r1/2, w48-16qam-r1/2 | tie | |
+
+- On mpp and mpd, n10's own header is now the limit. With timing from the
+  front and no header read, n10 reaches -4.0 / -3.2. A stronger n10
+  header is a later gain the front makes visible.
+- Preamble repeats stay at 8. With 4, n10 lost some fading cells (mpp -4
+  fail rate 0.090 to 0.103); with 2, far too many.
+- Not chosen: a universal 20-bit OFDM header. It decoded, with polar SCL
+  L32 0.5-0.7 dB off the bound, but cost +0.6 s a burst against +0.32 s.
+
+## 5. Floor bursts
+
+On air: `C` (0.64 s), the floor header (24 symbols, 0.96 s), then the
+burst's control and data rows with no sync or header rows of their own.
+Dup bursts add `C'` and the header again 2.5 s after the burst's start
+(1.6 s), inside the rows.
+
+Floor header, 12 info bits + CRC-8 on 24 symbols of the 16-tone grid:
+
+| Bits | Field |
+|---|---|
+| 2 | version: 0 for 1.0; 3 reserved as an escape |
+| 4 | mode: the 9 CPM modes, 15 CONNECT, the rest reserved |
+| 4 | n_data (0..8); the callee hash under CONNECT |
+| 1 | dup: duplicated control and the second header copy |
+| 1 | reserved, 0 |
+
+- The code is a fixed binary linear code of 20 bits on 96 bits (Gray onto
+  24 tones). It is read by exhaustive symbol-wise ML over 2^20 words, then
+  the CRC checked.
+  - That matched the random-codebook bound exactly (-15.3 / -8.4 / -12.0
+    / -12.6).
+  - Polar SCL lost 0.5-1.5 dB to bit LLRs on 16 tones.
+  - Cost: about 24M additions a read; noise prompts 0.003 reads/s.
+- Header bits are expensive: each 8 bits cost 0.4-1.5 dB, and CRC-8 beat
+  CRC-12 and CRC-16 everywhere. So 12 bits.
+- The code itself is a placeholder (`front_floor._lin_tones`, seed 375 +
+  20). The real one comes from a search such as `scripts/design_header.py`
+  and is frozen with the format.
+
+End to end, the burst's own sync removed (control codeword decoded, seeds
+375000..375299; mpg moves about 1 dB between fading draws at 300 trials):
+
+| | Today | Head | Head + second copy |
+|---|---|---|---|
+| c16r25 | -12.9 / -5.8 / -8.7 / -8.6 | -12.7 / -5.1 / -8.9 / -8.7 | -12.7 / -6.0 / -9.0 / -8.8 |
+| c8w50 | -14.1 / -5.7 / -8.9 / -9.0 | -13.9 / -5.4 / -9.0 / -9.0 | -13.9 / -6.9 / -9.2 / -9.1 |
+| c16r25, dup | -14.3 / -8.9 / -11.1 / -12.1 | -14.2 / -6.8 / -12.1 / -12.1 | -14.2 / -9.2 / -12.5 / -12.4 |
+| c8w50, dup | -14.3 / -7.3 / -12.0 / -12.1 | -14.3 / -7.2 / -11.4 / -12.2 | -14.3 / -10.3 / -12.7 / -12.5 |
+
+- With one control the control codeword binds, and the second copy buys
+  0.1-1.5 dB. With dup the lock binds, and it buys 2.4-3.1 dB on mpg. So
+  the copy rides dup: no new bit, and the receiver asks for it with
+  `T_DUPCTL` as now.
+- Sync and header airtime: head 1.6 s, against today's 1.36 s (c16r25),
+  1.84 (c8w50), 1.20 (c8r50). Dup adds 1.6 s.
+- Lock timing:
+  - First lock after the head: 1.6 s, against today's 0.72-1.12 s.
+  - Second copy: 4.1 s, against today's late lock at 3.6-4.3 s.
+
+## 6. Extensibility
+
+- An unknown OFDM waveform uses a reserved pattern (`F3`..`F7`). A 1.0
+  receiver knows something is on air and holds off, but not for how long
+  (energy BUSY).
+- Floor bursts carry the version in the clear and reserved mode values.
+  An unknown mode is skipped by energy, as above.
+- What this does not give: a duration for an unknown OFDM waveform. That
+  needed the universal 20-bit header (section 4), and was traded away for
+  0.3 s a burst.
+
+## 7. What goes away, what stays
+
+Goes:
+- per-band preamble search (`sync.StreamDetector` per band)
+- CPM front and mid searches per grid (`cpm.find`, `find_mid` and their
+  coarse tracks)
+- the floor bursts' own fronts, header copies and mid blocks
+
+Stays, unchanged unless measured otherwise:
+- OFDM preambles and headers, and the header copy frames on `w` and `w48`
+- the expected-reply priming (`prime_lock` and friends), CW ID, nods,
+  sounding
+
+Open: `modem.find_copy` (an OFDM burst found from its pilots and header
+copy once its head has faded). Without it, a burst whose front fades is
+lost. Keep or drop by its own measurement.
+
+## 8. Versions
+
+- PHY: `PROTOCOL_VERSION` HF 16 -> 17, with a history note. It seeds the
+  header CRCs, so every word changes.
+- ARQ session `VERSION`: unchanged (no session fields move).
+- FM: out of this proposal. Its bands (`f55`, `f108`) would need their
+  own patterns or the profile tag in them. Decide separately.
+
+## 9. Not measured yet
+
+- Streamed false locks through `receiver.Receiver` (AGENTS.md section 11),
+  with the front detector in the receiver.
+- Pi idle CPU and burst-end-to-payload latency on minstrel. That needs a
+  native front detector; minstrel is a CM4.
+- A paired loss study (12+ seeds x 600 s, PEP 5) for throughput. It
+  covers the +0.32 s per OFDM burst on short overs, and the dup floor
+  bursts' +1.6 s.
+- PEP-fair floors (`DATA2G_PEP_REF_DB=5`); the figures above are average
+  power.
+- The real floor header code, and the receiver joining mid-burst (today's
+  mid block covered it; under this proposal only dup bursts have a mid
+  front).
+- The outcome model: the receiver changes move success rates, so a data
+  regeneration and retrain follow (AGENTS.md section 12).
+
+## 10. Implementation order, if approved
+
+1. Python, behind a study switch that defaults off. Front TX, the
+   detector with its second stage, the receive paths in sections 4 and 5,
+   and the floor header code search.
+2. Streamed false-lock and receiver-state harness runs.
+3. Native port of the detector and both receive paths; parity tests;
+   `tools/build_native.sh --test`.
+4. Pi bench, then the paired loss study.
+5. Make it the default: protocol bump, generated tables, retrain.
