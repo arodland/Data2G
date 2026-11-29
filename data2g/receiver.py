@@ -137,15 +137,17 @@ def _ofdm_search(y: np.ndarray, lead: int, bands=None) -> dict | None:
         if r["score"] >= Receiver.SUSPECT_SCORE:
             return r
     except modem.SyncError:
-        pass
-    locks = [c for c in (modem.find_copy(y, b) for b in bands if b in modem.HEADER_COPY_BANDS) if c is not None]
-    locks = [c for c in locks if c["start"] <= lead and c["end"] <= len(y)]
-    if locks:
-        try:
-            return modem.receive(y, copy=max(locks, key=lambda c: c["score"]))
-        except modem.SyncError:
-            pass
-    return None
+        r = None
+    if r is None:  # (a suspect header stands, as receive_any's: its decode decides; frontless w48 on hilat-m
+        # +4 dB: 77.7% received without it, 88.0% with, today's 88.0%)
+        locks = [c for c in (modem.find_copy(y, b) for b in bands if b in modem.HEADER_COPY_BANDS) if c is not None]
+        locks = [c for c in locks if c["start"] <= lead and c["end"] <= len(y)]
+        if locks:
+            try:
+                return modem.receive(y, copy=max(locks, key=lambda c: c["score"]))
+            except modem.SyncError:
+                pass
+    return r
 
 
 def _receive_any_front(y: np.ndarray, lead: int, cpm_grids) -> dict | None:
@@ -1006,10 +1008,8 @@ class Receiver:
                 # its own header read failed: the band's search and copy in its window (_ofdm_search's rescue)
                 w0 = max(0, front.ofdm_end(loc) - self.MARGIN)
                 win = self.buf[w0:front.ofdm_end(loc) + modem.LEADIN_SAMPLES + modem.head_samples(h.band) + 4 * modem.M]
-                try:
-                    q = modem.find_burst(win, [h.band], self.accept)
-                    if q["score"] >= self.SUSPECT_SCORE:
-                        return _shift(q, w0)
+                try:  # (a suspect header stands: the front says a burst is there, and pilots / release judge it)
+                    return _shift(modem.find_burst(win, [h.band], self.accept), w0)
                 except modem.SyncError:
                     pass
                 if h.band in modem.HEADER_COPY_BANDS:
