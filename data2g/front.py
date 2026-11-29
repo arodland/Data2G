@@ -56,8 +56,9 @@ FLOOR_MID_AT = 12800 + 11 * 640  # 19840, 2.48 s
 
 # The floor header: 12 bits + CRC-8 on FLOOR_HDR_SYMS of FLOOR_GRID's tones, a binary linear code read by
 # exhaustive ML (front_floor.py: the random-codebook bound exactly; polar SCL lost 0.5-1.5 dB).
-# The generator: codes_data/floor_header_code.npy (scripts/design_floor_header.py), else a seeded random one
-# (FLOOR_CODE_SEED; symbol d_min 14).
+# The generator: codes_data/floor_header_code.npy if present, else a seeded random one (FLOOR_CODE_SEED; symbol
+# d_min 14). scripts/design_floor_header.py found d_min 16 but no gain in failure rate (its docstring), so none is
+# installed; the seed is the code until a search on the right figure beats it.
 FLOOR_HDR_SYMS = 24
 HDR_K, HDR_CRC = 12, 8
 CRC8_POLY, CRC8_INIT = 0x07, 0xFF

@@ -12,6 +12,15 @@ as data2g/codes_data/floor_header_code.npy (uint8, (20, 96)) when --out is
 given; front.py reads it in place of its seeded placeholder once committed.
 
     python -m scripts.design_floor_header --workers 8 --seconds 900 --out data2g/codes_data/floor_header_code.npy
+
+Found (2026-11-29, 12 workers x 900 s): the placeholder (front.FLOOR_CODE_SEED)
+is (14, -1, -9); the best found (16, -10, -449). On synthetic tone energies,
+exhaustive ML, 3000 words a point, failure rate placeholder / searched: AWGN
+Es/N0 3 dB 0.109 / 0.134, 4 dB 0.016 / 0.014, 5 dB 0.0007 / 0.001; Rayleigh
+5 dB 0.033 / 0.031, 6 dB 0.005 / 0.005, 7 dB 0.001 / 0.0007. No gain where
+the header works, so nothing was installed: d_min is not the figure that
+matters here. A search would have to score the union bound at the floor's
+Es/N0, not the minimum weight.
 """
 
 from data2g import threads  # noqa: E402
