@@ -94,6 +94,9 @@ std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap =
 // summed); shares per row.
 Mat<double> energies(const Grid& g, std::span<const double> x, std::int64_t start, int n_sym, double cfo, int extra = 0);
 Mat<double> shares(const Mat<double>& E);
+// cpm.coarse_rows: detect's coarse energies of x's whole symbols as shares, (n, 4 nb): row k's columns
+// q nb + b are tone b from `extra` bins below the grid at CFO fraction q / 4 (nb = m + 2 extra).
+Mat<double> coarse_rows(const Grid& g, std::span<const double> x, int extra);
 
 struct Detection {
     double score;

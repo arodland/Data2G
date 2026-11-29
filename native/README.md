@@ -65,6 +65,7 @@ Binding: `bindings/bind_<x>.cpp`, registering `data2g_native.<x>`. Parity:
 | `codes.py` | `codes/` | `bind_codes` | `test_native_codes`, `test_native_parity` | `codes` |
 | `modem.py` | `modem/modem`, `modem/timing` | `bind_modem`, `bind_timing` (`timing`) | `test_native_modem`, `test_native_arq` (timing) | `modem` |
 | `cpm.py` | `cpm/` | `bind_cpm` | `test_native_cpm` | `cpm` |
+| `front.py` (#375; detection, floor header, priming score so far) | `front/`, `generated/front.hpp` | `bind_front` (`front`) | `test_native_front` | |
 | `audio.py` | `audio/` (`filters`, `fifo`, `audio`) | `bind_audio` | `test_native_audio` | `audio` |
 | `receiver.py` | `receiver/` | `bind_receiver` | `test_native_receiver` | `receiver` |
 | `tnc.py` | `tnc/` (KISS codec; its server and PTT are `app/tcp_servers`, `rig/`) | `bind_tnc` | `test_native_tnc` | `tnc` |

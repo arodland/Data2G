@@ -604,6 +604,51 @@ def modem_hpp() -> str:
 FILES["modem.hpp"] = modem_hpp
 
 
+def front_hpp() -> str:
+    """data2g/front.py's patterns, thresholds and floor header code (#375). The
+    generator rows as 4-bit symbol masks: row i of word w's codeword is
+    included when w's bit (19 - i) is set, symbol j's value the XOR of the
+    included rows' GEN[i][j], its tone gray(value)."""
+    from data2g import front as F
+
+    g, b = F.OFDM_GRID, F.FLOOR_GRID.bits
+    k = F.HDR_K + F.HDR_CRC
+    assert not config.data_path("floor_header_code.npy").exists(), "emit the installed code"
+    G = np.random.default_rng(F.FLOOR_CODE_SEED).integers(0, 2, (k, F.FLOOR_HDR_SYMS * b)).astype(np.uint8)
+    gen = [[int(G[i, j * b:(j + 1) * b] @ (1 << np.arange(b - 1, -1, -1))) for j in range(F.FLOOR_HDR_SYMS)]
+           for i in range(k)]
+    out = [HEADER.format(src="data2g/front.py"),
+           "#pragma once\n\n#include <array>\n#include <cstdint>\n#include <string_view>\n\n"
+           '#include "tables/cpm.hpp"\n\nnamespace data2g::front {\n\n']
+    for name in ("REACH_HZ", "LAMBDA_THR", "FLOOR_MID_AT", "FLOOR_HDR_SYMS", "HDR_K", "HDR_CRC", "CRC8_POLY",
+                 "CRC8_INIT", "MODE_CONNECT", "VERSION", "PRIME_TOP", "PRIME_THR"):
+        v = getattr(F, name)
+        out.append(f"inline constexpr {'double' if isinstance(v, float) else 'int'} {name} = {cxx(v)};\n")
+    out.append("".join(f"inline constexpr double THRESHOLD_{k_.upper()} = {cxx(v)};\n" for k_, v in F.THRESHOLD.items()))
+    out.append(array("PRIME_CFO", F.PRIME_CFO, "double"))
+    out.append(array("FAMILY_BAND", F.FAMILY_BAND, "std::string_view"))
+    out.append(array("LIGHT_GRIDS", F.LIGHT_GRIDS, "std::string_view"))
+    out.append(array("FLOOR_MODES", F.FLOOR_MODES, "std::string_view"))
+    out.append(array("CONNECT_GRIDS", F.CONNECT_GRIDS, "std::string_view"))
+    n = len(F.FAMILY[0])
+    out.append(f"inline constexpr std::array<std::array<std::uint8_t, {n}>, {len(F.FAMILY)}> FAMILY = {{{{\n"
+               + "".join(f"    {{{ints(p)}}},\n" for p in F.FAMILY) + "}};\n")
+    out.append(array("FLOOR", F.FLOOR, "std::uint8_t"))
+    out.append(array("FLOOR_MID", F.FLOOR_MID, "std::uint8_t"))
+    out.append(f"inline constexpr std::array<std::array<std::uint8_t, {F.FLOOR_HDR_SYMS}>, {k}> GEN = {{{{\n"
+               + "".join(f"    {{{ints(r)}}},\n" for r in gen) + "}};\n")
+    out.append(f"// OFDM_GRID: the family's tones (cpm.Grid(\"{g.name}\", {g.m}, {g.rate}); no thresholds or tables of "
+               "its own)\n"
+               f'inline constexpr tables::CpmGrid OFDM_GRID = {{"{g.name}", {g.m}, {cxx(float(g.rate))}, '
+               f"{cxx(float(g.center))}, {cxx(float(g.bp))}, {cxx(float(g.clip_db))}, {g.T}, {g.bits}, "
+               f"{cxx(float(g.f0))}, 0, 0, 0, 0, 0, 0, 0, 0, 0, {{}}, {{}}, {{}}, {{}}}};\n")
+    out.append("\n}  // namespace data2g::front\n")
+    return "".join(out)
+
+
+FILES["front.hpp"] = front_hpp
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="compare, write nothing")
