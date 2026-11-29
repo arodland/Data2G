@@ -230,7 +230,7 @@ lost. Keep or drop by its own measurement.
   modes and listens cheaply already (a narrow CFO search, no CPM tracks),
   so a front would buy it little. Study it before final integration.
 
-## 8a. Measured under the switch (2026-11-29, PR #378, Python both arms)
+## 8a. Measured under the switch (2026-11-29, PR #378; Python both arms unless marked)
 
 - Streamed false locks (`scripts/front_rx_study.py hold`, 384 sources):
   - With the front: 0 headers, 0 s busy.
@@ -296,6 +296,29 @@ lost. Keep or drop by its own measurement.
   - The light front: up to +17% on floor and severe cells. It cost mpg -12
     and mpp -12 until priming covered it (+32.7% and +26.4%).
 
+- Native both arms (2026-11-29, `tools/with_native.py`, same cells and seeds;
+  `runs/front_loss_native_{on,off}.csv`): the front against today matches
+  the Python pairing to within its noise in every cell (awgn -4.0 / -5.5 /
+  -1.3, mpg -5.8 / +5.0 / -2.7 / -2.7, mpp -1.3 / +8.5 / -2.4 / -0.7, mpd
+  +2.9 / -1.1, nvis-d +13.6 / -1.4 / -0.2, lowlat-d +6.2 / +0.1, hilat-m
+  +0.4 / -1.3, hilat-d +1.6 / +2.8). Native against Python on the same arm:
+  0.0% in most cells; the rest (nvis-d 0 / +6, lowlat-d +8, up to 5%) move
+  with the arm, the native single-precision phi.
+- Pi (2026-11-29, minstrel: Raspberry Pi Compute Module 4 Rev 1.1, 1.8 GB;
+  `data2g-bench-rx` at e6d86b0, 3 alternating rounds, front off and on):
+  - Idle listening (`--listen 60`, the engine's set and all modes): 3.8-5.3%
+    of a core with the front, against 34-44% today. p99 per 20 ms feed
+    9-13 ms against 94-144 ms, max 32-45 ms against 131-218 ms.
+  - Burst end to payload (10 paired bursts: 9-slot floor and light, 8-28
+    codeword OFDM; median of rounds, 1 thread): floor and light within 2%
+    of today (fsk16r25 9 slots 488 / 474 ms, fsk8w50 534 / 540, fsk32r62
+    212 / 209). OFDM faster, its header read now done at the front: n10
+    8 cw 34 / 99 ms, qpsk 16 cw 101 / 179, w48 28 cw 177 / 262.
+  - The front's acquisition (scan and lock) runs while the burst arrives:
+    floor 190-220 ms, c32r62 60-68 ms, OFDM 34-71 ms.
+  - The board's first files in a run are slow (bimodal, as before): with 2
+    threads the c16r25 files ran 650 ms first in the order and 364-372 ms
+    last, today's 373-400.
 - Streamed receiver on the severe presets (`front_rx_study valid`, 50 trials a
   cell, the light front on): CPM decoded 10% points within 0.5 dB of today on
   all four presets. fsk32r62-r1/2's light front locks 3.6-4.0 dB later than
@@ -307,11 +330,6 @@ lost. Keep or drop by its own measurement.
 
 - Streamed false locks through `receiver.Receiver` (AGENTS.md section 11),
   with the front detector in the receiver.
-- Pi idle CPU and burst-end-to-payload latency on minstrel. That needs a
-  native front detector; minstrel is a CM4.
-- A paired loss study (12+ seeds x 600 s, PEP 5) for throughput. It
-  covers the +0.32 s per OFDM burst on short overs, and the dup floor
-  bursts' +1.6 s.
 - PEP-fair floors (`DATA2G_PEP_REF_DB=5`); the figures above are average
   power.
 - The real floor header code, and the receiver joining mid-burst (today's
