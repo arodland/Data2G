@@ -177,6 +177,7 @@ void bind_receiver(py::module_& m) {
         .def_readwrite("release_s", &receiver::Receiver::release_s)
         .def_readwrite("decode_early", &receiver::Receiver::decode_early)
         .def_readwrite("sense", &receiver::Receiver::sense)
+        .def_readwrite("band_search", &receiver::Receiver::band_search)
         .def_property_readonly("busy", &receiver::Receiver::busy)
         .def_property_readonly("channel_busy", &receiver::Receiver::channel_busy)
         .def_property_readonly("data2g_on_air", &receiver::Receiver::data2g_on_air)

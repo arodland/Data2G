@@ -491,6 +491,7 @@ TxBurstPtr Station::build(bool fresh, bool nod_ok) {
     burst->submode = submode;
     burst->burst_seq = bursts_sent;
     burst->cap = cap;
+    if (const Mode* md = arq::mode(submode); nofront_peer && md && !md->is_cpm()) burst->front = false;
     add_slots(*burst, ctl, dup, resend, rvs, fresh_cws);
     std::vector<const Codeword*> carried = fresh_cws;
     if (inl) carried.push_back(inl);

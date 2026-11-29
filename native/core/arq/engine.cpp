@@ -15,6 +15,7 @@
 
 #include "arq/ping.hpp"
 #include "codes/codes.hpp"
+#include "front/front.hpp"
 #include "hand/hand.hpp"
 
 namespace data2g::arq {
@@ -735,6 +736,7 @@ Engine::Out Engine::step(std::span<const double> x) {
         receiver_.sense = want_sense;
         if (!want_sense) receiver_.clear_presence();
     }
+    receiver_.band_search = band_search_.load(std::memory_order_relaxed);  // (CAP_NOFRONT: the peer may drop fronts)
     Block b;
     b.arrived = std::chrono::steady_clock::now();
     if (gap_) {
@@ -1049,6 +1051,7 @@ void Engine::preview() {
 }
 
 void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
+    band_search_.store(front::enabled() && session_->band_search(), std::memory_order_relaxed);
     for (auto& it : items) {
         if (auto* f = std::get_if<receiver::StreamFeed>(&it)) {  // a CPM burst's decode work, while it arrives
             receiver::run(*f);
@@ -1547,7 +1550,11 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     if (ours) {
         session_snr_ = meas->snr_est;
         // its start from my burst's end (the receiver was reset there): the expected slot learns
-        if (r->cpm) slot_.heard(static_cast<double>(ev.header.start()) / config::FS, r->cpm->cfo);
+        // (a front's lock: its transmission's start, the head or family front before the burst)
+        if (r->cpm)
+            slot_.heard(static_cast<double>(ev.header.is_cpm() ? ev.header.cpm().head.value_or(ev.header.start())
+                                                               : ev.header.start()) / config::FS,
+                        r->cpm->cfo);
     }
     if (cfg_.kiss && !ours) {
         if (auto frames = cfg_.kiss->on_burst(*r, rx)) {  // a broadcast burst: not the session's

@@ -9,7 +9,7 @@ def substitutions(native):
     constants. Specs come back by name and are restored here."""
     import numpy as np
 
-    from data2g import config, cpm, modem, receiver
+    from data2g import config, cpm, front, modem, receiver
     from data2g.arq import engine
     from data2g.waveform import sync
 
@@ -18,8 +18,9 @@ def substitutions(native):
     py_receive_any = receiver.receive_any
     min_score = dict(modem.HEADER_MIN_SCORE)
 
-    def same_config():
-        return modem.PROTOCOL_VERSION == config.PROTOCOL_VERSION and modem.HEADER_MIN_SCORE == min_score
+    def same_config():  # (the universal front: native's switch as Python's, or Python)
+        return (modem.PROTOCOL_VERSION == config.PROTOCOL_VERSION and modem.HEADER_MIN_SCORE == min_score
+                and native.front.enabled() == front.ENABLED)
 
     def header(d):
         return dict(d, spec=(cpm.SPECS if d.get("family") == "cpm" else config.SUBMODES)[d["spec"]])
@@ -81,6 +82,17 @@ def substitutions(native):
         on_air = property(lambda s: PyReceiver.on_air.fget(s) if s._n is None else s._n.on_air)
 
         @property
+        def band_search(self):
+            return self.__dict__.get("_band_search", False) if self._n is None else self._n.band_search
+
+        @band_search.setter
+        def band_search(self, v):
+            if self._n is None:
+                self.__dict__["_band_search"] = bool(v)
+            else:
+                self._n.band_search = bool(v)
+
+        @property
         def sense(self):
             return self.__dict__.get("_sense_on", False) if self._n is None else self._n.sense
 
@@ -91,11 +103,11 @@ def substitutions(native):
             else:
                 self._n.sense = bool(v)
 
-    def receive_any(y, lead=0, cpm_grids=None):
+    def receive_any(y, lead=0, cpm_grids=None, band_search=False):
         if not same_config():
-            return py_receive_any(y, lead, cpm_grids)
+            return py_receive_any(y, lead, cpm_grids, band_search)
         return rx(T.receive_any(np.asarray(y, dtype=np.float64), int(lead),
-                                None if cpm_grids is None else list(cpm_grids)))
+                                None if cpm_grids is None else list(cpm_grids), band_search))
 
     return {
         (receiver, "search_span"): lambda bands, cpm_grids=(): T.search_span(list(bands), list(cpm_grids)),

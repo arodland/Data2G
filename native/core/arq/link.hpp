@@ -302,6 +302,8 @@ public:
     // (CAP_NODS in CONNECT/CONNECT_ACK: mine may go to it).
     bool nod = false;
     bool nod_peer = false;
+    // the peer runs its band searches in this session (CAP_NOFRONT): my OFDM bursts go without the front
+    bool nofront_peer = false;
     // The reply recommendation the peer holds once it has my burst bn (link.Station._said): a mode code,
     // REPLY_NONE (virtual burst -1 starts at none) or REPLY_UNKNOWN.
     int said(std::int64_t bn) const;

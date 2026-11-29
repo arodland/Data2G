@@ -11,7 +11,7 @@ def substitutions(native):
 
     import numpy as np
 
-    from data2g import config, modem
+    from data2g import config, front, modem
     from data2g.waveform import sync
 
     from . import sc_same
@@ -28,7 +28,7 @@ def substitutions(native):
 
     def same_config():
         return (modem.PROTOCOL_VERSION == config.PROTOCOL_VERSION and modem.HEADER_MIN_SCORE == min_score
-                and sc_same())
+                and sc_same() and native.front.enabled() == front.ENABLED)  # (the universal front's switch)
 
     def own(spec):
         return spec in config.SUBMODES if isinstance(spec, str) else config.SUBMODES.get(spec.name) == spec

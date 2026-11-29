@@ -685,7 +685,7 @@ class Station:
         self._asked_dup = F.T_DUPCTL in ext
 
         burst = TxBurst(submode, self._slots(ctl, dup, resend, rvs, new), self.bursts_sent, self.cap,
-                        front=not (self.nofront_peer and not is_cpm(MODES[submode])))
+                        front=not (self.nofront_peer and (m := MODES.get(submode)) is not None and not is_cpm(m)))
         news = [c.seq for c in new] + ([inline.seq] if inline else [])
         if nod and fresh and not (resend or news) and dup == 1 and len(ctl) == 1:
             burst.nod = self._nod_of(bn, submode, core, said, ext)

@@ -22,6 +22,7 @@
 
 #include "audio/filters.hpp"
 #include "cpm/cpm.hpp"
+#include "front/front.hpp"
 #include "modem/modem.hpp"
 #include "waveform/sync.hpp"
 
@@ -146,6 +147,8 @@ public:
     bool decode_early = config::DECODE_EARLY;
     // Read data2g_on_air (arq::Engine turns it on; offline searches leave it off).
     bool sense = false;
+    // Under the universal front (front::enabled()): the band searches too (a CAP_NOFRONT session; the engine sets it).
+    bool band_search = false;
 
     explicit Receiver(modem::Accept accept, std::vector<std::string_view> cpm_grids = {}, bool blank = true);
 
@@ -224,6 +227,7 @@ private:
     bool unconfirmed(std::vector<Item>& out);
     std::optional<modem::Lock> find_copy();  // (extends the detectors' pair products)
     std::optional<cpm::Lock> find_cpm();
+    std::optional<Pending> find_front();  // under the universal front: a waiting hit's lock, buffer indices
     std::optional<cpm::Lock> primed();  // expect()'s lock in its next grid, buffer indices, once its window is complete
     std::int64_t decided(std::string_view key) const;
     std::int64_t decided_mid(const cpm::Grid& g) const;
@@ -275,6 +279,10 @@ private:
         double cfo;
     };
     std::optional<Expected> expected_;
+    // the universal front: starts before this stream index have been scanned, and the hits waiting for their
+    // header (stream indices)
+    std::int64_t front_lo_ = 0;
+    std::vector<front::Hit> front_wait_;
 };
 
 // receiver.ReplySlot: where my peer's next burst should start (past my burst's end: the median of the last

@@ -12,9 +12,8 @@ cpm.receive once it has ended. Its input is impulse-blanked (audio.Blanker).
 Here:
 - search_span, receive_any: the same search offline, over a whole
   recording (replay, studies). Under the universal front's study switch
-  (data2g.front, DATA2G_FRONT=1, Python only) receive_any and Receiver
-  scan the fronts instead (Receiver._find_front), with no find_copy,
-  priming or supersede yet.
+  (data2g.front, DATA2G_FRONT=1; native too) receive_any and Receiver
+  scan the fronts instead (Receiver._find_front), with no supersede yet.
 - NoiseProfile: the passband's noise between bursts (the engine records it
   with each burst heard; the outcome model's noise inputs).
 - Receiver: the streaming receiver.
@@ -55,8 +54,8 @@ log = logging.getLogger("data2g.receiver")
 
 def _shift(lock: dict, k: int) -> dict:
     """`lock` with every sample position moved by k: start, end, and p0,
-    copy's pc and head where it has them (native Pending::shift; head is
-    Python only, data2g.front)."""
+    copy's pc and head where it has them (native Pending::shift; head:
+    a universal front's lock, data2g.front)."""
     q = dict(lock, start=lock["start"] + k, end=lock["end"] + k)
     if "p0" in q:
         q["p0"] += k

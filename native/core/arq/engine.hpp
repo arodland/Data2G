@@ -528,6 +528,9 @@ private:
     std::function<void(const BurstPreview&)> on_preview_;
     std::atomic<bool> preview_on_{false};
     std::atomic<bool> sense_on_{true};
+    // the session's band_search() (CAP_NOFRONT, front::enabled()), from the worker for the receiver's thread; a
+    // block late, as the session's state is
+    std::atomic<bool> band_search_{false};
     // the receiving thread's: the burst being previewed, keyed by its lock's start
     struct Preview {
         std::int64_t start = -1;

@@ -121,10 +121,11 @@ def _clear():
 @pytest.fixture
 def on(native, monkeypatch):
     monkeypatch.setattr(F, "ENABLED", True)
+    was = native.front.enabled()
     native.front.set_enabled(True)
     _clear()
     yield
-    native.front.set_enabled(False)
+    native.front.set_enabled(was)  # (DATA2G_FRONT=1 runs: on, as Python's)
     _clear()
 
 

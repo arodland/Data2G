@@ -6,20 +6,40 @@ import pytest
 from data2g import codes, cpm, front, hfchannel, modem, receiver
 from data2g.config import FS, SUBMODES
 
-pytestmark = pytest.mark.python_only("the universal front is a Python study switch (DATA2G_FRONT)")
 LEAD = 4000
 
 
-def _clear_layouts():  # every cpm cache built on layout()
-    for f in (cpm.layout, cpm.header_rows, cpm.mid_rows, cpm.hdr_span):
-        f.cache_clear()
+def _clear_layouts():  # every cache built on layout(), the substituted Python functions' too (pytest --native)
+    import sys
+
+    import native_subs
+
+    fns = [v for name, mod in list(sys.modules.items()) if name == "data2g" or name.startswith("data2g.")
+           for v in list(vars(mod).values())] + list(native_subs.originals.values())
+    for v in fns:
+        if callable(getattr(v, "cache_clear", None)):
+            v.cache_clear()
+
+
+def _native_front(on: bool | None) -> bool | None:
+    """Set the native module's switch, when it is built (pytest --native substitutes it); its old value."""
+    import native_subs
+
+    n, _ = native_subs.import_native()
+    if n is None or on is None:
+        return None
+    was = n.front.enabled()
+    n.front.set_enabled(on)
+    return was
 
 
 @pytest.fixture
 def on(monkeypatch):
     monkeypatch.setattr(front, "ENABLED", True)
+    was = _native_front(True)
     _clear_layouts()
     yield
+    _native_front(was)  # (DATA2G_FRONT=1 runs: on, as Python's)
     _clear_layouts()
 
 
@@ -76,6 +96,7 @@ def test_ofdm_burst_round_trips_behind_its_front(on, mode):
     assert b.submode == spec and b.crc_ok == [True] and b.payloads == pl
 
 
+@pytest.mark.skipif(front.ENABLED, reason="DATA2G_FRONT=1: the switch is on")
 def test_front_off_leaves_ofdm_audio_alone():
     spec = SUBMODES["ack-1f"]
     x = modem.modulate([bytes(codes.payload_bytes(spec))], spec)

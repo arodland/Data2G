@@ -4,11 +4,9 @@ at what CFO, and what kind it is, so idle listening scores a few templates
 instead of every band's preamble and every CPM grid.
 
 A study switch, off by default: DATA2G_FRONT=1 (read at import, like the
-other DATA2G_ study switches; native: front::enabled(), the same variable).
-Native (native/core/front) has the detector, the floor header, the locks
-and the offline receive; the streaming Receiver and sessions under the
-switch are still Python only, so tests of those are python_only. HF only:
-FM omits the fronts.
+other DATA2G_ study switches; native: front::enabled(), the same variable,
+native/core/front). Tests that flip it flip native's too
+(data2g_native.front.set_enabled). HF only: FM omits the fronts.
 
 Fronts (scripts/front_search.py, scripts/front_floor.py):
 - FAMILY[0..7]: 16 symbols on 8 tones 50 Hz apart around 1500 Hz (0.32 s).

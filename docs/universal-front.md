@@ -1,7 +1,8 @@
 # Universal front (#375): wire proposal for 1.0
 
-Status: approved 2026-11-29. Step 1 in progress: `data2g/front.py` behind
-`DATA2G_FRONT=1` (Python only, off by default). CAP_NOFRONT (advertised
+Status: approved 2026-11-29. Steps 1-3 done: `data2g/front.py` and its
+native port (`native/core/front`, the receivers, CAP_NOFRONT) behind
+`DATA2G_FRONT=1`, off by default. CAP_NOFRONT (advertised
 unless `Session.nofront` is off) and the c32r62 light front are part of it
 (the user, 2026-11-29); the 8-symbol OFDM front and the control-only copy
 were measured and removed. TX, `receiver.receive_any`, the streaming

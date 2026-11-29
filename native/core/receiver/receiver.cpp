@@ -264,7 +264,10 @@ Receiver::Receiver(modem::Accept accept, std::vector<std::string_view> cpm_grids
     // what a trim with nothing found holds: a CPM burst's start until its
     // mid block and second header copy are in (find_mid)
     hold_ = keep_;
-    for (const auto* g : grids_) hold_ = std::max(hold_, cpm::hdr_span(*g, 2) + config::FS);
+    if (front::enabled())  // a dup floor burst's head until its second copy is in (front::floor_lock's mid path)
+        hold_ = std::max<int64_t>(keep_, front::FLOOR_MID_AT + front::floor_head_samples() + config::FS);
+    else
+        for (const auto* g : grids_) hold_ = std::max(hold_, cpm::hdr_span(*g, 2) + config::FS);
     detectors_.reserve(bands_.size());
     bool has_n10 = false;
     for (const auto b : bands_) {
@@ -322,6 +325,8 @@ void Receiver::reset() {
     }
     cpm_wait_.clear();
     expected_.reset();
+    front_lo_ = 0;
+    front_wait_.clear();
     for (auto& d : detectors_) {
         d.d.reset();
         d.copy_fold.reset();
@@ -346,6 +351,16 @@ void Receiver::expect(std::vector<std::string_view> grids, std::int64_t lo, std:
 
 std::optional<cpm::Lock> Receiver::primed() {
     Expected& e = *expected_;
+    if (front::enabled()) {  // every grid opens with the same head: one primed read for all of them
+        std::vector<std::string_view> names;
+        for (const auto* g : e.grids) names.push_back(g->name);
+        if (off_ + len() < e.hi + front::prime_need(names)) return std::nullopt;
+        const std::int64_t lo = e.lo, hi = e.hi;
+        const double cfo = e.cfo;
+        expected_.reset();
+        if (hi < off_) return std::nullopt;
+        return front::prime_any(buf_, std::max<std::int64_t>(0, lo - off_), hi - off_, cfo, names);
+    }
     const cpm::Grid& g = *e.grids.front();
     if (off_ + len() < e.hi + cpm::hdr_span(g, 2) + g.T) return std::nullopt;
     const std::int64_t lo = e.lo, hi = e.hi;
@@ -640,7 +655,8 @@ void Receiver::searched() {
                                       end - modem::head_samples(det.band) - config::preamble_samples(b) - REVISIT);
     }
     for (const auto* g : grids_) {
-        decided_[g->name] = std::max(decided(g->name), end - grid_span(*g) - g->T);
+        const std::string_view one[] = {g->name};  // search_span((), (g,)): under the front, the floor head's
+        decided_[g->name] = std::max(decided(g->name), end - search_span({}, one) - g->T);
         // a mid block is decided once its second header copy is in
         decided_mid_[g->name] = std::max(
             decided_mid(*g), end - (static_cast<int64_t>(g->mid_block.size()) + g->hdr_len) * g->T - g->T);
@@ -783,10 +799,93 @@ int64_t Receiver::decided_mid(const cpm::Grid& g) const {
     return it == decided_mid_.end() ? 0 : it->second;
 }
 
+std::optional<Pending> Receiver::find_front() {
+    const int64_t end = off_ + len();
+    const int64_t lo = std::max(front_lo_, off_), hi = end - front::front_tail();
+    if (hi > lo) {
+        for (auto h : front::scan(buf_, lo - off_, hi - off_)) {
+            h.start += off_;
+            front_wait_.push_back(h);
+        }
+        front_lo_ = hi;
+    }
+    std::erase_if(front_wait_, [&](const front::Hit& h) { return h.start < off_; });
+    std::stable_sort(front_wait_.begin(), front_wait_.end(),
+                     [](const front::Hit& a, const front::Hit& b) { return a.start < b.start; });
+    const auto listened = [&](const cpm::Lock& l) {
+        return std::any_of(grids_.begin(), grids_.end(), [&](const cpm::Grid* g) { return g->name == l.spec->grid; });
+    };
+    for (std::size_t i = 0; i < front_wait_.size();) {
+        const front::Hit h = front_wait_[i];
+        front::Hit loc = h;
+        loc.start -= off_;
+        const auto take = [&] { front_wait_.erase(front_wait_.begin() + static_cast<std::ptrdiff_t>(i)); };
+        if (h.kind == front::Kind::ofdm && !h.light().empty()) {  // a LIGHT_GRIDS burst: its own header copies
+            const cpm::Grid& g = grid_named(h.light());
+            if (end < front::ofdm_end(h) + cpm::hdr_span(g, 1)) { ++i; continue; }
+            auto lock = front::light_lock(buf_, loc, 1);
+            if (!lock && end < front::ofdm_end(h) + cpm::hdr_span(g, 2)) { ++i; continue; }  // its second copy
+            if (!lock) lock = front::light_lock(buf_, loc, 2);
+            take();
+            if (lock && listened(*lock)) return Pending{*lock};
+            continue;
+        }
+        if (h.kind == front::Kind::ofdm) {
+            if (h.band().empty()) {  // a reserved pattern: an unknown waveform (receiver.py logs it)
+                take();
+                continue;
+            }
+            const auto band = h.band();
+            const int64_t at = front::ofdm_end(loc);
+            if (end < front::ofdm_end(h) + config::LEADIN_SAMPLES + modem::head_samples(band) + config::NSYM) {
+                ++i;
+                continue;
+            }
+            take();
+            try {
+                return Pending{modem::find_front(buf_, at, h.cfo, band, &accept_)};
+            } catch (const modem::SyncError&) {
+            }
+            // its own header read failed: the band's search and copy in its window (_ofdm_search's rescue)
+            const int64_t w0 = std::max<int64_t>(0, at - MARGIN);
+            const int64_t w1 = std::min(len(), at + config::LEADIN_SAMPLES + modem::head_samples(band) + 4 * config::M);
+            const std::vector<std::string_view> one{band};
+            try {  // (a suspect header stands: pilots and release judge it)
+                Pending p{modem::find_burst(std::span<const double>(buf_).subspan(static_cast<std::size_t>(w0),
+                                                                                    static_cast<std::size_t>(w1 - w0)),
+                                            one, &accept_)};
+                p.shift(w0);
+                return p;
+            } catch (const modem::SyncError&) {
+            }
+            if (std::find(config::HEADER_COPY_BANDS.begin(), config::HEADER_COPY_BANDS.end(), band) !=
+                config::HEADER_COPY_BANDS.end()) {
+                const auto c = modem::find_copy(std::span<const double>(buf_).subspan(static_cast<std::size_t>(w0)),
+                                                band, &accept_);
+                if (c && c->start < at - w0 + 2 * config::NSYM + config::LEADIN_SAMPLES) {
+                    Pending p{*c};
+                    p.shift(w0);
+                    return p;
+                }
+            }
+            continue;
+        }
+        if (end < h.start + front::floor_head_samples()) { ++i; continue; }  // its header (a mid hit's: copy 2's)
+        const int64_t last = (h.kind == front::Kind::mid ? h.start : h.start + front::FLOOR_MID_AT) +
+                             front::floor_head_samples();
+        const auto lock = front::floor_lock(buf_, loc);
+        if (!lock && end < last) { ++i; continue; }  // (a FLOOR hit's dup copy, or a mid hit's, still arriving)
+        take();
+        if (lock && listened(*lock)) return Pending{*lock};
+    }
+    return std::nullopt;
+}
+
 bool Receiver::supersede(std::vector<Item>& out, bool whole) {
     fresh_ %= HOP;  // searches on the stream's HOP grid (receiver.py's fresh)
     const Pending p = *pending_;
-    if (p.is_cpm()) return false;  // scores aren't comparable across families
+    if (p.is_cpm() || front::enabled()) return false;  // scores aren't comparable across families; no supersede
+                                                       // under the front yet
     std::optional<Pending> q;
     // under a suspect header, any CPM lock replaces it (a false n4 header
     // claiming 52 s hid three FSK bursts: recordings/20261024-190009)
@@ -855,7 +954,7 @@ bool Receiver::release(std::vector<Item>& out) {
 // and it is let go as release lets an OFDM one (receiver.Receiver._unconfirmed).
 bool Receiver::unconfirmed(std::vector<Item>& out) {
     const Pending& p = *pending_;
-    if (!p.is_cpm() || looked_) return false;
+    if (!p.is_cpm() || looked_ || front::enabled()) return false;
     const cpm::Lock& l = p.cpm();
     const cpm::Grid& g = *cpm::grid(l.spec->grid);
     if (l.copies >= tables::CPM.hdr_copies) {  // (a late, mid or primed lock)
@@ -941,17 +1040,32 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
                 }
             }
             std::optional<Pending> p;
-            try {
-                const auto st = stats();
-                p = Pending{modem::find_burst(buf_, bands_, &accept_, st.v)};
-                if (p->score() < SUSPECT_SCORE)
-                    if (auto c = find_cpm()) p = Pending{*c};  // a strong CPM burst read as a weak OFDM header
-            } catch (const modem::SyncError&) {
-                if (auto c = find_cpm()) p = Pending{*c};
+            if (front::enabled()) {
+                // ponytail: no supersede under the front yet (docs/universal-front.md), as Python's
+                p = find_front();
+                if (!p && band_search) {  // a session peer's OFDM bursts without their fronts
+                    try {
+                        const auto st = stats();
+                        p = Pending{modem::find_burst(buf_, bands_, &accept_, st.v)};
+                    } catch (const modem::SyncError&) {
+                    }
+                    searched();
+                    if (!p)
+                        if (auto c = find_copy()) p = Pending{*c};  // the preamble faded: pilots and header copy
+                }
+            } else {
+                try {
+                    const auto st = stats();
+                    p = Pending{modem::find_burst(buf_, bands_, &accept_, st.v)};
+                    if (p->score() < SUSPECT_SCORE)
+                        if (auto c = find_cpm()) p = Pending{*c};  // a strong CPM burst read as a weak OFDM header
+                } catch (const modem::SyncError&) {
+                    if (auto c = find_cpm()) p = Pending{*c};
+                }
+                searched();
+                if (!p)
+                    if (auto c = find_copy()) p = Pending{*c};  // the preamble faded: the frame pilots and header copy
             }
-            searched();
-            if (!p)
-                if (auto c = find_copy()) p = Pending{*c};  // the preamble faded: the frame pilots and header copy
             if (!p && expected_)
                 if (auto c = primed()) p = Pending{*c};
             if (!p) {

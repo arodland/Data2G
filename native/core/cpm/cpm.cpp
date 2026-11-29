@@ -280,6 +280,14 @@ Layout layout_for(const Grid& g, int n_sym, bool front_on) {
     return own_layout(g, n_sym);
 }
 
+// Under the universal front a floor grid's bursts have no sync or header rows of their own (the floor head has
+// them): the paths that read them raise, as Python's IndexError, instead of indexing empty rows.
+void need_own_rows(const Grid& g, const char* what) {
+    if (front::enabled() && !front::is_light(g.name))
+        throw std::out_of_range(std::string(what) + ": " + std::string(g.name) +
+                                " has no sync or header rows of its own under the universal front");
+}
+
 // cpm._front_block: the front block at a burst's rows 0.. (none under the universal front)
 std::span<const std::uint8_t> front_block(const Grid& g) {
     return front::enabled() ? std::span<const std::uint8_t>{} : g.preamble;
@@ -793,6 +801,8 @@ Detection detect(const Grid& g, std::span<const double> x, double reach_hz, bool
         rows = rows.first(L.front);
         tones_ = tones_.first(L.front);
     }
+    if (rows.empty())  // a burst under the universal front: its sync is the front's (front.hpp)
+        throw std::out_of_range("cpm::detect: " + std::string(g.name) + " has no sync rows of its own here");
     std::vector<int> mid_rows_, mid_tones;
     if (mid) {
         mid_tones.assign(g.mid_block.begin(), g.mid_block.end());
@@ -1126,6 +1136,7 @@ const Spec* connect_spec(std::string_view grid_name) {
 }
 
 const WordRows& word_rows(const Grid& g) {
+    need_own_rows(g, "cpm header rows");
     // per switch state (the parity tests toggle it); under the front a floor grid keeps its own layout's rows,
     // which nothing reads there (its header is the floor head's)
     static const auto build = [](bool front_on) {
@@ -1291,12 +1302,13 @@ double peak_ratio(const Grid& g, std::span<const double> x, std::int64_t s0, dou
 std::optional<Lock> find(const Grid& g, std::span<const double> x, std::optional<double> threshold, double reach_hz,
                          bool front_only, std::int64_t lo, std::optional<std::int64_t> hi, bool wait,
                          const CoarseTrack* track, std::int64_t x0) {
+    need_own_rows(g, "cpm::find");
     const double floor = threshold.value_or(g.sync_threshold);
     const std::int64_t len = static_cast<std::int64_t>(x.size()), T = g.T;
     const Layout L0 = layout(g, stream_symbols(g, 0, false));
     Detection d;
     if (lo || hi) {
-        const std::int64_t span = ((front_only ? L0.sync_rows[L0.front - 1] : L0.sync_rows.back()) + 2) * T;
+        const std::int64_t span = ((front_only && L0.front ? L0.sync_rows[L0.front - 1] : L0.sync_rows.back()) + 2) * T;  // (front 0: [-1])
         const std::int64_t a = std::min(len, std::max<std::int64_t>(0, lo - T)), b = hi ? std::min(len, *hi + span + T) : len;
         d = detect(g, x.subspan(a, std::max<std::int64_t>(0, b - a)), reach_hz, true, front_only, 0, floor, false, track,
                    x0 + a);
@@ -1337,6 +1349,7 @@ std::optional<Lock> find(const Grid& g, std::span<const double> x, std::optional
 
 std::optional<Lock> find_mid(const Grid& g, std::span<const double> x, std::int64_t lo,
                              std::optional<std::int64_t> hi, const CoarseTrack* track, std::int64_t x0) {
+    need_own_rows(g, "cpm::find_mid");
     const std::int64_t T = g.T, nb = static_cast<std::int64_t>(g.mid_block.size()),
                        len = static_cast<std::int64_t>(x.size());
     const std::int64_t a = std::min(len, std::max<std::int64_t>(0, lo - T)),
@@ -1425,11 +1438,13 @@ std::optional<Lock> prime_lock(const Grid& g, std::span<const double> x, std::in
 }
 
 std::int64_t confirm_end(const Grid& g, const Lock& l) {
+    need_own_rows(g, "cpm::confirm_end");
     const Layout lay = layout(g, stream_symbols(g, l.n_data, l.dup));
     return l.start + static_cast<std::int64_t>(lay.hdr_rows[1].back() + 1) * g.T;
 }
 
 double confirm(const Grid& g, std::span<const double> x, const Lock& l) {
+    need_own_rows(g, "cpm::confirm");
     const Layout lay = layout(g, stream_symbols(g, l.n_data, l.dup));
     const Mat<double> L = tone_llr(g, energies(g, x, l.start, lay.hdr_rows[1].back() + 1, l.cfo));
     const auto t = header_symbols(g, header_value_for(*l.spec, l.n_data, l.dup, l.connect_hash));
@@ -1441,6 +1456,7 @@ double confirm(const Grid& g, std::span<const double> x, const Lock& l) {
 }
 
 std::optional<Lock> late_lock(const Grid& g, std::span<const double> x, const Lock& cand) {
+    need_own_rows(g, "cpm::late_lock");
     const auto [h, ok] = lock_header(g, x, cand.start, cand.cfo, tables::CPM.hdr_copies);
     if (!ok) return std::nullopt;
     return make_lock(g, cand.start, cand.cfo, cand.score, h, tables::CPM.hdr_copies);

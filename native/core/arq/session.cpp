@@ -114,6 +114,7 @@ std::shared_ptr<Station> Session::make_station(int direction, bool master_, int 
     auto st = std::make_shared<Station>(direction, policy, master_, key, std::nullopt, cap, chat);
     st->nod = nods;  // nods (docs/arq.md §3b): a session's station, unless the host turned them off
     st->nod_peer = (peer_caps & CAP_NODS) != 0;
+    st->nofront_peer = (peer_caps & CAP_NOFRONT) != 0;
     return st;
 }
 
