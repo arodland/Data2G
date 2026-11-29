@@ -289,6 +289,13 @@ lost. Keep or drop by its own measurement.
   - The light front: up to +17% on floor and severe cells. It cost mpg -12
     and mpp -12 until priming covered it (+32.7% and +26.4%).
 
+- Streamed receiver on the severe presets (`front_rx_study valid`, 50 trials a
+  cell, the light front on): CPM decoded 10% points within 0.5 dB of today on
+  all four presets. fsk32r62-r1/2's light front locks 3.6-4.0 dB later than
+  its own front did, but still 5-7 dB under its decode point. OFDM modes never
+  reach their 10% points on these presets within the harness's +4 dB grid;
+  the loss study's +8 / +12 cells cover them.
+
 ## 9. Not measured yet
 
 - Streamed false locks through `receiver.Receiver` (AGENTS.md section 11),
