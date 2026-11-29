@@ -47,6 +47,23 @@ mpd; own searches starts within 0.5 s of the burst's):
 new ties own within 0.3 dB but on mpg (c16r25 0.6, c8w50 1.0 dB behind):
 one 1.6 s head fades as a whole, where today's two header copies 2.5 s apart
 (and the mid block's lock) do not.
+--rep (same seeds; own here on its own channel draw: mpg moves ~1 dB between
+draws at 300 trials):
+  c16r25  own -12.9 / -5.8 / -8.7 / -8.6, rep1 -12.7 / -5.1 / -8.9 / -8.7,
+          rep -12.7 / -6.0 / -9.0 / -8.8
+  c8w50   own -14.1 / -5.7 / -8.9 / -9.0, rep1 -13.9 / -5.4 / -9.0 / -9.0,
+          rep -13.9 / -6.9 / -9.2 / -9.1
+--rep --dup (the control at RV 0 and 1, decoded as a pair):
+  c16r25  own -14.3 / -8.9 / -11.1 / -12.1, rep1 -14.2 / -6.8 / -12.1 / -12.1,
+          rep -14.2 / -9.2 / -12.5 / -12.4
+  c8w50   own -14.3 / -7.3 / -12.0 / -12.1, rep1 -14.3 / -7.2 / -11.4 / -12.2,
+          rep -14.3 / -10.3 / -12.7 / -12.5
+With one control the control binds and the second copy buys 0.1-1.5 dB for
+1.6 s; with dup the lock binds and it buys 2.4-3.1 dB on mpg (0.3-1.3
+elsewhere), ahead of today's dup by 0.3-3.0 dB on mpg. Head alone is about
+today's airtime (1.6 s of sync and header against 1.36-1.84) and floor
+(within 0.3 dB but mpg). So: head alone by default, the second copy with
+dup.
 """
 
 from data2g import threads  # noqa: E402
@@ -85,17 +102,26 @@ def _rep_layout(grid: str, n_sym: int, r2: int, n2: int) -> "cpm.Layout":
     return cpm.Layout(n_sym + n2, e, e, (e, e), data, 0)
 
 
+DUP = False  # --dup: the control twice (RV 0 and 1, ARQ_DUP), decoded as a pair (ModemRx.decode_pair), else slot 0
+
+
 def rep_trial(args):
+    from data2g.arq import phy as PHY
+    from data2g.arq.link import ctl_mask
+
     grid, chan, snr, seed = args
     g = cpm.GRIDS[grid]
     spec = cpm.grid_specs(grid)[0]
     ctl = cpm.CTL[grid]
+    mask_id = ctl_mask(0, 0, 5)
     m, rate, pat = F.GATE_FRONTS["c16"]
     hg = F.front_grid(m, rate)
     assert g.T == hg.T, "the second copy rides the burst's rows"
     rng = np.random.default_rng(seed)
     payload = rng.bytes(codes.payload_bytes(ctl))
     coded = codes.encode(ctl, payload)
+    if DUP:
+        coded = [codes.encode(ctl, payload, rv, PHY.mask_value(mask_id), i) for i, rv in enumerate((0, 1))]
     info = rng.integers(0, 2, HDR_K).astype(np.uint8)
     word = np.concatenate([info, F.crc(info, HDR_C)])
     _, book = F._lin_tones(HDR_K + HDR_C, HDR_SYMS, m)
@@ -104,10 +130,10 @@ def rep_trial(args):
     n_head = len(pat) + HDR_SYMS
     r2 = int(round(MID_AT_S * hg.baud)) - n_head  # the mid front's row in the burst
     copy2 = np.concatenate([mid, hdr])
-    stream = cpm.to_tones(g, coded)
+    stream = np.concatenate([cpm.to_tones(g, c) for c in (coded if DUP else [coded])])
     lead = int(rng.uniform(0.3, 1.0) * FS)
     # own: today's burst alone, through the same channel draw
-    y0, cfo0 = F._channel(cpm.modulate(spec, [coded], False), lead, chan, snr, seed, np.random.default_rng(seed + 1))
+    y0, cfo0 = F._channel(cpm.modulate(spec, coded if DUP else [coded], DUP), lead, chan, snr, seed, np.random.default_rng(seed + 1))
     lo, hi = lead - FS // 2, lead + FS // 2
     lk = cpm.find(g, y0[:lead + receiver.search_span((), (grid,))], wait=True, lo=lo, hi=hi)
     if lk is not None and lk.get("wait"):
@@ -120,10 +146,13 @@ def rep_trial(args):
             r = cpm.receive(y, lock)
         except (IndexError, ValueError):
             return False
+        if DUP:
+            rx = PHY.ModemRx(r, {})
+            return rx.decode_pair(0, mask_id) == payload or rx.decode(0, mask_id, 0, None) == payload
         got, good = codes.decode(ctl, r["soft"][0])
         return bool(good and got == payload)
 
-    out = {"own": (lk is not None and lk["spec"] == spec and lk["n_data"] == 0 and not lk["dup"]
+    out = {"own": (lk is not None and lk["spec"] == spec and lk["n_data"] == 0 and lk["dup"] == DUP
                    and abs(lk["start"] - lead) <= g.T // 2 and ok(y0, lk))}
     # rep: head, burst rows with the second copy inside
     parts = [cpm.tones(hg, np.concatenate([pat, hdr])), cpm.tones(g, stream[:r2]), cpm.tones(hg, copy2),
@@ -155,7 +184,7 @@ def rep_trial(args):
         saved = cpm.layout
         cpm.layout = lambda gr, n: lay
         try:
-            return ok(y, dict(spec=spec, n_data=0, dup=False, start=int(s_head + n_head * T), cfo=float(f), band=grid))
+            return ok(y, dict(spec=spec, n_data=0, dup=DUP, start=int(s_head + n_head * T), cfo=float(f), band=grid))
         finally:
             cpm.layout = saved
 
@@ -249,9 +278,12 @@ def main():
     ap.add_argument("--grids", nargs="+", default=GRIDS)
     ap.add_argument("--channels", nargs="+", default=CHANNELS)
     ap.add_argument("--rep", action="store_true", help="the replacement (rep_trial)")
+    ap.add_argument("--dup", action="store_true", help="with --rep: duplicated controls")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     print("data2g:", data2g.__file__, flush=True)
+    global DUP
+    DUP = a.dup
     arms, fn = (REP_ARMS, rep_trial) if a.rep else (ARMS, trial)
     rates = {}
     with Pool(a.jobs) as pool, open(a.out, "w", newline="") as fh:
