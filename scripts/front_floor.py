@@ -120,6 +120,12 @@ Found (2026-11-28, next at ee34886, 400 trials a point, seeds 375000..375399;
   find them by gains 1.2-4.3 dB more. any at 2.5 s is ahead of today's
   c16r25 lock (cpm:c16r25 above) by 0.2 / 1.9 / 2.1 / 2.2 dB, for 40 more
   symbols (1.6 s) on air.
+  Shorter mid fronts (rerun, same seeds; share thresholds at the head's
+  noise read rate: 16 0.091, 8 0.124, 6 0.141): any with 8 symbols -15.6 /
+  -8.7 / -13.1 / -13.4, with 6 -15.4 / -8.8 / -12.8 / -13.2, against 16's
+  -16.3 / -10.6 / -14.4 / -14.8. The mid front has to stand alone, so it
+  keeps the head front's length. (one differs by up to 0.4 dB between sets:
+  the waveform's length changes the fading draw.)
 """
 
 from data2g import threads  # noqa: E402
@@ -310,14 +316,23 @@ def code_trial(key, thr, chan, snr, seed):
 #   one   the head front and copy 1 alone
 #   comb  the head front; copy 1, else copies 1 and 2 combined (log-likelihoods added)
 #   any   comb, else the mid front and both copies combined (the head front missed)
-DIV_SETS = [2.5, 5.0]  # D, seconds
+# (D seconds, mid front symbols): a shorter mid front is the reversed front's first symbols (a run of a Costas array
+# is one), its share threshold at the head's noise read rate (0.0026/s, hop_scores) and LAMBDA_THR scaled by length
+DIV_SETS = [(2.5, 16), (5.0, 16), (2.5, 8), (2.5, 6)]
 
 
-def div_trial(D, thr, chan, snr, seed):
+def mid_pattern(n: int) -> np.ndarray:
+    return np.asarray(GATE_FRONTS["c16"][2])[::-1][:n]
+
+
+def div_trial(key, thr, chan, snr, seed):
+    """thr: (head front threshold, mid front threshold)"""
+    D, n_m = key
+    thr, thr_mid = thr
     k, c, nh = 12, 8, 24
     m, rate, pat = GATE_FRONTS["c16"]
     pat = np.asarray(pat)
-    mid = pat[::-1]
+    mid = mid_pattern(n_m)
     g = front_grid(m, rate)
     rng = np.random.default_rng(seed)
     lead = int(rng.uniform(0.3, 1.0) * FS)
@@ -331,12 +346,12 @@ def div_trial(D, thr, chan, snr, seed):
     y, cfo = _channel(cpm.tones(g, sym), lead, chan, snr, seed, rng)
     T = g.T
 
-    def found(p, at):
+    def found(p, at, t):
         a0 = at - T
         sc, s0, f = front_detect(g, p, y[a0:at + (len(p) + 1) * T])
         s0 += a0
-        ok = (abs(s0 - at) <= T // 2 and abs(f - cfo) <= rate / 2 and sc >= thr
-              and front_lambda(g, p, y, s0, f) > LAMBDA_THR)
+        ok = (abs(s0 - at) <= T // 2 and abs(f - cfo) <= rate / 2 and sc >= t
+              and front_lambda(g, p, y, s0, f) > LAMBDA_THR * len(p) / 16)
         return (refine(g, p, y, s0, f) if ok else None)
 
     def metric(s, f, row):
@@ -347,17 +362,18 @@ def div_trial(D, thr, chan, snr, seed):
         got = ((best >> np.arange(k + c - 1, -1, -1)) & 1).astype(np.uint8)
         return bool((crc(got[:k], c) == got[k:]).all() and (got[:k] == info).all())
 
-    head, midf = found(pat, lead), found(mid, lead + n_mid * T)
-    out = {f"div{D:g}/one": False, f"div{D:g}/comb": False, f"div{D:g}/any": False}
+    head, midf = found(pat, lead, thr), found(mid, lead + n_mid * T, thr_mid)
+    name = f"div{D:g}m{n_m}"
+    out = {f"{name}/one": False, f"{name}/comb": False, f"{name}/any": False}
     if head is not None:
         s, f = head
         m1 = metric(s, f, len(pat))
-        out[f"div{D:g}/one"] = right(m1)
-        out[f"div{D:g}/comb"] = out[f"div{D:g}/one"] or right(m1 + metric(s, f, n_mid + len(mid)))
-    out[f"div{D:g}/any"] = out[f"div{D:g}/comb"]
-    if not out[f"div{D:g}/any"] and midf is not None:
+        out[f"{name}/one"] = right(m1)
+        out[f"{name}/comb"] = out[f"{name}/one"] or right(m1 + metric(s, f, n_mid + len(mid)))
+    out[f"{name}/any"] = out[f"{name}/comb"]
+    if not out[f"{name}/any"] and midf is not None:
         s, f = midf
-        out[f"div{D:g}/any"] = right(metric(s, f, len(mid)) + metric(s, f, len(mid) - n_mid))
+        out[f"{name}/any"] = right(metric(s, f, len(mid)) + metric(s, f, len(mid) - n_mid))
     return out
 
 
@@ -483,7 +499,7 @@ def trial(args):
     if kind == "code":
         return code_trial(key, extra_args, chan, snr, seed)
     if kind == "div":
-        return div_trial(key, extra_args[8], chan, snr, seed)
+        return div_trial(key, extra_args, chan, snr, seed)
     if kind == "gate":
         (name, nh), thr = key, extra_args  # thr: {c: threshold}
         m, rate, pat = GATE_FRONTS[name]
@@ -575,7 +591,14 @@ def main():
             if "code" in a.kinds:
                 sets += [("code", c, gthr[c[0]]) for c in CODE_SETS]
             if "div" in a.kinds:
-                sets += [("div", d, gthr["c16"]) for d in DIV_SETS]
+                m16, r16, _ = GATE_FRONTS["c16"]
+                for d in DIV_SETS:
+                    mp = mid_pattern(d[1])
+                    sc = np.concatenate([np.asarray(v) for v in pool.map(
+                        hop_scores, [((m16, r16, len(mp)), mp, s) for s in range(GATE_NOISE_S // 10)], chunksize=20)])
+                    t_mid = float(np.sort(sc)[::-1][int(FALSE_PER_S * 2 ** 8 * GATE_NOISE_S)])
+                    print(f"mid front {d[1]} symbols: threshold {t_mid:.3f}", flush=True)
+                    sets.append(("div", d, (gthr["c16"][8], t_mid)))
         sets += [("ofdm", b, None) for b in OFDM_BURST if "ofdm" in a.kinds]
         sets += [("cpm", g, None) for g in CPM_GRIDS if "cpm" in a.kinds]
         for b in OFDM_BURST:
