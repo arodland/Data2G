@@ -81,6 +81,22 @@ Found (2026-11-28, next at ee34886, 400 trials a point, seeds 375000..375399;
 - airtime today: ack-1f 0.640 s (preamble 0.168, header 0.120), n10-ack-4f
   1.096 (0.168, 0.288), w48-qpsk-r1/2 one codeword 1.072 (0.168, 0.120);
   c16r25 control-only 4.96 s (sync 0.88, headers 0.48), c8r50 3.60 (0.72, 0.48).
+- gated (the gate arm, same seeds): front threshold set so that its header
+  reads on noise times 2^-C stay under FALSE_PER_S (1e-5/s, about one false
+  accept a day): CRC-8 thresholds u16 0.177, u32 0.141, c16 0.092, all at
+  0.0026 reads/s. C = 8 beat 12 and 16 in every cell: a lower threshold
+  buys less than 4 more bits cost. With CRC-8, K info bits:
+    u16+h12 (0.56 s) k8 -10.8 / -4.2 / -5.8 / -5.9, k12 -10.3 / -3.2 / -4.4 / -4.4
+    u16+h20 (0.72 s) k12 -12.1 / -4.2 / -7.0 / -7.6, k20 -10.8 / -3.3 / -6.1 / -6.3
+    u32+h32 (1.28 s) k12 -14.0 / -5.3 / -9.5 / -10.5
+    c16+h24 (1.60 s) k12 -15.3 / -8.2 / -12.0 / -12.6, k20 -14.6 / -7.6 / -11.2 / -12.1
+  So floor bursts want c16r25's 16 tones at 25 Hz, not 8 at 50 (about 1 dB
+  at equal length): c16+h24 with 12 bits is within 0.0-0.8 dB of
+  cpm:c16r25's lock, whose 5-bit header is two time-spread copies. Every 8
+  header bits cost 0.4-1.5 dB, so the universal header must stay near 12
+  info bits plus CRC-8; the rest of the extensibility fields need to live
+  elsewhere. The header is a bound (random codebook, ML); a real code and
+  decoder fit for a Pi will lose some of it.
 """
 
 from data2g import threads  # noqa: E402
@@ -144,13 +160,13 @@ def pattern(m, rate, n) -> tuple:
     return best[1]
 
 
-def front_detect(g, pat, x):
-    """-> (score, start sample, cfo Hz): cpm.detect's coarse stage for a bare pattern."""
+def _coarse(g, pat, x):
+    """cpm.detect's coarse stage for a bare pattern: yields (first sample, CFO
+    fraction q / 4, scores (whole-bin shift, start) T apart) per timing phase."""
     T, n = g.T, len(pat)
     extra = int(np.ceil(REACH_HZ / g.rate))
     pat = np.asarray(pat)
     cols = pat[:, None] + extra + np.arange(-extra, extra + 1)
-    best = (-1.0, 0, 0.0)
     for ph in range(4):
         off = ph * T // 4
         E4 = cpm.coarse_rows(g, x[off:], extra)
@@ -159,12 +175,57 @@ def front_detect(g, pat, x):
             continue
         for q in range(4):
             Er = E4[:, q][np.arange(n)[:, None] + np.arange(J)]
-            S = Er[np.arange(n)[:, None], :, cols].sum(axis=0)
-            k = int(np.argmax(S))
-            if S.flat[k] / n > best[0]:
-                dk, j = divmod(k, J)
-                best = (float(S.flat[k]) / n, off + j * T, (dk - extra + q / 4) * g.rate)
+            yield off, q, Er[np.arange(n)[:, None], :, cols].sum(axis=0) / n
+
+
+def front_detect(g, pat, x):
+    """-> (score, start sample, cfo Hz): the best placement."""
+    extra = int(np.ceil(REACH_HZ / g.rate))
+    best = (-1.0, 0, 0.0)
+    for off, q, S in _coarse(g, pat, x):
+        k = int(np.argmax(S))
+        if S.flat[k] > best[0]:
+            dk, j = divmod(k, S.shape[1])
+            best = (float(S.flat[k]), off + j * g.T, (dk - extra + q / 4) * g.rate)
     return best
+
+
+GATE_FLOOR = 1.1  # hop scores kept from noise: over this times a noise bin's mean share (under every gate threshold)
+GATE_NOISE_S = 20000  # noise per front for the gate thresholds
+FALSE_PER_S = 1e-5  # a gated arm's false accepts on noise: about one a day
+READS_PER_S = 2.0  # and its header reads, whatever the CRC (CPU)
+GATE_K, GATE_C = (4, 8, 12, 16, 20), (8, 12, 16)  # header info bits, CRC bits
+# gated fronts: name -> (tones, spacing Hz, pattern); c16 is c16r25's own front (0.64 s, 40 ms symbols)
+GATE_FRONTS = {"u16": (*U_GRID, U_FRONT[16]), "u32": (*U_GRID, U_FRONT[32]),
+               "c16": (16, 25.0, tuple(int(t) for t in cpm.preamble_pattern(cpm.GRIDS["c16r25"])))}
+# (front, header symbols on the front's tones)
+GATE_HEADERS = [("u16", 12), ("u16", 16), ("u16", 20), ("u32", 24), ("u32", 32), ("u32", 48), ("c16", 12), ("c16", 16),
+                ("c16", 24)]
+
+
+def hop_scores(args):
+    """10 s of noise -> every T / 4 hop's best score (over CFO) over the floor:
+    each one is a header read a gated receiver makes."""
+    (m, rate, n), pat, seed = args
+    g = front_grid(m, rate)
+    x = np.random.default_rng(20_000_000 + seed).normal(size=10 * FS)
+    floor = GATE_FLOOR / (m + 2 * int(np.ceil(REACH_HZ / rate)))
+    per = {}
+    for off, q, S in _coarse(g, pat, x):
+        h = S.max(axis=0)
+        for j in np.flatnonzero(h > floor):
+            per[off + j * g.T] = max(per.get(off + j * g.T, 0.0), h[j])
+    return list(per.values())
+
+
+def gate_threshold(scores: np.ndarray, c: int) -> float:
+    """The lowest threshold whose hop rate on noise times 2^-c stays within
+    FALSE_PER_S, and whose hop rate within READS_PER_S."""
+    allowed = int(min(FALSE_PER_S * 2 ** c, READS_PER_S) * GATE_NOISE_S)
+    s = np.sort(scores)[::-1]
+    if allowed >= len(s):
+        raise ValueError(f"GATE_FLOOR {GATE_FLOOR} too high for c={c}: {len(s)} hops over it, {allowed} allowed")
+    return float(s[allowed])
 
 
 def refine(g, pat, x, s0, cfo):
@@ -195,7 +256,7 @@ def header_fail(E: np.ndarray, tones: np.ndarray, bits) -> list:
         pmf = np.convolve(pmf, np.bincount(row, minlength=HDR_Q) / len(row))
     true = int(q[np.arange(len(q)), tones].sum())
     p = float(pmf[true:].sum())  # a tie is a failure
-    return [1.0 - (1.0 - p) ** (2 ** k - 1) for k in bits]
+    return [float(-np.expm1((2 ** k - 1) * np.log1p(-p))) for k in bits]  # 1 - (1 - p)^(2^k - 1), exact for tiny p
 
 
 def noise_max(args):
@@ -252,6 +313,26 @@ def trial(args):
         s0, f = refine(g, pat, y, s0, f)
         fail = header_fail(cpm._energies(g, y, s0 + n * g.T, nh, f), hdr, HDR_BITS)
         return {**{a: 1.0 - p for a, p in zip(arms, fail)}, "#dt": s0 - lead, "#df": f - cfo}
+    if kind == "gate":
+        (name, nh), thr = key, extra_args  # thr: {c: threshold}
+        m, rate, pat = GATE_FRONTS[name]
+        n = len(pat)
+        g = front_grid(m, rate)
+        pat = np.asarray(pat)
+        hdr = rng.integers(0, m, nh)
+        sym = np.concatenate([pat, hdr, rng.integers(0, m, int(BODY_S * rate))])
+        y, cfo = _channel(cpm.tones(g, sym), lead, chan, snr, seed, rng)
+        a0 = lead - g.T
+        score, s0, f = front_detect(g, pat, y[a0:lead + (n + 1) * g.T])  # the true placement's score
+        s0 += a0
+        arms = {f"{name}+h{nh}/k{k}c{c}": (k, c) for k in GATE_K for c in GATE_C}
+        if not (abs(s0 - lead) <= g.T // 2 and abs(f - cfo) <= rate / 2):
+            return dict.fromkeys(arms, 0.0)
+        s0, f = refine(g, pat, y, s0, f)
+        E = cpm._energies(g, y, s0 + n * g.T, nh, f)
+        tot = sorted({k + c for k, c in arms.values()})
+        fail = dict(zip(tot, header_fail(E, hdr, tot)))
+        return {a: (score >= thr[c]) * (1.0 - fail[k + c]) for a, (k, c) in arms.items()}
     (m, rate, n), (pat, thr) = key, extra_args
     g = front_grid(m, rate)
     sym = np.concatenate([pat, rng.integers(0, m, int(BODY_S * rate))])
@@ -306,6 +387,18 @@ def main():
                 thr[n] = max(pool.map(noise_max, [((*U_GRID, n), pat, s) for s in range(NOISE_S // 10)]))
                 print(f"u{n}: {n / U_GRID[1]:.2f} s, noise max {thr[n]:.3f} ({NOISE_S} s)", flush=True)
             sets += [("hdr", h, (U_FRONT[h[0]], thr[h[0]])) for h in HEADERS]
+        if "gate" in a.kinds:
+            gthr = {}
+            for name in dict.fromkeys(f for f, _ in GATE_HEADERS):
+                m, rate, pat = GATE_FRONTS[name]
+                sc = np.concatenate([np.asarray(v) for v in pool.map(
+                    hop_scores, [((m, rate, len(pat)), pat, s) for s in range(GATE_NOISE_S // 10)], chunksize=20)])
+                gthr[name] = {c: gate_threshold(sc, c) for c in GATE_C}
+                print(f"{name} gate thresholds (false accept {FALSE_PER_S:g}/s, at most {READS_PER_S:g} reads/s; "
+                      f"{GATE_NOISE_S} s noise): " + ", ".join(
+                          f"c{c} {t:.3f} ({(sc > t).sum() / GATE_NOISE_S:.3g} reads/s)" for c, t in gthr[name].items()),
+                      flush=True)
+            sets += [("gate", h, gthr[h[0]]) for h in GATE_HEADERS]
         sets += [("ofdm", b, None) for b in OFDM_BURST if "ofdm" in a.kinds]
         sets += [("cpm", g, None) for g in CPM_GRIDS if "cpm" in a.kinds]
         for b in OFDM_BURST:
