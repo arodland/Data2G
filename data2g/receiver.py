@@ -93,13 +93,8 @@ def receive_any(y: np.ndarray, lead: int = 0, cpm_grids=None, band_search: bool 
 
     if front.ENABLED:
         r = _receive_any_front(y, lead, cpm_grids)
-        if r is not None or not band_search:
-            return r
-        try:  # band_search: a CAP_NOFRONT session's OFDM burst without its front, as below
-            r = modem.receive(y, head=min(lead + search_span(tuple(BANDS)), len(y)))
-            return r if r["score"] >= Receiver.SUSPECT_SCORE else None
-        except modem.SyncError:
-            return None
+        # band_search: a CAP_NOFRONT session's OFDM burst without its front, as below
+        return r if r is not None or not band_search else _ofdm_search(y, lead)
     grids = tuple(cpm.GRIDS) if cpm_grids is None else tuple(cpm_grids)
     head = lead + search_span(tuple(BANDS), grids)
     try:
@@ -131,6 +126,28 @@ def receive_any(y: np.ndarray, lead: int = 0, cpm_grids=None, band_search: bool 
     return r
 
 
+def _ofdm_search(y: np.ndarray, lead: int, bands=None) -> dict | None:
+    """receive_any's OFDM paths alone: the preamble and header search over the head (alternatives included),
+    then the header copy (modem.find_copy) on the copy bands; `bands` (default all) and starts within `lead`.
+    Under the universal front: a CAP_NOFRONT session's bursts, and a front hit whose own header read failed
+    (on hilat-m +4 dB they took w48-qpsk-r1/2 from 72.5% to 84.5% received, ack-1f 77.5 to 81%, 2026-11-29)."""
+    bands = tuple(dict.fromkeys(BANDS[b].sync_band for b in (BANDS if bands is None else bands)))  # (n4: n10's)
+    try:
+        r = modem.receive(y, bands, head=min(lead + max(modem.head_samples(b) for b in bands), len(y)))
+        if r["score"] >= Receiver.SUSPECT_SCORE:
+            return r
+    except modem.SyncError:
+        pass
+    locks = [c for c in (modem.find_copy(y, b) for b in bands if b in modem.HEADER_COPY_BANDS) if c is not None]
+    locks = [c for c in locks if c["start"] <= lead and c["end"] <= len(y)]
+    if locks:
+        try:
+            return modem.receive(y, copy=max(locks, key=lambda c: c["score"]))
+        except modem.SyncError:
+            pass
+    return None
+
+
 def _receive_any_front(y: np.ndarray, lead: int, cpm_grids) -> dict | None:
     """receive_any under the universal front (data2g.front): the fronts starting within `lead` samples (a mid
     front within lead + front.FLOOR_MID_AT), earliest first; the first whose burst reads wins."""
@@ -140,7 +157,13 @@ def _receive_any_front(y: np.ndarray, lead: int, cpm_grids) -> dict | None:
     for hit in front.scan(y, 0, min(len(y), lead + front.FLOOR_MID_AT + 1)):
         try:
             if hit.band is not None and hit.start <= lead:
-                return modem.receive_front(y, front.ofdm_end(hit), hit.cfo, hit.band)
+                try:
+                    return modem.receive_front(y, front.ofdm_end(hit), hit.cfo, hit.band)
+                except modem.SyncError:  # its own header read failed: the band's search and copy, near it
+                    r = _ofdm_search(y, front.ofdm_end(hit) + modem.LEADIN_SAMPLES + 2 * modem.NSYM, [hit.band])
+                    if r is not None:
+                        return r
+                    continue
             if hit.kind == "floor" and hit.start <= lead or hit.kind == "mid":
                 lock = front.floor_lock(y, hit)
                 if lock is not None and lock["band"] in grids and lock["start"] <= lead + front.floor_head_samples():
@@ -959,10 +982,23 @@ class Receiver:
                     continue
                 self.front_wait.remove(h)
                 try:
-                    lock = modem.find_front(self.buf, front.ofdm_end(loc), h.cfo, h.band, self.accept)
+                    return modem.find_front(self.buf, front.ofdm_end(loc), h.cfo, h.band, self.accept)
                 except modem.SyncError:
-                    continue
-                return lock
+                    pass
+                # its own header read failed: the band's search and copy in its window (_ofdm_search's rescue)
+                w0 = max(0, front.ofdm_end(loc) - self.MARGIN)
+                win = self.buf[w0:front.ofdm_end(loc) + modem.LEADIN_SAMPLES + modem.head_samples(h.band) + 4 * modem.M]
+                try:
+                    q = modem.find_burst(win, [h.band], self.accept)
+                    if q["score"] >= self.SUSPECT_SCORE:
+                        return _shift(q, w0)
+                except modem.SyncError:
+                    pass
+                if h.band in modem.HEADER_COPY_BANDS:
+                    c = modem.find_copy(self.buf[w0:], h.band, self.accept)
+                    if c is not None and c["start"] < front.ofdm_end(loc) - w0 + 2 * modem.NSYM + modem.LEADIN_SAMPLES:
+                        return _shift(c, w0)
+                continue
             if end < h.start + front.floor_head_samples():  # its header (a mid hit's: the second copy's)
                 continue
             last = (h.start if h.kind == "mid" else h.start + front.FLOOR_MID_AT) + front.floor_head_samples()
@@ -1058,6 +1094,8 @@ class Receiver:
                             p = None
                         finally:
                             self._searched()
+                        if p is None:
+                            p = self._find_copy()  # the preamble faded: the frame pilots and header copy
                     if p is None and self.expected is not None:
                         p = self._primed()
                 else:
