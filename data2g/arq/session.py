@@ -143,6 +143,9 @@ class Session:
     _disc_mode: str | None = None  # every try of this DISC goes in it; None: the policy's connect_mode
     chat: bool = False  # CHAT ON: set with set_chat()
     nods: bool = True  # nods (docs/arq.md §3b): advertises CAP_NODS in CONNECT/CONNECT_ACK unless off
+    # under the universal front (data2g.front): advertises CAP_NOFRONT unless off (a CPU-constrained station that
+    # wants no detector but the front's)
+    nofront: bool = True
     caps: int | None = None  # override local caps bitmask (None: CAP_NODS when nods enabled)
     req: int = 0  # local mandatory peer-constraint bitmask (8 bits)
     peer_caps: int = 0  # peer's caps from CONNECT / CONNECT_ACK
@@ -602,7 +605,7 @@ class Session:
 
         if self.caps is not None:
             return self.caps
-        return (F.CAP_NODS if (L.NOD and self.nods) else 0) | (F.CAP_NOFRONT if front.NOFRONT else 0)
+        return (F.CAP_NODS if (L.NOD and self.nods) else 0) | (F.CAP_NOFRONT if front.ENABLED and self.nofront else 0)
 
     # session frames: CONNECT uses the unified 20-byte COMPACT_CONNECT format
     # on all modes (key 0); CONNECT_ACK, CONNECT_NAK, DISC and DISC_ACK use a

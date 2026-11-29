@@ -1,10 +1,11 @@
 # Universal front (#375): wire proposal for 1.0
 
 Status: approved 2026-11-29. Step 1 in progress: `data2g/front.py` behind
-`DATA2G_FRONT=1` (Python only, off by default), with study switches
-`DATA2G_FRONT_NOFRONT`, `DATA2G_FRONT_LIGHT`, `DATA2G_FRONT_OFDM` and
-`DATA2G_FRONT_COPY`. TX, `receiver.receive_any`, the streaming `Receiver`
-and priming read them; supersede is still off under the front. Python idle
+`DATA2G_FRONT=1` (Python only, off by default). CAP_NOFRONT (advertised
+unless `Session.nofront` is off) and the c32r62 light front are part of it
+(the user, 2026-11-29); the 8-symbol OFDM front and the control-only copy
+were measured and removed. TX, `receiver.receive_any`, the streaming
+`Receiver` and priming read it; supersede is still off under the front. Python idle
 CPU on noise, 120 s: 0.021 s per audio s against 0.125 today. The
 configuration measured last is in section 8a. Every number
 below is from the offline screens on branch `study-universal-front`

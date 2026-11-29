@@ -10,12 +10,17 @@ pytestmark = pytest.mark.python_only("the universal front is a Python study swit
 LEAD = 4000
 
 
+def _clear_layouts():  # every cpm cache built on layout()
+    for f in (cpm.layout, cpm.header_rows, cpm.mid_rows, cpm.hdr_span):
+        f.cache_clear()
+
+
 @pytest.fixture
 def on(monkeypatch):
     monkeypatch.setattr(front, "ENABLED", True)
-    cpm.layout.cache_clear()
+    _clear_layouts()
     yield
-    cpm.layout.cache_clear()
+    _clear_layouts()
 
 
 def _air(x, snr, cfo, seed):
@@ -167,9 +172,10 @@ def test_nofront_cap_and_frontless_tx(on, monkeypatch):
     from data2g.arq.burst import Slot, TxBurst, ctl_mask
     from data2g.arq.policy import GearShifter
 
-    assert not S.Session("W1AW", GearShifter(), rng=random.Random(1)).local_caps() & F.CAP_NOFRONT
-    monkeypatch.setattr(front, "NOFRONT", True)
-    assert S.Session("W1AW", GearShifter(), rng=random.Random(1)).local_caps() & F.CAP_NOFRONT
+    s = S.Session("W1AW", GearShifter(), rng=random.Random(1))
+    assert s.local_caps() & F.CAP_NOFRONT
+    s.nofront = False  # a CPU-constrained station: the front's detector only
+    assert not s.local_caps() & F.CAP_NOFRONT
     pl = bytes(codes.payload_bytes(SUBMODES["ack-1f"]))
     with_f = PHY.tx_audio(TxBurst("ack-1f", [Slot(ctl_mask(0, 0, 5), 0, pl)], 0, 2))
     bare = PHY.tx_audio(TxBurst("ack-1f", [Slot(ctl_mask(0, 0, 5), 0, pl)], 0, 2, front=False))
@@ -184,3 +190,14 @@ def test_band_search_finds_a_frontless_ofdm_burst(on):
     assert receiver.receive_any(y, lead=FS) is None
     b = modem.decode_received(receiver.receive_any(y, lead=FS, band_search=True))
     assert b.crc_ok == [True] and b.payloads == pl
+
+
+def test_c32r62_opens_with_its_light_front_and_keeps_its_own_copies(on):
+    spec = cpm.SPECS["fsk32r62-r1/2"]
+    ctl = cpm.CTL[spec.grid]
+    pl = np.random.default_rng(17).bytes(codes.payload_bytes(ctl))
+    x = cpm.modulate(spec, [codes.encode(ctl, pl)], False)
+    lay = cpm.layout(spec.grid, cpm.stream_symbols(spec.grid, 0, False))
+    assert lay.front == 0 and len(lay.hdr_rows[0]) and len(lay.sync_rows)  # its own copies and mid block stay
+    hit = next(h for h in front.scan(_air(x, 0.0, 5.0, 18)) if h.kind == "ofdm")
+    assert hit.light == "c32r62" and abs(hit.start - LEAD) <= front.OFDM_GRID.T // 4

@@ -467,14 +467,12 @@ def _stream_dup(grid: str, n_sym: int) -> bool:
 
 def _front_layout(grid: str, n_sym: int) -> Layout:
     """Under the universal front (data2g.front): no sync or header rows of the burst's own (the head before row 0
-    carries them); a burst with the second header copy (front.has_copy) has it in front.floor_copy_rows."""
+    carries them); a dup burst's second header copy takes front.floor_copy_rows inside the rows."""
     from . import front
 
     e = np.array([], int)
     rows = np.arange(n_sym)
-    dup = _stream_dup(grid, n_sym)
-    n_data = (n_sym - (1 + dup) * CTL[grid].n_sym) // (DATA_N // GRIDS[grid].bits)
-    if not front.has_copy(n_data, dup):
+    if not _stream_dup(grid, n_sym):
         return Layout(n_sym, e, e, (e, e), rows, 0)
     first, k = front.floor_copy_rows(grid)
     rows = np.arange(n_sym + k)
@@ -608,7 +606,7 @@ def _front_audio(spec: CpmSpec, stream: np.ndarray, n_data: int, dup: bool, conn
     g, h = GRIDS[spec.grid], front.FLOOR_GRID
     hdr = front.floor_header_for(spec, n_data, dup, connect_hash)
     segs = [(h, front.floor_head_symbols(hdr))]
-    if front.has_copy(0 if connect_hash is not None else n_data, dup):
+    if dup:
         first, k = front.floor_copy_rows(spec.grid)
         segs += [(g, stream[:first]), (h, front.floor_copy_symbols(hdr)), (g, stream[first:])]
     else:
