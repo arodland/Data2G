@@ -1,6 +1,8 @@
 # Universal front (#375): wire proposal for 1.0
 
-Status: proposal, 2026-11-29, for approval. Not implemented. Every number
+Status: approved 2026-11-29. Step 1 in progress: `data2g/front.py` behind
+`DATA2G_FRONT=1` (Python only, off by default). TX and the offline
+`receiver.receive_any` read it; the streaming `Receiver` does not yet. Every number
 below is from the offline screens on branch `study-universal-front`
 (`scripts/front_floor.py`, `front_search.py`, `front_ofdm.py`,
 `front_cpm.py`, `front_false.py`; each docstring has its seeds and full

@@ -11,7 +11,9 @@ cpm.receive once it has ended. Its input is impulse-blanked (audio.Blanker).
 
 Here:
 - search_span, receive_any: the same search offline, over a whole
-  recording (replay, studies).
+  recording (replay, studies). Under the universal front's study switch
+  (data2g.front, DATA2G_FRONT=1, Python only) receive_any scans the fronts
+  instead; Receiver does not yet.
 - NoiseProfile: the passband's noise between bursts (the engine records it
   with each burst heard; the outcome model's noise inputs).
 - Receiver: the streaming receiver.
@@ -80,8 +82,10 @@ def receive_any(y: np.ndarray, lead: int = 0, cpm_grids=None) -> dict | None:
     family (OFDM first, as Receiver tries them) -> modem.receive's or
     cpm.receive's dict, or None. Offline use (sessions through the real
     modem); searches only the head, as the streaming receiver does."""
-    from . import cpm
+    from . import cpm, front
 
+    if front.ENABLED:
+        return _receive_any_front(y, lead, cpm_grids)
     grids = tuple(cpm.GRIDS) if cpm_grids is None else tuple(cpm_grids)
     head = lead + search_span(tuple(BANDS), grids)
     try:
@@ -111,6 +115,25 @@ def receive_any(y: np.ndarray, lead: int = 0, cpm_grids=None) -> dict | None:
             except modem.SyncError:
                 pass
     return r
+
+
+def _receive_any_front(y: np.ndarray, lead: int, cpm_grids) -> dict | None:
+    """receive_any under the universal front (data2g.front): the fronts starting within `lead` samples (a mid
+    front within lead + front.FLOOR_MID_AT), earliest first; the first whose burst reads wins."""
+    from . import cpm, front
+
+    grids = tuple(cpm.GRIDS) if cpm_grids is None else tuple(cpm_grids)
+    for hit in front.scan(y, 0, min(len(y), lead + front.FLOOR_MID_AT + 1)):
+        try:
+            if hit.band is not None and hit.start <= lead:
+                return modem.receive_front(y, front.ofdm_end(hit), hit.cfo, hit.band)
+            if hit.kind == "floor" and hit.start <= lead or hit.kind == "mid":
+                lock = front.floor_lock(y, hit)
+                if lock is not None and lock["band"] in grids and lock["start"] <= lead + front.floor_head_samples():
+                    return cpm.receive(y, lock)
+        except modem.SyncError:
+            continue
+    return None
 
 
 class ReplySlot:

@@ -409,8 +409,10 @@ def receive_head(band: str) -> int:
 
 def burst_seconds(spec: SubmodeSpec, n_cw: int) -> float:
     """On-air length of an n_cw-codeword burst, lead-in/out silence included."""
+    from . import front
+
     sb = BANDS[spec.sync_band]
-    n = (LEADIN_SAMPLES + sb.preamble_samples + header_samples(spec.sync_band)
+    n = (front.ofdm_samples() * front.ENABLED + LEADIN_SAMPLES + sb.preamble_samples + header_samples(spec.sync_band)
          + (frames_on_air(spec, n_cw) * SYMS_PER_FRAME + 1) * NSYM + LEADOUT_SAMPLES)
     return n / FS
 
@@ -623,8 +625,20 @@ def modulate(payloads: list[bytes], submode: str | SubmodeSpec, rvs=None, tx_pat
     if not 1 <= len(payloads) <= max_codewords(spec.sync_band):
         raise ValueError(f"1..{max_codewords(spec.sync_band)} codewords per burst, got {len(payloads)}")
     bits = np.stack([codes.encode(spec, p, rv, index=i) for i, (p, rv) in enumerate(zip(payloads, rvs or [0] * len(payloads)))])
-    return modulate_bits(codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec)), spec, tx_path,
-                         connect_hash=connect_hash)
+    return with_front(modulate_bits(codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec)), spec, tx_path,
+                                    connect_hash=connect_hash), spec)
+
+
+def with_front(y: np.ndarray, spec: SubmodeSpec) -> np.ndarray:
+    """A burst's audio as sent: under the universal front (data2g.front, HF), its sync band's front ahead of the
+    lead-in, PEP-equal (the burst's own peak). modulate_bits stays front-free for the measurements that read its
+    output at fixed offsets (_sc_cal)."""
+    from . import front
+
+    if not front.ENABLED or config.PROFILE != "hf":
+        return y
+    pat = front.FAMILY[front.band_front(spec.sync_band)]
+    return np.concatenate([front.tones_audio(front.OFDM_GRID, pat, float(np.max(np.abs(y)))), y])
 
 
 def modulate_bits(bits: np.ndarray, spec: SubmodeSpec, tx_path: str | None = None,
@@ -2957,6 +2971,19 @@ def symbol_times(r: Received) -> tuple[np.ndarray, np.ndarray]:
     t_rows = (air[:, None] * SYMS_PER_FRAME + np.arange(1, SYMS_PER_FRAME)) * NSYM / FS
     t_pilot = np.arange(len(r["hp"])) * SYMS_PER_FRAME * NSYM / FS
     return t_rows, t_pilot
+
+
+def receive_front(x: np.ndarray, start: int, cfo: float, band: str, accept: Accept | None = None) -> Received:
+    """The burst behind a universal front (data2g.front) whose burst audio starts at `start` (front.ofdm_end):
+    its preamble refines timing and CFO from the front's (no search), its own header is read, then as
+    receive(known=). SyncError if the header fails."""
+    z = dsp.to_baseband(np.asarray(x, dtype=np.float64))
+    st, f = _sync._refine(z, ofdm.band(band), start + LEADIN_SAMPLES, cfo)
+    hd = _read_header(dsp.freq_correct(z, f), st, band, accept)
+    if hd["hdr"] is None:
+        raise SyncError(f"front: {band} header failed (score {hd['score']:.2f})")
+    spec, n_cw = hd["hdr"]
+    return receive(x, known=dict(start=int(st), cfo=float(f), spec=spec, n_cw=n_cw))
 
 
 def demodulate(x: np.ndarray, bands=None, accept: Accept | None = None) -> Burst:

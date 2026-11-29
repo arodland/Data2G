@@ -459,9 +459,33 @@ def stream_symbols(grid: str, n_data: int, dup: bool) -> int:
     return (1 + dup) * CTL[grid].n_sym + n_data * DATA_N // GRIDS[grid].bits
 
 
+def _stream_dup(grid: str, n_sym: int) -> bool:
+    """Whether stream_symbols counted a duplicated control (the two never give the same n_sym on any grid)."""
+    c, d = CTL[grid].n_sym, DATA_N // GRIDS[grid].bits
+    return n_sym >= 2 * c and (n_sym - 2 * c) % d == 0
+
+
+def _front_layout(grid: str, n_sym: int) -> Layout:
+    """Under the universal front (data2g.front): no sync or header rows of the burst's own (the head before row 0
+    carries them); a dup burst's second header copy takes front.floor_copy_rows inside the rows."""
+    from . import front
+
+    e = np.array([], int)
+    rows = np.arange(n_sym)
+    if not _stream_dup(grid, n_sym):
+        return Layout(n_sym, e, e, (e, e), rows, 0)
+    first, k = front.floor_copy_rows(grid)
+    rows = np.arange(n_sym + k)
+    return Layout(n_sym + k, e, e, (e, e), rows[(rows < first) | (rows >= first + k)], 0)
+
+
 @lru_cache(maxsize=None)
 def layout(grid: str, n_sym: int) -> Layout:
     """Sync blocks, header copies and the codewords' `n_sym` symbols."""
+    from . import front
+
+    if front.ENABLED:
+        return _front_layout(grid, n_sym)
     g = GRIDS[grid]
     H = hdr_len(g)
     D = max(1, round(SPACING_S * g.baud))
@@ -490,9 +514,12 @@ def layout(grid: str, n_sym: int) -> Layout:
 def burst_seconds(spec, n_cw: int, dup: bool = False) -> float:
     """On-air length of a burst of n_cw slots (control included, as the ARQ
     counts them)."""
+    from . import front
+
     g = GRIDS[spec.grid]
     n_data = max(0, n_cw - 1 - dup)
-    return layout(spec.grid, stream_symbols(spec.grid, n_data, dup)).n * g.T / FS + 2 * RAMP_S
+    head = front.floor_head_samples() / FS if front.ENABLED else 0.0
+    return head + layout(spec.grid, stream_symbols(spec.grid, n_data, dup)).n * g.T / FS + 2 * RAMP_S
 
 
 # --- transmit ------------------------------------------------------------------------
@@ -535,9 +562,13 @@ def modulate(spec: CpmSpec, coded: list, dup: bool, cap: int = 0, connect_hash: 
     """Every slot's coded bits (data2g.codes.encode's, mapping order; the
     control codeword first, twice if dup) -> audio, filtered for the
     bandwidth cap `cap` (TX_FILTERS)."""
+    from . import front
+
     g = GRIDS[spec.grid]
     n_data = len(coded) - 1 - dup
     stream = np.concatenate([to_tones(g, c) for c in coded])
+    if front.ENABLED:
+        return bandpass(g, _front_audio(spec, stream, n_data, dup, connect_hash), cap)
     lay = layout(spec.grid, len(stream))
     sym = np.empty(lay.n, int)
     sym[lay.sync_rows] = lay.sync_tones
@@ -546,6 +577,29 @@ def modulate(spec: CpmSpec, coded: list, dup: bool, cap: int = 0, connect_hash: 
         sym[rows] = h
     sym[lay.data_rows] = stream
     return bandpass(g, tones(g, sym, tx_filter(g.name, cap).glide), cap)
+
+
+def _front_audio(spec: CpmSpec, stream: np.ndarray, n_data: int, dup: bool, connect_hash: int | None) -> np.ndarray:
+    """The burst under the universal front (data2g.front): the head on the front's grid, the stream's rows on the
+    burst's, a dup burst's second copy inside them; one phase-continuous constant-envelope signal (unit RMS).
+    ponytail: no TxFilter.glide (a cap's rounded tone changes); add it if the head's spectrum needs it."""
+    from . import front
+
+    g, h = GRIDS[spec.grid], front.FLOOR_GRID
+    hdr = front.floor_header_for(spec, n_data, dup, connect_hash)
+    segs = [(h, front.floor_head_symbols(hdr))]
+    if dup:
+        first, k = front.floor_copy_rows(spec.grid)
+        segs += [(g, stream[:first]), (h, front.floor_copy_symbols(hdr)), (g, stream[first:])]
+    else:
+        segs.append((g, stream))
+    f = np.concatenate([np.repeat(s.f0 + np.asarray(sym, float) * s.rate, s.T) for s, sym in segs if len(sym)])
+    x = np.sqrt(2) * np.cos(2 * np.pi * np.cumsum(f) / FS)
+    n_ramp = int(RAMP_S * FS)
+    ramp = (1 - np.cos(np.pi * (np.arange(n_ramp) + 0.5) / n_ramp)) / 2
+    x[:n_ramp] *= ramp
+    x[-n_ramp:] *= ramp[::-1]
+    return x
 
 
 # --- receive -------------------------------------------------------------------------
