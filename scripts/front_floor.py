@@ -16,6 +16,17 @@ at every SNR and in every arm):
                 gate behind it could at best accept.
   <front>/thr   rank, and the score over the front's highest on NOISE_S
                 seconds of noise: the front alone as the detector.
+  u16+h<N>/k<K>, u32+h<N>/k<K>   the universal front (scripts/front_search.py's
+                short or long pattern), then a header of N symbols on the same
+                tones carrying K bits, then random tones: the front over its
+                noise threshold and placed (as /thr), timing and CFO refined
+                (cpm.detect's fine stage), and the header read right. The
+                header is a random codebook read by maximum likelihood over
+                all 2^K words on square-law tone energies, its failure
+                probability computed per trial (header_fail), not sampled:
+                the best a K-bit header of that length does, no code chosen
+                yet. A trial's failure is that probability (fractional).
+                #dt, #df: the refined timing and CFO errors of found fronts.
 A front's detector is cpm.detect's coarse stage (mean energy share on the
 pattern, T / 4 hops, quarter-bin CFO steps, whole-bin shifts to +-150 Hz).
 
@@ -45,6 +56,31 @@ Found (2026-11-28, next at ee34886, 400 trials a point, seeds 375000..375399;
   w48 and trails n10 by 0.6-2 dB before that credit. Matching the CPM floor
   takes 0.64 s, what c16r25 spends now. The front arms have no header stage;
   the ofdm and cpm arms do.
+- front + header (u16 / u32: scripts/front_search.py's patterns), same day
+  and seeds:
+    u16+h8/k12 (0.48 s) -10.5 / -3.8 / -4.5 / -3.8, k16 -9.3 / -2.1 / -2.1 / -1.5
+    u16+h12 (0.56 s) k12 -11.8 / -4.9 / -5.9 / -6.3, k16 -10.8 / -4.3 / -5.0 /
+      -5.2, k20 -10.3 / -3.2 / -3.9 / -4.0, k24 -9.6 / -2.1 / -2.4 / -2.4
+    u16+h16 (0.64 s) k20 -11.0 / -4.1 / -5.7 / -5.7, k24 -10.5 / -3.5 / -5.0 / -4.7
+    u32+h24 (1.12 s) k12 -13.7 / -6.3 / -9.7 / -10.4, k20 -12.6 / -5.4 / -8.4 / -9.2
+    u32+h48 (1.60 s) k12..k24 -14.0 / -6.4 / -10.1 / -11.3: the front's own
+      threshold binds (u32 /thr -14.2 on AWGN).
+  So u16 + 12 symbols carries 20 bits at n10's floor (within -0.2..+1.6 dB,
+  before the PEP credit) and ahead of w and w48 on AWGN and MPD. For floor
+  bursts u32 behind a hard noise threshold is 2 dB short of cpm:c16r25
+  whatever the header; /rank (x32 -15.1 / -9.5 / -12.2 / -13.0, x48 -16.5 /
+  -9.5 / -14.3 / -14.9) says a front taken at a lower score and gated by its
+  header, as cpm.find does, can close that. Not shown end to end yet.
+  1% points on mpg: u16+h12/k20 6.0 against n10 2.0, w 1.4 (4 fails of 400:
+  coarse; a 0.56 s, 400 Hz head fades as a whole).
+- refined timing and CFO of found fronts, 95th percentile: u16 at -6 dB
+  9 samples / 3.8 Hz (awgn), 13 / 4.6 (mpg), 19 / 4.1 (mpp), 35 / 5.3 (mpd,
+  whose paths are 32 samples apart); at +10 dB 5 / 1.6, 7 / 1.8, 13 / 2.0,
+  27 / 2.3. Inside the equalizer's 2 NCP re-timing reach; whether the pilots
+  absorb 2-5 Hz with no OFDM preamble is untested.
+- airtime today: ack-1f 0.640 s (preamble 0.168, header 0.120), n10-ack-4f
+  1.096 (0.168, 0.288), w48-qpsk-r1/2 one codeword 1.072 (0.168, 0.120);
+  c16r25 control-only 4.96 s (sync 0.88, headers 0.48), c8r50 3.60 (0.72, 0.48).
 """
 
 from data2g import threads  # noqa: E402
@@ -71,6 +107,13 @@ OFDM_BURST = {"w": "ack-1f", "n10": "n10-ack-4f", "w48": "w48-qpsk-r1/2"}
 CPM_GRIDS = ["c16r25", "c8r50"]
 # candidate fronts: (tones, tone spacing Hz = symbol rate, symbols); every one within 400 Hz of tones
 FRONTS = [(8, 50.0, 8), (8, 50.0, 16), (8, 50.0, 24), (8, 50.0, 32), (8, 50.0, 48), (16, 25.0, 8), (16, 25.0, 16)]
+# the universal front (scripts/front_search.py, 2026-11-28: no other placement of either on itself or the other
+# matches over 3 of 16 symbols), 8 tones 50 Hz apart
+U_GRID = (8, 50.0)
+U_FRONT = {16: (3, 4, 0, 2, 3, 7, 6, 0, 7, 2, 4, 1, 5, 5, 1, 6),
+           32: (2, 7, 2, 5, 3, 0, 0, 5, 4, 6, 4, 2, 6, 6, 5, 4, 1, 7, 7, 1, 0, 6, 7, 5, 2, 4, 0, 3, 1, 3, 1, 3)}
+HEADERS = [(16, 8), (16, 12), (16, 16), (32, 16), (32, 24), (32, 32), (32, 48)]  # (front symbols, header symbols)
+HDR_BITS = (12, 16, 20, 24)
 DRAWS = 1000  # ponytail: best of random draws; anneal (c8r50_front_search) once a length is chosen
 
 
@@ -124,6 +167,37 @@ def front_detect(g, pat, x):
     return best
 
 
+def refine(g, pat, x, s0, cfo):
+    """cpm.detect's fine stage: timing to T / 32, CFO to R / 16."""
+    T, rows = g.T, np.arange(len(pat))
+    cand = []
+    for dt in range(-T // 8, T // 8 + 1, max(1, T // 32)):
+        for df in np.arange(-0.125, 0.126, 0.0625) * g.rate:
+            E = cpm._energies(g, x, s0 + dt, len(pat), cfo + df)
+            cand.append((E[rows, pat].sum() / E.sum(), s0 + dt, cfo + df))
+    return max(cand)[1:]
+
+
+HDR_Q = 256  # header_fail's metric grid: steps per symbol
+
+
+def header_fail(E: np.ndarray, tones: np.ndarray, bits) -> list:
+    """P(a maximum-likelihood read of a random codebook of 2^k words is wrong)
+    for k in bits, given the header's tone energies E (symbols, m) and the
+    tones sent: a word's metric is the sum of its tones' energies, so a wrong
+    word's is a sum of independent uniform draws, one per symbol; its
+    distribution is the convolution of the symbols' (on a grid of HDR_Q steps
+    a symbol, rounded up: pessimistic), and all 2^k - 1 must fall under the
+    true word's."""
+    q = np.ceil(E / E.max() * (HDR_Q - 1)).astype(int)
+    pmf = np.ones(1)
+    for row in q:
+        pmf = np.convolve(pmf, np.bincount(row, minlength=HDR_Q) / len(row))
+    true = int(q[np.arange(len(q)), tones].sum())
+    p = float(pmf[true:].sum())  # a tie is a failure
+    return [1.0 - (1.0 - p) ** (2 ** k - 1) for k in bits]
+
+
 def noise_max(args):
     (m, rate, n), pat, seed = args
     x = np.random.default_rng(10_000_000 + seed).normal(size=10 * FS)
@@ -163,6 +237,21 @@ def trial(args):
             lock = cpm.find_mid(g, y[:FS + cpm.hdr_span(key, 2) + g.T])
         ok = lock is not None and lock["n_data"] == 0 and not lock["dup"] and abs(lock["start"] - lead) <= g.T // 2
         return {f"cpm:{key}": ok}
+    if kind == "hdr":
+        (n, nh), (pat, thr) = key, extra_args
+        m, rate = U_GRID
+        g = front_grid(m, rate)
+        pat = np.asarray(pat)
+        hdr = rng.integers(0, m, nh)
+        sym = np.concatenate([pat, hdr, rng.integers(0, m, int(BODY_S * rate))])
+        y, cfo = _channel(cpm.tones(g, sym), lead, chan, snr, seed, rng)
+        score, s0, f = front_detect(g, pat, y)
+        arms = [f"u{n}+h{nh}/k{k}" for k in HDR_BITS]
+        if not (abs(s0 - lead) <= g.T // 2 and abs(f - cfo) <= rate / 2 and score > thr):
+            return dict.fromkeys(arms, 0.0)
+        s0, f = refine(g, pat, y, s0, f)
+        fail = header_fail(cpm._energies(g, y, s0 + n * g.T, nh, f), hdr, HDR_BITS)
+        return {**{a: 1.0 - p for a, p in zip(arms, fail)}, "#dt": s0 - lead, "#df": f - cfo}
     (m, rate, n), (pat, thr) = key, extra_args
     g = front_grid(m, rate)
     sym = np.concatenate([pat, rng.integers(0, m, int(BODY_S * rate))])
@@ -196,7 +285,7 @@ def main():
     ap.add_argument("--trials", type=int, default=400)
     ap.add_argument("--seed0", type=int, default=375000)
     ap.add_argument("--channels", nargs="+", default=CHANNELS)
-    ap.add_argument("--kinds", nargs="+", default=["front", "ofdm", "cpm"])
+    ap.add_argument("--kinds", nargs="+", default=["front", "hdr", "ofdm", "cpm"])
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     print("data2g:", data2g.__file__, flush=True)
@@ -211,6 +300,12 @@ def main():
                 print(f"{front_name(*fr)}: {len(pat) * g.T / FS:.2f} s, {fr[0] * fr[1]:.0f} Hz of tones, "
                       f"noise max {thr:.3f} ({NOISE_S} s), pattern {pat}", flush=True)
                 sets.append(("front", fr, (pat, thr)))
+        if "hdr" in a.kinds:
+            thr = {}
+            for n, pat in U_FRONT.items():
+                thr[n] = max(pool.map(noise_max, [((*U_GRID, n), pat, s) for s in range(NOISE_S // 10)]))
+                print(f"u{n}: {n / U_GRID[1]:.2f} s, noise max {thr[n]:.3f} ({NOISE_S} s)", flush=True)
+            sets += [("hdr", h, (U_FRONT[h[0]], thr[h[0]])) for h in HEADERS]
         sets += [("ofdm", b, None) for b in OFDM_BURST if "ofdm" in a.kinds]
         sets += [("cpm", g, None) for g in CPM_GRIDS if "cpm" in a.kinds]
         for b in OFDM_BURST:
@@ -218,6 +313,7 @@ def main():
             print(f"ofdm:{b}: preamble {band.preamble_samples / FS:.3f} s, "
                   f"peak_db {config.clip_peak_db(b, band.clip_headroom_db):.1f}", flush=True)
         rates = {}  # (arm, chan) -> {snr: fail rate}
+        diag = {}  # (set, chan, snr) -> (#dt, #df) of found fronts
         with open(a.out, "w", newline="") as f:
             w = csv.writer(f)
             w.writerow(["arm", "channel", "snr_db", "trials", "fails"])
@@ -227,9 +323,11 @@ def main():
                         res = pool.map(trial, [(kind, key, ex, chan, snr, a.seed0 + k) for k in range(a.trials)],
                                        chunksize=8)
                         worst = 1.0
-                        for arm in res[0]:
-                            fails = sum(not r[arm] for r in res)
-                            w.writerow([arm, chan, snr, len(res), fails])
+                        if kind == "hdr":
+                            diag[key, chan, snr] = np.array([(r["#dt"], r["#df"]) for r in res if "#dt" in r])
+                        for arm in [k for k in res[0] if not k.startswith("#")]:
+                            fails = sum(1.0 - float(r[arm]) for r in res)
+                            w.writerow([arm, chan, snr, len(res), round(fails, 3)])
                             rates.setdefault((arm, chan), {})[snr] = fails / len(res)
                             worst = min(worst, fails / len(res))
                         f.flush()
@@ -244,6 +342,14 @@ def main():
             p10, p1 = crossing(rates[arm, c], 0.10), crossing(rates[arm, c], 0.01)
             row += f"{'  none' if p10 is None else f'{p10:10.1f}':>10s}{'  none' if p1 is None else f'{p1:9.1f}':>9s}"
         print(row)
+
+
+    if diag:
+        print("\nrefined front errors, found fronts: 95th percentile |timing| samples (8 kHz), |CFO| Hz")
+        for (key, chan, snr), d in diag.items():
+            if key[1] == min(h[1] for h in HEADERS if h[0] == key[0]) and len(d) >= 40 and snr % 4 == 2:
+                print(f"u{key[0]} {chan:5s} {snr:4d} dB: {np.percentile(abs(d[:, 0]), 95):5.1f}  "
+                      f"{np.percentile(abs(d[:, 1]), 95):5.1f}  ({len(d)} found)")
 
 
 if __name__ == "__main__":
