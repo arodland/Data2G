@@ -37,8 +37,9 @@ figures.
 
 Python proxy for the change (noise, CPU s per audio s): the full receiver
 0.135, the OFDM bands alone 0.066, one front template 0.003-0.004 naively
-streamed. Ten templates are still about a quarter of the OFDM bands' cost
-before any native work. Not a Pi number (section 9).
+streamed. Ten templates (8 family, `C`, `C'`) come to 0.03-0.04, about a
+quarter of the full receiver, before the second stage and with no native
+work or shared spectrogram. Not a Pi number (section 9).
 
 ## 2. The fronts
 
