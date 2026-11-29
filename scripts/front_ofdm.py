@@ -21,6 +21,8 @@ trials (trial k: the same seed at every SNR and in every arm):
          CRC-6 and score floor) and decodes. Fails on a wrong pattern or a
          wrong header. Sent with FAMILY's pattern, not U_FRONT's, so the
          other arms see it too.
+  famL   fam behind front_floor's second stage (front_lambda > LAMBDA_THR at
+         the coarse placement)
 A trial succeeds when the first codeword decodes (its CRC passes and the
 payload is the one sent). genie - front is what the front's timing and CFO
 cost the receiver; own - front leaves acquisition and header out of `own`
@@ -75,7 +77,7 @@ from scripts import front_floor as F
 MODES = ["ack-1f", "n10-ack-4f", "n4-ack-2f", "qpsk-r1/2", "w48-16qam-r1/2"]
 CHANNELS = ["awgn", "mpg", "mpp", "mpd"]
 SNRS = list(range(12, -15, -2))
-ARMS = ("own", "genie", "front", "pre", "fam")
+ARMS = ("own", "genie", "front", "pre", "fam", "famL")
 # the front family (scripts/front_search.py --family 8, 2026-11-28): 16 symbols on 8 tones 50 Hz apart, no pattern
 # matching itself (other placements) or another (any) on over 4 of 16 symbols; FAMILY[i] names FAMILY_BAND[i],
 # the rest are reserved
@@ -114,6 +116,7 @@ def trial(args):
         out["own"] = r is not None and r["spec"] == spec and abs(r["preamble_start"] - start) <= 2 * NCP and ok(r)
     except modem.SyncError:
         out["own"] = False
+    gate = False
     for arm in ("genie", "front", "pre", "fam"):
         s, f = start, cfo
         if arm == "front":
@@ -128,6 +131,7 @@ def trial(args):
         if arm == "fam":
             best = max((F.front_detect(g, np.asarray(p), y) + (i,) for i, p in enumerate(FAMILY)), key=lambda b: b[0])
             score, s0, f0, i = best
+            gate = F.front_lambda(g, FAMILY[i], y, s0, f0) > F.LAMBDA_THR
             if score < FAM_THR or i >= len(FAMILY_BAND) or FAMILY_BAND[i] != spec.sync_band:
                 out[arm] = False
                 continue
@@ -146,6 +150,7 @@ def trial(args):
             out[arm] = ok(modem.receive(y, known=dict(start=int(s), cfo=float(f), spec=spec, n_cw=1)))
         except modem.SyncError:
             out[arm] = False
+    out["famL"] = out["fam"] and gate
     return mode, chan, snr, out
 
 

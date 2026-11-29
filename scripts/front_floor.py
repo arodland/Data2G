@@ -318,6 +318,15 @@ def gate_threshold(scores: np.ndarray, c: int) -> float:
     return float(s[allowed])
 
 
+LAMBDA_THR = 10.0  # second stage (scripts/front_false.py, 2026-11-29): FSK data clears the share score, not this
+
+
+def front_lambda(g, pat, x, s0, cfo) -> float:
+    """The second-stage score at a placement: the pattern's tone LLRs (cpm.tone_llr) summed over its rows."""
+    E = cpm._energies(g, x, s0, len(pat), cfo)
+    return float(cpm.tone_llr(g, E)[np.arange(len(pat)), np.asarray(pat)].sum())
+
+
 def refine(g, pat, x, s0, cfo):
     """cpm.detect's fine stage: timing to T / 32, CFO to R / 16."""
     T, rows = g.T, np.arange(len(pat))
