@@ -54,6 +54,11 @@ FAMILY_8X4 = ((0, 5, 1, 3, 2, 6, 7, 4), (4, 2, 0, 5, 7, 6, 1, 3), (1, 5, 7, 0, 4
 OFDM_VARIANT = os.environ.get("DATA2G_FRONT_OFDM", "16")
 FAMILY = {"16": FAMILY, "8": FAMILY_8, "8x4": FAMILY_8X4}[OFDM_VARIANT]
 FAMILY_BAND = ("w", "n10", "w48")  # n4 syncs on n10, so it opens with n10's front
+# Study switch DATA2G_FRONT_LIGHT (comma list of CPM grids, 2026-11-29): those grids' bursts open with the next
+# FAMILY patterns after FAMILY_BAND's and keep their own burst minus its front block (header copies, mid block),
+# not the floor head: c32r62's own sync and headers are 1.25 s against the head's 1.6 s.
+LIGHT_GRIDS = tuple(g for g in os.environ.get("DATA2G_FRONT_LIGHT", "").split(",") if g)
+FAMILY_NAMES = FAMILY_BAND + LIGHT_GRIDS
 FLOOR = tuple(int(t) for t in cpm.preamble_pattern(FLOOR_GRID))
 FLOOR_MID = FLOOR[::-1]  # still Costas
 # Share thresholds: 0.0026 reads/s each on white noise (front_floor.hop_scores, 20000 s; the family's 8 within
@@ -228,6 +233,12 @@ class Hit:
     def band(self) -> str | None:
         """The OFDM sync band it names, None if reserved or not an OFDM front."""
         return FAMILY_BAND[self.index] if self.kind == "ofdm" and self.index < len(FAMILY_BAND) else None
+
+    @property
+    def light(self) -> str | None:
+        """The LIGHT_GRIDS grid it names, if any."""
+        i = self.index - len(FAMILY_BAND)
+        return LIGHT_GRIDS[i] if self.kind == "ofdm" and 0 <= i < len(LIGHT_GRIDS) else None
 
 
 def templates():
@@ -411,6 +422,23 @@ def shifted(hit: Hit, by: int) -> Hit:
     from dataclasses import replace
 
     return replace(hit, start=hit.start + by)
+
+
+def light_front(grid: str) -> tuple:
+    return FAMILY[len(FAMILY_BAND) + LIGHT_GRIDS.index(grid)]
+
+
+def light_lock(x: np.ndarray, hit: Hit, copies: int = 1) -> dict | None:
+    """A LIGHT_GRIDS front's burst (it starts after the front): cpm's early lock from its first header copy, or
+    with copies=2 (x holding the second) from both; None if the header doesn't read."""
+    g = cpm.GRIDS[hit.light]
+    s0 = ofdm_end(hit)
+    if s0 + cpm.hdr_span(g.name, copies) > len(x):
+        return None
+    h, ok = cpm._lock_header(g, x, s0, hit.cfo, copies)
+    if not ok:
+        return None
+    return dict(cpm._lock(g, s0, hit.cfo, hit.score, h, copies, connect_hash=h[6]), head=int(hit.start))
 
 
 def ofdm_end(hit: Hit) -> int:

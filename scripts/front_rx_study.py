@@ -131,8 +131,8 @@ def valid_job(args):
     # and its header 15 points at -8 (2026-11-29). A floor head replaces the burst's own sync: kept in.
     bare = x[front.ofdm_samples():] if front.ENABLED and name not in cpm.SPECS else x
     y = hfchannel.freq_shift(hfchannel.sample_clock_offset(y, 10), float(rng.uniform(-40, 40)))
-    if ch != "awgn":
-        y = hfchannel.fading(y, ch, seed=seed)
+    if ch != "awgn":  # the CCIR presets, or the ITU F.1487 severe ones (hilat-m/-d, lowlat-d, nvis-d)
+        y = hfchannel.fading(y, hfchannel.ITU_PRESETS.get(ch, ch), seed=seed)
     y = hfchannel.awgn(y, snr, seed=seed + 1, s_power=hfchannel.active_power(bare))
     r = rx()
     got = dec = False

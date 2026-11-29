@@ -139,6 +139,11 @@ def _receive_any_front(y: np.ndarray, lead: int, cpm_grids) -> dict | None:
     grids = tuple(cpm.GRIDS) if cpm_grids is None else tuple(cpm_grids)
     for hit in front.scan(y, 0, min(len(y), lead + front.FLOOR_MID_AT + 1)):
         try:
+            if hit.light is not None and hit.start <= lead:
+                lock = front.light_lock(y, hit, 1) or front.light_lock(y, hit, 2)
+                if lock is not None and lock["band"] in grids:
+                    return cpm.receive(y, lock)
+                continue
             if hit.band is not None and hit.start <= lead:
                 return modem.receive_front(y, front.ofdm_end(hit), hit.cfo, hit.band)
             if hit.kind == "floor" and hit.start <= lead or hit.kind == "mid":
@@ -949,6 +954,19 @@ class Receiver:
         self.front_wait = [h for h in self.front_wait if h.start >= self.off]
         for h in sorted(self.front_wait, key=lambda h: h.start):
             loc = front.shifted(h, -self.off)
+            if h.kind == "ofdm" and h.light is not None:  # a LIGHT_GRIDS burst: its own header copies
+                g = cpm.GRIDS[h.light]
+                if end < front.ofdm_end(h) + cpm.hdr_span(g.name, 1):
+                    continue
+                lock = front.light_lock(self.buf, loc, 1)
+                if lock is None and end < front.ofdm_end(h) + cpm.hdr_span(g.name, 2):
+                    continue  # its second copy still arriving
+                if lock is None:
+                    lock = front.light_lock(self.buf, loc, 2)
+                self.front_wait.remove(h)
+                if lock is not None and lock["band"] in {gg.name for gg in self.grids}:
+                    return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"])
+                continue
             if h.kind == "ofdm":
                 if h.band is None:
                     log.info("front: reserved pattern %d at %.2f s (unknown waveform)", h.index, h.start / FS)
