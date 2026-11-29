@@ -14,6 +14,13 @@ trials (trial k: the same seed at every SNR and in every arm):
          front's estimate (sync._refine: no search), then decode: the
          front's noncoherent CFO is 90% within 3 Hz at -7 dB, and n10 and n4
          lose 1-2 dB to that alone (2026-11-28)
+  fam    option 2 of #375 (2026-11-28): the front is one of FAMILY's
+         patterns, which names the sync band; the receiver scores all of
+         them, takes the best over FAM_THR, refines on the band's preamble
+         (as pre), reads the band's own header (modem._read_header, its
+         CRC-6 and score floor) and decodes. Fails on a wrong pattern or a
+         wrong header. Sent with FAMILY's pattern, not U_FRONT's, so the
+         other arms see it too.
 A trial succeeds when the first codeword decodes (its CRC passes and the
 payload is the one sent). genie - front is what the front's timing and CFO
 cost the receiver; own - front leaves acquisition and header out of `own`
@@ -40,6 +47,12 @@ within 0.4 dB of genie and n10 beats today's acquisition by 0.6-1.1 dB on
 mpp and mpd. Fewer preamble repeats (DATA2G_PREAMBLE_REPEATS, both ends; n10
 fail rates at -9 awgn / -4 mpp / -3 mpd): 8 0.057 / 0.090 / 0.077, 4 0.060 /
 0.103 / 0.107, 2 0.330 / 0.233 / 0.217.
+Rerun with FAMILY's fronts and the fam arm (same seeds; the other arms moved
+<= 0.6 dB with the pattern): fam ack-1f -4.1 / 1.7 / 0.9 / 1.5, n10-ack-4f
+-8.7 / -2.6 / -3.2 / -2.9, n4-ack-2f -4.4 / 3.2 / 5.9 / 3.8, qpsk-r1/2 -0.2 /
+6.1 / 4.3 / 4.6, w48-16qam-r1/2 7.8 awgn (no fading point under 12 dB in any
+arm). Within 0.3 dB of own everywhere: the band's own header now binds n10
+on mpp and mpd (pre, with no header read, -4.0 / -3.2).
 """
 
 from data2g import threads  # noqa: E402
@@ -62,7 +75,18 @@ from scripts import front_floor as F
 MODES = ["ack-1f", "n10-ack-4f", "n4-ack-2f", "qpsk-r1/2", "w48-16qam-r1/2"]
 CHANNELS = ["awgn", "mpg", "mpp", "mpd"]
 SNRS = list(range(12, -15, -2))
-ARMS = ("own", "genie", "front", "pre")
+ARMS = ("own", "genie", "front", "pre", "fam")
+# the front family (scripts/front_search.py --family 8, 2026-11-28): 16 symbols on 8 tones 50 Hz apart, no pattern
+# matching itself (other placements) or another (any) on over 4 of 16 symbols; FAMILY[i] names FAMILY_BAND[i],
+# the rest are reserved
+FAMILY = [(4, 5, 2, 7, 0, 3, 3, 4, 1, 1, 6, 0, 7, 5, 6, 2), (3, 2, 0, 1, 7, 0, 1, 4, 3, 5, 7, 5, 2, 6, 6, 4),
+          (2, 0, 6, 4, 7, 2, 0, 6, 1, 3, 4, 5, 5, 7, 1, 3), (6, 4, 5, 0, 5, 7, 4, 1, 7, 1, 6, 2, 2, 3, 0, 3),
+          (5, 2, 7, 4, 6, 6, 5, 4, 1, 0, 2, 0, 1, 3, 7, 3), (3, 1, 5, 6, 0, 7, 6, 2, 7, 2, 1, 5, 0, 4, 3, 4),
+          (2, 6, 5, 3, 0, 3, 5, 6, 2, 1, 0, 7, 1, 4, 7, 4), (4, 6, 0, 1, 2, 6, 1, 5, 7, 3, 4, 7, 0, 5, 2, 3)]
+FAMILY_BAND = ("w", "n10", "w48")
+# per pattern, 2e-3 header reads/s on noise (front_floor.hop_scores, 20000 s each: 0.1767-0.1792); n10's header
+# passes noise 15 of 3000 reads (w 3, w48 0), so about 1e-5 false accepts/s
+FAM_THR = 0.178
 GATE_THR = 0.177  # front_floor's u16 CRC-8 gate threshold (2026-11-28, 20000 s of noise)
 
 
@@ -73,7 +97,7 @@ def trial(args):
     payload = rng.bytes(codes.payload_bytes(spec))
     burst = modem.modulate([payload], spec)
     g = F.front_grid(*F.U_GRID)
-    pat = np.asarray(F.U_FRONT[16])
+    pat = np.asarray(FAMILY[FAMILY_BAND.index(spec.sync_band)])
     front = cpm.tones(g, pat)
     front *= np.sqrt(np.mean(burst ** 2) / np.mean(front ** 2))
     lead = int(rng.uniform(0.3, 1.0) * FS)
@@ -90,7 +114,7 @@ def trial(args):
         out["own"] = r is not None and r["spec"] == spec and abs(r["preamble_start"] - start) <= 2 * NCP and ok(r)
     except modem.SyncError:
         out["own"] = False
-    for arm in ("genie", "front", "pre"):
+    for arm in ("genie", "front", "pre", "fam"):
         s, f = start, cfo
         if arm == "front":
             score, s0, f0 = F.front_detect(g, pat, y)
@@ -101,6 +125,18 @@ def trial(args):
             s, f = s0 + len(pat) * g.T + LEADIN_SAMPLES, f0
             out["#dt"], out["#df"] = s - start, f - cfo
             front_est = (s, f)
+        if arm == "fam":
+            best = max((F.front_detect(g, np.asarray(p), y) + (i,) for i, p in enumerate(FAMILY)), key=lambda b: b[0])
+            score, s0, f0, i = best
+            if score < FAM_THR or i >= len(FAMILY_BAND) or FAMILY_BAND[i] != spec.sync_band:
+                out[arm] = False
+                continue
+            s0, f0 = F.refine(g, np.asarray(FAMILY[i]), y, s0, f0)
+            z = dsp.to_baseband(y)
+            s, f = _sync._refine(z, ofdm.band(spec.sync_band), s0 + len(pat) * g.T + LEADIN_SAMPLES, f0)
+            if modem._read_header(dsp.freq_correct(z, f), s, spec.sync_band)["hdr"] != (spec, 1):
+                out[arm] = False
+                continue
         if arm == "pre":
             if not out["front"] and "#dt" not in out:
                 out[arm] = False

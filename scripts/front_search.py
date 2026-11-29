@@ -14,6 +14,10 @@ it, then the sum of squares. Each tone is used equally often. Simulated
 annealing over swaps, random restarts.
 
     python -m scripts.front_search --workers 6 --seconds 120
+
+`--family P`: P short patterns instead (2026-11-28: the front names the
+OFDM band, one pattern per sync band plus reserved ones), every pattern
+against itself ((0, 0) excepted) and every other at every placement.
 """
 
 from data2g import threads  # noqa: E402
@@ -36,6 +40,39 @@ def cost(a: np.ndarray, b: np.ndarray) -> tuple:
                         _shift_counts(a, b[None], False).ravel() / SHORT, _shift_counts(b, a[None], False).ravel() / LONG])
     worst = float(c.max())
     return round(worst, 4), int(np.isclose(c, worst).sum()), round(float((c ** 2).sum()), 4)
+
+
+def family_cost(ps: list) -> tuple:
+    c = [_shift_counts(a, a[None], True).ravel() / SHORT for a in ps]
+    c += [_shift_counts(a, b[None], False).ravel() / SHORT for i, a in enumerate(ps) for j, b in enumerate(ps) if i != j]
+    c = np.concatenate(c)
+    worst = float(c.max())
+    return round(worst, 4), int(np.isclose(c, worst).sum()), round(float((c ** 2).sum()), 4)
+
+
+def anneal_family(args):
+    seed, seconds, P = args
+    rng = np.random.default_rng(seed)
+    best = None
+    t_end = time.time() + seconds
+    while time.time() < t_end:
+        p = [rng.permutation(np.repeat(np.arange(M), SHORT // M)) for _ in range(P)]
+        c, temp = family_cost(p), 2.0
+        for _ in range(3000):
+            w = int(rng.integers(P))
+            i, j = rng.integers(SHORT, size=2)
+            if p[w][i] == p[w][j]:
+                continue
+            q = [x.copy() for x in p]
+            q[w][i], q[w][j] = q[w][j], q[w][i]
+            cq = family_cost(q)
+            d = (cq[0] - c[0]) * 2400 + (cq[1] - c[1]) + (cq[2] - c[2]) * 10
+            if d <= 0 or rng.random() < np.exp(-d / temp):
+                p, c = q, cq
+            temp *= 0.999
+            if best is None or c < best[0]:
+                best = (c, [x.tolist() for x in p])
+    return best
 
 
 def anneal(args):
@@ -67,7 +104,16 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--seconds", type=float, default=120.0)
+    ap.add_argument("--family", type=int, default=0)
     a = ap.parse_args()
+    if a.family:
+        with Pool(a.workers) as pool:
+            res = sorted(pool.map(anneal_family, [(s, a.seconds, a.family) for s in range(a.workers)]))
+        c, ps = res[0]
+        print("best cost", c, "(all:", [r[0] for r in res], ")")
+        for p in ps:
+            print("  ", tuple(p))
+        raise SystemExit
     with Pool(a.workers) as pool:
         res = sorted(pool.map(anneal, [(s, a.seconds) for s in range(a.workers)]))
     for c, s, l in res:
