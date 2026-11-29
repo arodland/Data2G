@@ -119,3 +119,22 @@ def test_reserved_front_reads_no_burst(on):
     hits = front.scan(y)
     assert any(h.index == 5 and h.band is None for h in hits)
     assert receiver.receive_any(y, lead=FS) is None
+
+
+def test_streaming_receiver_hears_every_kind_of_burst(on):
+    rng = np.random.default_rng(11)
+    parts, sent = [np.zeros(FS)], []
+    for mode in ("ack-1f", "n4-ack-2f"):
+        spec = SUBMODES[mode]
+        parts += [modem.modulate([rng.bytes(codes.payload_bytes(spec))], spec), np.zeros(FS)]
+        sent.append(mode)
+    for mode, dup in (("fsk16r25-r1/2", False), ("fsk8w50-r1/2", True)):
+        spec = cpm.SPECS[mode]
+        ctl = cpm.CTL[spec.grid]
+        coded = codes.encode(ctl, rng.bytes(codes.payload_bytes(ctl)))
+        parts += [cpm.modulate(spec, [coded] * (1 + dup), dup), np.zeros(FS)]
+        sent.append(mode)
+    y = hfchannel.apply_channel(np.concatenate(parts), snr_db=0.0, freq_offset_hz=17.0, seed=12)
+    rx = receiver.Receiver(modem.Accept.of(), cpm_grids=tuple(cpm.GRIDS))
+    got = [d for i in range(0, len(y), 160) for k, d in rx.feed(y[i:i + 160]) if k == "burst"]
+    assert [d["header"]["spec"].name for d in got] == sent and all(d["rx"] is not None for d in got)

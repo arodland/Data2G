@@ -12,8 +12,9 @@ cpm.receive once it has ended. Its input is impulse-blanked (audio.Blanker).
 Here:
 - search_span, receive_any: the same search offline, over a whole
   recording (replay, studies). Under the universal front's study switch
-  (data2g.front, DATA2G_FRONT=1, Python only) receive_any scans the fronts
-  instead; Receiver does not yet.
+  (data2g.front, DATA2G_FRONT=1, Python only) receive_any and Receiver
+  scan the fronts instead (Receiver._find_front), with no find_copy,
+  priming or supersede yet.
 - NoiseProfile: the passband's noise between bursts (the engine records it
   with each burst heard; the outcome model's noise inputs).
 - Receiver: the streaming receiver.
@@ -68,9 +69,12 @@ SILENCE_RMS = 1e-4  # below this (-80 dBFS) the receiver's input is taken as sil
 
 def search_span(bands, cpm_grids=()) -> int:
     """Samples holding a whole preamble and header (every copy) of any of these."""
-    from . import cpm
+    from . import cpm, front
 
     n = max((modem.head_samples(b) for b in bands), default=0)
+    if front.ENABLED:  # a front and what reads it: the band's head, or the floor head
+        return max(n + front.ofdm_samples() + modem.LEADIN_SAMPLES,
+                   front.floor_head_samples() + front.FRONT_TAIL if cpm_grids else 0)
     for g in cpm_grids:
         lay = cpm.layout(g, cpm.stream_symbols(g, 0, False))
         n = max(n, (lay.hdr_rows[0][-1] + 2) * cpm.GRIDS[g].T)
@@ -383,7 +387,12 @@ class Receiver:
         self.keep = self.min_search + FS
         # what a trim with nothing found holds: a CPM burst's start until its
         # mid block and second header copy are in (find_mid)
-        self.hold = max([self.keep] + [cpm.hdr_span(g, 2) + FS for g in cpm_grids])
+        from . import front
+
+        if front.ENABLED:  # a dup floor burst's head until its second copy is in (front.floor_lock's mid path)
+            self.hold = max(self.keep, front.FLOOR_MID_AT + front.floor_head_samples() + FS)
+        else:
+            self.hold = max([self.keep] + [cpm.hdr_span(g, 2) + FS for g in cpm_grids])
         from .waveform import ofdm, sync
 
         # each band's detection statistic, computed once per sample (not per search)
@@ -442,6 +451,10 @@ class Receiver:
         # CPM fronts whose first header copy fell short (cpm.find's candidates,
         # stream indices): read again with both copies once the second is in
         self.cpm_wait: list = []
+        # the universal front (data2g.front): starts before this stream index have been scanned, and the hits
+        # waiting for their header (front.Hit, stream indices)
+        self.front_lo = 0
+        self.front_wait: list = []
         self.expected = None  # expect()'s window, until it is looked at
         self._present = False  # data2g_on_air's latest reading with nothing locked
         # after a reset (our own transmission, unheard), data2g_on_air holds
@@ -770,8 +783,10 @@ class Receiver:
         read from both copies already has had its look."""
         from . import cpm
 
+        from . import front
+
         p = self.pending
-        if p.get("family") != "cpm" or self._looked or cpm.CONFIRM_LLR is None:
+        if p.get("family") != "cpm" or self._looked or cpm.CONFIRM_LLR is None or front.ENABLED:
             return False
         if p.get("copies", cpm.HDR_COPIES) >= cpm.HDR_COPIES:  # (a late, mid or primed lock)
             self._looked = True
@@ -800,9 +815,11 @@ class Receiver:
         n4 header claiming 52 s hid three FSK bursts (recordings/20261024-190009,
         19:27:36). `whole`: search everything after the pending header (as it
         completes), not just the newest audio."""
+        from . import front
+
         self.fresh %= self.HOP
         p = self.pending
-        if p.get("family") == "cpm":
+        if p.get("family") == "cpm" or front.ENABLED:
             return False  # scores aren't comparable across families; CPM bursts are long and certain
         q = None
         if "copy" not in p and p["score"] < self.SUSPECT_SCORE:
@@ -895,6 +912,47 @@ class Receiver:
         lock, k = best
         return _shift(lock, k)
 
+    def _find_front(self) -> dict | None:
+        """Under the universal front (data2g.front): scan the starts not yet scanned, and return the first waiting
+        hit whose header reads, as find_burst's / cpm's lock dict (buffer indices), or None. An OFDM hit waits for
+        its band's header; a FLOOR hit for its own, and then (failing) for a dup burst's second copy; a mid hit for
+        the second copy. A reserved pattern is logged and dropped."""
+        from . import cpm, front
+
+        end = self.off + len(self.buf)
+        lo, hi = max(self.front_lo, self.off), end - front.FRONT_TAIL
+        if hi > lo:
+            for h in front.scan(self.buf, lo - self.off, hi - self.off):
+                self.front_wait.append(front.shifted(h, self.off))
+            self.front_lo = hi
+        self.front_wait = [h for h in self.front_wait if h.start >= self.off]
+        for h in sorted(self.front_wait, key=lambda h: h.start):
+            loc = front.shifted(h, -self.off)
+            if h.kind == "ofdm":
+                if h.band is None:
+                    log.info("front: reserved pattern %d at %.2f s (unknown waveform)", h.index, h.start / FS)
+                    self.front_wait.remove(h)
+                    continue
+                need = front.ofdm_end(h) + modem.LEADIN_SAMPLES + modem.head_samples(h.band) + modem.NSYM
+                if end < need:
+                    continue
+                self.front_wait.remove(h)
+                try:
+                    lock = modem.find_front(self.buf, front.ofdm_end(loc), h.cfo, h.band, self.accept)
+                except modem.SyncError:
+                    continue
+                return lock
+            if end < h.start + front.floor_head_samples():  # its header (a mid hit's: the second copy's)
+                continue
+            last = (h.start if h.kind == "mid" else h.start + front.FLOOR_MID_AT) + front.floor_head_samples()
+            lock = front.floor_lock(self.buf, loc)
+            if lock is None and end < last:
+                continue  # (a FLOOR hit's dup copy, or a mid hit's, still arriving)
+            self.front_wait.remove(h)
+            if lock is not None and lock["band"] in {g.name for g in self.grids}:
+                return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"])
+        return None
+
     def _find_cpm(self) -> dict | None:
         """A lock on any listened-for CPM grid, as find_burst's dict: a
         waiting candidate's (both header copies) once its second copy is in,
@@ -967,19 +1025,25 @@ class Receiver:
                     for d in self.detectors.values():  # no noise level in silence: skip it
                         d.restart_at(self.off + len(self.buf))
                     break
-                try:
+                from . import front
+
+                if front.ENABLED:
+                    # ponytail: no find_copy, priming or supersede under the front yet (docs/universal-front.md)
+                    p = self._find_front()
+                else:
                     try:
-                        p = modem.find_burst(self.buf, self.bands, self.accept, stats=self._stats())
-                        if p["score"] < self.SUSPECT_SCORE:
-                            p = self._find_cpm() or p  # a strong CPM burst read as a weak OFDM header
-                    except modem.SyncError:
-                        p = self._find_cpm()
-                finally:
-                    self._searched()
-                if p is None:
-                    p = self._find_copy()  # the preamble faded: the frame pilots and header copy
-                if p is None and self.expected is not None:
-                    p = self._primed()
+                        try:
+                            p = modem.find_burst(self.buf, self.bands, self.accept, stats=self._stats())
+                            if p["score"] < self.SUSPECT_SCORE:
+                                p = self._find_cpm() or p  # a strong CPM burst read as a weak OFDM header
+                        except modem.SyncError:
+                            p = self._find_cpm()
+                    finally:
+                        self._searched()
+                    if p is None:
+                        p = self._find_copy()  # the preamble faded: the frame pilots and header copy
+                    if p is None and self.expected is not None:
+                        p = self._primed()
                 if p is None:
                     if self.sense:
                         self._sense()

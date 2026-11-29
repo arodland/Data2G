@@ -332,6 +332,15 @@ def floor_lock(x: np.ndarray, hit: Hit) -> dict | None:
     return out
 
 
+FRONT_TAIL = (len(FLOOR) + 1) * FLOOR_GRID.T  # a stream scans starts this far behind its newest sample
+
+
+def shifted(hit: Hit, by: int) -> Hit:
+    from dataclasses import replace
+
+    return replace(hit, start=hit.start + by)
+
+
 def ofdm_end(hit: Hit) -> int:
     """The sample after an OFDM front: where its burst (modem.modulate's audio, lead-in first) starts."""
     return hit.start + ofdm_samples()

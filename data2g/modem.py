@@ -2973,17 +2973,27 @@ def symbol_times(r: Received) -> tuple[np.ndarray, np.ndarray]:
     return t_rows, t_pilot
 
 
-def receive_front(x: np.ndarray, start: int, cfo: float, band: str, accept: Accept | None = None) -> Received:
-    """The burst behind a universal front (data2g.front) whose burst audio starts at `start` (front.ofdm_end):
-    its preamble refines timing and CFO from the front's (no search), its own header is read, then as
-    receive(known=). SyncError if the header fails."""
+def find_front(x: np.ndarray, start: int, cfo: float, band: str, accept: Accept | None = None) -> Lock:
+    """find_burst's Lock for the burst behind a universal front (data2g.front) whose burst audio starts at
+    `start` (front.ofdm_end): its preamble refines timing and CFO from the front's (no search), and its own
+    header is read. x must hold head_samples(band) from the preamble. SyncError if the header fails."""
     z = dsp.to_baseband(np.asarray(x, dtype=np.float64))
     st, f = _sync._refine(z, ofdm.band(band), start + LEADIN_SAMPLES, cfo)
     hd = _read_header(dsp.freq_correct(z, f), st, band, accept)
     if hd["hdr"] is None:
         raise SyncError(f"front: {band} header failed (score {hd['score']:.2f})")
     spec, n_cw = hd["hdr"]
-    return receive(x, known=dict(start=int(st), cfo=float(f), spec=spec, n_cw=n_cw))
+    out: Lock = dict(spec=spec, n_cw=n_cw, start=int(st), score=hd["score"], band=band,
+                     end=burst_end(hd["p0"], spec, n_cw), p0=hd["p0"], cfo=float(f))
+    if (ch := connect_hash_of(hd["word"], band)) is not None:
+        out["connect_hash"] = ch
+    return out
+
+
+def receive_front(x: np.ndarray, start: int, cfo: float, band: str, accept: Accept | None = None) -> Received:
+    """The burst behind a universal front, whole in x: find_front, then as receive(known=)."""
+    lock = find_front(x, start, cfo, band, accept)
+    return receive(x, known=dict(start=lock["start"], cfo=lock["cfo"], spec=lock["spec"], n_cw=lock["n_cw"]))
 
 
 def demodulate(x: np.ndarray, bands=None, accept: Accept | None = None) -> Burst:

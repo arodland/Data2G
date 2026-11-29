@@ -1,8 +1,10 @@
 # Universal front (#375): wire proposal for 1.0
 
 Status: approved 2026-11-29. Step 1 in progress: `data2g/front.py` behind
-`DATA2G_FRONT=1` (Python only, off by default). TX and the offline
-`receiver.receive_any` read it; the streaming `Receiver` does not yet. Every number
+`DATA2G_FRONT=1` (Python only, off by default). TX, the offline
+`receiver.receive_any` and the streaming `Receiver` read it. Under it the
+Receiver has no `find_copy`, priming or supersede yet (section 7). Python
+idle CPU on noise, 120 s: 0.021 s per audio s against 0.125 today. Every number
 below is from the offline screens on branch `study-universal-front`
 (`scripts/front_floor.py`, `front_search.py`, `front_ofdm.py`,
 `front_cpm.py`, `front_false.py`; each docstring has its seeds and full
