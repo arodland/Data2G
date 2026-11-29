@@ -243,6 +243,25 @@ lost. Keep or drop by its own measurement.
     against 4 of 291. These are control-only bursts (polls, acks), which
     dup never covers, so leaving mpg to dup leaves them out.
 
+- Variants on the same 24 seeds (front arm vs today, %; cells awgn -14 /
+  -8 / 0, mpg -12 / -8 / -4 / 0, mpp -12 / -8 / -4 / 0, mpd -10 / -4):
+
+  | variant | awgn | mpg | mpp | mpd |
+  |---|---|---|---|---|
+  | default (16-symbol front, copy on dup) | -12.2 / -7.7 / -5.1 | -14.7 / -7.1 / -9.2 / -10.8 | -13.8 / -9.3 / -7.4 / -5.7 | -8.3 / -6.0 |
+  | 8-symbol OFDM front | -14.6 / -10.0 / -2.9 | -16.7 / -13.0 / -11.4 / -7.6 | -15.0 / -8.5 / -5.5 / -5.3 | -13.1 / -5.9 |
+  | copy on control-only floor bursts | -23.2 / -7.7 / -5.1 | -26.0 / -10.2 / -10.4 / -10.4 | -29.4 / -7.8 / -7.4 / -5.7 | -23.8 / -6.0 |
+  | CAP_NOFRONT in sessions | -8.9 / -3.4 / -1.3 | -13.5 / -9.3 / -6.5 / -3.8 | -15.9 / -7.5 / -6.2 / -3.2 | -12.0 / -7.4 |
+
+  - The 8-symbol front and the control-only copy are not safe: each costs
+    more than it saves. Both are dropped.
+  - CAP_NOFRONT against the default front: +3.8 / +4.7 / +4.0, +1.4 / -2.4 /
+    +3.0 / +7.8, -2.4 / +1.9 / +1.2 / +2.8, -4.1 / -1.5. It recovers most of
+    the OFDM airtime.
+  - What is left against today is mostly at the floor (-9 to -16% in the
+    -10 to -14 dB cells). Those cells run on the floor head, and the outcome
+    model has not been retrained for it.
+
 ## 9. Not measured yet
 
 - Streamed false locks through `receiver.Receiver` (AGENTS.md section 11),
