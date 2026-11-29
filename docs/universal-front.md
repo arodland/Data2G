@@ -219,6 +219,28 @@ lost. Keep or drop by its own measurement.
   modes and listens cheaply already (a narrow CFO search, no CPM tracks),
   so a front would buy it little. Study it before final integration.
 
+## 8a. Measured under the switch (2026-11-29, PR #378, Python both arms)
+
+- Streamed false locks (`scripts/front_rx_study.py hold`, 384 sources):
+  - With the front: 0 headers, 0 s busy.
+  - Without: 67 headers, 34.8 s busy.
+- Streamed real bursts: OFDM within 0.4 dB. Floor within 0.6 dB, but mpg
+  single-control 1.1-1.8 dB behind.
+- Paired loss study (`scripts/loss_study.py --policy shift+cpm`, PEP 5, 24
+  seeds x 600 s, seeds 375..398, front priming in, outcome model not
+  retrained): the front arm is behind in every cell, by 5-15%:
+
+  | cell | awgn -14 | -8 | 0 | mpg -12 | -8 | -4 | 0 | mpp -12 | -8 | -4 | 0 | mpd -10 | -4 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | % | -12.2 | -7.7 | -5.1 | -14.7 | -7.1 | -9.2 | -10.8 | -13.8 | -9.3 | -7.4 | -5.7 | -8.3 | -6.0 |
+
+  - Airtime: at awgn 0 the same bursts are sent and none lost; 5% fewer
+    data codewords fit. That is the OFDM front's 0.32 s a burst; ack-1f
+    grows 0.64 -> 0.96 s.
+  - Floor misses: at mpg -12, fsk16r25-r1/2 missed 29 of 368 bursts,
+    against 4 of 291. These are control-only bursts (polls, acks), which
+    dup never covers, so leaving mpg to dup leaves them out.
+
 ## 9. Not measured yet
 
 - Streamed false locks through `receiver.Receiver` (AGENTS.md section 11),
