@@ -110,6 +110,16 @@ Found (2026-11-28, next at ee34886, 400 trials a point, seeds 375000..375399;
   codeword failure, average power): n10 -9.8 / -2.3 / -4.1 / -3.1, n4 -10.6
   AWGN. The 20-bit L32 header clears n10 by 0.3-2.7 dB and is 0.3 dB short
   of n4-ack-8f on AWGN, before the front's ~3 dB PEP credit.
+- header time diversity (the div arm, 2026-11-29, same seeds), floor head
+  with a second header copy behind a mid front D s after the head's start:
+    D 2.5  one -15.1 / -8.4 / -11.2 / -12.2, comb -15.3 / -9.0 / -12.1 / -12.4,
+           any -16.3 / -10.5 / -14.3 / -14.8
+    D 5    one -15.1 / -7.7 / -11.8 / -12.3, comb -15.4 / -8.5 / -12.2 / -12.6,
+           any -16.3 / -12.0 / -14.5 / -14.6
+  Combining copies behind one front gains 0.2-0.9 dB; a second front to
+  find them by gains 1.2-4.3 dB more. any at 2.5 s is ahead of today's
+  c16r25 lock (cpm:c16r25 above) by 0.2 / 1.9 / 2.1 / 2.2 dB, for 40 more
+  symbols (1.6 s) on air.
 """
 
 from data2g import threads  # noqa: E402
@@ -293,6 +303,64 @@ def code_trial(key, thr, chan, snr, seed):
     return {arm: bool(ok.any() and (cand[0, int(np.argmax(ok)), :k] == info).all())}
 
 
+# the div arm (2026-11-29): the floor head's header in two copies, the second D seconds after the head's start
+# behind a mid front (c16r25's front reversed, still Costas), as today's CPM bursts carry two header copies 2.5 s
+# apart; front_cpm found one 1.6 s head 0.6-1.0 dB behind today's lock on mpg. c16, 24 header symbols, 12 bits +
+# CRC-8 on _lin_tones's code; each front over the c16 gate threshold and LAMBDA_THR.
+#   one   the head front and copy 1 alone
+#   comb  the head front; copy 1, else copies 1 and 2 combined (log-likelihoods added)
+#   any   comb, else the mid front and both copies combined (the head front missed)
+DIV_SETS = [2.5, 5.0]  # D, seconds
+
+
+def div_trial(D, thr, chan, snr, seed):
+    k, c, nh = 12, 8, 24
+    m, rate, pat = GATE_FRONTS["c16"]
+    pat = np.asarray(pat)
+    mid = pat[::-1]
+    g = front_grid(m, rate)
+    rng = np.random.default_rng(seed)
+    lead = int(rng.uniform(0.3, 1.0) * FS)
+    info = rng.integers(0, 2, k).astype(np.uint8)
+    word = np.concatenate([info, crc(info, c)])
+    _, book = _lin_tones(k + c, nh, m)
+    hdr = book[int(word @ (1 << np.arange(k + c - 1, -1, -1)))]
+    n_mid = int(round(D * rate))  # the mid front's first row
+    fill = n_mid - len(pat) - nh
+    sym = np.concatenate([pat, hdr, rng.integers(0, m, fill), mid, hdr, rng.integers(0, m, int(BODY_S * rate))])
+    y, cfo = _channel(cpm.tones(g, sym), lead, chan, snr, seed, rng)
+    T = g.T
+
+    def found(p, at):
+        a0 = at - T
+        sc, s0, f = front_detect(g, p, y[a0:at + (len(p) + 1) * T])
+        s0 += a0
+        ok = (abs(s0 - at) <= T // 2 and abs(f - cfo) <= rate / 2 and sc >= thr
+              and front_lambda(g, p, y, s0, f) > LAMBDA_THR)
+        return (refine(g, p, y, s0, f) if ok else None)
+
+    def metric(s, f, row):
+        return cpm.tone_metric(g, cpm._energies(g, y, s + row * T, nh, f), "lock")[np.arange(nh), book].sum(axis=1)
+
+    def right(score):
+        best = int(np.argmax(score))
+        got = ((best >> np.arange(k + c - 1, -1, -1)) & 1).astype(np.uint8)
+        return bool((crc(got[:k], c) == got[k:]).all() and (got[:k] == info).all())
+
+    head, midf = found(pat, lead), found(mid, lead + n_mid * T)
+    out = {f"div{D:g}/one": False, f"div{D:g}/comb": False, f"div{D:g}/any": False}
+    if head is not None:
+        s, f = head
+        m1 = metric(s, f, len(pat))
+        out[f"div{D:g}/one"] = right(m1)
+        out[f"div{D:g}/comb"] = out[f"div{D:g}/one"] or right(m1 + metric(s, f, n_mid + len(mid)))
+    out[f"div{D:g}/any"] = out[f"div{D:g}/comb"]
+    if not out[f"div{D:g}/any"] and midf is not None:
+        s, f = midf
+        out[f"div{D:g}/any"] = right(metric(s, f, len(mid)) + metric(s, f, len(mid) - n_mid))
+    return out
+
+
 def hop_scores(args):
     """10 s of noise -> every T / 4 hop's best score (over CFO) over the floor:
     each one is a header read a gated receiver makes."""
@@ -414,6 +482,8 @@ def trial(args):
         return {**{a: 1.0 - p for a, p in zip(arms, fail)}, "#dt": s0 - lead, "#df": f - cfo}
     if kind == "code":
         return code_trial(key, extra_args, chan, snr, seed)
+    if kind == "div":
+        return div_trial(key, extra_args[8], chan, snr, seed)
     if kind == "gate":
         (name, nh), thr = key, extra_args  # thr: {c: threshold}
         m, rate, pat = GATE_FRONTS[name]
@@ -488,9 +558,9 @@ def main():
                 thr[n] = max(pool.map(noise_max, [((*U_GRID, n), pat, s) for s in range(NOISE_S // 10)]))
                 print(f"u{n}: {n / U_GRID[1]:.2f} s, noise max {thr[n]:.3f} ({NOISE_S} s)", flush=True)
             sets += [("hdr", h, (U_FRONT[h[0]], thr[h[0]])) for h in HEADERS]
-        if {"gate", "code"} & set(a.kinds):
+        if {"gate", "code", "div"} & set(a.kinds):
             gthr = {}
-            used = [f for f, _ in GATE_HEADERS] * ("gate" in a.kinds) + [c[0] for c in CODE_SETS] * ("code" in a.kinds)
+            used = [f for f, _ in GATE_HEADERS] * ("gate" in a.kinds) + [c[0] for c in CODE_SETS] * ("code" in a.kinds) + ["c16"] * ("div" in a.kinds)
             for name in dict.fromkeys(used):
                 m, rate, pat = GATE_FRONTS[name]
                 sc = np.concatenate([np.asarray(v) for v in pool.map(
@@ -504,6 +574,8 @@ def main():
                 sets += [("gate", h, gthr[h[0]]) for h in GATE_HEADERS]
             if "code" in a.kinds:
                 sets += [("code", c, gthr[c[0]]) for c in CODE_SETS]
+            if "div" in a.kinds:
+                sets += [("div", d, gthr["c16"]) for d in DIV_SETS]
         sets += [("ofdm", b, None) for b in OFDM_BURST if "ofdm" in a.kinds]
         sets += [("cpm", g, None) for g in CPM_GRIDS if "cpm" in a.kinds]
         for b in OFDM_BURST:
