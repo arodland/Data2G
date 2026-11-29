@@ -505,6 +505,7 @@ def _faded_cpm(seed):
     return y, receive_any(y, lead=int(PS.PAD_S * PS.FS) + PS.FS // 2), int(PS.PAD_S * PS.FS), PS.CFO_HZ
 
 
+@pytest.mark.own_sync("cpm.prime_lock on the burst's own copies (a floor grid's priming is front.prime_any)")
 @pytest.mark.hf_only("seed 2 is picked as a burst blind acquisition loses on HF mpp at -17 dB; at 16 kHz other seeds are")
 def test_prime_lock_finds_what_blind_acquisition_lost():
     """Seed 2: no blind path locks (the front faded); in a +-0.15 s window at
@@ -516,6 +517,7 @@ def test_prime_lock_finds_what_blind_acquisition_lost():
     assert lock["score"] >= cpm.PRIME_LLR
 
 
+@pytest.mark.own_sync("cpm.prime_lock on the burst's own copies (a floor grid's priming is front.prime_any)")
 def test_prime_lock_on_noise():
     rng = np.random.default_rng(3)
     for g in cpm.GRIDS.values():
@@ -536,6 +538,7 @@ def test_reply_slot():
     assert s.nod_window(10.0) == pytest.approx((10.35 - s.NOD_HALF_S, 10.35 + s.NOD_HALF_S))  # the median
 
 
+@pytest.mark.own_sync("cpm.prime_lock on the burst's own copies (a floor grid's priming is front.prime_any)")
 def test_cpp_prime_lock_matches(native, pure):
     for seed in range(6):
         y, _, p0, cfo = _faded_cpm(seed)
@@ -569,9 +572,13 @@ def test_receiver_expected_slot():
     assert not _stream(Receiver(receive_accept(), cpm_grids=tuple(cpm.GRIDS)), y)
     ev = _stream(Receiver(receive_accept(), cpm_grids=tuple(cpm.GRIDS)), y, (["c16r25"], p0 - WIN, p0 + WIN, cfo))
     assert [k for k, _ in ev] == ["header", "burst"]
-    assert ev[0][1]["start"] == p0 and ev[1][1]["rx"] is not None and ev[1][1]["rx"]["spec"].name == "fsk16r25-r1/3"
+    from data2g import front
+
+    step = cpm.GRIDS["c16r25"].T // 32 if front.ENABLED else 0  # (the front's refine grid: front.refine)
+    assert abs(ev[0][1]["start"] - (p0 + front.cpm_lead("c16r25"))) <= step and ev[1][1]["rx"] is not None and ev[1][1]["rx"]["spec"].name == "fsk16r25-r1/3"
 
 
+@pytest.mark.own_sync("cpm.prime_lock on the burst's own copies (a floor grid's priming is front.prime_any)")
 @pytest.mark.hf_only("seed 2 is picked as a burst blind acquisition loses on HF mpp at -17 dB; at 16 kHz other seeds are")
 def test_receiver_expected_slot_one_grid_a_hop(monkeypatch):
     """Three grids expected, one prime_lock a search hop (the Pi's hop

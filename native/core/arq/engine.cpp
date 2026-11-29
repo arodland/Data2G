@@ -1070,11 +1070,17 @@ void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
             // the burst's span: its lead-in (the header's start, stream_end
             // samples ago being now, t) to its end (engine.py)
             const Mode* m = mode(spec_name(h->header));
+            // from its head (a universal front's lock) or else its lead-in; an OFDM burst heard without a front
+            // under the switch (a CAP_NOFRONT peer's) is the front's length shorter (engine.py's _heard_span)
+            const auto head = h->header.head();
             const double start =
-                t - static_cast<double>(h->stream_end - h->header.start() + config::LEADIN_SAMPLES) / config::FS;
-            noise_.mark(start, start + (m ? burst_seconds(*m, h->header.n_cw()) : MAX_BURST_S));
-            span_ = m ? std::optional(Span{start, start + burst_seconds(*m, h->header.n_cw()), std::string(m->name)})
-                      : std::nullopt;
+                head ? t - static_cast<double>(h->stream_end - *head) / config::FS
+                     : t - static_cast<double>(h->stream_end - h->header.start() + config::LEADIN_SAMPLES) / config::FS;
+            double secs = m ? burst_seconds(*m, h->header.n_cw()) : 0.0;
+            if (m && front::enabled() && !head && !m->is_cpm())
+                secs -= static_cast<double>(front::ofdm_samples()) / config::FS;
+            noise_.mark(start, start + (m ? secs : MAX_BURST_S));
+            span_ = m ? std::optional(Span{start, start + secs, std::string(m->name)}) : std::nullopt;
             pending_resolve();  // a superseded header's
             // PENDING on a CONNECT header whose callee hash matches a registered call (docs/pending-header.md)
             if (m && !pend_ && session_->state == SessionState::LISTEN && pending != "off") {

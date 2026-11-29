@@ -75,9 +75,12 @@ def test_accept_caps_codewords_by_burst_length():
     a = modem.Accept.of(["qpsk-r1/5", "w48-qpsk-r1/2"], max_secs=10)
     lim = dict(a.max_cw)
     # qpsk-r1/5: 8 frames (1.15 s at HF's numerology) a codeword after ~0.4 s
-    # of preamble and header: the most whose burst fits 10 s (8 on HF)
+    # of preamble and header: the most whose burst fits 10 s (8 on HF). The cap is on the header's claim: the
+    # burst behind its universal front (data2g.front), which a burst planned with the front within it
+    from data2g import front
+
     spec = SUBMODES["qpsk-r1/5"]
-    fits = max(n for n in range(1, 64) if modem.burst_seconds(spec, n) <= 10)
+    fits = max(n for n in range(1, 64) if modem.burst_seconds(spec, n) - front.ENABLED * front.ofdm_samples() / FS <= 10)
     assert lim["qpsk-r1/5"] == fits and (FS != 8000 or fits == 8) and a.bands == ["w", "w48"]
     assert "qpsk-r1/5" not in dict(modem.Accept.of(["qpsk-r1/5"], max_secs=1).max_cw)
 
@@ -159,6 +162,7 @@ def test_a_half_arrived_header_is_waited_for_not_misread():
 
 @pytest.mark.hf_only("its false headers are a seed-picked chance under HF's CRC seed and 8 kHz samples; "
                      "FM's seed meets none, so the run-on it guards never starts")
+@pytest.mark.pinned_draws("a cut whose data reads as a false header claiming ~5.5 s")
 def test_busy_ends_with_the_signal_not_a_false_headers_claim(monkeypatch):
     """A burst whose preamble was missed reads as false headers claiming up
     to 15 s past where the audio ends. BUSY (Receiver.channel_busy, what the
@@ -187,7 +191,10 @@ def test_busy_ends_with_the_signal_not_a_false_headers_claim(monkeypatch):
     _whole_buffer_search(monkeypatch)
     rng = np.random.default_rng(1)
     x = PHY.tx_audio(O.burst("qpsk-r1/2", 20, rng))
-    cut = x[BANDS["w"].preamble_samples + modem.header_samples("w") + 800 + int(rng.integers(0, 3000)):]
+    from data2g import front
+
+    lead = front.ofdm_samples() * front.ENABLED  # (the universal front ahead of the lead-in)
+    cut = x[lead + BANDS["w"].preamble_samples + modem.header_samples("w") + 800 + int(rng.integers(0, 3000)):]
     y = np.concatenate([np.zeros(FS * 20), cut, np.zeros(FS * 12)])
     y = hfchannel.awgn(y, 20.0, seed=1, s_power=hfchannel.active_power(x))
     end = FS * 20 + len(cut)
@@ -196,6 +203,7 @@ def test_busy_ends_with_the_signal_not_a_false_headers_claim(monkeypatch):
     def after(release_s):
         monkeypatch.setattr(Receiver, "RELEASE_S", release_s)
         r = Receiver(Engine("W1AW", seed=1).accept)
+        r.band_search = True  # (under the universal front: a CAP_NOFRONT session's search, which can false-lock)
         busy_after = held_after = 0.0
         for i in range(0, len(y), FS // 50):
             r.feed(y[i:i + FS // 50])
@@ -259,7 +267,7 @@ def test_a_burst_whose_head_faded_is_found_from_its_header_copy():
     import sys
     from pathlib import Path
 
-    from data2g import cpm
+    from data2g import cpm, front
     from data2g.arq import phy as PHY
     from data2g.arq.modes import MODES
     from data2g.config import BANDS, LEADIN_SAMPLES
@@ -272,10 +280,11 @@ def test_a_burst_whose_head_faded_is_found_from_its_header_copy():
         b = O.burst(name, n, np.random.default_rng(3))
         x = PHY.tx_audio(b)
         sb = MODES[name].sync_band
-        head = LEADIN_SAMPLES + BANDS[sb].preamble_samples + modem.header_samples(sb)
+        head = front.ofdm_samples() * front.ENABLED + LEADIN_SAMPLES + BANDS[sb].preamble_samples + modem.header_samples(sb)
         x = np.concatenate([np.zeros(2 * FS), np.zeros(head), x[head:], np.zeros(2 * FS)])
         y = hfchannel.awgn(hfchannel.freq_shift(x, CFO_HZ), 10, seed=2, s_power=hfchannel.active_power(x))
         rx = receiver.Receiver(acc, cpm_grids=tuple(cpm.GRIDS))
+        rx.band_search = True  # (under the universal front the copy lock is a CAP_NOFRONT session's)
         got = [ev for i in range(0, len(y), FS // 10) for k, ev in rx.feed(y[i:i + FS // 10]) if k == "burst"]
         ok = [ev for ev in got if ev["rx"] is not None and ev["rx"]["spec"].name == name
               and all(PHY.ModemRx(ev["rx"], {}).decode(i, s.mask_id, 0, None) == s.payload
@@ -286,6 +295,7 @@ def test_a_burst_whose_head_faded_is_found_from_its_header_copy():
     assert not [k for i in range(0, len(y), FS // 10) for k, _ in rx.feed(y[i:i + FS // 10])]
 
 
+@pytest.mark.own_sync("cpm.find / find_mid / late_lock / confirm on the burst's own copies")
 def test_a_cpm_burst_whose_first_header_copy_faded_locks_on_both():
     """Front sync clear, first header copy lost (a fade): cpm.find waits for
     the second copy (a candidate before it, a lock from both after), and the
@@ -319,6 +329,7 @@ def test_a_cpm_burst_whose_first_header_copy_faded_locks_on_both():
         assert lock["header_end"] - lock["start"] == (cpm.layout(g.name, cpm.stream_symbols(g.name, n - 1, False))
                                                       .hdr_rows[1][-1] + 1) * g.T, name
         rx = receiver.Receiver(acc, cpm_grids=tuple(cpm.GRIDS))
+        rx.band_search = True  # (under the universal front the copy lock is a CAP_NOFRONT session's)
         got = [ev for i in range(0, len(y), FS // 10) for k, ev in rx.feed(y[i:i + FS // 10]) if k == "burst"]
         ok = [ev for ev in got if ev["rx"] is not None and ev["rx"]["spec"].name == name
               and all(PHY.ModemRx(ev["rx"], {}).decode(i, s.mask_id, 0, None) == s.payload
@@ -326,6 +337,7 @@ def test_a_cpm_burst_whose_first_header_copy_faded_locks_on_both():
         assert ok, (name, [ev["header"]["spec"].name for ev in got])
 
 
+@pytest.mark.own_sync("cpm.find / find_mid / late_lock / confirm on the burst's own copies")
 def test_a_cpm_early_lock_is_let_go_when_its_second_header_copy_is_not_there():
     """An early lock (front + header copy 1) held BUSY to the end its word
     claimed whatever followed. Its mid block and second header copy are known
@@ -368,6 +380,7 @@ def test_a_cpm_early_lock_is_let_go_when_its_second_header_copy_is_not_there():
                            for i, s in enumerate(b.slots)), name
 
 
+@pytest.mark.own_sync("cpm.find / find_mid / late_lock / confirm on the burst's own copies")
 def test_a_cpm_burst_whose_front_faded_locks_on_its_mid_block():
     """Front sync block and first header copy lost (a fade): cpm.find
     misses, find_mid locks from the mid block and both header copies (a
@@ -397,6 +410,7 @@ def test_a_cpm_burst_whose_front_faded_locks_on_its_mid_block():
         assert lock is not None and lock["spec"].name == name and lock["n_data"] == n - 1, (name, lock)
         assert abs(lock["start"] - lead) < g.T // 4, (name, lock["start"])
         rx = receiver.Receiver(acc, cpm_grids=tuple(cpm.GRIDS))
+        rx.band_search = True  # (under the universal front the copy lock is a CAP_NOFRONT session's)
         got = [ev for i in range(0, len(y), FS // 10) for k, ev in rx.feed(y[i:i + FS // 10]) if k == "burst"]
         ok = [ev for ev in got if ev["rx"] is not None and ev["rx"]["spec"].name == name
               and all(PHY.ModemRx(ev["rx"], {}).decode(i, s.mask_id, 0, None) == s.payload

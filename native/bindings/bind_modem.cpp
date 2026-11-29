@@ -113,6 +113,7 @@ py::dict lock_dict(const modem::Lock& l) {
         d["copy"] = c;
     }
     if (l.connect_hash) d["connect_hash"] = *l.connect_hash;
+    if (l.head) d["head"] = *l.head;
     return d;
 }
 
@@ -136,6 +137,7 @@ modem::Lock lock_of(const py::dict& d) {
         l.copy = modem::CopyRef{c["word"].cast<int>(), c["pc"].cast<std::int64_t>()};
     }
     if (d.contains("connect_hash") && !d["connect_hash"].is_none()) l.connect_hash = d["connect_hash"].cast<int>();
+    if (d.contains("head")) l.head = d["head"].cast<std::int64_t>();
     return l;
 }
 

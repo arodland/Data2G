@@ -40,12 +40,14 @@ def test_the_header_does_not_read_as_its_own_copy():
     header's own shape (the preamble's last repeat, the header, the header pilot), so a preamble hypothesis two
     frames and a symbol early read the real header as its copy and held the receiver (test_receiver's false
     lock on data, seed 0)."""
+    from data2g import front  # (the burst behind its universal front, if on)
+
     from data2g.config import BANDS, FRAME_SAMPLES, LEADIN_SAMPLES, NSYM
     from data2g.waveform import dsp
 
     spec = SUBMODES["qpsk-r1/2"]
     rng = np.random.default_rng(1)
-    x = modem.modulate([rng.bytes(codes.payload_bytes(spec)) for _ in range(2)], spec)
+    x = modem.modulate([rng.bytes(codes.payload_bytes(spec)) for _ in range(2)], spec)[front.ofdm_lead():]
     z = dsp.to_baseband(hfchannel.awgn(x, 20, seed=2, s_power=1.0))
     start = LEADIN_SAMPLES
     p0 = start + BANDS["w"].preamble_samples + modem.header_samples("w")
@@ -87,12 +89,14 @@ def test_a_tone_raises_its_own_carriers_noise_alone(tone_hz):
     """A steady tone 25 dB over the floor in 50 Hz (interference.PRESETS["carriers"]' level), on an odd carrier
     (2200 Hz), an even carrier (2150 Hz), or between two (825 Hz): the band's noise stays the floor's, the tone's
     carriers get their own, and the burst decodes."""
+    from data2g import front  # (the burst behind its universal front, if on)
+
     from data2g.config import FS, LEADIN_SAMPLES
 
     spec = SUBMODES["w48-qpsk-r1/3"]
     rng = np.random.default_rng(3)
     pl = [rng.bytes(codes.payload_bytes(spec)) for _ in range(4)]
-    x = np.concatenate([np.zeros(2400), modem.modulate(pl, spec), np.zeros(2400)])
+    x = np.concatenate([np.zeros(2400), modem.modulate(pl, spec)[front.ofdm_lead():], np.zeros(2400)])
     sigma = np.sqrt(np.mean(x**2) / 10**0.5 / (2500 / (FS / 2)))  # 5 dB in 2500 Hz
     y = x + np.random.default_rng(4).normal(scale=sigma, size=len(x))
     known = dict(start=2400 + LEADIN_SAMPLES, cfo=0.0, spec=spec, n_cw=4)
@@ -141,12 +145,14 @@ def test_find_copy_weighs_the_bins_a_tone_leaves_noisy():
     -4 dB: the tone's cross terms with the noise, largest in the bins it leaks into, took the search's grid
     places, and this burst's copy (its preamble and first header lost) was not found; weighed by each bin's noise
     level (_copy_row_weights), it is."""
+    from data2g import front  # (the burst behind its universal front, if on)
+
     from data2g.config import BANDS, FS, LEADIN_SAMPLES
 
     spec = SUBMODES["qpsk-r1/2"]
     rng = np.random.default_rng(9)
     pl = [rng.bytes(codes.payload_bytes(spec)) for _ in range(3)]
-    x = np.concatenate([np.zeros(8000), modem.modulate(pl, spec), np.zeros(8000)])
+    x = np.concatenate([np.zeros(8000), modem.modulate(pl, spec)[front.ofdm_lead():], np.zeros(8000)])
     start = 8000 + LEADIN_SAMPLES
     x[start:start + BANDS["w"].preamble_samples + modem.header_samples("w")] = 0  # the head lost
     y = hfchannel.apply_channel(x, snr_db=-4, fading_preset="mpp", seed=7)
@@ -160,12 +166,14 @@ def test_find_copy_weighs_the_bins_a_tone_leaves_noisy():
 def test_a_slow_channel_is_estimated_separably_and_alike(monkeypatch):
     """On wide delay supports (> 52 samples) or narrow bands, spreads up to SC_SEP_HZ get the separable estimate;
     on w48 mpp (delay span <= 52 samples) Slepian handles all spreads and agrees closely with separable."""
+    from data2g import front  # (the burst behind its universal front, if on)
+
     from data2g.config import LEADIN_SAMPLES
 
     spec = SUBMODES["w48-qpsk-r1/2"]
     rng = np.random.default_rng(2)
     pl = [rng.bytes(codes.payload_bytes(spec)) for _ in range(4)]
-    x = np.concatenate([np.zeros(2400), modem.modulate(pl, spec), np.zeros(2400)])
+    x = np.concatenate([np.zeros(2400), modem.modulate(pl, spec)[front.ofdm_lead():], np.zeros(2400)])
     y = hfchannel.apply_channel(x, snr_db=15, fading_preset="mpp", seed=3)
     known = dict(start=2400 + LEADIN_SAMPLES, cfo=0.0, spec=spec, n_cw=4)
     r = modem.receive(y, known=known)

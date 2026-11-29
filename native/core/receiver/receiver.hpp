@@ -60,6 +60,8 @@ struct Pending {
     int n_cw() const;  // CPM: slots, control included
     bool copy() const { return !is_cpm() && ofdm().copy.has_value(); }
     std::optional<int> connect_hash() const { return is_cpm() ? cpm().connect_hash : ofdm().connect_hash; }
+    // a universal front's lock: its transmission's first sample (front.hpp)
+    std::optional<std::int64_t> head() const { return is_cpm() ? cpm().head : ofdm().head; }
     void shift(std::int64_t d);  // every position (but a CPM header_end) by d
 };
 
@@ -236,7 +238,7 @@ private:
     modem::Accept accept_;
     std::vector<std::string_view> bands_;
     std::vector<const cpm::Grid*> grids_;
-    std::int64_t min_search_, keep_, hold_;
+    std::int64_t min_search_, min_scan_, keep_, hold_;
     std::vector<Detector> detectors_;
     std::vector<SenseComb> sense_combs_;
     std::optional<audio::Blanker> blanker_;

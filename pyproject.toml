@@ -33,5 +33,7 @@ include = ["data2g*"]
 [tool.pytest.ini_options]
 markers = ["slow: long-running Monte Carlo checks",
            "hf_only(reason): an HF calibration; skipped under another DATA2G_PROFILE (tests/conftest.py)",
-           "python_only(reason): a Python feature native has not got yet; skipped under --native (tests/conftest.py)"]
+           "python_only(reason): a Python feature native has not got yet; skipped under --native (tests/conftest.py)",
+           "own_sync(reason): today's CPM receiver on a burst's own sync; skipped under DATA2G_FRONT=1 (tests/conftest.py)",
+           "pinned_draws(reason): seeds picked for today's format; skipped under DATA2G_FRONT=1 (tests/conftest.py)"]
 addopts = "-m 'not slow' -n auto --dist loadgroup"

@@ -192,12 +192,14 @@ def test_a_steady_tone_does_not_read_as_pilots(band):
     adjacent carriers agree) is what a tone lacks: on a real burst's frame
     grid, the burst's own pilots pass both checks and a strong tone or
     Hand-like 8-FSK at 1530 Hz doesn't (scripts/pilot_metric_study.py)."""
+    from data2g import front  # (the burst behind its universal front, if on)
+
     from data2g import cpm
     from data2g.arq.policy import slots_for
 
     s = SUBMODES[{"w": "qpsk-r1/2", "w48": "w48-qpsk-r1/2", "n10": "n10-qpsk-r1/2", "n4": "n4-qpsk-r1/3"}[band]]
     rng = np.random.default_rng(3)
-    x = modem.modulate([rng.bytes(codes.payload_bytes(s)) for _ in range(slots_for(s, 6.0))], s)
+    x = modem.modulate([rng.bytes(codes.payload_bytes(s)) for _ in range(slots_for(s, 6.0))], s)[front.ofdm_lead():]
     y = np.concatenate([np.zeros(FS), x, np.zeros(FS)])
     lock = modem.find_burst(y, [s.sync_band])
 

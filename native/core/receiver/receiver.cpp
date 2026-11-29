@@ -196,6 +196,7 @@ void Pending::shift(int64_t d) {
         l.end += d;
         l.p0 += d;
         if (l.copy) l.copy->pc += d;
+        if (l.head) *l.head += d;
     }
 }
 
@@ -261,6 +262,8 @@ Receiver::Receiver(modem::Accept accept, std::vector<std::string_view> cpm_grids
     // what a trim keeps (so one still arriving survives it)
     min_search_ = search_span(bands_, cpm_grids);
     keep_ = min_search_ + config::FS;
+    // the least audio a search hop starts on: under the universal front a front scan's tail (receiver.py)
+    min_scan_ = front::enabled() ? front::front_tail() : min_search_;
     // what a trim with nothing found holds: a CPM burst's start until its
     // mid block and second header copy are in (find_mid)
     hold_ = keep_;
@@ -843,7 +846,9 @@ std::optional<Pending> Receiver::find_front() {
             }
             take();
             try {
-                return Pending{modem::find_front(buf_, at, h.cfo, band, &accept_)};
+                auto l = modem::find_front(buf_, at, h.cfo, band, &accept_);
+                l.head = loc.start;  // (its transmission's start: the engine's span)
+                return Pending{l};
             } catch (const modem::SyncError&) {
             }
             // its own header read failed: the band's search and copy in its window (_ofdm_search's rescue)
@@ -855,6 +860,7 @@ std::optional<Pending> Receiver::find_front() {
                                                                                     static_cast<std::size_t>(w1 - w0)),
                                             one, &accept_)};
                 p.shift(w0);
+                std::get<0>(p.lock).head = loc.start;
                 return p;
             } catch (const modem::SyncError&) {
             }
@@ -865,6 +871,7 @@ std::optional<Pending> Receiver::find_front() {
                 if (c && c->start < at - w0 + 2 * config::NSYM + config::LEADIN_SAMPLES) {
                     Pending p{*c};
                     p.shift(w0);
+                    std::get<0>(p.lock).head = loc.start;
                     return p;
                 }
             }
@@ -1024,12 +1031,12 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
     while (true) {
         if (!pending_) {
             // a burst's end is checked on every call; new preambles only every HOP samples
-            if (len() < min_search_ || fresh_ < HOP) break;
+            if (len() < min_scan_ || fresh_ < HOP) break;
             fresh_ %= HOP;
             // digital silence has no noise to normalize by, and filter
             // ringing then reads as preambles
             {
-                const auto tail = std::span<const double>(buf_).last(static_cast<std::size_t>(min_search_));
+                const auto tail = std::span<const double>(buf_).last(static_cast<std::size_t>(min_scan_));
                 std::vector<double> sq(tail.size());
                 for (std::size_t i = 0; i < tail.size(); ++i) sq[i] = tail[i] * tail[i];
                 if (std::sqrt(mean(sq)) < SILENCE_RMS) {

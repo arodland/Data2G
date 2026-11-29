@@ -230,6 +230,8 @@ struct Lock {
     double cfo = 0.0;
     std::optional<CopyRef> copy;      // set by find_copy
     std::optional<int> connect_hash;  // set for CONNECT_HEADER words (docs/pending-header.md)
+    // a universal front's lock (front.hpp): its transmission's first sample, the front's (receiver::Receiver)
+    std::optional<std::int64_t> head;
 };
 Lock find_burst(std::span<const double> x, std::span<const std::string_view> bands = {},
                 const Accept* accept = nullptr, std::span<const BandStat> stats = {});

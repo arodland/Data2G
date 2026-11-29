@@ -413,7 +413,7 @@ namespace {
 // cpm._front_audio: the head on the floor grid, the stream's rows on the burst's, a dup burst's second copy
 // inside them; one phase-continuous constant-envelope signal (unit RMS), no glide (as Python's).
 std::vector<double> front_audio(const Spec& s, const std::vector<int>& stream, int n_data, bool dup,
-                                std::optional<int> connect_hash) {
+                                std::optional<int> connect_hash, double glide) {
     const Grid &g = grid_of(s), &h = front::floor_grid();
     const auto hdr = front::floor_header_for(s, n_data, dup, connect_hash);
     std::vector<std::pair<const Grid*, std::vector<int>>> segs;
@@ -427,16 +427,31 @@ std::vector<double> front_audio(const Spec& s, const std::vector<int>& stream, i
     } else {
         segs.emplace_back(&g, stream);
     }
-    std::vector<double> x;
-    double acc = 0.0;  // np.cumsum: sequential
+    std::vector<double> f;  // the frequency track, a sample a step
     for (const auto& [sg, sym] : segs)
-        for (const int t : sym) {
-            const double f = sg->f0 + static_cast<double>(t) * sg->rate;
-            for (int k = 0; k < sg->T; ++k) {
-                acc += f;
-                x.push_back(std::numbers::sqrt2 * std::cos(2 * PI * acc / FS));
-            }
+        for (const int t : sym) f.insert(f.end(), static_cast<std::size_t>(sg->T), sg->f0 + static_cast<double>(t) * sg->rate);
+    const int ng = static_cast<int>(glide * g.T);  // smoothed as tones(): np.convolve of the edge-padded track
+    if (ng > 1) {
+        std::vector<double> w(ng);
+        double sum = 0.0;
+        for (int j = 0; j < ng; ++j) sum += w[j] = 0.5 - 0.5 * std::cos(2 * PI * (j + 1) / (ng + 1));
+        for (auto& v : w) v /= sum;
+        const auto L = static_cast<std::int64_t>(f.size());
+        std::vector<double> sm(f.size());
+        for (std::int64_t i = 0; i < L; ++i) {
+            const std::int64_t c = i + ng + (ng - 1) / 2;
+            double a = 0.0;
+            for (int j = 0; j < ng; ++j) a += f[static_cast<std::size_t>(std::clamp<std::int64_t>(c - j - ng, 0, L - 1))] * w[j];
+            sm[static_cast<std::size_t>(i)] = a;
         }
+        f = std::move(sm);
+    }
+    std::vector<double> x(f.size());
+    double acc = 0.0;  // np.cumsum: sequential
+    for (std::size_t i = 0; i < f.size(); ++i) {
+        acc += f[i];
+        x[i] = std::numbers::sqrt2 * std::cos(2 * PI * acc / FS);
+    }
     const int n_ramp = static_cast<int>(tables::CPM.ramp_s * FS);
     const std::size_t n = x.size();
     for (int i = 0; i < n_ramp && static_cast<std::size_t>(i) < n; ++i) {
@@ -469,7 +484,8 @@ std::vector<double> modulate(const Spec& s, const std::vector<std::vector<std::u
         const auto t = to_tones(g, c);
         stream.insert(stream.end(), t.begin(), t.end());
     }
-    if (front::enabled() && !front::is_light(g.name)) return front_audio(s, stream, n_data, dup, connect_hash);
+    if (front::enabled() && !front::is_light(g.name))
+        return front_audio(s, stream, n_data, dup, connect_hash, tx_filter(g, cap).glide);
     const Layout L = layout(g, static_cast<int>(stream.size()));
     std::vector<int> sym(L.n);
     for (std::size_t i = 0; i < L.sync_rows.size(); ++i) sym[L.sync_rows[i]] = L.sync_tones[i];

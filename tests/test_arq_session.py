@@ -12,6 +12,7 @@ from data2g.arq import link as L
 from data2g.arq import session as S
 
 from test_arq import MODES, FakeRx
+from conftest import cpm_rx
 
 PTT_S, HEADER_S, DECODE_S = 0.1, 0.25, 0.2
 
@@ -661,7 +662,7 @@ def test_compact_connect_over_the_cpm_modem():
     spec = REAL[retry.submode]
     y = np.concatenate([np.zeros(2000), PHY.tx_audio(retry), np.zeros(2000)])
     y += np.random.default_rng(1).normal(0, 0.05, len(y))
-    rx = PHY.ModemRx(cpm.receive(y, cpm.find(cpm.GRIDS[spec.grid], y)), {})
+    rx = PHY.ModemRx(cpm_rx(y, spec.grid), {})
     assert rx.decode(0, L.ctl_mask(0, 0), 0, None) is None  # the plain connect mask misses it
     b.on_rx(rx, t + 6.0)
     ack = b.poll(t + 6.0)

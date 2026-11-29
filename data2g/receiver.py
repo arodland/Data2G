@@ -424,6 +424,12 @@ class Receiver:
         # what a trim keeps (so one still arriving survives it)
         self.min_search = search_span(self.bands, cpm_grids)
         self.keep = self.min_search + FS
+        from . import front
+
+        # the least audio a search hop starts on: under the universal front a front scan's tail (each hit
+        # waits for its own header); else min_search. With min_search the front's first hop after a reset came
+        # at 2.3 s and held data2g_on_air that long (test_sense_holds_after_a_reset_until_a_full_reading)
+        self.min_scan = front.FRONT_TAIL if front.ENABLED else self.min_search
         # what a trim with nothing found holds: a CPM burst's start until its
         # mid block and second header copy are in (find_mid)
         from . import front
@@ -1002,20 +1008,21 @@ class Receiver:
                     continue
                 self.front_wait.remove(h)
                 try:
-                    return modem.find_front(self.buf, front.ofdm_end(loc), h.cfo, h.band, self.accept)
+                    return dict(modem.find_front(self.buf, front.ofdm_end(loc), h.cfo, h.band, self.accept),
+                                head=loc.start)  # (its transmission's start: the engine's span)
                 except modem.SyncError:
                     pass
                 # its own header read failed: the band's search and copy in its window (_ofdm_search's rescue)
                 w0 = max(0, front.ofdm_end(loc) - self.MARGIN)
                 win = self.buf[w0:front.ofdm_end(loc) + modem.LEADIN_SAMPLES + modem.head_samples(h.band) + 4 * modem.M]
                 try:  # (a suspect header stands: the front says a burst is there, and pilots / release judge it)
-                    return _shift(modem.find_burst(win, [h.band], self.accept), w0)
+                    return dict(_shift(modem.find_burst(win, [h.band], self.accept), w0), head=loc.start)
                 except modem.SyncError:
                     pass
                 if h.band in modem.HEADER_COPY_BANDS:
                     c = modem.find_copy(self.buf[w0:], h.band, self.accept)
                     if c is not None and c["start"] < front.ofdm_end(loc) - w0 + 2 * modem.NSYM + modem.LEADIN_SAMPLES:
-                        return _shift(c, w0)
+                        return dict(_shift(c, w0), head=loc.start)
                 continue
             if end < h.start + front.floor_head_samples():  # its header (a mid hit's: the second copy's)
                 continue
@@ -1087,14 +1094,14 @@ class Receiver:
             if self.pending is None:
                 # a burst's end is checked on every call (the reply waits on
                 # it); new preambles only every HOP samples
-                if len(self.buf) < self.min_search or self.fresh < self.HOP:
+                if len(self.buf) < self.min_scan or self.fresh < self.HOP:
                     break
                 self.fresh %= self.HOP
                 # digital silence (a muted or looped-back input) has no noise
                 # to normalize by, and filter ringing then reads as preambles
                 # (a burst's own tail read as a header at 1e-6 noise). A
                 # radio's noise at the sound card is far above -80 dBFS.
-                if np.sqrt(np.mean(self.buf[-self.min_search :] ** 2)) < SILENCE_RMS:
+                if np.sqrt(np.mean(self.buf[-self.min_scan :] ** 2)) < SILENCE_RMS:
                     self._present = self._blind = False
                     self._trim(self.keep)
                     for d in self.detectors.values():  # no noise level in silence: skip it

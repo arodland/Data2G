@@ -812,7 +812,10 @@ def test_lost_burst_is_a_ref():
     x = (2.2 if PROFILE == "hf" else FM_TX_PEAK) * np.concatenate(out)  # back to ~unit RMS (test_engine.run_pair)
     rng = np.random.default_rng(0)
     y = np.concatenate([np.zeros(FS), x, np.zeros(2 * FS)])
-    y[FS + int(0.297 * FS):FS + len(x)] = 0.0  # gone after its header
+    from data2g import front
+
+    cut = FS + front.ofdm_samples() * front.ENABLED + int(0.297 * FS)  # (after the universal front, if on)
+    y[cut:FS + len(x)] = 0.0  # gone after its header
     y += rng.normal(0, 0.05, len(y))
     a = Engine("W1AW", seed=1, kiss=KissLink())
     lines = []

@@ -583,7 +583,7 @@ def modulate(spec: CpmSpec, coded: list, dup: bool, cap: int = 0, connect_hash: 
     n_data = len(coded) - 1 - dup
     stream = np.concatenate([to_tones(g, c) for c in coded])
     if front.ENABLED and spec.grid not in front.LIGHT_GRIDS:
-        return bandpass(g, _front_audio(spec, stream, n_data, dup, connect_hash), cap)
+        return bandpass(g, _front_audio(spec, stream, n_data, dup, connect_hash, tx_filter(g.name, cap).glide), cap)
     lay = layout(spec.grid, len(stream))
     sym = np.empty(lay.n, int)
     sym[lay.sync_rows] = lay.sync_tones
@@ -597,10 +597,12 @@ def modulate(spec: CpmSpec, coded: list, dup: bool, cap: int = 0, connect_hash: 
     return x
 
 
-def _front_audio(spec: CpmSpec, stream: np.ndarray, n_data: int, dup: bool, connect_hash: int | None) -> np.ndarray:
+def _front_audio(spec: CpmSpec, stream: np.ndarray, n_data: int, dup: bool, connect_hash: int | None,
+                 glide: float = 0.0) -> np.ndarray:
     """The burst under the universal front (data2g.front): the head on the front's grid, the stream's rows on the
     burst's, a dup burst's second copy inside them; one phase-continuous constant-envelope signal (unit RMS).
-    ponytail: no TxFilter.glide (a cap's rounded tone changes); add it if the head's spectrum needs it."""
+    `glide` (TxFilter.glide): the frequency track smoothed over that fraction of the burst grid's symbol, as
+    tones() (without it fsk16r25 at the 500 Hz cap leaked -36 dB against tones()' -37, test_tx_filter_by_cap)."""
     from . import front
 
     g, h = GRIDS[spec.grid], front.FLOOR_GRID
@@ -612,6 +614,10 @@ def _front_audio(spec: CpmSpec, stream: np.ndarray, n_data: int, dup: bool, conn
     else:
         segs.append((g, stream))
     f = np.concatenate([np.repeat(s.f0 + np.asarray(sym, float) * s.rate, s.T) for s, sym in segs if len(sym)])
+    n = int(glide * g.T)
+    if n > 1:
+        w = np.hanning(n + 2)[1:-1]
+        f = np.convolve(np.pad(f, n, mode="edge"), w / w.sum(), mode="same")[n:-n]
     x = np.sqrt(2) * np.cos(2 * np.pi * np.cumsum(f) / FS)
     n_ramp = int(RAMP_S * FS)
     ramp = (1 - np.cos(np.pi * (np.arange(n_ramp) + 0.5) / n_ramp)) / 2

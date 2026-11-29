@@ -95,6 +95,19 @@ def ofdm_samples() -> int:
     return len(FAMILY[0]) * OFDM_GRID.T
 
 
+def ofdm_lead() -> int:
+    """Samples of modem.modulate's audio before its lead-in: the front, or 0 with the switch off."""
+    return ofdm_samples() if ENABLED and config.PROFILE == "hf" else 0
+
+
+def cpm_lead(grid: str) -> int:
+    """Samples of cpm.modulate's audio before a burst's own rows on `grid`: the floor head, a light grid's
+    family front, or 0 with the switch off (a genie's start)."""
+    if not ENABLED:
+        return 0
+    return ofdm_samples() if grid in LIGHT_GRIDS else floor_head_samples()
+
+
 # --- the floor header ---------------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)

@@ -39,7 +39,7 @@ from . import phy as PHY
 from . import ping as PG
 from . import probe as PR
 from . import session as S
-from .modes import MODES, burst_seconds, max_ctl
+from .modes import MODES, burst_seconds, is_cpm, max_ctl
 from .policy import CONNECT, ROBUST_CONNECT, ROBUST_MODES, GearShifter
 
 log = logging.getLogger("data2g.engine")
@@ -191,6 +191,22 @@ def receive_accept(min_header_score: float = 0.0) -> modem.Accept:
             cw = max(cw, min(need, max_codewords(s.sync_band)))
         out.append((n, cw))
     return modem.Accept(tuple(out), a.min_score)
+
+
+def _heard_span(h: dict, t: float, spec) -> tuple[float, float]:
+    """(start s, seconds) of a heard header's transmission, `t` being now (its stream_end): from its head (a
+    universal front's lock: data2g.front) or else its lead-in, for burst_seconds. An OFDM burst heard without a
+    front under the switch (a CAP_NOFRONT peer's) is the front's length shorter."""
+    if "head" in h:
+        start = t - (h["stream_end"] - h["head"]) / FS
+    else:
+        start = t - (h["stream_end"] - h["start"] + LEADIN_SAMPLES) / FS
+    if spec is None:
+        return start, 0.0
+    secs = burst_seconds(spec, h["n_cw"])
+    if front.ENABLED and "head" not in h and not is_cpm(spec):
+        secs -= front.ofdm_samples() / FS
+    return start, secs
 
 
 class Engine:
@@ -933,9 +949,9 @@ class Engine:
                 # the burst's span: its lead-in (the header's start, stream_end
                 # samples ago being now, t) to its end
                 spec = MODES.get(ev["spec"].name)
-                start = t - (ev["stream_end"] - ev["start"] + LEADIN_SAMPLES) / FS
-                self.noise.mark(start, start + (burst_seconds(spec, ev["n_cw"]) if spec else MAX_BURST_S))
-                self._span = (start, start + burst_seconds(spec, ev["n_cw"]), spec.name) if spec else None
+                start, secs = _heard_span(ev, t, spec)
+                self.noise.mark(start, start + (secs if spec else MAX_BURST_S))
+                self._span = (start, start + secs, spec.name) if spec else None
                 self._pending_resolve()  # a superseded header's
                 if self._pend is None and self.session.state == S.LISTEN and self._pending_match(ev):
                     self._pend = [start + burst_seconds(spec, ev["n_cw"]) + PENDING_SLACK_S, False]

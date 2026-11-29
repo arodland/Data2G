@@ -7,6 +7,7 @@ from data2g import codes, hfchannel, modem
 from data2g.arq import phy as PHY
 from data2g.arq.link import Slot, TxBurst
 from data2g.config import SC_BANDS, SUBMODES
+from conftest import cpm_rx
 
 SPEC = SUBMODES["w48-qpsk-r1/2"]
 
@@ -204,6 +205,7 @@ def test_duplicated_control_pair_is_pinned_once_combined():
 
 
 @pytest.mark.hf_only("seed-picked draws at an HF-calibrated SNR on HF channels; FM picks its own on fmchannel")
+@pytest.mark.pinned_draws("draws 1 and 51 fail alone at -1 dB and decode summed")
 def test_a_repeated_control_combines_but_never_reads_as_the_burst_before():
     """decode_repeat (docs/arq.md §3a): a codeword that fails in two bursts
     decodes from their sum. A different burst, summed with a strong earlier
@@ -248,7 +250,7 @@ def test_a_listener_connects_on_two_weak_tries_of_one_connect(monkeypatch):
     for seed in (2, 4):
         y = hfchannel.awgn(np.concatenate([np.zeros(FS // 2), x, np.zeros(FS // 2)]), -15.0, seed=seed,
                            s_power=hfchannel.active_power(x))
-        heard.append(cpm.receive(y, cpm.find(cpm.GRIDS["c16r25"], y)))
+        heard.append(cpm_rx(y, "c16r25"))
     assert all(PHY.ModemRx(r, {}).decode(0, B.COMPACT_CONNECT, 0, None) is None for r in heard)
     b = S.Session("K2XYZ", GearShifter(), rng=random.Random(2))
     b.listen()
