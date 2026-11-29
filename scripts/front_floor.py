@@ -97,6 +97,19 @@ Found (2026-11-28, next at ee34886, 400 trials a point, seeds 375000..375399;
   info bits plus CRC-8; the rest of the extensibility fields need to live
   elsewhere. The header is a bound (random codebook, ML); a real code and
   decoder fit for a Pi will lose some of it.
+- real codes (the code arm, same seeds; CRC widened by log2 L so list
+  decoding keeps the gate's false-accept rate):
+    c16+h24, 12 bits: a random linear code read by exhaustive symbol-wise ML
+      over 2^20 words -15.3 / -8.4 / -12.0 / -12.6, the bound exactly;
+      polar SCL L8 -14.3 / -6.9 / -10.8 / -12.1, L32 -14.4 / -7.2 / -10.9 /
+      -12.0 (BICM on 16 tones: 0.5-1.5 dB).
+    u16+h20, 20 bits: polar L32 -10.3 / -2.6 / -5.4 / -5.8, L8 -10.2 / -2.4 /
+      -4.8 / -5.3, SC -9.9 / -2.0 / -3.9 / -4.0; bound -10.8 / -3.3 / -6.1 /
+      -6.3. u16+h20 at 12 bits, polar L8 -10.7 / -3.3 / -6.4 / -6.5.
+  Against the lowest OFDM mode thresholds (mode_thresholds.json, 10%
+  codeword failure, average power): n10 -9.8 / -2.3 / -4.1 / -3.1, n4 -10.6
+  AWGN. The 20-bit L32 header clears n10 by 0.3-2.7 dB and is 0.3 dB short
+  of n4-ack-8f on AWGN, before the front's ~3 dB PEP credit.
 """
 
 from data2g import threads  # noqa: E402
@@ -105,6 +118,7 @@ threads.limit(1)
 
 import argparse
 import csv
+from functools import lru_cache
 from multiprocessing import Pool
 
 import numpy as np
@@ -201,6 +215,82 @@ GATE_FRONTS = {"u16": (*U_GRID, U_FRONT[16]), "u32": (*U_GRID, U_FRONT[32]),
 # (front, header symbols on the front's tones)
 GATE_HEADERS = [("u16", 12), ("u16", 16), ("u16", 20), ("u32", 24), ("u32", 32), ("u32", 48), ("c16", 12), ("c16", 16),
                 ("c16", 24)]
+
+
+# the code arm: a real header code behind the gated front, CRC-aided polar (data2g.polar) with SCL list L, bit LLRs
+# from cpm's square-law tone metric (BICM, Gray). The receiver takes the first list path whose CRC passes, so a
+# list of L tries L CRCs: C = 8 + log2(L) keeps noise's false accepts at the gate's CRC-8 rate (its threshold).
+# L = 0: a random binary linear code (seeded, systematic-free) read by exhaustive symbol-wise ML over all 2^(k+8)
+# words, then CRC-8: the floor's candidate, whose 16-ary tones BICM serves worst.
+# (front, header symbols, info bits, list size)
+CODE_SETS = [("c16", 24, 12, 0), ("c16", 24, 12, 8), ("c16", 24, 12, 32), ("u16", 12, 12, 1), ("u16", 12, 12, 8), ("u16", 16, 12, 8), ("u16", 16, 20, 8), ("u16", 20, 12, 8),
+             ("u16", 20, 20, 1), ("u16", 20, 20, 8), ("u16", 20, 20, 32)]
+CRC_POLY = {8: 0x07, 9: 0x119, 10: 0x233, 11: 0x385, 13: 0x1CF5}  # x^c implicit; CRC-8 0x07, CRC-10 0x233, CRC-11 0x385
+
+
+def crc(bits: np.ndarray, c: int) -> np.ndarray:
+    """(..., n) bits -> (..., c) CRC bits, MSB first, register starting at all ones."""
+    reg = np.full(bits.shape[:-1], (1 << c) - 1, np.int64)
+    for i in range(bits.shape[-1]):
+        fb = ((reg >> (c - 1)) & 1) ^ bits[..., i]
+        reg = ((reg << 1) & ((1 << c) - 1)) ^ (fb * CRC_POLY[c])
+    return ((reg[..., None] >> np.arange(c - 1, -1, -1)) & 1).astype(np.uint8)
+
+
+@lru_cache(maxsize=2)
+def _lin_tones(k: int, nh: int, m: int) -> tuple:
+    """A random linear code of k info bits on nh m-ary symbols: (generator (k, nh * bits), every word's tones
+    (2^k, nh) uint8, Gray as cpm.to_tones)."""
+    b = int(np.log2(m))
+    G = np.random.default_rng(375 + k).integers(0, 2, (k, nh * b)).astype(np.uint8)
+    words = ((np.arange(1 << k)[:, None] >> np.arange(k - 1, -1, -1)) & 1).astype(np.uint8)
+    cw = np.zeros((1 << k, nh * b), np.uint8)
+    for i in range(k):  # words @ G mod 2, without a 2^k x k x n int temp
+        cw ^= words[:, i:i + 1] * G[i]
+    cw = cw.reshape(1 << k, nh, b)
+    idx = np.zeros((1 << k, nh), np.uint8)
+    for j in range(b):  # MSB first, in uint8 (a matmul's int64 temp was 0.8 GB at k 20)
+        idx = (idx << 1) | cw[:, :, j]
+    return G, np.array([i ^ (i >> 1) for i in range(m)], np.uint8)[idx]
+
+
+def code_trial(key, thr, chan, snr, seed):
+    from data2g import codes, polar
+
+    name, nh, k, L = key
+    c = 8 + int(np.log2(L)) if L else 8
+    m, rate, pat = GATE_FRONTS[name]
+    g = front_grid(m, rate)
+    rng = np.random.default_rng(seed)
+    lead = int(rng.uniform(0.3, 1.0) * FS)
+    info = rng.integers(0, 2, k).astype(np.uint8)
+    word = np.concatenate([info, crc(info, c)])
+    if L:
+        pc = polar.PolarCode(k + c, nh * g.bits, design_snr_db=codes.POLAR_DESIGN_SNR_DB)
+        hdr = cpm.to_tones(g, pc.encode(word)[0])
+    else:
+        _, book = _lin_tones(k + c, nh, m)
+        hdr = book[int(word @ (1 << np.arange(k + c - 1, -1, -1)))]
+    sym = np.concatenate([pat, hdr, rng.integers(0, m, int(BODY_S * rate))])
+    y, cfo = _channel(cpm.tones(g, sym), lead, chan, snr, seed, rng)
+    a0 = lead - g.T
+    score, s0, f = front_detect(g, np.asarray(pat), y[a0:lead + (len(pat) + 1) * g.T])
+    s0 += a0
+    arm = f"{name}+h{nh}/k{k}/" + (f"polarL{L}c{c}" if L else f"linMLc{c}")
+    if not (abs(s0 - lead) <= g.T // 2 and abs(f - cfo) <= rate / 2 and score >= thr[8]):
+        return {arm: False}
+    s0, f = refine(g, np.asarray(pat), y, s0, f)
+    E = cpm._energies(g, y, s0 + len(pat) * g.T, nh, f)
+    if not L:
+        _, book = _lin_tones(k + c, nh, m)
+        metric = cpm.tone_metric(g, E, "lock")
+        best = int(np.argmax(metric[np.arange(nh), book].sum(axis=1)))
+        got = ((best >> np.arange(k + c - 1, -1, -1)) & 1).astype(np.uint8)
+        return {arm: bool((crc(got[:k], c) == got[k:]).all() and (got[:k] == info).all())}
+    llr = cpm.bit_llrs(g, cpm.tone_metric(g, E, "lock"))
+    cand, _ = polar.SCLDecoder(pc, L).decode(llr[None])
+    ok = (crc(cand[0, :, :k], c) == cand[0, :, k:]).all(axis=1)
+    return {arm: bool(ok.any() and (cand[0, int(np.argmax(ok)), :k] == info).all())}
 
 
 def hop_scores(args):
@@ -313,6 +403,8 @@ def trial(args):
         s0, f = refine(g, pat, y, s0, f)
         fail = header_fail(cpm._energies(g, y, s0 + n * g.T, nh, f), hdr, HDR_BITS)
         return {**{a: 1.0 - p for a, p in zip(arms, fail)}, "#dt": s0 - lead, "#df": f - cfo}
+    if kind == "code":
+        return code_trial(key, extra_args, chan, snr, seed)
     if kind == "gate":
         (name, nh), thr = key, extra_args  # thr: {c: threshold}
         m, rate, pat = GATE_FRONTS[name]
@@ -387,9 +479,10 @@ def main():
                 thr[n] = max(pool.map(noise_max, [((*U_GRID, n), pat, s) for s in range(NOISE_S // 10)]))
                 print(f"u{n}: {n / U_GRID[1]:.2f} s, noise max {thr[n]:.3f} ({NOISE_S} s)", flush=True)
             sets += [("hdr", h, (U_FRONT[h[0]], thr[h[0]])) for h in HEADERS]
-        if "gate" in a.kinds:
+        if {"gate", "code"} & set(a.kinds):
             gthr = {}
-            for name in dict.fromkeys(f for f, _ in GATE_HEADERS):
+            used = [f for f, _ in GATE_HEADERS] * ("gate" in a.kinds) + [c[0] for c in CODE_SETS] * ("code" in a.kinds)
+            for name in dict.fromkeys(used):
                 m, rate, pat = GATE_FRONTS[name]
                 sc = np.concatenate([np.asarray(v) for v in pool.map(
                     hop_scores, [((m, rate, len(pat)), pat, s) for s in range(GATE_NOISE_S // 10)], chunksize=20)])
@@ -398,7 +491,10 @@ def main():
                       f"{GATE_NOISE_S} s noise): " + ", ".join(
                           f"c{c} {t:.3f} ({(sc > t).sum() / GATE_NOISE_S:.3g} reads/s)" for c, t in gthr[name].items()),
                       flush=True)
-            sets += [("gate", h, gthr[h[0]]) for h in GATE_HEADERS]
+            if "gate" in a.kinds:
+                sets += [("gate", h, gthr[h[0]]) for h in GATE_HEADERS]
+            if "code" in a.kinds:
+                sets += [("code", c, gthr[c[0]]) for c in CODE_SETS]
         sets += [("ofdm", b, None) for b in OFDM_BURST if "ofdm" in a.kinds]
         sets += [("cpm", g, None) for g in CPM_GRIDS if "cpm" in a.kinds]
         for b in OFDM_BURST:
