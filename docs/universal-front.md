@@ -185,6 +185,14 @@ End to end, the burst's own sync removed (control codeword decoded, seeds
   needed the universal 20-bit header (section 4), and was traded away for
   0.3 s a burst.
 
+Later, by negotiation (not in 1.0): session peers may agree to drop the
+OFDM fronts where conditions allow. That saves 0.32 s a burst, but the
+receiving peer then runs that band's detector for the link (the
+expected-reply window keeps it narrow). Floor bursts and broadcast always
+keep their fronts, and so do CQ, ID and CONNECT. A CPU-constrained peer can
+refuse, so that its only detector stays the front one. Acquisition stays
+full either way: anything a third party may send carries a front.
+
 ## 7. What goes away, what stays
 
 Goes:
