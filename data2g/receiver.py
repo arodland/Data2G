@@ -609,16 +609,18 @@ class Receiver:
 
     FLOOR_MIN_BLOCKS = 50  # 5 s of block powers before on_air reads a floor
     # Under the universal front (data2g.front) _sense's readings feed the band detectors and CPM tracks, which
-    # nothing else does there: it reads them only while the block power over PRESENCE_S stands SENSE_GATE_DB over
-    # the floor (5th percentile; on Gaussian noise ~0.35 dB under the mean, the window's mean within 0.05 dB SD).
-    # A burst at -10 dB SNR (2500 Hz) raises it ~0.26 dB.
-    SENSE_GATE_DB = 0.6
+    # nothing else does there: it reads them only while the block power's mean over PRESENCE_S stands
+    # SENSE_GATE_DB over the floor, the 5th percentile of those window means (on Gaussian noise the window's mean
+    # has ~0.065 dB SD, the floor ~0.11 dB under the mean: the gate ~4 SD over it). A burst at -10 dB SNR (2500 Hz)
+    # raises it ~0.4 dB. (A floor of single blocks, ~0.45 dB under, left the gates ~1 SD over the mean: open
+    # ~12% of the time on white noise, data2g-bench-rx --listen --sense.)
+    SENSE_GATE_DB = 0.4
     # ... or its GATE_CORE_HZ band's (the fronts', the floor grids', n10's) CORE_GATE_DB over its own floor: a
     # c16r25 burst at -12 dB moved the whole band too little (front_sense_study: awgn -12 held 0.94 today, 0.33
-    # gated on the whole band). A block's 51 bins of 10 Hz: ~14% SD, the window's mean ~0.15 dB SD, the floor
-    # ~0.7 dB under the mean
+    # gated on the whole band); it raises the core ~1.2 dB. 51 bins of 10 Hz: the window's mean ~0.15 dB SD, its
+    # floor ~0.25 dB under the mean
     GATE_CORE_HZ = (1250.0, 1750.0)
-    CORE_GATE_DB = 1.3
+    CORE_GATE_DB = 0.85
 
     _core_bins = np.arange(int(np.ceil(GATE_CORE_HZ[0] / 10)), int(GATE_CORE_HZ[1] / 10) + 1)  # 10 Hz bins (0.1 s)
 
@@ -633,8 +635,12 @@ class Receiver:
         if len(p) < self.FLOOR_MIN_BLOCKS or len(c) < self.FLOOR_MIN_BLOCKS:
             return True
         n = int(self.PRESENCE_S * 10)
-        return (float(np.mean(list(p)[-n:])) > float(np.percentile(p, 5)) * 10 ** (self.SENSE_GATE_DB / 10)
-                or float(np.mean(list(c)[-n:])) > float(np.percentile(c, 5)) * 10 ** (self.CORE_GATE_DB / 10))
+
+        def over(q, db):  # the newest window's mean against the 5th percentile of every window's
+            w = np.lib.stride_tricks.sliding_window_view(np.asarray(q), n).mean(axis=1)
+            return float(w[-1]) > float(np.percentile(w, 5)) * 10 ** (db / 10)
+
+        return over(p, self.SENSE_GATE_DB) or over(c, self.CORE_GATE_DB)
 
     def _feed_detectors(self):
         """The band detectors and their combs fed the new audio (the statistic left to _stats)."""

@@ -415,11 +415,12 @@ void Receiver::gate_core_push() {
 bool Receiver::sense_gate() const {
     if (!front::enabled()) return true;
     if (gate_powers_.size() < FLOOR_MIN_BLOCKS || gate_core_.size() < FLOOR_MIN_BLOCKS) return true;
-    const auto over = [](const std::deque<double>& p, double db) {
-        const double floor = dsp::quantile(std::vector<double>(p.begin(), p.end()), 0.05);
-        const std::size_t n = std::min(p.size(), static_cast<std::size_t>(PRESENCE_S * 10));
-        const std::vector<double> last(p.end() - static_cast<std::ptrdiff_t>(n), p.end());
-        return mean(last) > floor * std::pow(10.0, db / 10);
+    const auto over = [](const std::deque<double>& p, double db) {  // the newest window's mean against the
+        // 5th percentile of every window's (receiver.py)
+        const auto n = static_cast<std::ptrdiff_t>(PRESENCE_S * 10);
+        std::vector<double> w;
+        for (auto it = p.begin(); it + n <= p.end(); ++it) w.push_back(mean(std::vector<double>(it, it + n)));
+        return w.back() > dsp::quantile(w, 0.05) * std::pow(10.0, db / 10);
     };
     return over(gate_powers_, SENSE_GATE_DB) || over(gate_core_, CORE_GATE_DB);
 }
@@ -439,7 +440,20 @@ void Receiver::sense_on_air() {
     // (receiver.py); the band detectors fed here then, the band search not having fed them
     if (!present_ && !sense_gate()) return;
     // ponytail: fed through stats(), its statistic built and dropped; a feed-only split if the gate's open time costs
-    if (front::enabled() && !band_search) (void)stats();
+    // Under the front the gate may have been shut since the last feed. The presence folds read only the
+    // newest PRESENCE_S of products (presence_window), so the detectors and combs skip to that far back, their
+    // level history kept, rather than catch up on all of keep_ (2.7 s in one 20 ms feed on a CM4). Native
+    // only, as stats()' own skip.
+    const int64_t back = end - static_cast<int64_t>(PRESENCE_S * config::FS) -
+                         static_cast<int64_t>(modem::COPY_PAIRS) * config::FRAME_SAMPLES - config::M;
+    if (front::enabled() && !band_search) {
+        for (auto& det : detectors_) {
+            const int64_t to = back - 2 * det.d.span;
+            if (det.d.fed < to) det.d.skip_to(to);
+            if (det.comb && det.comb->fed < to) det.comb->skip_to(to);
+        }
+        (void)stats();
+    }
     constexpr int64_t FR = config::FRAME_SAMPLES;
     constexpr int64_t PF = static_cast<int64_t>(modem::COPY_PAIRS) * FR;
     for (auto& det : detectors_) {
@@ -507,6 +521,8 @@ void Receiver::sense_on_air() {
         for (std::size_t i = 0; i < sense_combs_.size(); ++i) {
             auto& sc = sense_combs_[i];
             if (sc.comb.fed < off_) sc.comb.restart_at(off_);
+            if (front::enabled() && sc.comb.fed < back - sc.comb.lag - sc.comb.decim())
+                sc.comb.skip_to(back - sc.comb.lag - sc.comb.decim());  // (as the detectors above)
             sc_from[i] = static_cast<std::size_t>(sc.comb.fed - off_);
             min_from = std::min(min_from, sc_from[i]);
             if (sc.comb.can_use_full()) {

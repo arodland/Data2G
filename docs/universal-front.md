@@ -330,14 +330,23 @@ lost. Keep or drop by its own measurement.
   the loss study's +8 / +12 cells cover them.
 
 - Under the front (2026-11-29, `front-impl`):
-  - Sensing: the detectors run only while block energy rises over the
-    floor (`Receiver.SENSE_GATE_DB` 0.6 dB full band, `CORE_GATE_DB` 1.3 dB
-    in 1250-1750 Hz, floor after `FLOOR_MIN_BLOCKS` 50). Streamed
+  - Sensing: the detectors run only while the block energy's mean over
+    `PRESENCE_S` stands over its floor, the 5th percentile of those window
+    means (`Receiver.SENSE_GATE_DB` 0.4 dB full band, `CORE_GATE_DB` 0.85 dB
+    in 1250-1750 Hz, about 4 SD of the window mean on noise; floor after
+    `FLOOR_MIN_BLOCKS` 50). When the gate opens, native skips the detectors to
+    the last `PRESENCE_S` instead of catching up. Streamed
     `scripts/front_sense_study.py` (10 seeds from 375, bursts joined 3 s in):
-    OFDM data2g_on_air unchanged within noise; c16r25 matches today with
-    the core gate (awgn -12: 0.94 / 0.94); noise alone 0.001 against 0.002.
-    Native idle on x86 with sense on: 0.21% of a core against 3.9%. The CM4
-    bench above ran with sense off; rerun it with sense on.
+    OFDM data2g_on_air unchanged within noise; c16r25 matches today (awgn
+    -12: 0.94 / 0.94); noise alone 0.002 / 0.002.
+  - Sensing CPU, CM4 (minstrel, Raspberry Pi Compute Module 4 Rev 1.1;
+    `data2g-bench-rx --listen 60 --sense`, 6 alternating rounds, engine
+    bands and all bands): 3.1-3.4% of a core (one round 4.9%), p99 feed
+    7-8 ms, max 23-25 ms; today 60-63%, p99 162-172 ms, max 198-279 ms. Sense
+    off with the front: 3.2-3.5%. This is noise only: while another signal
+    holds the gate open, the cost is today's. A first gate (floor from
+    single blocks, no skip) opened ~12% of the time on white noise and
+    cost 20% of a core with 2.7 s feeds.
   - Lengths: `modes.burst_seconds(..., front=True)`, `slots_for` and the
     session's airtime count the front, unless the peer sent CAP_NOFRONT.
   - DISC: `DISC_BUDGET_S` stays 29 s (BPQ32's 30 s ABORT, #215), so two

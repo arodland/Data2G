@@ -132,9 +132,9 @@ public:
     static constexpr double ON_AIR_DB = 3.0;
     // receiver.Receiver.SENSE_GATE_DB / FLOOR_MIN_BLOCKS: under the universal front sense_on_air feeds the band
     // detectors only while the block power over PRESENCE_S stands this far over the floor (sense_gate)
-    static constexpr double SENSE_GATE_DB = 0.6;
+    static constexpr double SENSE_GATE_DB = 0.4;
     static constexpr double GATE_CORE_HZ[2] = {1250.0, 1750.0};  // ... or this band's CORE_GATE_DB over its floor
-    static constexpr double CORE_GATE_DB = 1.3;
+    static constexpr double CORE_GATE_DB = 0.85;
     static constexpr std::size_t FLOOR_MIN_BLOCKS = 50;
     static constexpr std::size_t FLOOR_BLOCKS = 1200;
     static constexpr int REVISIT = 2 * HOP;
