@@ -109,6 +109,14 @@ the same `--first` seeds draw other kinds after it.
 | `session_data_next_floor.csv` | `--floor --agc --sessions 3000 --first 19500000` (same) | floor + AGC | same | 4d210db | 161,059 rows |
 | `session_data_next_sev.csv` | `--severe --agc --sessions 2000 --first 19700000` (same) | severe + AGC | same | 4d210db | 68,712 rows |
 | `session_data_next_short.csv` | `--short --agc --sessions 800 --first 19800000` (same) | short chat/winlink + AGC (#261) | same | 4d210db | 31,167 rows |
+| `session_data_front.csv` | `with_native session_data --agc --sessions 2900 --first 21000000` (`runs/front_retrain/front_round.sh`), `DATA2G_SPREAD_CARRY=1` | regular + AGC | `steer_front.npz` (nextd_lcb025, as installed on `next`), offsets as shipped, Python shifter | 5fb2f41 (`front-impl`: the universal front #375 on by default, CAP_NOFRONT sessions) | retrain under the front (130,822 rows) |
+| `session_data_front_slow.csv` | `--slow --agc --sessions 800 --first 21100000` (same) | slow + AGC | same | 5fb2f41 | 67,521 rows |
+| `session_data_front_high.csv` | `--high --agc --sessions 1200 --first 21200000` (same) | high + AGC | same | 5fb2f41 | 55,938 rows |
+| `session_data_front_awgnhigh.csv` | `--high --kinds awgn --agc --sessions 400 --first 21300000` (same) | high AWGN + AGC | same | 5fb2f41 | 18,659 rows |
+| `session_data_front_fastlow.csv` | `--fastlow --agc --sessions 1200 --first 21400000` (same) | fastlow + AGC | same | 5fb2f41 | 114,695 rows |
+| `session_data_front_floor.csv` | `--floor --agc --sessions 3000 --first 21500000` (same) | floor + AGC | same | 5fb2f41 | 160,185 rows |
+| `session_data_front_sev.csv` | `--severe --agc --sessions 2000 --first 21700000` (same) | severe + AGC | same | 5fb2f41 | 69,210 rows |
+| `session_data_front_short.csv` | `--short --agc --sessions 800 --first 21800000` (same) | short chat/winlink + AGC | same | 5fb2f41 | 30,786 rows |
 
 **Sizing `--short`.** A 100-session pilot (seeds 18000000-18000099, 2.6 min on 4 workers, peak RSS 0.3 GB) gave
 37.5 rows per session, 38% of them in that cell: median 4 frames measured and 1.05 s per burst (on air 4 and 1.05 s;
@@ -154,6 +162,8 @@ sent at the same moment; one row per candidate.
 | `outcome_data_general_spr4.csv` | as spr3 (same seeds; `runs/spr4`) | none | 9f2314e | the spr5 students' offline set |
 | `outcome_data_general_next.csv` | `with_native outcome_data --samples 40000 --first 19600000` (`runs/next_retrain/next_round.sh`) | none | 4d210db | general offline set on `next` (scattered pilots + c8w50 + fsk32r62-r2/3; 158,936 rows) |
 | `outcome_data_n10top_next.csv` | `with_native outcome_data --cands n10-64l-r3/4,n10-256l-r3/4 --samples 8000 --first 19900000` (same) | none | 4d210db | top n10 modes on scattered pilots (31,984 rows) |
+| `outcome_data_general_front.csv` | `with_native outcome_data --samples 40000 --first 21600000` (`runs/front_retrain/front_round.sh`) | none | 991aa6f (its receive through the front, `receiver.receive_any`) | the general set under the universal front (159,264 rows) |
+| `outcome_data_n10top_front.csv` | `with_native outcome_data --cands n10-64l-r3/4,n10-256l-r3/4 --samples 8000 --first 21900000` (same) | none | 991aa6f | top n10 modes under the front (31,992 rows) |
 
 ## Mixes
 
@@ -242,3 +252,18 @@ sent at the same moment; one row per candidate.
     Only dips >2 SE: `awgn:20` -2.7% (±0.4%) and `awgn:-18` -7.2% (±2.7%).
   - Confirmation on untouched seeds `4000..4023` (18 cells, 500 Hz cap): mean +1.44% (median +0.35%):
     `lowlat-d` 0/10 +12%/+16%, `hilat-d` +4%/+3%, `mpd:0` +10%, `awgn:10` +3%, `awgn:20` +0.5%.
+- **frontle12 / fronts_lcb05 (installed on `front-impl`; CNP):** retrain under the universal front (#375;
+  `runs/front_retrain/front_round.sh`, `front_after.sh`, `front_judge.sh`; 839,072 rows: the 8 `_front` session sets
+  and both `_front` offline sets, the `next` round's kinds and counts on fresh seeds). `frontle12`: twelve CNPs on the
+  outcomes (`--labels`, seeds 1-12, 60 epochs; best val 1.422-1.434, higher than `nextle12`'s because the
+  nextd_lcb025 steering runs closer to each mode's edge: on the same 150 AWGN-high sessions and tree, w48 codewords
+  failed 7.0% steered by it and 3.2% by `steer_next.npz`). `fronts_lcb05`: a student from nextd_lcb025's weights
+  (`--init`, lr 2e-4, 20 epochs) on `frontle12`'s targets at `DATA2G_OUTCOME_LCB=0.5` (the user, 2026-11-30: as
+  shipped before nextd). `frontd_lcb05`, the same targets distilled from scratch (40 epochs), judged alike and not
+  shipped. Against nextd_lcb025, both under the front (PEP 5, 24 seeds x 600 s, 36 cells, `shift+cpm`):
+  - Selection seeds `5000..5023`: mean +1.4%, 19 cells >+1%, 8 <-1% (`frontd_lcb05` +1.2%, 14 / 9).
+  - Untouched seeds `6000..6023`: mean +2.4%, 14 cells >+1%, 8 <-1% (`frontd_lcb05` +2.4%, 19 / 6). On both sets:
+    `awgn:-14` +20-22%, `hilat-d:20` +14-16%, `lowlat-d:0` +10-13%, `mpg:-8` +9-11%, `mpd:-13` +6%; dips `awgn:-8`
+    -3..-4% (~4 SE), `mpg:-4` -5..-7% (~2 SE), `mpg:10` -3% (~3 SE); `lowlat-d:10/20` -16%/-12% then -4%/-5% (SE 5-9).
+  - Codeword failure in usable bursts, as run: 10.0% on both sets against nextd_lcb025's 10.7% (low SNR 15% against
+    17%, mpd 10-11% against 13.7%). nextd_lcb025 ran at 8.5% on `next` without the front (seeds 3000+).

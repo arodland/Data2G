@@ -359,6 +359,12 @@ lost. Keep or drop by its own measurement.
     burst without its front; the OFDM rows equal today's, CPM rows move by
     up to 0.16 dB (`MODE_PEAK_DB_FRONT`).
 
+- Outcome model (2026-11-30): retrained under the front, `fronts_lcb05`
+  (`docs/outcome-training-data.md`). Against nextd_lcb025, both under the
+  front, on untouched seeds 6000-6023: mean +2.4% over 36 cells, awgn -14
+  +22%, hilat-d +20 +16%, lowlat-d 0 +10%; dips awgn -8 -4%, mpg -4 -5%,
+  mpg +10 -3%. Codeword failure as run 10.0% against 10.7%.
+
 ## 9. Not measured yet
 
 - Streamed false locks through `receiver.Receiver` (AGENTS.md section 11),
@@ -368,8 +374,6 @@ lost. Keep or drop by its own measurement.
 - The real floor header code, and the receiver joining mid-burst (today's
   mid block covered it; under this proposal only dup bursts have a mid
   front).
-- The outcome model: the receiver changes move success rates, so a data
-  regeneration and retrain follow (AGENTS.md section 12).
 
 ## 10. Implementation order, if approved
 
