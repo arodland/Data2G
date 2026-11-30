@@ -125,9 +125,10 @@ public:
 
     void reset();
     void restart_at(std::int64_t pos);  // reset(), the stream resuming at index `pos`
-    // Native only (receiver.cpp's catch-up after a confirmed burst; Python's
-    // receiver feeds it all): jump over the samples before stream index
-    // `pos` (>= fed), keeping the noise-level history.
+    // Jump over the samples before stream index `pos` (>= fed), keeping the
+    // noise-level history: receiver.cpp's catch-up after a confirmed burst
+    // (native only; Python's receiver feeds it all) and the sense gate's
+    // reopening (both: sync.py StreamDetector.skip_to).
     void skip_to(std::int64_t pos);
     void feed(std::span<const cdouble> z);  // the next contiguous baseband samples
     void trim(std::int64_t start);          // drop starts before stream index `start`

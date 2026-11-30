@@ -91,6 +91,24 @@ def test_dup_burst_locks_from_its_mid_front_when_the_head_is_lost():
     assert lock is not None and lock["dup"] and abs(lock["start"] - LEAD - front.floor_head_samples()) <= 16
 
 
+def test_dup_burst_whose_first_header_copy_is_lost_reads_both():
+    """A FLOOR hit whose copy-1 header fails its CRC reads copies 1 and 2 combined: the lock says so (copies 2,
+    header_end after copy 2), as a mid hit's does."""
+    spec = cpm.SPECS["fsk16r25-r1/2"]
+    ctl = cpm.CTL[spec.grid]
+    pl = np.random.default_rng(7).bytes(codes.payload_bytes(ctl))
+    x = cpm.modulate(spec, [codes.encode(ctl, pl)] * 2, True)
+    T = front.FLOOR_GRID.T
+    hdr = len(front.FLOOR) * T  # copy 1's header after the head's front: faded out
+    x[hdr:hdr + front.FLOOR_HDR_SYMS * T] = 0.0
+    y = _air(x, 5.0, 12.0, 8)
+    hit = next(h for h in front.scan(y) if h.kind == "floor")
+    lock = front.floor_lock(y, hit)
+    c2_end = hit.start + front.FLOOR_MID_AT + (len(front.FLOOR) + front.FLOOR_HDR_SYMS) * T
+    assert lock is not None and lock["dup"] and lock["copies"] == 2
+    assert abs(lock["header_end"] - c2_end) <= T and lock["header_end"] > lock["start"]
+
+
 def test_connect_header_carries_grid_and_hash():
     for grid, name in cpm.CONNECT_HEADER.items():
         spec = cpm.SPECS[name]

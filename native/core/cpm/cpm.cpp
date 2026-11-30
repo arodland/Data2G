@@ -411,7 +411,7 @@ std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap) 
 
 namespace {
 // cpm._front_audio: the head on the floor grid, the stream's rows on the burst's, a dup burst's second copy
-// inside them; one phase-continuous constant-envelope signal (unit RMS), no glide (as Python's).
+// inside them; one phase-continuous constant-envelope signal (unit RMS), its tone steps glided (as Python's).
 std::vector<double> front_audio(const Spec& s, const std::vector<int>& stream, int n_data, bool dup,
                                 std::optional<int> connect_hash, double glide) {
     const Grid &g = grid_of(s), &h = front::floor_grid();

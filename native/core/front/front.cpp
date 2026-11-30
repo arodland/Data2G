@@ -346,10 +346,14 @@ std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit) {
     std::optional<Mat<double>> m1;
     if (s0 >= 0) m1 = hdr_metric(x, s0 + FRONT_LEN * T, f);
     std::optional<FloorHeader> h;
+    bool both = hit.kind != Kind::floor;  // the header read from copies 1 and 2 combined
     if (hit.kind == Kind::floor) {
         if (!m1) return std::nullopt;  // its head starts before x
         h = read_floor_header(*m1).header;
-        if (!h && have2) h = dup_only(read_floor_header(plus(*m1, hdr_metric(x, c2, f))).header);
+        if (!h && have2) {
+            h = dup_only(read_floor_header(plus(*m1, hdr_metric(x, c2, f))).header);
+            both = h.has_value();
+        }
     } else if (have2) {
         const Mat<double> m2 = hdr_metric(x, c2, f);
         h = dup_only(read_floor_header(m1 ? plus(*m1, m2) : m2).header);
@@ -378,8 +382,8 @@ std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit) {
     const cpm::Grid& gr = cpm::grid_of(*spec);
     const cpm::Layout lay = cpm::layout(gr, cpm::stream_symbols(gr, n_data, dup));
     cpm::Lock l{spec, n_data, dup, start, f, hit.score, hit.lam, 0.0, start + static_cast<std::int64_t>(lay.n) * gr.T,
-                hit.kind == Kind::floor ? start : c2 + FLOOR_HDR_SYMS * T};
-    l.copies = hit.kind == Kind::floor ? 1 : 2;
+                both ? c2 + FLOOR_HDR_SYMS * T : start};
+    l.copies = both ? 2 : 1;
     l.head = s0;
     if (connect) l.connect_hash = h->n_data & ((1 << cpm::CONNECT_HASH_BITS) - 1);
     return l;

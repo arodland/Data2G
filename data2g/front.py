@@ -103,13 +103,13 @@ def ofdm_samples() -> int:
 
 
 def ofdm_lead() -> int:
-    """Samples of modem.modulate's audio before its lead-in: the front, or 0 with the switch off."""
-    return ofdm_samples() if ENABLED and config.PROFILE == "hf" else 0
+    """Samples of modem.modulate's audio before its lead-in: the front on HF, 0 on FM (no fronts)."""
+    return ofdm_samples() if ENABLED else 0
 
 
 def cpm_lead(grid: str) -> int:
     """Samples of cpm.modulate's audio before a burst's own rows on `grid`: the floor head, a light grid's
-    family front, or 0 with the switch off (a genie's start)."""
+    family front; 0 on FM (no fronts: a genie's start)."""
     if not ENABLED:
         return 0
     return ofdm_samples() if grid in LIGHT_GRIDS else floor_head_samples()
@@ -331,14 +331,14 @@ def floor_lock(x: np.ndarray, hit: Hit) -> dict | None:
     c2 = s0 + FLOOR_MID_AT + nf * T  # copy 2's header, if the burst has one
     have2 = c2 + FLOOR_HDR_SYMS * T <= len(x)
     m1 = _hdr_metric(x, s0 + nf * T, f) if s0 >= 0 else None
-    h = None
+    h, both = None, hit.kind != "floor"  # both: the header read from copies 1 and 2 combined
     if hit.kind == "floor":
         if m1 is None:
             return None  # its head starts before x (refined off a front at x's first samples)
         h, _ = read_floor_header(m1)
         if h is None and have2:
             h, _ = read_floor_header(m1 + _hdr_metric(x, c2, f))
-            h = h if h is not None and h.dup else None
+            h, both = (h, True) if h is not None and h.dup else (None, False)
     elif have2:
         m2 = _hdr_metric(x, c2, f)
         h, _ = read_floor_header(m2 if m1 is None else m1 + m2)
@@ -366,8 +366,8 @@ def floor_lock(x: np.ndarray, hit: Hit) -> dict | None:
     lay = cpm.layout(spec.grid, cpm.stream_symbols(spec.grid, n_data, dup))
     out = dict(spec=spec, n_data=n_data, dup=dup, start=int(start), cfo=float(f), score=hit.score,
                header_score=hit.lam, header_margin=0.0, end=int(start + lay.n * gr.T),
-               header_end=int(start if hit.kind == "floor" else c2 + FLOOR_HDR_SYMS * T), band=spec.grid,
-               family="cpm", copies=1 if hit.kind == "floor" else 2, head=int(s0))  # head: its transmission's start
+               header_end=int(c2 + FLOOR_HDR_SYMS * T if both else start), band=spec.grid,
+               family="cpm", copies=2 if both else 1, head=int(s0))  # head: its transmission's start
     if connect:
         out["connect_hash"] = h.n_data & ((1 << cpm.CONNECT_HASH_BITS) - 1)
     return out

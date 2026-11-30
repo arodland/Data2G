@@ -1126,6 +1126,8 @@ void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
                                  : std::move(std::get<receiver::BurstEvent>(it));
         hear_burst(ev, t);
     }
+    // again after them: a CONNECT / CONNECT_ACK heard here connects the session (no 20 ms lag)
+    band_search_.store(front::enabled() && session_->band_search(), std::memory_order_relaxed);
 }
 
 void Engine::energy(double start, double end, const std::string& mode, double t, std::optional<double> min_db,

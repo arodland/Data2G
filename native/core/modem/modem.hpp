@@ -258,7 +258,7 @@ public:
     explicit CombStream(std::string_view band);
     void reset();
     void restart_at(std::int64_t pos);
-    void skip_to(std::int64_t pos);  // native only, as StreamDetector::skip_to
+    void skip_to(std::int64_t pos);  // as StreamDetector::skip_to (modem.py CombStream.skip_to)
     // `full`: optional StreamDetector on the same band whose kept full-band correlation C_full lets us derive
     // the last comb via C_{K-1} = sqrt(K) * C_full - sum_{c < K-1} C_c (saving 1/K of the comb IFFTs).
     void feed(std::span<const cd> z, const waveform::StreamDetector* full = nullptr);

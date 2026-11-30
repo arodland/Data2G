@@ -432,7 +432,6 @@ class Receiver:
         self.min_scan = front.FRONT_TAIL if front.ENABLED else self.min_search
         # what a trim with nothing found holds: a CPM burst's start until its
         # mid block and second header copy are in (find_mid)
-        from . import front
 
         if front.ENABLED:  # a dup floor burst's head until its second copy is in (front.floor_lock's mid path)
             self.hold = max(self.keep, front.FLOOR_MID_AT + front.floor_head_samples() + FS)
@@ -637,7 +636,8 @@ class Receiver:
         n = int(self.PRESENCE_S * 10)
 
         def over(q, db):  # the newest window's mean against the 5th percentile of every window's
-            w = np.lib.stride_tricks.sliding_window_view(np.asarray(q), n).mean(axis=1)
+            c = np.cumsum(np.concatenate([[0.0], np.asarray(q)]))  # (a prefix sum: native's, term for term)
+            w = (c[n:] - c[:-n]) / n
             return float(w[-1]) > float(np.percentile(w, 5)) * 10 ** (db / 10)
 
         return over(p, self.SENSE_GATE_DB) or over(c, self.CORE_GATE_DB)
@@ -706,10 +706,11 @@ class Receiver:
         back = end - int(self.PRESENCE_S * FS) - modem.COPY_PAIRS * modem.FRAME_SAMPLES - modem.M
         if front.ENABLED and not self.band_search:  # (else the band search fed them this hop)
             for b, d in self.detectors.items():
-                if d.fed < back - 2 * d.span:
-                    d.skip_to(back - 2 * d.span)
-                if b in self.combs and self.combs[b].fed < back - 2 * d.span:
-                    self.combs[b].skip_to(back - 2 * d.span)
+                to = max(self.off, back - 2 * d.span)  # (not before the buffer: restart_at would drop the levels)
+                if d.fed < to:
+                    d.skip_to(to)
+                if b in self.combs and self.combs[b].fed < to:
+                    self.combs[b].skip_to(to)
             self._feed_detectors()
         for band, d in self.detectors.items():
             if band in modem.SC_BANDS:
@@ -735,8 +736,8 @@ class Receiver:
             if band in self.sense_combs:
                 if c.fed < self.off:
                     c.restart_at(self.off)
-                if front.ENABLED and c.fed < back - c.lag - c.decim:
-                    c.skip_to(back - c.lag - c.decim)  # (as the detectors above)
+                if front.ENABLED and c.fed < max(self.off, back - c.lag - c.decim):
+                    c.skip_to(max(self.off, back - c.lag - c.decim))  # (as the detectors above)
                 if c.fed < end:
                     c.feed(dsp.to_baseband(self.buf[c.fed - self.off:], c.fed))
                 c.trim(end - int(self.PRESENCE_S * FS) - c.lag - modem.M - c.decim)
@@ -1198,7 +1199,6 @@ class Receiver:
                 from . import front
 
                 if front.ENABLED:
-                    # ponytail: no find_copy or supersede under the front yet (docs/universal-front.md)
                     p = self._find_front()
                     if p is None and self.band_search:  # a session peer's OFDM bursts without their fronts
                         try:

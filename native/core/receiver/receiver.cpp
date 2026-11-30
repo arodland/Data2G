@@ -417,9 +417,12 @@ bool Receiver::sense_gate() const {
     if (gate_powers_.size() < FLOOR_MIN_BLOCKS || gate_core_.size() < FLOOR_MIN_BLOCKS) return true;
     const auto over = [](const std::deque<double>& p, double db) {  // the newest window's mean against the
         // 5th percentile of every window's (receiver.py)
-        const auto n = static_cast<std::ptrdiff_t>(PRESENCE_S * 10);
-        std::vector<double> w;
-        for (auto it = p.begin(); it + n <= p.end(); ++it) w.push_back(mean(std::vector<double>(it, it + n)));
+        // (a prefix sum, as Python's np.cumsum: one pass, no per-window allocation; sense_gate runs every hop)
+        const auto n = static_cast<std::size_t>(PRESENCE_S * 10);
+        std::vector<double> c(p.size() + 1, 0.0);
+        for (std::size_t i = 0; i < p.size(); ++i) c[i + 1] = c[i] + p[i];
+        std::vector<double> w(p.size() + 1 - n);
+        for (std::size_t i = 0; i < w.size(); ++i) w[i] = (c[i + n] - c[i]) / static_cast<double>(n);
         return w.back() > dsp::quantile(w, 0.05) * std::pow(10.0, db / 10);
     };
     return over(gate_powers_, SENSE_GATE_DB) || over(gate_core_, CORE_GATE_DB);
@@ -442,13 +445,12 @@ void Receiver::sense_on_air() {
     // ponytail: fed through stats(), its statistic built and dropped; a feed-only split if the gate's open time costs
     // Under the front the gate may have been shut since the last feed. The presence folds read only the
     // newest PRESENCE_S of products (presence_window), so the detectors and combs skip to that far back, their
-    // level history kept, rather than catch up on all of keep_ (2.7 s in one 20 ms feed on a CM4). Native
-    // only, as stats()' own skip.
+    // level history kept, rather than catch up on all of keep_ (2.7 s in one 20 ms feed on a CM4), as Python's.
     const int64_t back = end - static_cast<int64_t>(PRESENCE_S * config::FS) -
                          static_cast<int64_t>(modem::COPY_PAIRS) * config::FRAME_SAMPLES - config::M;
     if (front::enabled() && !band_search) {
         for (auto& det : detectors_) {
-            const int64_t to = back - 2 * det.d.span;
+            const int64_t to = std::max(off_, back - 2 * det.d.span);  // (not before the buffer: restart_at drops the levels)
             if (det.d.fed < to) det.d.skip_to(to);
             if (det.comb && det.comb->fed < to) det.comb->skip_to(to);
         }
@@ -521,8 +523,8 @@ void Receiver::sense_on_air() {
         for (std::size_t i = 0; i < sense_combs_.size(); ++i) {
             auto& sc = sense_combs_[i];
             if (sc.comb.fed < off_) sc.comb.restart_at(off_);
-            if (front::enabled() && sc.comb.fed < back - sc.comb.lag - sc.comb.decim())
-                sc.comb.skip_to(back - sc.comb.lag - sc.comb.decim());  // (as the detectors above)
+            if (const int64_t to = std::max(off_, back - sc.comb.lag - sc.comb.decim()); front::enabled() && sc.comb.fed < to)
+                sc.comb.skip_to(to);  // (as the detectors above)
             sc_from[i] = static_cast<std::size_t>(sc.comb.fed - off_);
             min_from = std::min(min_from, sc_from[i]);
             if (sc.comb.can_use_full()) {
@@ -1119,7 +1121,6 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             }
             std::optional<Pending> p;
             if (front::enabled()) {
-                // ponytail: no supersede under the front yet (docs/universal-front.md), as Python's
                 p = find_front();
                 if (!p && band_search) {  // a session peer's OFDM bursts without their fronts
                     try {
