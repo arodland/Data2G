@@ -51,6 +51,8 @@ constexpr double SC_SEP_HZ = 1.5;  // modem.SC_SEP_HZ
 constexpr double SC_SEP_REPORT_HZ = 1.0;  // modem.SC_SEP_REPORT_HZ
 constexpr double SC_JOINT_REACH2_HZ = 2.0;  // modem.SC_JOINT_REACH2_HZ: joint()'s reach at most 2 frames from here up
 constexpr int SC_SEARCH_MIN = 4;  // modem.SC_SEARCH_MIN
+constexpr int SC_PADDED_SLACK = 12;  // modem.SC_PADDED_SLACK
+constexpr size_t SC_PADDED_MIN_FRAMES = 8;  // modem.SC_PADDED_MIN_FRAMES
 
 // modem._sc_interior: the spread search's frames, those whose widest reach holds every frame's pilots and no whole
 // pilot symbol (whole: their symbols); every frame when fewer than SC_SEARCH_MIN do
@@ -1575,6 +1577,68 @@ Full full(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& raw, const
     return out;
 }
 
+namespace {
+
+// modem._sc_padded: equalizer::support_slack for an intra-comb scattered burst, each comb symbol on its own carriers
+// (ls: the burst's scattered pilots (n_f, nc), a frame's comb symbols in turn; n0: the noise a pilot of ls / g);
+// the energy padding adds against the noise and against what the symbols hold outside the padded projection
+int sc_padded(const Mat<cd>& ls, std::span<const int> norm, int nc, std::span<const double> bb,
+              equalizer::Support support, double n0, double g) {
+    const int K = sc_intra_spec(nc)->K, per = sc_period(nc);
+    const size_t nk = static_cast<size_t>(nc / K);
+    const int pad = std::min(SC_PADDED_SLACK,
+                             static_cast<int>(std::floor((52 - (support.second - support.first)) / 2.0)));
+    if (pad <= equalizer::SUPPORT_SLACK || ls.rows < SC_PADDED_MIN_FRAMES) return equalizer::SUPPORT_SLACK;
+    double gained = 0.0, left = 0.0;
+    size_t n = 0;
+    std::vector<double> bbc(nk);
+    std::vector<cd> cp, yp, ct;
+    for (int c = 0; c < per; ++c) {
+        for (size_t i = 0; i < nk; ++i) bbc[i] = bb[static_cast<size_t>(c) + i * static_cast<size_t>(K)];
+        const auto t = equalizer::support_basis(bbc, support.first, support.second, equalizer::SUPPORT_SLACK);
+        const auto p = equalizer::support_basis(bbc, support.first, support.second, pad);
+        if (p->r <= t->r) continue;
+        const size_t rp = static_cast<size_t>(p->r), rt = static_cast<size_t>(t->r);
+        cp.assign(rp, 0.0);
+        ct.assign(rt, 0.0);
+        yp.assign(nk, 0.0);
+        double e = 0.0, out = 0.0;
+        for (size_t f = 0; f < ls.rows; ++f) {
+            if (norm[f] % per != c) continue;
+            for (size_t s = 0; s * nk < ls.cols; ++s, ++n) {
+                const cd* y = ls[f] + s * nk;
+                for (size_t j = 0; j < rp; ++j) {
+                    cd a = 0.0;
+                    for (size_t k = 0; k < nk; ++k) a += std::conj(p->u[k][j]) * y[k];
+                    cp[j] = a;
+                }
+                for (size_t k = 0; k < nk; ++k) {
+                    cd a = 0.0;
+                    for (size_t j = 0; j < rp; ++j) a += p->u[k][j] * cp[j];
+                    yp[k] = a;
+                    out += std::norm(y[k] - a);
+                }
+                for (size_t j = 0; j < rt; ++j) {
+                    cd a = 0.0;
+                    for (size_t k = 0; k < nk; ++k) a += std::conj(t->u[k][j]) * yp[k];
+                    ct[j] = a;
+                }
+                for (size_t k = 0; k < nk; ++k) {
+                    cd a = 0.0;
+                    for (size_t j = 0; j < rt; ++j) a += t->u[k][j] * ct[j];
+                    e += std::norm(yp[k] - a);
+                }
+            }
+        }
+        gained += e / (g * g) / static_cast<double>(rp - rt);
+        left += out / (g * g) / static_cast<double>(nk - rp);
+    }
+    const double over = std::max(static_cast<double>(n) * n0, left);
+    return n && gained > equalizer::PADDED_GAIN * over ? pad : equalizer::SUPPORT_SLACK;
+}
+
+}  // namespace
+
 Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& raw, const Mat<cd>& hp,
                    std::optional<int> kc, int n_f, int shift, equalizer::Support support, const Spec& spec) {
     const std::string_view db = spec.band;
@@ -1646,6 +1710,12 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
     const int width = support.second - support.first;
     const int slack = std::clamp(static_cast<int>(std::floor((max_comb_d - width) / 2.0)), 0, equalizer::SUPPORT_SLACK);
     est.slack = nc >= 24 ? slack : sc_slack(nci);
+    int pad = slack;
+    if (intra && slack == equalizer::SUPPORT_SLACK)
+        pad = est.slack = sc_padded(ls, norm, nci, equalizer::bb(config::band(db)), support, n0_y / (g * g), g);
+    // the padded order through the support, which every estimator pads by its own SUPPORT_SLACK
+    const equalizer::Support sup = pad > slack
+        ? equalizer::Support{support.first - pad + slack, support.second + pad - slack} : support;
     // slow or fast by same-carrier pilots per_f frames apart
     size_t pairs = 0, pairs_p = 0;
     cd acc = 0.0;
@@ -1710,7 +1780,7 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
         o = std::move(s);
     }
     const bool slep = nc >= 24;
-    const bool slep_all = slep && intra.has_value() && width <= max_comb_d;
+    const bool slep_all = slep && intra.has_value() && sup.second - sup.first <= max_comb_d;
 
     // detect steady tones on carriers with zero scattered pilots via whole pilot rows
     bool any_u = false;
@@ -1777,11 +1847,11 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
         auto pick = [&](Mode mode, const std::vector<double>& cs) {
             std::vector<Joint> fits;
             std::optional<SlepianPrep> prep;
-            if (mode == Mode::Slep) prep = slepian_prep(o, db, support, nr_sc, nr_full, kw_pick);
+            if (mode == Mode::Slep) prep = slepian_prep(o, db, sup, nr_sc, nr_full, kw_pick);
             for (double v : cs) {
                 if (mode == Mode::Slep) fits.push_back(slepian(o, *prep, search, v, p_sig, true));
-                else if (mode == Mode::Sep) fits.push_back(separable(o, search, db, support, v, nr_sc, nr_full, p_sig, true, kw_pick));
-                else fits.push_back(joint(o, search, db, support, v, nr_sc, nr_full, p_sig, true, kw_pick));
+                else if (mode == Mode::Sep) fits.push_back(separable(o, search, db, sup, v, nr_sc, nr_full, p_sig, true, kw_pick));
+                else fits.push_back(joint(o, search, db, sup, v, nr_sc, nr_full, p_sig, true, kw_pick));
             }
             std::vector<char> skip0(nc, 0);
             for (size_t k = 0; k < nc; ++k) skip0[k] = (n_p_search[k] == 0 || hot_pow[k]) ? 1 : 0;
@@ -1824,11 +1894,11 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
     est.filter_spread_hz = *spread;
     auto est_fn = [&](std::span<const double> w) {
         if (slep_all || (slep && !sep)) {
-            const auto prep = slepian_prep(o, db, support, nr_sc, nr_full, w);
+            const auto prep = slepian_prep(o, db, sup, nr_sc, nr_full, w);
             return slepian(o, prep, norm, *spread, p_sig, false);
         }
-        return sep ? separable(o, norm, db, support, *spread, nr_sc, nr_full, p_sig, false, w)
-                   : joint(o, norm, db, support, *spread, nr_sc, nr_full, p_sig, false, w);
+        return sep ? separable(o, norm, db, sup, *spread, nr_sc, nr_full, p_sig, false, w)
+                   : joint(o, norm, db, sup, *spread, nr_sc, nr_full, p_sig, false, w);
     };
     auto J = est_fn(kw_init);
     auto [hot, extra] = sc_hot(J.loo, J.model, n_p_norm, n0_y / (g * g));

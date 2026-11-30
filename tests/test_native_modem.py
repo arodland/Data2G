@@ -194,7 +194,7 @@ def same_received(n, r):
         close(n[k], r[k])
     for k in ("h", "mse", "n0", "n0_k", "n0_snr", "p_sig", "spread_hz", "filter_spread_hz", "clip_ratio", "gain"):
         close(n["est"][k], r["est"][k], 1e-8)
-    assert n["est"]["band"] == r["est"]["band"]
+    assert n["est"]["band"] == r["est"]["band"] and n["est"]["slack"] == r["est"]["slack"]
 
 
 @pytest.mark.skipif(config.EST_WINDOW == 0, reason="per-window channel estimates are FM's (config.EST_WINDOW)")
