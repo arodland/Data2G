@@ -34,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from data2g import codes, cpm, modem
+from data2g import codes, cpm, front, modem, receiver
 from data2g.arq import phy as PHY
 from data2g.arq import policy as G
 from data2g.arq.link import Slot, TxBurst, ctl_mask, data_mask
@@ -99,6 +99,8 @@ def receive(y: np.ndarray, name: str) -> dict | None:
     ponytail: listens for the sent family only (OFDM, or CPM on the sent
     grid); cross-family false locks are not in the data."""
     s = MODES[name]
+    if front.ENABLED:  # the universal front's receive path (#375); OFDM fronts only, or the sent grid's
+        return receiver.receive_any(y, lead=int(PS.PAD_S * FS) + FS // 2, cpm_grids=(s.grid,) if is_cpm(s) else ())
     if not is_cpm(s):
         try:
             return modem.receive(y)
