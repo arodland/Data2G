@@ -62,6 +62,8 @@ struct TxBurst {
     bool probe = false;  // FM: the sounding probe follows on the same PTT (arq/probe; a ping)
     // CONNECT burst: callee callsign for the header's callee hash (docs/pending-header.md); empty for all other bursts
     std::string connect_callee{};
+    // the universal front ahead of an OFDM burst (front::enabled()): false to a CAP_NOFRONT peer in a session
+    bool front = true;
 };
 using TxBurstPtr = std::shared_ptr<const TxBurst>;
 

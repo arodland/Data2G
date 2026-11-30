@@ -9,6 +9,8 @@
 //   data2g-bench-rx --listen S --engine             (... listening as the ARQ engine does: its accept list and
 //                                                    CPM grids; FM's, its own bands and no CPM)
 //   data2g-bench-rx --shifter N                     (GearShifter::recommend on random observations)
+//   data2g-bench-rx --listen S --qrm DB             (... with a 1500 Hz carrier at DB in 2500 Hz, 10 s on and 10 s off:
+//                                                    another station's signal holding --sense's gate open)
 //   data2g-bench-rx --listen S --expect             (... an expected slot 1 s ahead every 8 s, all CPM grids: #135)
 //   data2g-bench-rx --primed BURST.d2gb ...         (+ cpm::prime_lock on the true start's window and PRIME_TRIES
 //                                                    decode_known on slot 0, the last one right: #135)
@@ -35,6 +37,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <numbers>
 #include <optional>
 #include <cmath>
 #include <string>
@@ -49,6 +52,7 @@
 #include "arq/phy.hpp"
 #include "arq/policy.hpp"
 #include "cpm/cpm.hpp"
+#include "front/front.hpp"
 #include "arq/nod.hpp"
 #include "receiver/receiver.hpp"
 #include "modem/modem.hpp"
@@ -148,7 +152,51 @@ Run run(const Burst& b, std::optional<double> dd_budget) {
     Run out;
     arq::Heard h;
     int n_cw = 0;
-    if (const cpm::Grid* g = cpm::grid(b.band)) {
+    if (front::enabled()) {  // the universal front (#375): acq = the front scan and the lock (a streaming
+        // receiver does both while the burst arrives), receive = what is left at its end (receiver::receive_any)
+        const cpm::Grid* g = cpm::grid(b.band);
+        std::vector<std::string_view> grids;
+        if (g) grids.push_back(g->name);
+        const std::string_view bands[1] = {b.band};
+        // the file's head is the transmission's latest start plus search_span (scripts/pi_genburst.py)
+        const auto span = g ? receiver::search_span({}, grids) : receiver::search_span(bands, {});
+        const std::int64_t lead = std::max<std::int64_t>(0, b.head - span), len = static_cast<std::int64_t>(b.audio.size());
+        const std::span<const double> x(b.audio);
+        double t = now();
+        std::optional<cpm::Lock> cl;
+        std::optional<modem::Lock> ol;
+        for (const auto& hit : front::scan(x, 0, std::min<std::int64_t>(len, lead + front::FLOOR_MID_AT + 1))) {
+            if (g && !hit.light().empty() && hit.start <= lead) {
+                cl = front::light_lock(x, hit, 1);
+                if (!cl) cl = front::light_lock(x, hit, 2);
+            } else if (!g && hit.band() == config::band(b.band).sync_band && hit.start <= lead) {
+                try {
+                    ol = modem::find_front(x, front::ofdm_end(hit), hit.cfo, hit.band());
+                } catch (const modem::SyncError&) {
+                }
+            } else if (g && ((hit.kind == front::Kind::floor && hit.start <= lead) || hit.kind == front::Kind::mid)) {
+                cl = front::floor_lock(x, hit);
+            }
+            if (cl && cl->spec->grid != b.band) cl.reset();
+            if (cl || ol) break;
+        }
+        out.acq = now() - t;
+        if (!cl && !ol) {  // (no rescues here: the bench times the paths a burst usually takes)
+            out.lost = true;
+            return out;
+        }
+        t = now();
+        if (cl) {
+            auto r = cpm::receive(x, *cl);
+            n_cw = r.n_cw;
+            h.cpm = std::make_shared<const cpm::Received>(std::move(r));
+        } else {
+            auto r = modem::receive_known(x, ol->start, ol->cfo, *ol->spec, ol->n_cw);
+            n_cw = r.n_cw;
+            h.ofdm = std::make_shared<const modem::Received>(std::move(r));
+        }
+        out.receive = now() - t;
+    } else if (const cpm::Grid* g = cpm::grid(b.band)) {
         const std::span<const double> x(b.audio);
         double t = now();
         auto lock = cpm::find(*g, x.first(static_cast<std::size_t>(std::min<std::int64_t>(b.head, x.size()))),
@@ -413,6 +461,8 @@ bool engine_rx = false;  // --engine: arq::receive_accept() and arq::all_grids()
 bool sense_on = false;   // --sense: rx.sense = true (data2g_on_air)
 bool cwsense_on = BENCH_CWID;  // --no-cwsense: #134's tree without its detector (#135's listening load alone)
 
+std::optional<double> qrm_db;  // --qrm DB: listen()'s intermittent carrier (QRM_PERIOD_S on, then off)
+constexpr double QRM_PERIOD_S = 10.0;
 std::string listen_bands;  // --bands w,w48: only these OFDM sync bands' modes (the CPM grids as ever)
 
 constexpr double LISTEN_WARMUP_S = 5.0;  // listen()'s first 250 feeds, left out of its statistics
@@ -439,6 +489,11 @@ void listen(double seconds, bool cpm_only, int expect) {
     const int feeds = static_cast<int>(seconds * 50);
     for (int k = 0; k < feeds; ++k) {
         for (auto& v : x) v = nd(rng);
+        if (qrm_db && static_cast<int>(k / (QRM_PERIOD_S * 50)) % 2 == 1) {  // the noise's power in 2500 Hz, scaled
+            const double a = std::sqrt(2 * 0.01 * 2500.0 / (config::FS / 2.0) * std::pow(10.0, *qrm_db / 10));
+            for (int i = 0; i < n; ++i)
+                x[static_cast<std::size_t>(i)] += a * std::sin(2 * std::numbers::pi * 1500.0 * static_cast<double>(fed + i) / config::FS);
+        }
 #if BENCH_PRIMED
         if (expect && k % 400 == 100) {  // every 8 s (prime_lock waits ~3.9 s for both header copies), a reply
             // expected 1 s on (Engine::expect_reply), in the first `expect` grids
@@ -468,6 +523,7 @@ void listen(double seconds, bool cpm_only, int expect) {
     for (double v : ts) sum += v;
     std::sort(ts.begin(), ts.end());
     const auto q = [&](double p) { return 1e6 * ts[static_cast<std::size_t>(p * (ts.size() - 1))]; };
+    if (qrm_db) std::printf("  qrm: a 1500 Hz carrier at %+.0f dB, %.0f s on / %.0f s off\n", *qrm_db, QRM_PERIOD_S, QRM_PERIOD_S);
     std::printf("listen %s%s%s%d: %.0f us per 20 ms feed (%.2f%% of a core), p50 %.0f p99 %.0f p99.9 %.0f max %.0f us over "
                 "%zu feeds, %d windows\n",
                 cpm_only ? "cpm only" : engine_rx ? "engine bands" : listen_bands.empty() ? "all bands" : listen_bands.c_str(), cwsense_on ? " +cwsense" : "", expect ? " +expect " : "", expect,
@@ -623,6 +679,7 @@ int main(int argc, char** argv) {
         else if (a == "--listen" && more) listen_s = std::atof(argv[++i]);
         else if (a == "--engine") engine_rx = true;
         else if (a == "--sense") sense_on = true;
+        else if (a == "--qrm" && more) qrm_db = std::atof(argv[++i]);
         else if (a == "--cpm-only") cpm_only = true;
         else if (a == "--bands" && more) listen_bands = argv[++i];
         else if (a == "--expect" && more) expect = std::atoi(argv[++i]);

@@ -116,7 +116,10 @@ def _peak_db(submode: str, cap: int) -> float:
     spec = MODES[submode]
     rng = np.random.default_rng(0)
     rand = lambda sp: bytes(rng.integers(0, 256, codes.payload_bytes(sp), dtype=np.uint8))  # noqa: E731
-    burst = TxBurst(submode, [Slot(ctl_mask(0, 0, 5), 0, rand(ctl_spec(spec))), Slot(data_mask(0, 1, 5), 0, rand(spec))], 0, cap)
+    # an OFDM burst without the universal front (data2g.front): the burst's own peak over average, which the
+    # energy reading over it (engine: the span from the burst, not its front) and its PEP SNR mean as today
+    burst = TxBurst(submode, [Slot(ctl_mask(0, 0, 5), 0, rand(ctl_spec(spec))), Slot(data_mask(0, 1, 5), 0, rand(spec))], 0, cap,
+                    front=False)
     x = tx_audio(burst)
     return round(float(10 * np.log10(np.max(dsp.envelope(x) ** 2) / 2 / dsp.active_power(x))), 3)
 
@@ -171,6 +174,7 @@ def tx_audio(burst, tx_path: str | None = None, level: float | None = None) -> n
             ch = config.connect_hash(burst.connect_callee, info[2])
     x = modem.modulate_bits(codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec)), spec, tx_path,
                             connect_hash=ch)
+    x = modem.with_front(x, spec) if getattr(burst, "front", True) else x
     g = getattr(burst, "level", 1.0) if level is None else level
     x = x if g == 1.0 else x * g
     if getattr(burst, "probe", False):

@@ -111,6 +111,8 @@ def test_in_band_tone_does_not_bias_ofdm_cfo_or_jump_alias():
     coarse across the +-3.47 Hz alias boundary on live reception (issue #330).
     0.15 Hz (pilot rows were 0.05, mix/k3d2 0.075): fk3d2's intra-frame CFO
     lag is 48 ms (3x shorter than a 144 ms frame), reading -0.18 vs -0.06 Hz at 825 Hz."""
+    from data2g import front  # (the burst behind its universal front, if on)
+
     CFO_TOL_HZ = 0.15
     from data2g.config import FS, LEADIN_SAMPLES, SNR_REF_BW_HZ
 
@@ -118,7 +120,7 @@ def test_in_band_tone_does_not_bias_ofdm_cfo_or_jump_alias():
     rng = np.random.default_rng(3)
     sent = [rng.bytes(codes.payload_bytes(spec)) for _ in range(6)]
     pad = 2000
-    x = np.concatenate([np.zeros(pad), modem.modulate(sent, spec), np.zeros(pad)])
+    x = np.concatenate([np.zeros(pad), modem.modulate(sent, spec)[front.ofdm_lead():], np.zeros(pad)])
     known = dict(start=pad + LEADIN_SAMPLES, cfo=0.0, spec=spec, n_cw=len(sent))
     peak = float(np.max(np.abs(signal.hilbert(x)) ** 2) / 2)
     sigma = np.sqrt(peak / 10 ** 0.5 * (FS / 2) / SNR_REF_BW_HZ / 10 ** (8.0 / 10))

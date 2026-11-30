@@ -37,6 +37,7 @@ def test_round_trip_with_a_header_lost(lost):
     assert modem.LEADIN_SAMPLES < FS
 
 
+@pytest.mark.own_sync("cpm.find_mid on the burst's own mid block")
 @pytest.mark.parametrize("mid_lost", [False, True])
 def test_cpm_round_trip_with_a_front_lost(mid_lost):
     """fsk32r62-r1/2: the control in its two polar slots, timing from the CPM

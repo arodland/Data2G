@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "arq/link.hpp"
+#include "front/front.hpp"
 
 namespace data2g::arq {
 
@@ -114,7 +115,21 @@ public:
     int req = 0;  // local mandatory peer-constraint bitmask (8 bits)
     int peer_caps = 0;  // peer's caps from CONNECT / CONNECT_ACK
     int peer_req = 0;  // peer's req from CONNECT / CONNECT_ACK
-    int local_caps() const { return caps ? *caps : ((nod_default() && nods) ? CAP_NODS : 0); }
+    // under the universal front (front::enabled()): advertises CAP_NOFRONT unless off (a CPU-constrained
+    // station that wants no detector but the front's)
+    bool nofront = true;
+    int local_caps() const {
+        return caps ? *caps
+                    : ((nod_default() && nods) ? CAP_NODS : 0) | ((front::enabled() && nofront) ? CAP_NOFRONT : 0);
+    }
+    // In a session where I advertised CAP_NOFRONT: my receiver also runs its band searches.
+    // session._airtime: policy->airtime for a burst with or without the universal front (an OFDM burst's
+    // front added or taken off against the policy's own, Policy::front)
+    double airtime_of(const std::string& submode, int n_cw, bool dup, bool with_front) const;
+    bool band_search() const {
+        return (state == SessionState::CONNECTED || state == SessionState::DISCONNECTING) &&
+               (local_caps() & CAP_NOFRONT);
+    }
     std::vector<std::string> aliases;
     // before a CONNECT is answered: false refuses it (host ACCEPT)
     std::function<bool(const std::string& caller, const std::string& callee)> accept_connect;

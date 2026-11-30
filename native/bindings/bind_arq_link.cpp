@@ -71,6 +71,16 @@ public:
     double airtime(const std::string& m, int n_cw, bool dup) override {
         return (dup ? obj.attr("airtime")(m, n_cw, true) : obj.attr("airtime")(m, n_cw)).cast<double>();
     }
+    void set_front(bool on) override {
+        if (py::hasattr(obj, "front")) obj.attr("front") = on;
+    }
+    void set_rx_front(bool on) override {
+        if (py::hasattr(obj, "rx_front")) obj.attr("rx_front") = on;
+    }
+    std::optional<bool> front() const override {
+        if (!py::hasattr(obj, "front")) return std::nullopt;
+        return obj.attr("front").cast<bool>();
+    }
     // last only when set: a Python policy written before it takes (cap, tries)
     std::string connect_mode(int cap, int tries, bool last) override {
         return (last ? obj.attr("connect_mode")(cap, tries, true) : obj.attr("connect_mode")(cap, tries)).cast<std::string>();
@@ -287,7 +297,10 @@ protected:
     std::shared_ptr<Station> make_station(int direction, bool master_, int key) override {
         auto st = std::make_shared<PyStation>(direction, policy, master_, key, std::nullopt, cap, chat);
         st->nod = nods;  // as Session::make_station
+        policy->set_front((peer_caps & CAP_NOFRONT) == 0);
+        policy->set_rx_front((local_caps() & CAP_NOFRONT) == 0);
         st->nod_peer = (peer_caps & CAP_NODS) != 0;
+        st->nofront_peer = (peer_caps & CAP_NOFRONT) != 0;
         return st;
     }
 };
@@ -532,16 +545,18 @@ void bind_arq_link(py::module_& m) {
 
     py::class_<Station, std::shared_ptr<Station>>(a, "Station", py::dynamic_attr())
         .def(py::init([](int direction, py::object policy, bool master, int key, std::optional<int> max_misses, int cap, bool chat,
-                         bool nod, bool nod_peer) {
+                         bool nod, bool nod_peer, bool nofront_peer) {
                  auto s = std::make_shared<PyStation>(direction, policy_of(std::move(policy)), master, key, max_misses, cap, chat);
                  s->nod = nod;
                  s->nod_peer = nod_peer;
+                 s->nofront_peer = nofront_peer;
                  return std::shared_ptr<Station>(s);
              }),
              py::arg("direction"), py::arg("policy"), py::arg("master") = false, py::arg("key") = 0,
              py::arg("max_misses") = LINK_LOST_MISSES, py::arg("cap") = 2, py::arg("chat") = false, py::arg("nod") = false,
-             py::arg("nod_peer") = false)
+             py::arg("nod_peer") = false, py::arg("nofront_peer") = false)
         .def_readwrite("nod", &Station::nod)
+        .def_readwrite("nofront_peer", &Station::nofront_peer)
         .def("_said", [](const Station& s, std::int64_t bn) -> py::object {
             const int v = s.said(bn);
             return v == REPLY_NONE ? py::object(py::none()) : py::object(py::int_(v));
@@ -691,6 +706,9 @@ void bind_arq_link(py::module_& m) {
         .def_readonly("close_reason", &Session::close_reason)
         .def_readwrite("chat", &Session::chat)  // Python's attribute: set_chat() is the one that reaches the station
         .def_readwrite("nods", &Session::nods)
+        .def_readwrite("nofront", &Session::nofront)
+        .def_readwrite("nofront", &Session::nofront)
+        .def("band_search", &Session::band_search)
         .def_readwrite("caps", &Session::caps)
         .def_readwrite("req", &Session::req)
         .def_readwrite("peer_caps", &Session::peer_caps)

@@ -15,6 +15,7 @@
 
 #include "arq/ping.hpp"
 #include "codes/codes.hpp"
+#include "front/front.hpp"
 #include "hand/hand.hpp"
 
 namespace data2g::arq {
@@ -399,6 +400,7 @@ void Engine::new_session() {
                                                           cfg_.stats_interval_s);
     session_->set_chat(chat_);
     session_->nods = nods_;
+    session_->nofront = nofront_;
     if (idle_close_) session_->tune.idle_close_s = *idle_close_;
     session_->accept_connect = accept_connect;
     store_.clear();
@@ -408,6 +410,11 @@ void Engine::new_session() {
 void Engine::set_nods(bool on) {
     nods_ = on;
     if (!session_->station) session_->nods = on;  // no station yet: this session's too
+}
+
+void Engine::set_nofront(bool on) {
+    nofront_ = on;
+    if (!session_->station) session_->nofront = on;  // no station yet: this session's too
 }
 
 void Engine::listen(bool on) {
@@ -735,6 +742,7 @@ Engine::Out Engine::step(std::span<const double> x) {
         receiver_.sense = want_sense;
         if (!want_sense) receiver_.clear_presence();
     }
+    receiver_.band_search = band_search_.load(std::memory_order_relaxed);  // (CAP_NOFRONT: the peer may drop fronts)
     Block b;
     b.arrived = std::chrono::steady_clock::now();
     if (gap_) {
@@ -1049,6 +1057,7 @@ void Engine::preview() {
 }
 
 void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
+    band_search_.store(front::enabled() && session_->band_search(), std::memory_order_relaxed);
     for (auto& it : items) {
         if (auto* f = std::get_if<receiver::StreamFeed>(&it)) {  // a CPM burst's decode work, while it arrives
             receiver::run(*f);
@@ -1067,11 +1076,19 @@ void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
             // the burst's span: its lead-in (the header's start, stream_end
             // samples ago being now, t) to its end (engine.py)
             const Mode* m = mode(spec_name(h->header));
+            // from its head (a universal front's lock) or else its lead-in; an OFDM burst heard without a front
+            // under the switch (a CAP_NOFRONT peer's) is the front's length shorter (engine.py's _heard_span)
+            const auto head = h->header.head();
             const double start =
-                t - static_cast<double>(h->stream_end - h->header.start() + config::LEADIN_SAMPLES) / config::FS;
-            noise_.mark(start, start + (m ? burst_seconds(*m, h->header.n_cw()) : MAX_BURST_S));
-            span_ = m ? std::optional(Span{start, start + burst_seconds(*m, h->header.n_cw()), std::string(m->name)})
-                      : std::nullopt;
+                head ? t - static_cast<double>(h->stream_end - *head) / config::FS
+                     : t - static_cast<double>(h->stream_end - h->header.start() + config::LEADIN_SAMPLES) / config::FS;
+            double secs = m ? burst_seconds(*m, h->header.n_cw()) : 0.0;
+            if (m && front::enabled() && !head && !m->is_cpm())
+                secs -= static_cast<double>(front::ofdm_samples()) / config::FS;
+            noise_.mark(start, start + (m ? secs : MAX_BURST_S));
+            // the energy span from the burst behind an OFDM front (phy peak_db's burst), to its end (engine.py)
+            const double lead = head && m && !m->is_cpm() ? static_cast<double>(front::ofdm_samples()) / config::FS : 0.0;
+            span_ = m ? std::optional(Span{start + lead, start + secs, std::string(m->name)}) : std::nullopt;
             pending_resolve();  // a superseded header's
             // PENDING on a CONNECT header whose callee hash matches a registered call (docs/pending-header.md)
             if (m && !pend_ && session_->state == SessionState::LISTEN && pending != "off") {
@@ -1109,6 +1126,8 @@ void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
                                  : std::move(std::get<receiver::BurstEvent>(it));
         hear_burst(ev, t);
     }
+    // again after them: a CONNECT / CONNECT_ACK heard here connects the session (no 20 ms lag)
+    band_search_.store(front::enabled() && session_->band_search(), std::memory_order_relaxed);
 }
 
 void Engine::energy(double start, double end, const std::string& mode, double t, std::optional<double> min_db,
@@ -1547,7 +1566,11 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     if (ours) {
         session_snr_ = meas->snr_est;
         // its start from my burst's end (the receiver was reset there): the expected slot learns
-        if (r->cpm) slot_.heard(static_cast<double>(ev.header.start()) / config::FS, r->cpm->cfo);
+        // (a front's lock: its transmission's start, the head or family front before the burst)
+        if (r->cpm)
+            slot_.heard(static_cast<double>(ev.header.is_cpm() ? ev.header.cpm().head.value_or(ev.header.start())
+                                                               : ev.header.start()) / config::FS,
+                        r->cpm->cfo);
     }
     if (cfg_.kiss && !ours) {
         if (auto frames = cfg_.kiss->on_burst(*r, rx)) {  // a broadcast burst: not the session's

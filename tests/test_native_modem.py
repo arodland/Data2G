@@ -70,7 +70,10 @@ def _payloads(spec, n, seed):
 
 def _burst(name, n_cw=2, snr=12.0, preset=None, seed=1, cfo=23.0, pad=3000):
     spec = SUBMODES[name]
-    x = np.concatenate([np.zeros(pad), modem.modulate(_payloads(spec, n_cw, seed), spec), np.zeros(pad)])
+    from data2g import front  # (the burst behind its universal front: these read it at fixed offsets)
+
+    x = np.concatenate([np.zeros(pad), modem.modulate(_payloads(spec, n_cw, seed), spec)[front.ofdm_lead():],
+                        np.zeros(pad)])
     return hfchannel.apply_channel(x, snr_db=snr, freq_offset_hz=cfo, ppm=10, fading_preset=preset, seed=seed)
 
 

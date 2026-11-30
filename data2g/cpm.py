@@ -459,9 +459,47 @@ def stream_symbols(grid: str, n_data: int, dup: bool) -> int:
     return (1 + dup) * CTL[grid].n_sym + n_data * DATA_N // GRIDS[grid].bits
 
 
+def _stream_dup(grid: str, n_sym: int) -> bool:
+    """Whether stream_symbols counted a duplicated control (the two never give the same n_sym on any grid)."""
+    c, d = CTL[grid].n_sym, DATA_N // GRIDS[grid].bits
+    return n_sym >= 2 * c and (n_sym - 2 * c) % d == 0
+
+
+def _front_layout(grid: str, n_sym: int) -> Layout:
+    """Under the universal front (data2g.front): no sync or header rows of the burst's own (the head before row 0
+    carries them); a dup burst's second header copy takes front.floor_copy_rows inside the rows."""
+    from . import front
+
+    e = np.array([], int)
+    rows = np.arange(n_sym)
+    if not _stream_dup(grid, n_sym):
+        return Layout(n_sym, e, e, (e, e), rows, 0)
+    first, k = front.floor_copy_rows(grid)
+    rows = np.arange(n_sym + k)
+    return Layout(n_sym + k, e, e, (e, e), rows[(rows < first) | (rows >= first + k)], 0)
+
+
 @lru_cache(maxsize=None)
 def layout(grid: str, n_sym: int) -> Layout:
     """Sync blocks, header copies and the codewords' `n_sym` symbols."""
+    from . import front
+
+    if front.ENABLED and grid in front.LIGHT_GRIDS:
+        return _light_layout(grid, n_sym)
+    if front.ENABLED:
+        return _front_layout(grid, n_sym)
+    return _own_layout(grid, n_sym)
+
+
+def _light_layout(grid: str, n_sym: int) -> Layout:
+    """Under the universal front for a LIGHT_GRIDS grid (data2g.front): the grid's own layout less its front block."""
+    lay = _own_layout(grid, n_sym)
+    f = lay.front
+    return Layout(lay.n - f, lay.sync_rows[f:] - f, lay.sync_tones[f:], tuple(r - f for r in lay.hdr_rows),
+                  lay.data_rows - f, 0)
+
+
+def _own_layout(grid: str, n_sym: int) -> Layout:
     g = GRIDS[grid]
     H = hdr_len(g)
     D = max(1, round(SPACING_S * g.baud))
@@ -490,9 +528,13 @@ def layout(grid: str, n_sym: int) -> Layout:
 def burst_seconds(spec, n_cw: int, dup: bool = False) -> float:
     """On-air length of a burst of n_cw slots (control included, as the ARQ
     counts them)."""
+    from . import front
+
     g = GRIDS[spec.grid]
     n_data = max(0, n_cw - 1 - dup)
-    return layout(spec.grid, stream_symbols(spec.grid, n_data, dup)).n * g.T / FS + 2 * RAMP_S
+    head = 0.0 if not front.ENABLED else (front.ofdm_samples() if spec.grid in front.LIGHT_GRIDS
+                                          else front.floor_head_samples()) / FS
+    return head + layout(spec.grid, stream_symbols(spec.grid, n_data, dup)).n * g.T / FS + 2 * RAMP_S
 
 
 # --- transmit ------------------------------------------------------------------------
@@ -535,9 +577,13 @@ def modulate(spec: CpmSpec, coded: list, dup: bool, cap: int = 0, connect_hash: 
     """Every slot's coded bits (data2g.codes.encode's, mapping order; the
     control codeword first, twice if dup) -> audio, filtered for the
     bandwidth cap `cap` (TX_FILTERS)."""
+    from . import front
+
     g = GRIDS[spec.grid]
     n_data = len(coded) - 1 - dup
     stream = np.concatenate([to_tones(g, c) for c in coded])
+    if front.ENABLED and spec.grid not in front.LIGHT_GRIDS:
+        return bandpass(g, _front_audio(spec, stream, n_data, dup, connect_hash, tx_filter(g.name, cap).glide), cap)
     lay = layout(spec.grid, len(stream))
     sym = np.empty(lay.n, int)
     sym[lay.sync_rows] = lay.sync_tones
@@ -545,7 +591,39 @@ def modulate(spec: CpmSpec, coded: list, dup: bool, cap: int = 0, connect_hash: 
     for rows in lay.hdr_rows:
         sym[rows] = h
     sym[lay.data_rows] = stream
-    return bandpass(g, tones(g, sym, tx_filter(g.name, cap).glide), cap)
+    x = bandpass(g, tones(g, sym, tx_filter(g.name, cap).glide), cap)
+    if front.ENABLED:  # a LIGHT_GRIDS burst: its family front first, at the burst's envelope peak
+        x = np.concatenate([front.tones_ahead(front.OFDM_GRID, front.light_front(spec.grid), x), x])
+    return x
+
+
+def _front_audio(spec: CpmSpec, stream: np.ndarray, n_data: int, dup: bool, connect_hash: int | None,
+                 glide: float = 0.0) -> np.ndarray:
+    """The burst under the universal front (data2g.front): the head on the front's grid, the stream's rows on the
+    burst's, a dup burst's second copy inside them; one phase-continuous constant-envelope signal (unit RMS).
+    `glide` (TxFilter.glide): the frequency track smoothed over that fraction of the burst grid's symbol, as
+    tones() (without it fsk16r25 at the 500 Hz cap leaked -36 dB against tones()' -37, test_tx_filter_by_cap)."""
+    from . import front
+
+    g, h = GRIDS[spec.grid], front.FLOOR_GRID
+    hdr = front.floor_header_for(spec, n_data, dup, connect_hash)
+    segs = [(h, front.floor_head_symbols(hdr))]
+    if dup:
+        first, k = front.floor_copy_rows(spec.grid)
+        segs += [(g, stream[:first]), (h, front.floor_copy_symbols(hdr)), (g, stream[first:])]
+    else:
+        segs.append((g, stream))
+    f = np.concatenate([np.repeat(s.f0 + np.asarray(sym, float) * s.rate, s.T) for s, sym in segs if len(sym)])
+    n = int(glide * g.T)
+    if n > 1:
+        w = np.hanning(n + 2)[1:-1]
+        f = np.convolve(np.pad(f, n, mode="edge"), w / w.sum(), mode="same")[n:-n]
+    x = np.sqrt(2) * np.cos(2 * np.pi * np.cumsum(f) / FS)
+    n_ramp = int(RAMP_S * FS)
+    ramp = (1 - np.cos(np.pi * (np.arange(n_ramp) + 0.5) / n_ramp)) / 2
+    x[:n_ramp] *= ramp
+    x[-n_ramp:] *= ramp[::-1]
+    return x
 
 
 # --- receive -------------------------------------------------------------------------
@@ -1082,10 +1160,16 @@ def _segments(L: np.ndarray, rows: np.ndarray, t: np.ndarray, H: int) -> float:
     return sum(max(float(L[rows[i:i + H], t].sum()), 0.0) for i in range(0, len(rows), H))
 
 
+def _front_block(g: Grid) -> np.ndarray:
+    """The front block at a burst's rows 0.., as its layout has it: none for a grid whose burst opens with a
+    universal front instead (data2g.front.LIGHT_GRIDS)."""
+    return preamble_pattern(g) if layout(g.name, stream_symbols(g.name, 0, False)).front else np.array([], int)
+
+
 def _read_header(g: Grid, x: np.ndarray, s0: int, cfo: float, copies: int = HDR_COPIES):
     rows = header_rows(g.name, copies)
     L = tone_llr(g, _energies(g, x, s0, max(r[-1] for r in rows) + 1, cfo))
-    f = preamble_pattern(g)
+    f = _front_block(g)
     front = float(L[np.arange(len(f)), f].sum())
     words = _all_words(g.name)
     H = hdr_len(g)
@@ -1404,7 +1488,7 @@ def read_mid(g: Grid, x: np.ndarray, p: int, cfo: float):
     T = g.T
     words, rows = _all_words(g.name), header_rows(g.name, HDR_COPIES)
     n = max(r[-1] for r in rows) + 1
-    f, mb = preamble_pattern(g), mid_block(g)
+    f, mb = _front_block(g), mid_block(g)
     L, scores = {}, np.full(len(words), -np.inf)
     for k, ((*_, t), r, b1) in enumerate(zip(words, rows, mid_rows(g.name))):
         s = p - b1 * T
@@ -1440,7 +1524,7 @@ def prime_lock(g: Grid, x: np.ndarray, lo: int, hi: int, cfo: float):
     hold the second header copy of a start at hi."""
     words = _all_words(g.name)
     rows = header_rows(g.name, HDR_COPIES)
-    f, mb, H = preamble_pattern(g), mid_block(g), hdr_len(g)
+    f, mb, H = _front_block(g), mid_block(g), hdr_len(g)
     n = max(r[-1] for r in rows) + 1
     # a start a whole symbol later reads the same symbols one row on: per
     # phase (a fraction of T) and CFO, one run of tone_llr over the window
@@ -1494,7 +1578,7 @@ def reread(g: Grid, x: np.ndarray, lock: dict) -> tuple:
     copies (read_mid's sum, at a known start)."""
     words, rows = _all_words(g.name), header_rows(g.name, HDR_COPIES)
     L = tone_llr(g, _energies(g, x, lock["start"], max(int(r[-1]) for r in rows) + 1, lock["cfo"]))
-    f, mb, H = preamble_pattern(g), mid_block(g), hdr_len(g)
+    f, mb, H = _front_block(g), mid_block(g), hdr_len(g)
     front = max(float(L[np.arange(len(f)), f].sum()), 0.0)
     scores = np.array([front + float(L[b1 + np.arange(len(mb)), mb].sum()) + _segments(L, r, t, H)
                        for (*_, t), r, b1 in zip(words, rows, mid_rows(g.name))])
@@ -1506,7 +1590,7 @@ def reread(g: Grid, x: np.ndarray, lock: dict) -> tuple:
 @lru_cache(maxsize=None)
 def mid_rows(grid: str) -> tuple:
     """Per valid word, the row its mid block starts at."""
-    return tuple(int(layout(grid, stream_symbols(grid, n, d)).sync_rows[len(preamble_pattern(GRIDS[grid]))])
+    return tuple(int((lay := layout(grid, stream_symbols(grid, n, d))).sync_rows[lay.front])
                  for _, n, d, _, _ in _all_words(grid))
 
 
@@ -1709,7 +1793,7 @@ def _coh_read_header(g: Grid, x: np.ndarray, s0: int, cfo: float, copies: int = 
     n = max(r[-1] for r in rows) + 1
     Z = bins(g, x, s0, n, cfo)
     n0 = _n0(_sq(Z).reshape(-1, g.m))
-    f, mb, H = preamble_pattern(g), mid_block(g), hdr_len(g)
+    f, mb, H = _front_block(g), mid_block(g), hdr_len(g)
     F = len(f)
     scores, front = [], 0.0
     for (*_, t), r in zip(words, rows):

@@ -12,6 +12,7 @@
 #include <string>
 
 #include "dsp/dsp.hpp"
+#include "front/front.hpp"
 #include "dsp/fft.hpp"
 #include "util/pool.hpp"
 #include "waveform/dsp.hpp"
@@ -230,7 +231,74 @@ int stream_symbols(const Grid& g, int n_data, bool dup) {
     return (1 + dup) * ctl(g).n_sym + n_data * tables::CPM.data_n / g.bits;
 }
 
-Layout layout(const Grid& g, int n_sym) {
+namespace {
+
+Layout own_layout(const Grid& g, int n_sym);
+
+// cpm._stream_dup: whether stream_symbols counted a duplicated control.
+bool stream_dup(const Grid& g, int n_sym) {
+    const int c = ctl(g).n_sym, d = tables::CPM.data_n / g.bits;
+    return n_sym >= 2 * c && (n_sym - 2 * c) % d == 0;
+}
+
+// cpm._front_layout: no sync or header rows (the floor head before row 0 has them); a dup burst's second
+// header copy takes front::floor_copy_rows inside the rows.
+Layout front_layout(const Grid& g, int n_sym) {
+    Layout L;
+    L.hdr_rows.assign(tables::CPM.hdr_copies, {});  // empty copies, as Python's (e, e)
+    L.front = 0;
+    if (!stream_dup(g, n_sym)) {
+        L.n = n_sym;
+        for (int r = 0; r < n_sym; ++r) L.data_rows.push_back(r);
+        return L;
+    }
+    const auto [first, k] = front::floor_copy_rows(g);
+    L.n = n_sym + k;
+    for (int r = 0; r < L.n; ++r)
+        if (r < first || r >= first + k) L.data_rows.push_back(r);
+    return L;
+}
+
+// cpm._light_layout: a LIGHT_GRIDS grid's own layout less its front block.
+Layout light_layout(const Grid& g, int n_sym) {
+    Layout L = own_layout(g, n_sym);
+    const int f = L.front;
+    L.n -= f;
+    L.sync_rows.erase(L.sync_rows.begin(), L.sync_rows.begin() + f);
+    L.sync_tones.erase(L.sync_tones.begin(), L.sync_tones.begin() + f);
+    for (auto* v : {&L.sync_rows, &L.data_rows})
+        for (auto& r : *v) r -= f;
+    for (auto& rows : L.hdr_rows)
+        for (auto& r : rows) r -= f;
+    L.front = 0;
+    return L;
+}
+
+Layout layout_for(const Grid& g, int n_sym, bool front_on) {
+    if (front_on && front::is_light(g.name)) return light_layout(g, n_sym);
+    if (front_on) return front_layout(g, n_sym);
+    return own_layout(g, n_sym);
+}
+
+// Under the universal front a floor grid's bursts have no sync or header rows of their own (the floor head has
+// them): the paths that read them raise, as Python's IndexError, instead of indexing empty rows.
+void need_own_rows(const Grid& g, const char* what) {
+    if (front::enabled() && !front::is_light(g.name))
+        throw std::out_of_range(std::string(what) + ": " + std::string(g.name) +
+                                " has no sync or header rows of its own under the universal front");
+}
+
+// cpm._front_block: the front block at a burst's rows 0.. (none under the universal front)
+std::span<const std::uint8_t> front_block(const Grid& g) {
+    return front::enabled() ? std::span<const std::uint8_t>{} : g.preamble;
+}
+
+}  // namespace
+
+Layout layout(const Grid& g, int n_sym) { return layout_for(g, n_sym, front::enabled()); }
+
+namespace {
+Layout own_layout(const Grid& g, int n_sym) {
     const int H = g.hdr_len, D = std::max(1, py_round(tables::CPM.spacing_s * baud(g)));
     Layout L;
     int r = 0, i = 0;
@@ -259,11 +327,14 @@ Layout layout(const Grid& g, int n_sym) {
     L.front = static_cast<int>(g.preamble.size());
     return L;
 }
+}  // namespace
 
 double burst_seconds(const Spec& s, int n_cw, bool dup) {
     const Grid& g = grid_of(s);
     const int n_data = std::max(0, n_cw - 1 - static_cast<int>(dup));
-    return static_cast<double>(layout(g, stream_symbols(g, n_data, dup)).n * g.T) / FS + 2 * tables::CPM.ramp_s;
+    const int head = !front::enabled() ? 0 : front::is_light(g.name) ? front::ofdm_samples() : front::floor_head_samples();
+    return static_cast<double>(head) / FS + static_cast<double>(layout(g, stream_symbols(g, n_data, dup)).n * g.T) / FS +
+           2 * tables::CPM.ramp_s;
 }
 
 std::vector<int> to_tones(const Grid& g, std::span<const std::uint8_t> bits) {
@@ -338,6 +409,70 @@ std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap) 
                                   {g.f0 - f.bp, g.f0 + (g.m - 1) * g.rate + f.bp});
 }
 
+namespace {
+// cpm._front_audio: the head on the floor grid, the stream's rows on the burst's, a dup burst's second copy
+// inside them; one phase-continuous constant-envelope signal (unit RMS), its tone steps glided (as Python's).
+std::vector<double> front_audio(const Spec& s, const std::vector<int>& stream, int n_data, bool dup,
+                                std::optional<int> connect_hash, double glide) {
+    const Grid &g = grid_of(s), &h = front::floor_grid();
+    const auto hdr = front::floor_header_for(s, n_data, dup, connect_hash);
+    std::vector<std::pair<const Grid*, std::vector<int>>> segs;
+    const auto ints = [](const std::vector<std::uint8_t>& v) { return std::vector<int>(v.begin(), v.end()); };
+    segs.emplace_back(&h, ints(front::floor_head_symbols(hdr)));
+    if (dup) {
+        const int first = front::floor_copy_rows(g).first;
+        segs.emplace_back(&g, std::vector<int>(stream.begin(), stream.begin() + first));
+        segs.emplace_back(&h, ints(front::floor_copy_symbols(hdr)));
+        segs.emplace_back(&g, std::vector<int>(stream.begin() + first, stream.end()));
+    } else {
+        segs.emplace_back(&g, stream);
+    }
+    std::vector<double> f;  // the frequency track, a sample a step
+    for (const auto& [sg, sym] : segs)
+        for (const int t : sym) f.insert(f.end(), static_cast<std::size_t>(sg->T), sg->f0 + static_cast<double>(t) * sg->rate);
+    const int ng = static_cast<int>(glide * g.T);  // smoothed as tones(): np.convolve of the edge-padded track
+    if (ng > 1) {
+        std::vector<double> w(ng);
+        double sum = 0.0;
+        for (int j = 0; j < ng; ++j) sum += w[j] = 0.5 - 0.5 * std::cos(2 * PI * (j + 1) / (ng + 1));
+        for (auto& v : w) v /= sum;
+        const auto L = static_cast<std::int64_t>(f.size());
+        std::vector<double> sm(f.size());
+        for (std::int64_t i = 0; i < L; ++i) {
+            const std::int64_t c = i + ng + (ng - 1) / 2;
+            double a = 0.0;
+            for (int j = 0; j < ng; ++j) a += f[static_cast<std::size_t>(std::clamp<std::int64_t>(c - j - ng, 0, L - 1))] * w[j];
+            sm[static_cast<std::size_t>(i)] = a;
+        }
+        f = std::move(sm);
+    }
+    std::vector<double> x(f.size());
+    double acc = 0.0;  // np.cumsum: sequential
+    for (std::size_t i = 0; i < f.size(); ++i) {
+        acc += f[i];
+        x[i] = std::numbers::sqrt2 * std::cos(2 * PI * acc / FS);
+    }
+    const int n_ramp = static_cast<int>(tables::CPM.ramp_s * FS);
+    const std::size_t n = x.size();
+    for (int i = 0; i < n_ramp && static_cast<std::size_t>(i) < n; ++i) {
+        const double ramp = (1 - std::cos(PI * (i + 0.5) / n_ramp)) / 2;
+        x[i] *= ramp;
+        x[n - 1 - i] *= ramp;
+    }
+    return x;
+}
+}  // namespace
+
+std::vector<double> tx_audio(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded, bool dup, int cap,
+                             std::optional<int> connect_hash) {
+    const Grid& g = grid_of(s);
+    auto x = bandpass(g, modulate(s, coded, dup, cap, connect_hash), cap);
+    if (!front::enabled() || !front::is_light(g.name)) return x;
+    const auto f = front::tones_ahead(front::OFDM_GRID, front::light_front(g.name), x);
+    x.insert(x.begin(), f.begin(), f.end());
+    return x;
+}
+
 std::vector<double> modulate(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded, bool dup, int cap,
                              std::optional<int> connect_hash) {
     const Grid& g = grid_of(s);
@@ -347,6 +482,8 @@ std::vector<double> modulate(const Spec& s, const std::vector<std::vector<std::u
         const auto t = to_tones(g, c);
         stream.insert(stream.end(), t.begin(), t.end());
     }
+    if (front::enabled() && !front::is_light(g.name))
+        return front_audio(s, stream, n_data, dup, connect_hash, tx_filter(g, cap).glide);
     const Layout L = layout(g, static_cast<int>(stream.size()));
     std::vector<int> sym(L.n);
     for (std::size_t i = 0; i < L.sync_rows.size(); ++i) sym[L.sync_rows[i]] = L.sync_tones[i];
@@ -678,6 +815,8 @@ Detection detect(const Grid& g, std::span<const double> x, double reach_hz, bool
         rows = rows.first(L.front);
         tones_ = tones_.first(L.front);
     }
+    if (rows.empty())  // a burst under the universal front: its sync is the front's (front.hpp)
+        throw std::out_of_range("cpm::detect: " + std::string(g.name) + " has no sync rows of its own here");
     std::vector<int> mid_rows_, mid_tones;
     if (mid) {
         mid_tones.assign(g.mid_block.begin(), g.mid_block.end());
@@ -1011,7 +1150,10 @@ const Spec* connect_spec(std::string_view grid_name) {
 }
 
 const WordRows& word_rows(const Grid& g) {
-    static const auto cache = [] {
+    need_own_rows(g, "cpm header rows");
+    // per switch state (the parity tests toggle it); under the front a floor grid keeps its own layout's rows,
+    // which nothing reads there (its header is the floor head's)
+    static const auto build = [](bool front_on) {
         std::vector<std::pair<std::string_view, WordRows>> out;
         for (auto table : {tables::CPM_GRIDS, tables::CPM_WIDE_GRIDS})
         for (const auto& gg : table) {
@@ -1019,7 +1161,7 @@ const WordRows& word_rows(const Grid& g) {
                        std::vector<int>(tables::CPM.hdr_copies, 0), {}};
             auto add_word = [&](const Spec* s, int n, bool d, std::optional<int> ch, int val) {
                 w.words.push_back({s, n, d, ch, val});
-                const Layout L = layout(gg, stream_symbols(gg, n, d));
+                const Layout L = layout_for(gg, stream_symbols(gg, n, d), front_on && front::is_light(gg.name));
                 w.mid.push_back(L.sync_rows[L.front]);
                 std::vector<int> r;
                 for (int c = 0; c < tables::CPM.hdr_copies; ++c) {
@@ -1038,8 +1180,9 @@ const WordRows& word_rows(const Grid& g) {
             out.emplace_back(gg.name, std::move(w));
         }
         return out;
-    }();
-    for (const auto& [name, w] : cache)
+    };
+    static const std::array cache{build(false), build(true)};
+    for (const auto& [name, w] : cache[front::enabled()])
         if (name == g.name) return w;
     throw std::out_of_range("no CPM grid " + std::string(g.name));
 }
@@ -1076,8 +1219,9 @@ Mat<double> tone_llr(const Grid& g, const Mat<double>& E) {
 namespace {
 
 double front_llr(const Grid& g, const Mat<double>& L) {
-    std::vector<double> v(g.preamble.size());
-    for (std::size_t i = 0; i < v.size(); ++i) v[i] = L[i][g.preamble[i]];
+    const auto f = front_block(g);
+    std::vector<double> v(f.size());
+    for (std::size_t i = 0; i < v.size(); ++i) v[i] = L[i][f[i]];
     return np_sum(v);
 }
 
@@ -1152,6 +1296,15 @@ std::pair<Header, bool> lock_header(const Grid& g, std::span<const double> x, st
 
 }  // namespace
 
+std::optional<Lock> lock_at(const Grid& g, std::span<const double> x, std::int64_t s0, double cfo, double score,
+                            int copies) {
+    const auto [h, ok] = lock_header(g, x, s0, cfo, copies);
+    if (!ok) return std::nullopt;
+    return make_lock(g, s0, cfo, score, h, copies);
+}
+
+const Spec* connect_spec_for(std::string_view grid_name) { return connect_spec(grid_name); }
+
 double peak_ratio(const Grid& g, std::span<const double> x, std::int64_t s0, double cfo, bool mid) {
     const auto f = mid ? g.mid_block : g.preamble;
     const Mat<double> E = shares(energies(g, x, s0, static_cast<int>(f.size()), cfo));
@@ -1163,12 +1316,13 @@ double peak_ratio(const Grid& g, std::span<const double> x, std::int64_t s0, dou
 std::optional<Lock> find(const Grid& g, std::span<const double> x, std::optional<double> threshold, double reach_hz,
                          bool front_only, std::int64_t lo, std::optional<std::int64_t> hi, bool wait,
                          const CoarseTrack* track, std::int64_t x0) {
+    need_own_rows(g, "cpm::find");
     const double floor = threshold.value_or(g.sync_threshold);
     const std::int64_t len = static_cast<std::int64_t>(x.size()), T = g.T;
     const Layout L0 = layout(g, stream_symbols(g, 0, false));
     Detection d;
     if (lo || hi) {
-        const std::int64_t span = ((front_only ? L0.sync_rows[L0.front - 1] : L0.sync_rows.back()) + 2) * T;
+        const std::int64_t span = ((front_only && L0.front ? L0.sync_rows[L0.front - 1] : L0.sync_rows.back()) + 2) * T;  // (front 0: [-1])
         const std::int64_t a = std::min(len, std::max<std::int64_t>(0, lo - T)), b = hi ? std::min(len, *hi + span + T) : len;
         d = detect(g, x.subspan(a, std::max<std::int64_t>(0, b - a)), reach_hz, true, front_only, 0, floor, false, track,
                    x0 + a);
@@ -1209,6 +1363,7 @@ std::optional<Lock> find(const Grid& g, std::span<const double> x, std::optional
 
 std::optional<Lock> find_mid(const Grid& g, std::span<const double> x, std::int64_t lo,
                              std::optional<std::int64_t> hi, const CoarseTrack* track, std::int64_t x0) {
+    need_own_rows(g, "cpm::find_mid");
     const std::int64_t T = g.T, nb = static_cast<std::int64_t>(g.mid_block.size()),
                        len = static_cast<std::int64_t>(x.size());
     const std::int64_t a = std::min(len, std::max<std::int64_t>(0, lo - T)),
@@ -1297,11 +1452,13 @@ std::optional<Lock> prime_lock(const Grid& g, std::span<const double> x, std::in
 }
 
 std::int64_t confirm_end(const Grid& g, const Lock& l) {
+    need_own_rows(g, "cpm::confirm_end");
     const Layout lay = layout(g, stream_symbols(g, l.n_data, l.dup));
     return l.start + static_cast<std::int64_t>(lay.hdr_rows[1].back() + 1) * g.T;
 }
 
 double confirm(const Grid& g, std::span<const double> x, const Lock& l) {
+    need_own_rows(g, "cpm::confirm");
     const Layout lay = layout(g, stream_symbols(g, l.n_data, l.dup));
     const Mat<double> L = tone_llr(g, energies(g, x, l.start, lay.hdr_rows[1].back() + 1, l.cfo));
     const auto t = header_symbols(g, header_value_for(*l.spec, l.n_data, l.dup, l.connect_hash));
@@ -1313,6 +1470,7 @@ double confirm(const Grid& g, std::span<const double> x, const Lock& l) {
 }
 
 std::optional<Lock> late_lock(const Grid& g, std::span<const double> x, const Lock& cand) {
+    need_own_rows(g, "cpm::late_lock");
     const auto [h, ok] = lock_header(g, x, cand.start, cand.cfo, tables::CPM.hdr_copies);
     if (!ok) return std::nullopt;
     return make_lock(g, cand.start, cand.cfo, cand.score, h, tables::CPM.hdr_copies);
@@ -1874,7 +2032,8 @@ Header coh_read_header(const Grid& g, std::span<const double> x, std::int64_t s0
     const auto& rows = WR.rows.at(copies - 1);
     const Mat<cdouble> Z = bins(g, x, s0, WR.span[copies - 1], cfo);
     const double n0 = noise_n0(power_of(Z));
-    const int F = static_cast<int>(g.preamble.size()), H = g.hdr_len, nb = static_cast<int>(g.mid_block.size());
+    const auto fb = front_block(g);
+    const int F = static_cast<int>(fb.size()), H = g.hdr_len, nb = static_cast<int>(g.mid_block.size());
     Header best{nullptr, 0, false, -INFINITY, -INFINITY, 0.0, std::nullopt};
     double front = 0.0;
     // Cache extracted Z submatrix and its tone_floors per unique row set (shared across words).
@@ -1896,7 +2055,7 @@ Header coh_read_header(const Grid& g, std::span<const double> x, std::int64_t s0
         std::vector<int> ra, ta;
         ra.reserve(static_cast<std::size_t>(F + H));
         ta.reserve(static_cast<std::size_t>(F + H));
-        for (int i = 0; i < F; ++i) ra.push_back(i), ta.push_back(g.preamble[i]);
+        for (int i = 0; i < F; ++i) ra.push_back(i), ta.push_back(fb[i]);
         for (int i = 0; i < H; ++i) ra.push_back(r[i]), ta.push_back(t[i]);
         const auto& pa = prep_for(ra);
         const auto la = coh_run_llr_impl(g, pa.Zsub, ta, n0, &pa.floors);

@@ -29,7 +29,7 @@ import numpy as np
 from scipy import signal
 from scipy.io import wavfile
 
-from data2g import codes, cpm, cwid, modem
+from data2g import codes, cpm, cwid, front, modem
 from data2g.arq import burst as B
 from data2g.arq import phy as PHY
 from data2g.arq.engine import receive_accept
@@ -124,7 +124,9 @@ def sequence(call: str, seed: int = 0, reps: int = 2, modes=None) -> tuple[np.nd
             bursts.append(dict(n=n, round=r, submode=name, family=family(spec), n_cw=len(b.slots), cap=b.cap,
                                start_s=start / FS, end_s=(start + len(x)) / FS,
                                # where the receiver puts the burst's start: OFDM's preamble, past its lead-in
-                               sync_s=(start + (0 if is_cpm(spec) else LEADIN_SAMPLES)) / FS,
+                               # (and past the universal front's head or front, data2g.front, if on)
+                               sync_s=(start + (front.cpm_lead(spec.grid) if is_cpm(spec)
+                                                else front.ofdm_lead() + LEADIN_SAMPLES)) / FS,
                                tx=b, audio=x))
             parts += [np.zeros(lead), PHY.full_scale(x), np.zeros(int(GAP_S * FS))]  # as the engine sends it
             t += lead + len(x) + int(GAP_S * FS)
@@ -273,7 +275,7 @@ def genie_ofdm(r: dict, b: dict) -> dict:
     - per carrier and per frame SNR (band edges; the burst's head and tail)."""
     spec = r["spec"]
     clean = b["audio"] + np.random.default_rng(0).normal(0, 1e-4, len(b["audio"]))
-    rc = modem.receive(clean, known=dict(start=LEADIN_SAMPLES, cfo=0.0, spec=spec, n_cw=r["n_cw"]))
+    rc = modem.receive(clean, known=dict(start=front.ofdm_lead() + LEADIN_SAMPLES, cfo=0.0, spec=spec, n_cw=r["n_cw"]))
     Y, X = r["raw"], rc["raw"]
     n_f, _, nc = Y.shape
     kc = r["kc"]

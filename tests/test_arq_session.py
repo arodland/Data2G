@@ -12,6 +12,7 @@ from data2g.arq import link as L
 from data2g.arq import session as S
 
 from test_arq import MODES, FakeRx
+from conftest import cpm_rx
 
 PTT_S, HEADER_S, DECODE_S = 0.1, 0.25, 0.2
 
@@ -661,7 +662,7 @@ def test_compact_connect_over_the_cpm_modem():
     spec = REAL[retry.submode]
     y = np.concatenate([np.zeros(2000), PHY.tx_audio(retry), np.zeros(2000)])
     y += np.random.default_rng(1).normal(0, 0.05, len(y))
-    rx = PHY.ModemRx(cpm.receive(y, cpm.find(cpm.GRIDS[spec.grid], y)), {})
+    rx = PHY.ModemRx(cpm_rx(y, spec.grid), {})
     assert rx.decode(0, L.ctl_mask(0, 0), 0, None) is None  # the plain connect mask misses it
     b.on_rx(rx, t + 6.0)
     ack = b.poll(t + 6.0)
@@ -920,11 +921,14 @@ def test_every_try_of_a_robust_disc_keeps_its_mode():
 
     if G.ROBUST_FAST == G.ROBUST_CONNECT:
         pytest.skip("one robust mode on this profile")
+    from data2g import front
+
+    drop = 1 if front.ENABLED else 2  # (two tries fit DISC_BUDGET_S behind the front: the second answered)
     a, b, t = _robust_connected(2, fast=True)
-    log = _exchange(a, b, t, "a", 0, drop_disc=2)
+    log = _exchange(a, b, t, "a", 0, drop_disc=drop)
     assert G.ROBUST_FAST in {m for who, m, st in log if who == "a" and st == S.CONNECTED}
     discs = [m for who, m, st in log if who == "a" and st == S.DISCONNECTING]
-    assert discs == [G.ROBUST_FAST] * 3
+    assert discs == [G.ROBUST_FAST] * (drop + 1)
     assert a.events[-1] == "DISCONNECTED CLIENT"
 
 

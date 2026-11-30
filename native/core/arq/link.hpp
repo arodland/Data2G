@@ -94,7 +94,13 @@ public:
     virtual std::optional<double> snr_est() { return std::nullopt; }
     virtual std::string measured_extra() { return {}; }  // after snr_est: spread, delay, MI
     // session
+    // as my link sends it (set_front: the universal front on its OFDM bursts)
     virtual double airtime(const std::string&, int /*n_cw*/, bool /*dup*/) { return 0.0; }
+    // my link's OFDM bursts carry the universal front (Session: off to a CAP_NOFRONT peer); has_front: the
+    // policy keeps the flag (Session::airtime_of adjusts by it)
+    virtual void set_front(bool) {}
+    virtual void set_rx_front(bool) {}  // the peer's OFDM bursts to me carry the front (GearShifter::rx_front)
+    virtual std::optional<bool> front() const { return std::nullopt; }
     virtual std::string connect_mode(int /*cap*/, int /*tries*/, bool /*last*/) { return {}; }  // last: a CONNECT's last try
     // Session::robust_start, the caller's: the peer's last burst as measured says the path is why the cap's
     // connect mode was not answered (no opinion: it was not, as robust()); and whether a submode is a robust control mode
@@ -302,6 +308,8 @@ public:
     // (CAP_NODS in CONNECT/CONNECT_ACK: mine may go to it).
     bool nod = false;
     bool nod_peer = false;
+    // the peer runs its band searches in this session (CAP_NOFRONT): my OFDM bursts go without the front
+    bool nofront_peer = false;
     // The reply recommendation the peer holds once it has my burst bn (link.Station._said): a mode code,
     // REPLY_NONE (virtual burst -1 starts at none) or REPLY_UNKNOWN.
     int said(std::int64_t bn) const;

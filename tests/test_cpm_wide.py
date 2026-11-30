@@ -33,6 +33,7 @@ def test_toolbox_is_not_on_air():
     assert not any(s.name in cpm.WIDE_SPECS for cap in (0, 1, 2) for s in policy.allowed(cap))
 
 
+@pytest.mark.own_sync("the wide-bin toolbox on its own sync and layout")
 @pytest.mark.parametrize("name", ["fsk8w50-r1/3", "fsk8w50-r1/2", *cpm.WIDE_SPECS])
 def test_round_trip(name):
     spec = cpm.SPECS[name]
@@ -88,6 +89,7 @@ def test_guard_drops_the_first_sub_window():
     assert cpm._noise_median(1) == np.log(2) and 1.6 < cpm._noise_median(2) < 1.7
 
 
+@pytest.mark.own_sync("the wide-bin toolbox on its own sync and layout")
 def test_streaming_receiver_given_the_grids():
     """A Receiver handed the wide grids locks and receives their bursts
     (its default search does not hold them)."""
@@ -132,6 +134,7 @@ def test_shared_coarse_rows_are_the_grids_own(pure):
     assert len(own.E[0]) > 10
 
 
+@pytest.mark.own_sync("the wide-bin toolbox on its own sync and layout")
 @pytest.mark.parametrize("name", ["fsk8w50-r1/3", "fsk16w125-r1/3"])
 def test_carrier_in_the_grid_gets_its_own_floor(name):
     """master's per-tone floors (tone_floors) on sub-window sums: a steady

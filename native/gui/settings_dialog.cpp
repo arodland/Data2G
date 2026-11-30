@@ -230,11 +230,16 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     nods_->setToolTip(tr("Short replies used in the slowest modes. Turn off if they keep going unheard. "
                          "Unsteady audio timing at either station can cause that. Takes effect at the next "
                          "session."));
+    drop_fronts_ = new QCheckBox(tr("Drop fronts in sessions"));
+    drop_fronts_->setObjectName(QStringLiteral("drop_fronts"));
+    drop_fronts_->setChecked(a.drop_fronts);
+    drop_fronts_->setToolTip(tr("Lets the station you are connected to send its OFDM bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session."));
     auto* noise_row = new QHBoxLayout;
     noise_row->addWidget(noise_rule_, 1);
     noise_row->addWidget(noise_label);
     link->addRow(tr("Noise rule"), noise_row);
     link->addRow(nods_);
+    link->addRow(drop_fronts_);
 
     auto* net = group(tr("Ports"));
     listen_ = new QLineEdit(qs(a.listen));
@@ -628,6 +633,7 @@ void SettingsDialog::apply_to(app::Args& a) const {
     a.live_constellation = live_->isChecked();
     a.busy_sense = busy_sense_->isChecked();
     a.nods = nods_->isChecked();
+    a.drop_fronts = drop_fronts_->isChecked();
     // left where it opened: the cap it came with (a command line's need not be on a step)
     const int effort_shown = std::clamp(static_cast<int>(std::lround(base_.decoder_effort / 5.0)), EFFORT_MIN / 5, EFFORT_MAX / 5);
     a.decoder_effort = effort_->value() == effort_shown ? base_.decoder_effort : 5 * effort_->value();

@@ -26,6 +26,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import random
 from functools import lru_cache
 from pathlib import Path
@@ -501,6 +502,8 @@ def run(pol_a, pol_b, ch: Channel, steps, seed=0, horizon=1800.0, phy=None, cap=
     phy = phy or SimPhy(ch, nprng)
     a = S.Session("W1AW", pol_a, rng=random.Random(seed + 1))
     b = S.Session("K2XYZ", pol_b, rng=random.Random(seed + 2))
+    if os.environ.get("DATA2G_STUDY_NOFRONT") == "0":  # (study only: neither advertises CAP_NOFRONT, #375)
+        a.nofront = b.nofront = False
     who = {"a": a, "b": b}
     a.set_chat(getattr(pol_a, "chat_on", False))
     b.set_chat(getattr(pol_b, "chat_on", False))

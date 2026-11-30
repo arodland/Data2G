@@ -1,4 +1,5 @@
 #include "arq/modes.hpp"
+#include "front/front.hpp"
 
 #include <algorithm>
 #include <array>
@@ -105,8 +106,10 @@ const Mode& mode_at(std::string_view name) {
     return *m;
 }
 
-double burst_seconds(const Mode& m, int n_cw, bool dup) {
-    return m.is_cpm() ? cpm::burst_seconds(*m.cpm, n_cw, dup) : modem::burst_seconds(*m.ofdm, n_cw);
+double burst_seconds(const Mode& m, int n_cw, bool dup, bool front) {
+    if (m.is_cpm()) return cpm::burst_seconds(*m.cpm, n_cw, dup);
+    const double s = modem::burst_seconds(*m.ofdm, n_cw);
+    return front || !front::enabled() ? s : s - static_cast<double>(front::ofdm_samples()) / config::FS;
 }
 
 int payload_bytes(const Mode& m) { return m.is_cpm() ? codes::payload_bytes(*m.cpm) : codes::payload_bytes(*m.ofdm); }

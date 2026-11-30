@@ -265,9 +265,9 @@ def cpm_wide_cpp() -> str:
                        "_w")
     added = {n: s for n, s in cpm.WIDE_SPECS.items() if n not in MD.MODES}
     MD.MODES.update(added)  # peak_db looks a mode up in MODES: the wide ones for this table only
-    try:
-        peaks = ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(PHY.peak_db(m, c)) for c in range(3))}}}}}"
-                           for m in cpm.WIDE_SPECS)
+    try:  # (without the universal front: a toolbox grid has no floor header to send behind one)
+        peaks = _front(False, lambda: ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(PHY.peak_db(m, c)) for c in range(3))}}}}}"
+                                                 for m in cpm.WIDE_SPECS))
     finally:
         for n in added:
             del MD.MODES[n]
@@ -500,16 +500,43 @@ def predictor_cpp() -> str:
 FILES["predictor.cpp"] = predictor_cpp
 
 
+def _front(on: bool, fn):
+    """fn() with data2g.front.ENABLED set (every data2g cache cleared on the way in and out): a table generated as
+    if the profile had no fronts (cpm_wide's toolbox grids)."""
+    from data2g import front
+
+    def clear():
+        for name, mod in list(sys.modules.items()):
+            if name == "data2g" or name.startswith("data2g."):
+                for v in list(vars(mod).values()):
+                    if callable(getattr(v, "cache_clear", None)):
+                        v.cache_clear()
+
+    was = front.ENABLED
+    front.ENABLED = on and config.PROFILE == "hf"
+    clear()
+    try:
+        return fn()
+    finally:
+        front.ENABLED = was
+        clear()
+
+
 def mode_peaks_cpp() -> str:
     """Each mode's burst peak-to-average by bandwidth cap (arq.phy.peak_db),
     apart from predictor.cpp because it depends on the sample rate (a profile
-    builds its own) and the outcome model does not."""
+    builds its own) and the outcome model does not. Measured on the burst
+    without its universal front (phy.peak_db), so the front moves only the CPM
+    floor bursts' rows (their own sync and header rows give way to the head)."""
     from data2g.arq import phy as PHY
     from data2g.arq.modes import MODES as ALL_MODES
 
-    peaks = ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(PHY.peak_db(m, c)) for c in range(3))}}}}}" for m in ALL_MODES)
+    def rows():
+        return ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(PHY.peak_db(m, c)) for c in range(3))}}}}}"
+                          for m in ALL_MODES)
+
     return (HEADER.format(src="data2g/arq/phy.py") + '#include "tables/predictor.hpp"\n\nnamespace data2g::tables {\n\n'
-            f"namespace {{\nconstexpr ModePeak peaks[] = {{\n{peaks}}};\n}}  // namespace\n\n"
+            f"namespace {{\nconstexpr ModePeak peaks[] = {{\n{rows()}}};\n}}  // namespace\n\n"
             "const std::span<const ModePeak> MODE_PEAK_DB = peaks;\n\n}  // namespace data2g::tables\n")
 
 
@@ -602,6 +629,51 @@ def modem_hpp() -> str:
 
 
 FILES["modem.hpp"] = modem_hpp
+
+
+def front_hpp() -> str:
+    """data2g/front.py's patterns, thresholds and floor header code (#375). The
+    generator rows as 4-bit symbol masks: row i of word w's codeword is
+    included when w's bit (19 - i) is set, symbol j's value the XOR of the
+    included rows' GEN[i][j], its tone gray(value)."""
+    from data2g import front as F
+
+    g, b = F.OFDM_GRID, F.FLOOR_GRID.bits
+    k = F.HDR_K + F.HDR_CRC
+    assert not config.data_path("floor_header_code.npy").exists(), "emit the installed code"
+    G = np.random.default_rng(F.FLOOR_CODE_SEED).integers(0, 2, (k, F.FLOOR_HDR_SYMS * b)).astype(np.uint8)
+    gen = [[int(G[i, j * b:(j + 1) * b] @ (1 << np.arange(b - 1, -1, -1))) for j in range(F.FLOOR_HDR_SYMS)]
+           for i in range(k)]
+    out = [HEADER.format(src="data2g/front.py"),
+           "#pragma once\n\n#include <array>\n#include <cstdint>\n#include <string_view>\n\n"
+           '#include "tables/cpm.hpp"\n\nnamespace data2g::front {\n\n']
+    for name in ("REACH_HZ", "LAMBDA_THR", "FLOOR_MID_AT", "FLOOR_HDR_SYMS", "HDR_K", "HDR_CRC", "CRC8_POLY",
+                 "CRC8_INIT", "MODE_CONNECT", "VERSION", "PRIME_TOP", "PRIME_THR"):
+        v = getattr(F, name)
+        out.append(f"inline constexpr {'double' if isinstance(v, float) else 'int'} {name} = {cxx(v)};\n")
+    out.append("".join(f"inline constexpr double THRESHOLD_{k_.upper()} = {cxx(v)};\n" for k_, v in F.THRESHOLD.items()))
+    out.append(array("PRIME_CFO", F.PRIME_CFO, "double"))
+    out.append(array("FAMILY_BAND", F.FAMILY_BAND, "std::string_view"))
+    out.append(array("LIGHT_GRIDS", F.LIGHT_GRIDS, "std::string_view"))
+    out.append(array("FLOOR_MODES", F.FLOOR_MODES, "std::string_view"))
+    out.append(array("CONNECT_GRIDS", F.CONNECT_GRIDS, "std::string_view"))
+    n = len(F.FAMILY[0])
+    out.append(f"inline constexpr std::array<std::array<std::uint8_t, {n}>, {len(F.FAMILY)}> FAMILY = {{{{\n"
+               + "".join(f"    {{{ints(p)}}},\n" for p in F.FAMILY) + "}};\n")
+    out.append(array("FLOOR", F.FLOOR, "std::uint8_t"))
+    out.append(array("FLOOR_MID", F.FLOOR_MID, "std::uint8_t"))
+    out.append(f"inline constexpr std::array<std::array<std::uint8_t, {F.FLOOR_HDR_SYMS}>, {k}> GEN = {{{{\n"
+               + "".join(f"    {{{ints(r)}}},\n" for r in gen) + "}};\n")
+    out.append(f"// OFDM_GRID: the family's tones (cpm.Grid(\"{g.name}\", {g.m}, {g.rate}); no thresholds or tables of "
+               "its own)\n"
+               f'inline constexpr tables::CpmGrid OFDM_GRID = {{"{g.name}", {g.m}, {cxx(float(g.rate))}, '
+               f"{cxx(float(g.center))}, {cxx(float(g.bp))}, {cxx(float(g.clip_db))}, {g.T}, {g.bits}, "
+               f"{cxx(float(g.f0))}, 0, 0, 0, 0, 0, 0, 0, 0, 0, {{}}, {{}}, {{}}, {{}}}};\n")
+    out.append("\n}  // namespace data2g::front\n")
+    return "".join(out)
+
+
+FILES["front.hpp"] = front_hpp
 
 
 def main():

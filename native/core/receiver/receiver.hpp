@@ -22,6 +22,7 @@
 
 #include "audio/filters.hpp"
 #include "cpm/cpm.hpp"
+#include "front/front.hpp"
 #include "modem/modem.hpp"
 #include "waveform/sync.hpp"
 
@@ -36,9 +37,12 @@ std::int64_t search_span(std::span<const std::string_view> bands, std::span<cons
 using Rx = std::variant<modem::Received, cpm::Received>;
 
 // receiver.receive_any: one burst starting within `lead` samples of y's start,
-// OFDM first; nullopt if none. cpm_grids nullopt: every grid.
+// OFDM first; nullopt if none. cpm_grids nullopt: every grid. Under the universal front
+// (front::enabled()): the fronts found, earliest first; band_search: then a CAP_NOFRONT session's
+// OFDM burst without its front (the band's preamble and header search, then the header copy).
 std::optional<Rx> receive_any(std::span<const double> y, std::int64_t lead = 0,
-                              std::optional<std::vector<std::string_view>> cpm_grids = std::nullopt);
+                              std::optional<std::vector<std::string_view>> cpm_grids = std::nullopt,
+                              bool band_search = false);
 
 // A burst being received: find_burst's / find_copy's lock or a CPM early
 // lock. A CPM lock's header_end stays the buffer index it was found at (as
@@ -56,6 +60,8 @@ struct Pending {
     int n_cw() const;  // CPM: slots, control included
     bool copy() const { return !is_cpm() && ofdm().copy.has_value(); }
     std::optional<int> connect_hash() const { return is_cpm() ? cpm().connect_hash : ofdm().connect_hash; }
+    // a universal front's lock: its transmission's first sample (front.hpp)
+    std::optional<std::int64_t> head() const { return is_cpm() ? cpm().head : ofdm().head; }
     void shift(std::int64_t d);  // every position (but a CPM header_end) by d
 };
 
@@ -124,6 +130,12 @@ public:
     static constexpr int HOP = config::FS / 4;
     static constexpr int MARGIN = 320;  // audio kept either side of an OFDM burst's span (receiver.Receiver.MARGIN)
     static constexpr double ON_AIR_DB = 3.0;
+    // receiver.Receiver.SENSE_GATE_DB / FLOOR_MIN_BLOCKS: under the universal front sense_on_air feeds the band
+    // detectors only while the block power over PRESENCE_S stands this far over the floor (sense_gate)
+    static constexpr double SENSE_GATE_DB = 0.4;
+    static constexpr double GATE_CORE_HZ[2] = {1250.0, 1750.0};  // ... or this band's CORE_GATE_DB over its floor
+    static constexpr double CORE_GATE_DB = 0.85;
+    static constexpr std::size_t FLOOR_MIN_BLOCKS = 50;
     static constexpr std::size_t FLOOR_BLOCKS = 1200;
     static constexpr int REVISIT = 2 * HOP;
     static constexpr int CPM_TAIL = config::FS / 20;  // kept before a CPM burst's end (receiver.Receiver.CPM_TAIL)
@@ -143,6 +155,8 @@ public:
     bool decode_early = config::DECODE_EARLY;
     // Read data2g_on_air (arq::Engine turns it on; offline searches leave it off).
     bool sense = false;
+    // Under the universal front (front::enabled()): the band searches too (a CAP_NOFRONT session; the engine sets it).
+    bool band_search = false;
 
     explicit Receiver(modem::Accept accept, std::vector<std::string_view> cpm_grids = {}, bool blank = true);
 
@@ -212,6 +226,8 @@ private:
 
     void check_pilots();
     void sense_on_air();
+    bool sense_gate() const;
+    void gate_core_push();  // the block just summed: its GATE_CORE_HZ power into gate_core_
     void partial(std::vector<Item>& out, const Pending& p);
     void trim(std::int64_t n);
     Stats stats(std::int64_t w0 = 0);
@@ -221,6 +237,9 @@ private:
     bool unconfirmed(std::vector<Item>& out);
     std::optional<modem::Lock> find_copy();  // (extends the detectors' pair products)
     std::optional<cpm::Lock> find_cpm();
+    // under the universal front: a waiting hit's lock, buffer indices; before (stream index): only hits starting
+    // before it (supersede: a later burst's stays waiting)
+    std::optional<Pending> find_front(std::optional<std::int64_t> before = std::nullopt);
     std::optional<cpm::Lock> primed();  // expect()'s lock in its next grid, buffer indices, once its window is complete
     std::int64_t decided(std::string_view key) const;
     std::int64_t decided_mid(const cpm::Grid& g) const;
@@ -229,7 +248,7 @@ private:
     modem::Accept accept_;
     std::vector<std::string_view> bands_;
     std::vector<const cpm::Grid*> grids_;
-    std::int64_t min_search_, keep_, hold_;
+    std::int64_t min_search_, min_scan_, keep_, hold_;
     std::vector<Detector> detectors_;
     std::vector<SenseComb> sense_combs_;
     std::optional<audio::Blanker> blanker_;
@@ -249,6 +268,9 @@ private:
     int dark_ = 0;  // the pending lock's latest pilot checks in a row with its pilots measurably absent
     bool looked_ = false;  // the pending CPM lock's second look is done (unconfirmed)
     std::deque<double> powers_;  // in-band power of 0.1 s blocks
+    std::deque<double> gate_powers_;  // the same, kept across resets (sense_gate: the floor before our own burst)
+    std::deque<double> gate_core_;    // ... and their GATE_CORE_HZ band's
+    std::vector<double> blk_;  // the block being summed's audio (its GATE_CORE_HZ power, gate_core_)
     double ps_ = 0.0;
     int pn_ = 0;
     std::int64_t fresh_ = HOP, last_start_ = -1;
@@ -272,6 +294,10 @@ private:
         double cfo;
     };
     std::optional<Expected> expected_;
+    // the universal front: starts before this stream index have been scanned, and the hits waiting for their
+    // header (stream indices)
+    std::int64_t front_lo_ = 0;
+    std::vector<front::Hit> front_wait_;
 };
 
 // receiver.ReplySlot: where my peer's next burst should start (past my burst's end: the median of the last

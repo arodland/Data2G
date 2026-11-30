@@ -305,6 +305,20 @@ void nods_setting() {
     check::is_true(!e.session().station->nod && !e.session().nods, "on mid-session: from the next one");
 }
 
+// The host's drop-fronts setting (--no-drop-fronts, Session::nofront: CAP_NOFRONT): as nods, the next session's.
+void nofront_setting() {
+    check::current_step = "nofront setting";
+    Engine e("W1AW"), b("K2XYZ");
+    check::is_true(e.nofront() && e.session().nofront, "default on");
+    e.set_nofront(false);
+    check::is_true(!e.session().nofront, "off: the idle session too");
+    b.listen();
+    e.connect("K2XYZ", 2);
+    check::is_true(link(e, b, 12, 60, [&] { return both(e, b, SessionState::CONNECTED); }, 0), "connected");
+    e.set_nofront(true);
+    check::is_true(e.nofront() && !e.session().nofront, "on mid-session: from the next one");
+}
+
 // Mid-burst BUSY sensing (--busy-sense / --no-busy-sense): default on, live toggle clears BUSY on the next block.
 void busy_sense_setting() {
     check::current_step = "busy_sense setting";
@@ -673,6 +687,7 @@ int main() {
     tx_burst_and_abort();
     noise_rule_config();
     nods_setting();
+    nofront_setting();
     busy_sense_setting();
     turnaround_budget();
     sync_session(dir);

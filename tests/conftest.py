@@ -69,6 +69,16 @@ def pytest_collection_modifyitems(config, items):
         for it in items:
             if m := it.get_closest_marker("python_only"):
                 it.add_marker(pytest.mark.skip(reason=f"not in native yet: {m.args[0] if m.args else ''}"))
+    # @pytest.mark.own_sync("what"): the CPM receiver on a burst's own front, header copies and mid block
+    # (cpm.find, find_mid, late_lock, confirm, detect, prime_lock): under the universal front (data2g.front,
+    # HF) a floor burst has none of them, so the test runs on FM's profile only (#388)
+    from data2g import front as data2g_front
+
+    if data2g_front.ENABLED:
+        for it in items:
+            if m := it.get_closest_marker("own_sync"):
+                it.add_marker(pytest.mark.skip(reason=f"own-sync CPM receiver, not under the front: "
+                                                      f"{m.args[0] if m.args else ''}"))
 
 
 def pytest_addoption(parser):
@@ -105,6 +115,17 @@ def native():
 def reference():
     """reference(module, "name"): the Python function, substituted or not."""
     return native_subs.reference
+
+
+def cpm_rx(y, grid: str):
+    """The CPM receive result of the one burst of `grid` in y, locked as a receiver locks it: cpm.find on its own
+    front, or under the universal front (data2g.front) its head (receiver.receive_any). None if it doesn't lock."""
+    from data2g import cpm, front, receiver
+
+    if front.ENABLED:
+        return receiver.receive_any(y, lead=len(y), cpm_grids=(grid,))
+    lock = cpm.find(cpm.GRIDS[grid], y)
+    return None if lock is None else cpm.receive(y, lock)
 
 
 def _clear_caches():

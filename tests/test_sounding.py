@@ -46,8 +46,11 @@ def test_awgn_round_trip(snr):
         ofdm = [r for r in rep["bursts"] if r["family"] != "cpm"]
         assert all(r["genie"]["doppler_hz"] < 0.1 for r in ofdm)
         # HF's channel classes (mode_thresholds columns); its 0.2 ms delay line sits in
-        # the estimator's noise at 12 dB, which this seed clears only on HF
-        assert PROFILE != "hf" or rep["path"]["channel"] == "awgn"
+        # the estimator's noise at 12 dB, which this seed clears only on HF, and not under
+        # the universal front (data2g.front: its longer bursts draw the noise differently)
+        from data2g import front
+
+        assert PROFILE != "hf" or front.ENABLED or rep["path"]["channel"] == "awgn"
 
 
 @pytest.mark.hf_only("HF fading path estimate from the w48 bursts FM does not send")

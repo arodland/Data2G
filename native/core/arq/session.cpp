@@ -1,5 +1,8 @@
 #include "arq/session.hpp"
 
+#include "arq/modes.hpp"
+#include "config/config.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -114,6 +117,9 @@ std::shared_ptr<Station> Session::make_station(int direction, bool master_, int 
     auto st = std::make_shared<Station>(direction, policy, master_, key, std::nullopt, cap, chat);
     st->nod = nods;  // nods (docs/arq.md §3b): a session's station, unless the host turned them off
     st->nod_peer = (peer_caps & CAP_NODS) != 0;
+    st->nofront_peer = (peer_caps & CAP_NOFRONT) != 0;
+    policy->set_front(!st->nofront_peer);  // (my link's OFDM bursts)
+    policy->set_rx_front((local_caps() & CAP_NOFRONT) == 0);  // (the peer's to me)
     return st;
 }
 
@@ -247,7 +253,7 @@ void Session::on_tx_end(const TxBurstPtr& burst, double now) {
         double wait = tune.reply_start_s;
         if (state == SessionState::DISCONNECTING && burst) {
             const int n_cw = static_cast<int>(burst->slots.size());
-            const double ack = policy->airtime(burst->submode, n_cw, false);
+            const double ack = airtime_of(burst->submode, n_cw, false, burst->front);
             if (tries == 0) disc_from = now - ack;
             disc_last = !disc_retry_fits(now, ack, *burst);
             // DISC_ACK uses this DISC's mode and slot count. Even if its header is lost, a retry must not
@@ -270,13 +276,21 @@ void Session::on_tx_end(const TxBurstPtr& burst, double now) {
 bool Session::disc_retry_fits(double end, double ack, const TxBurst& burst) const {
     if (tries + 1 >= tune.disc_tries) return false;
     const std::string mode = policy->robust(burst.submode) ? burst.submode : policy->connect_mode(cap, tries + 1, false);
-    const double next = policy->airtime(mode, static_cast<int>(burst.slots.size()), false);
+    const double next = airtime_of(mode, static_cast<int>(burst.slots.size()), false, true);  // (a session frame)
     const double window = peer_turn() + tune.reply_start_s;
     return end + window + ack + next + window <= disc_from + tune.disc_budget_s;
 }
 
+double Session::airtime_of(const std::string& submode, int n_cw, bool dup, bool with_front) const {
+    const double t = policy->airtime(submode, n_cw, dup);
+    const auto own = policy->front();
+    const arq::Mode* md = arq::mode(submode);
+    if (!own || *own == with_front || !front::enabled() || !md || md->is_cpm()) return t;  // (no flag: its own lengths)
+    return t + (with_front ? 1.0 : -1.0) * static_cast<double>(front::ofdm_samples()) / config::FS;
+}
+
 void Session::on_header(const std::string& submode, int n_cw, double now) {
-    const double end = now + policy->airtime(submode, n_cw, false);
+    const double end = now + airtime_of(submode, n_cw, false, true);  // (my peer's: with its front, the safe side)
     if (deadline) {
         // a peer's ID burst (one codeword in the connect mode) runs straight
         // into its reply, whose header must still be found (engine ID_INTERVAL_S)
@@ -447,6 +461,8 @@ void Session::close(const std::string& why, TxBurstPtr final_burst, double now) 
         if (station) log_stats("session", std::max(now, now_), connected_at, {});
     }
     state = SessionState::CLOSED;
+    policy->set_front(true);  // (session.py _close)
+    policy->set_rx_front(true);
     close_reason = why;
     if (final_burst) {
         out = std::move(final_burst);
@@ -534,7 +550,7 @@ void Session::on_timeout(double now) {
     } else if (state == SessionState::CONNECTED) {
         // an identical repeat only after a short burst
         const auto& last = station->last_sent;
-        const bool short_ = !last || policy->airtime(last->submode, static_cast<int>(last->slots.size()), dup_ctl(*last)) <= tune.repeat_max_s;
+        const bool short_ = !last || airtime_of(last->submode, static_cast<int>(last->slots.size()), dup_ctl(*last), last->front) <= tune.repeat_max_s;
         auto b = station->on_timeout(short_);
         if (!b)
             close("LINK_FAILED " + station->fail_reason);

@@ -45,7 +45,7 @@ def substitutions(native):
     def modulate(spec, coded, dup, cap=0, connect_hash=None):
         if not own_spec(spec):
             return py["modulate"](spec, coded, dup, cap, connect_hash=connect_hash)
-        return n.bandpass(spec.grid, n.modulate(spec.name, list(coded), dup, cap, connect_hash), cap)
+        return n.tx_audio(spec.name, list(coded), dup, cap, connect_hash)  # bandpass, and a light grid's front
 
     def CoarseTrack(g, reach_hz=150.0, source=None):  # a compiled-in grid's: native, for native detect to read
         # (a wide grid's sums of another track's rows, `source`: native from a native track)

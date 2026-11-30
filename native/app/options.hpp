@@ -57,6 +57,7 @@ struct Args {
     std::string hand_decoder = "full";  // "full" or "cheap": net control's Hand round grids
     std::string pending = "all";  // arq::Engine::pending: off, fsk, ofdm, all
     bool nods = true;             // arq::Engine::set_nods: short keyed CPM replies (docs/arq.md §3b)
+    bool drop_fronts = true;      // arq::Engine::set_nofront: CAP_NOFRONT, the peer's OFDM bursts without the front
     // additions
     bool decode_worker = true;
     int rx_stall_ms = 0;   // testing: the receive loop sleeps this long after every block (a busy machine)

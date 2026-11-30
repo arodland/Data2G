@@ -113,6 +113,7 @@ py::dict lock_dict(const modem::Lock& l) {
         d["copy"] = c;
     }
     if (l.connect_hash) d["connect_hash"] = *l.connect_hash;
+    if (l.head) d["head"] = *l.head;
     return d;
 }
 
@@ -136,6 +137,7 @@ modem::Lock lock_of(const py::dict& d) {
         l.copy = modem::CopyRef{c["word"].cast<int>(), c["pc"].cast<std::int64_t>()};
     }
     if (d.contains("connect_hash") && !d["connect_hash"].is_none()) l.connect_hash = d["connect_hash"].cast<int>();
+    if (d.contains("head")) l.head = d["head"].cast<std::int64_t>();
     return l;
 }
 
@@ -342,6 +344,13 @@ void bind_modem(py::module_& m) {
                               std::optional<int> connect_hash) {
         return np(mo::modulate_bits(view(bits), spec_of(s), tx_path, connect_hash));
     }, py::arg("bits"), py::arg("spec"), py::arg("tx_path") = "", py::arg("connect_hash") = py::none());
+    d.def("with_front", [](const In<double>& y, const py::object& s) { return np(mo::with_front(vec(y), spec_of(s))); });
+    d.def("find_front", [](const In<double>& x, std::int64_t start, double cfo, const std::string& band) {
+        return modem_lock_dict(mo::find_front(view(x), start, cfo, config::band(band).name));
+    });
+    d.def("receive_front", [](const In<double>& x, std::int64_t start, double cfo, const std::string& band) {
+        return modem_received_dict(mo::receive_front(view(x), start, cfo, config::band(band).name));
+    });
     d.def("tx_path", [] { return std::string(mo::tx_path()); });
     d.def("set_tx_path", [](const std::string& p) { mo::set_tx_path(p); });
     d.def("burst_waveform", [](const In<cd>& data, const py::object& s, std::optional<int> connect_hash) {

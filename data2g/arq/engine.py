@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import codes, config, cpm, cwid, hand, modem
+from .. import codes, config, cpm, cwid, front, hand, modem
 from ..config import FS, LEADIN_SAMPLES, PROFILE, SPREAD_WINDOW, max_codewords
 from ..receiver import NoiseProfile, Receiver, ReplySlot
 from . import burst as B
@@ -39,7 +39,7 @@ from . import phy as PHY
 from . import ping as PG
 from . import probe as PR
 from . import session as S
-from .modes import MODES, burst_seconds, max_ctl
+from .modes import MODES, burst_seconds, is_cpm, max_ctl
 from .policy import CONNECT, ROBUST_CONNECT, ROBUST_MODES, GearShifter
 
 log = logging.getLogger("data2g.engine")
@@ -193,6 +193,22 @@ def receive_accept(min_header_score: float = 0.0) -> modem.Accept:
     return modem.Accept(tuple(out), a.min_score)
 
 
+def _heard_span(h: dict, t: float, spec) -> tuple[float, float]:
+    """(start s, seconds) of a heard header's transmission, `t` being now (its stream_end): from its head (a
+    universal front's lock: data2g.front) or else its lead-in, for burst_seconds. An OFDM burst heard without a
+    front under the switch (a CAP_NOFRONT peer's) is the front's length shorter."""
+    if "head" in h:
+        start = t - (h["stream_end"] - h["head"]) / FS
+    else:
+        start = t - (h["stream_end"] - h["start"] + LEADIN_SAMPLES) / FS
+    if spec is None:
+        return start, 0.0
+    secs = burst_seconds(spec, h["n_cw"])
+    if front.ENABLED and "head" not in h and not is_cpm(spec):
+        secs -= front.ofdm_samples() / FS
+    return start, secs
+
+
 class Engine:
     def __init__(self, call: str, policy=None, ptt_delay_s: float = 0.1, record_dir=None, seed: int | None = None,
                  min_header_score: float = 0.0, kiss=None, stats_interval_s: float = 60.0):
@@ -222,6 +238,7 @@ class Engine:
         self._inc_rx = None  # (header start, its ModemRx): the burst being decoded as it arrives
         self.chat = False
         self._idle_close_s = None  # set_idle_close
+        self.nofront = True  # set_nofront: Session.nofront (CAP_NOFRONT) for the next session
         self._extra: list = []  # bursts outside any session (CQ frames), sent when the channel is free
         self._ping_replied: dict = {}  # caller -> time of our last ping reply (PG.REPLY_HOLDOFF_S)
         self._ping_sent: set = set()  # stations we pinged, until their reply
@@ -321,6 +338,7 @@ class Engine:
                                  accept_connect=self.accept_connect)
         self.session.set_chat(self.chat)
         self.session.idle_close_s = self._idle_close_s
+        self.session.nofront = self.nofront
         self.store = {}
         self.session_snr = None  # the last of its peer's bursts claimed: snr_est (host SN)
 
@@ -366,6 +384,13 @@ class Engine:
     def set_chat(self, on: bool):
         self.chat = on
         self.session.set_chat(on)
+
+    def set_nofront(self, on: bool):
+        """CAP_NOFRONT (Session.nofront: the peer may drop its in-session OFDM fronts, this station band-searches)
+        from the next session; the idle one too (the host's "Drop fronts in sessions")."""
+        self.nofront = on
+        if self.session.station is None:
+            self.session.nofront = on
 
     def set_idle_close(self, s: float | None):
         """A connected session with no data this long, seconds, disconnects;
@@ -925,15 +950,19 @@ class Engine:
     def _hear(self, x: np.ndarray, t: float):
         if self._nod is not None:
             self._nod_feed(x, t)
+        if front.ENABLED:  # (CAP_NOFRONT: the peer may drop its fronts)
+            self.receiver.band_search = self.session.band_search()
         for kind, ev in self.receiver.feed(x):
             if kind == "header":
                 self.session.on_header(ev["spec"].name, ev["n_cw"], t)
                 # the burst's span: its lead-in (the header's start, stream_end
                 # samples ago being now, t) to its end
                 spec = MODES.get(ev["spec"].name)
-                start = t - (ev["stream_end"] - ev["start"] + LEADIN_SAMPLES) / FS
-                self.noise.mark(start, start + (burst_seconds(spec, ev["n_cw"]) if spec else MAX_BURST_S))
-                self._span = (start, start + burst_seconds(spec, ev["n_cw"]), spec.name) if spec else None
+                start, secs = _heard_span(ev, t, spec)
+                self.noise.mark(start, start + (secs if spec else MAX_BURST_S))
+                # the energy span from the burst behind an OFDM front (phy.peak_db's burst), to its end
+                lead = front.ofdm_samples() / FS if "head" in ev and spec and not is_cpm(spec) else 0.0
+                self._span = (start + lead, start + secs, spec.name) if spec else None
                 self._pending_resolve()  # a superseded header's
                 if self._pend is None and self.session.state == S.LISTEN and self._pending_match(ev):
                     self._pend = [start + burst_seconds(spec, ev["n_cw"]) + PENDING_SLACK_S, False]
@@ -992,7 +1021,7 @@ class Engine:
                 self.session_snr = meas["snr_est"]
                 # its start from my burst's end (the receiver was reset there): the expected slot learns
                 if r.get("family") == "cpm":
-                    self.slot.heard(h["start"] / FS, r["cfo"])
+                    self.slot.heard(h.get("head", h["start"]) / FS, r["cfo"])  # (head: a front's, data2g.front)
             if self.kiss is not None and not ours:
                 frames = self.kiss.on_burst(r, rx)
                 if frames is not None:  # a broadcast burst: not the session's

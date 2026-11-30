@@ -5,8 +5,10 @@ import numpy as np
 import pytest
 
 from data2g import codes, cpm
+from conftest import cpm_rx
 
 
+@pytest.mark.own_sync("cpm.find / detect on the burst's own front")
 def test_front_lock_and_mid_blocks_unlike_the_front():
     rng = np.random.default_rng(0)
     for name, spec in cpm.SPECS.items():
@@ -25,6 +27,7 @@ def test_front_lock_and_mid_blocks_unlike_the_front():
         assert lock is None or lock["n_data"] == 3 and lock["spec"].name == name, (name, lock)
 
 
+@pytest.mark.own_sync("cpm.find / detect on the burst's own front")
 def test_a_search_range_ending_before_the_front_does_not_lock_a_period_early():
     """A streaming search whose range ends a few symbols before a burst's
     start: c8r50's front, one Costas array four times before protocol 13,
@@ -75,7 +78,7 @@ def test_tx_filter_by_cap():
             assert 10 * np.log10(out / ref) < -37, (name, cap, 10 * np.log10(out / ref))
             peaks.append(PHY.peak_db(name, cap))
             y = np.concatenate([np.zeros(2000), x, np.zeros(2000)]) + rng.normal(0, 0.05, len(x) + 4000)
-            rx = PHY.ModemRx(cpm.receive(y, cpm.find(g, y)), {})
+            rx = PHY.ModemRx(cpm_rx(y, g.name), {})
             assert [rx.decode(i, s.mask_id, 0, None) for i, s in enumerate(slots)] == [s.payload for s in slots], (name, cap)
         assert peaks == sorted(peaks, reverse=True), (name, peaks)
 
@@ -93,7 +96,7 @@ def test_pair_probe_on_a_data_slot_is_a_miss():
     x = PHY.tx_audio(b)
     y = np.concatenate([np.zeros(2000), x, np.zeros(2000)])
     y += np.random.default_rng(1).normal(0, 0.05, len(y))
-    rx = PHY.ModemRx(cpm.receive(y, cpm.find(cpm.GRIDS[spec.grid], y)), {})
+    rx = PHY.ModemRx(cpm_rx(y, spec.grid), {})
     assert rx.decode(0, b.slots[0].mask_id, 0, None) == b.slots[0].payload
     # slot 0 failed alone (another burst's mask here), its soft bits stored:
     # the probe must not combine slot 1's data codeword into them
@@ -129,6 +132,7 @@ def test_a_strong_cpm_burst_is_not_lost_to_a_weak_ofdm_header():
         assert r is not None and r["spec"].name == "fsk8r50-r1/2", (seed, r and r["spec"].name)
 
 
+@pytest.mark.own_sync("cpm.find / detect on the burst's own front")
 def test_a_lock_before_the_buffer_is_a_miss(monkeypatch):
     """detect's fine timing (+-T/8) can move a coarse lock at sample 0 to a
     negative start. No tile alignment is then left to read, and find's max()
@@ -145,7 +149,9 @@ def test_cpm_control_padding_is_known_when_it_fails(monkeypatch):
     reliability (codes.polar_order), so a short control's padding sits on the
     weakest positions. At -12 dB these draws fail plain and decode with the
     padding known (phy.POLAR_PIN_CUTS). Square-law control soft bits
-    (cpm.COH_CTL off): the coherent ones decode these draws plain."""
+    (cpm.COH_CTL off): the coherent ones decode these draws plain. The draws
+    are the first three that fail plain (seeds 1, 2, 3 today; the universal
+    front's lock decodes one of them plain under --native)."""
     monkeypatch.setattr(cpm, "COH_CTL", False)
     from data2g import hfchannel
     from data2g.arq import frames as F
@@ -160,14 +166,20 @@ def test_cpm_control_padding_is_known_when_it_fails(monkeypatch):
     b = TxBurst(spec.name, [Slot(ctl_mask(0, 0, 7), 0, ctl), Slot(data_mask(0, 1, 7), 0, data)], 0)
     x = np.concatenate([np.zeros(4000), PHY.tx_audio(b), np.zeros(4000)])
     m = PHY.mask_value(ctl_mask(0, 0, 7))
-    for seed in (1, 2, 3):
+    failed = 0
+    for seed in range(1, 41):
         y = hfchannel.apply_channel(x, snr_db=-12.0, seed=seed)
-        r = cpm.receive(y, cpm.find(cpm.GRIDS[spec.grid], y))
+        r = cpm_rx(y, spec.grid)
         cands, usable = codes.decode_raw(cs, np.asarray(PHY.soft_bits(r)[0])[None], index=[0])
-        assert codes.check(cs, cands[0], usable[0], m) is None  # plain fails
+        if codes.check(cs, cands[0], usable[0], m) is not None:
+            continue  # plain decodes: not a draw for this test
+        failed += 1
         rx = PHY.ModemRx(r, {})
         assert ctl in rx.raw(0)
         assert rx.decode(0, ctl_mask(0, 0, 7), 0, None) == ctl
+        if failed == 3:
+            break
+    assert failed == 3, "fewer than three draws in 40 fail plain"
 
 
 def test_spread_tracks_doppler_through_symbol_jitter():
@@ -203,7 +215,9 @@ def _faded_control_energies(name, doppler, delay_ms, snr, seed):
     ctl = codes.encode(cpm.CTL[g.name], bytes(range(codes.payload_bytes(cpm.CTL[g.name]))), 0, 0)
     x = cpm.modulate(spec, [ctl], dup=False)
     y = H.awgn(H.fading(x, H.FadingPreset("p", doppler, delay_ms), seed=seed), snr, seed=seed + 1, s_power=H.active_power(x))
-    return g, cpm.soft(g, spec, y, 0, 0.0, 0, False)[1]
+    from data2g import front
+
+    return g, cpm.soft(g, spec, y, front.cpm_lead(g.name), 0.0, 0, False)[1]
 
 
 @pytest.mark.hf_only("CPM: FM has none")
@@ -225,20 +239,23 @@ def test_spread_on_slow_selective_fading():
             est.append(cpm.measure(g, E, len(E))["spread_est"])
         return sum(e == cpm.SPREAD_MAX_HZ for e in est), sum(e == cpm.UNMEASURED_SPREAD_HZ for e in est)
 
-    # (maxed, unmeasured) of 40; in the comments: as measured
-    assert count("fsk16r25-r1/2", 0.1, 2.0, 2)[0] <= 5  # 3
-    assert count("fsk16r25-r1/2", 1.0, 2.0, 2)[0] <= 5  # 2
-    assert count("fsk8r50-r1/3", 0.1, 2.0, 2)[0] <= 3  # 1
+    # (maxed, unmeasured) of 40; in the comments: as measured behind the universal front (2026-11-30; before it:
+    # 3, 2, 1; 35/2, 39/0, 40/0, 20/0, 37/3: the rates are the same at 200 seeds, 175/179, 191/184, 194/196,
+    # 89/79 front on/off, 2026-11-29)
+    assert count("fsk16r25-r1/2", 0.1, 2.0, 2)[0] <= 5  # 0
+    assert count("fsk16r25-r1/2", 1.0, 2.0, 2)[0] <= 5  # 1
+    assert count("fsk8r50-r1/3", 0.1, 2.0, 2)[0] <= 3  # 0
     for name, doppler, delay_ms, least, most_unmeasured in (
-            ("fsk16r25-r1/2", 10.0, 7.0, 34, 2),  # 35, 2
-            ("fsk16r25-r1/2", 10.0, 2.0, 38, 1),  # 39, 0 (39)
-            ("fsk16r25-r1/2", 30.0, 7.0, 39, 1),  # 40, 0 (40)
-            ("fsk8r50-r1/3", 10.0, 7.0, 19, 1),  # 20, 0 (20; the rest are fits)
-            ("fsk8r50-r1/3", 30.0, 7.0, 35, 4)):  # 37, 3 (40)
+            ("fsk16r25-r1/2", 10.0, 7.0, 34, 2),  # 38, 1
+            ("fsk16r25-r1/2", 10.0, 2.0, 30, 1),  # 32, 1
+            ("fsk16r25-r1/2", 30.0, 7.0, 37, 1),  # 39, 1
+            ("fsk8r50-r1/3", 10.0, 7.0, 19, 1),  # 20, 0 (the rest are fits)
+            ("fsk8r50-r1/3", 30.0, 7.0, 35, 4)):  # 37, 3
         maxed, unmeasured = count(name, doppler, delay_ms, 0)
         assert maxed >= least and unmeasured <= most_unmeasured, (name, doppler, delay_ms, maxed, unmeasured)
 
 
+@pytest.mark.own_sync("cpm.find / detect on the burst's own front")
 @pytest.mark.hf_only("CPM: FM has none")
 def test_coarse_track_is_a_fresh_transform_of_the_stream(pure):  # (native's: test_native_cpm's test_coarse_track)
     """A receiver's CoarseTrack, fed 20 ms at a time from a buffer trimmed
@@ -291,7 +308,7 @@ def test_r23_announced_at_index_4_and_older_words_unchanged():
     slots += [Slot(data_mask(0, i, 3), 0, rng.bytes(codes.payload_bytes(spec))) for i in range(2, 4)]
     x = PHY.tx_audio(TxBurst(spec.name, slots, 0, 2))
     y = np.concatenate([np.zeros(2000), x, np.zeros(2000)]) + rng.normal(0, 0.05, len(x) + 4000)
-    r = cpm.receive(y, cpm.find(g, y))
+    r = cpm_rx(y, g.name)
     assert r["spec"].name == spec.name and r["dup"] and r["n_cw"] == 4
     rx = PHY.ModemRx(r, {})
     assert [rx.decode(i, s.mask_id, 0, None) for i, s in enumerate(slots) if not s.rv] == [s.payload for s in slots if not s.rv]

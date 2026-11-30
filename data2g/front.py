@@ -1,0 +1,471 @@
+"""The universal front (#375, docs/universal-front.md): a short FSK pattern
+ahead of every HF burst that tells a listener where a burst starts, roughly
+at what CFO, and what kind it is, so idle listening scores a few templates
+instead of every band's preamble and every CPM grid.
+
+Every HF burst has one (ENABLED; native: front::enabled()). FM omits the
+fronts: its bursts keep their own sync, as every burst had before the front.
+
+Fronts (scripts/front_search.py, scripts/front_floor.py):
+- FAMILY[0..7]: 16 symbols on 8 tones 50 Hz apart around 1500 Hz (0.32 s).
+  FAMILY[i] names OFDM sync band FAMILY_BAND[i], then LIGHT_GRIDS' grids
+  (FAMILY[3]: c32r62); the rest are reserved (a hit is "unknown
+  waveform", no header read).
+- FLOOR: c16r25's front, 16 symbols on its 16 tones 25 Hz apart (0.64 s),
+  then the floor header (FLOOR_HDR_SYMS). FLOOR_MID, FLOOR reversed, starts
+  a dup burst's second header copy.
+
+Detection (scan): per grid one coarse spectrogram (cpm.coarse_rows, shared
+by every pattern on it), the share score over THRESHOLD, then the
+pattern's tone LLRs summed over LAMBDA_THR (other modes' FSK data clears
+the share score 116-146 times a second per pattern, scripts/front_false.py;
+this second stage brings it within 4x of white noise), then cpm.detect's
+fine stage.
+"""
+
+from dataclasses import dataclass
+from functools import lru_cache
+
+import numpy as np
+
+from . import config, cpm
+from .config import FS
+
+ENABLED = config.PROFILE == "hf"
+
+REACH_HZ = 150.0  # the CFO search, as cpm.detect's
+OFDM_GRID = cpm.Grid("f8r50", 8, 50.0)
+FLOOR_GRID = cpm.GRIDS["c16r25"]
+# scripts/front_search.py --family 8 (2026-11-28): no pattern matches itself at another placement, or another at
+# any, on over 4 of 16 symbols within +-150 Hz
+FAMILY = ((4, 5, 2, 7, 0, 3, 3, 4, 1, 1, 6, 0, 7, 5, 6, 2), (3, 2, 0, 1, 7, 0, 1, 4, 3, 5, 7, 5, 2, 6, 6, 4),
+          (2, 0, 6, 4, 7, 2, 0, 6, 1, 3, 4, 5, 5, 7, 1, 3), (6, 4, 5, 0, 5, 7, 4, 1, 7, 1, 6, 2, 2, 3, 0, 3),
+          (5, 2, 7, 4, 6, 6, 5, 4, 1, 0, 2, 0, 1, 3, 7, 3), (3, 1, 5, 6, 0, 7, 6, 2, 7, 2, 1, 5, 0, 4, 3, 4),
+          (2, 6, 5, 3, 0, 3, 5, 6, 2, 1, 0, 7, 1, 4, 7, 4), (4, 6, 0, 1, 2, 6, 1, 5, 7, 3, 4, 7, 0, 5, 2, 3))
+FAMILY_BAND = ("w", "n10", "w48")  # n4 syncs on n10, so it opens with n10's front
+# Light grids: their bursts open with the next FAMILY patterns after FAMILY_BAND's and keep their own burst less
+# its front block (header copies, mid block), not the floor head: c32r62's own sync and headers are 1.25 s
+# against the head's 1.6 s; up to +17% on floor and severe loss-study cells (docs/universal-front.md section 8a).
+LIGHT_GRIDS = ("c32r62",)
+FAMILY_NAMES = FAMILY_BAND + LIGHT_GRIDS
+FLOOR = tuple(int(t) for t in cpm.preamble_pattern(FLOOR_GRID))
+FLOOR_MID = FLOOR[::-1]  # still Costas
+# Share thresholds: 0.0026 reads/s each on white noise (front_floor.hop_scores, 20000 s; the family's 8 within
+# 0.1767-0.1792, FLOOR 0.092, FLOOR_MID 0.091). Second stage: front_false.py, 2026-11-29.
+THRESHOLD = {"ofdm": 0.178, "floor": 0.092, "mid": 0.091}
+LAMBDA_THR = 10.0
+# Dup floor bursts carry the second header copy, and only they (no header bit: dup says so). On control-only
+# bursts too it cost 12-18% at the floor in the loss study (docs/universal-front.md section 8a).
+
+# A dup floor burst's mid front, samples from the head's start: about today's CPM SPACING_S (2.5 s), the head (12800
+# samples) plus a multiple of 640, every grid's symbol (320, 160, 128) dividing it, so one offset holds on all grids
+FLOOR_MID_AT = 12800 + 11 * 640  # 19840, 2.48 s
+
+# The floor header: 12 bits + CRC-8 on FLOOR_HDR_SYMS of FLOOR_GRID's tones, a binary linear code read by
+# exhaustive ML (front_floor.py: the random-codebook bound exactly; polar SCL lost 0.5-1.5 dB).
+# The generator: codes_data/floor_header_code.npy if present, else a seeded random one (FLOOR_CODE_SEED; symbol
+# d_min 14). scripts/design_floor_header.py found d_min 16 but no gain in failure rate (its docstring), so none is
+# installed; the seed is the code until a search on the right figure beats it.
+FLOOR_HDR_SYMS = 24
+HDR_K, HDR_CRC = 12, 8
+CRC8_POLY, CRC8_INIT = 0x07, 0xFF
+FLOOR_CODE_SEED = 375 + 20
+FLOOR_MODES = tuple(cpm.SPECS)  # mode field 0..8; 15 is CONNECT; the rest reserved
+MODE_CONNECT = 15
+# Under MODE_CONNECT the n_data field is (CONNECT_GRIDS index << 3) | the callee hash (cpm.CONNECT_HASH_BITS)
+CONNECT_GRIDS = tuple(cpm.CONNECT_HEADER)
+VERSION = 0  # the header's 2-bit version; 3 reserved as an escape
+
+
+def band_front(sync_band: str) -> int:
+    """FAMILY index of an OFDM sync band's front."""
+    return FAMILY_BAND.index("n10" if sync_band == "n4" else sync_band)
+
+
+def tones_audio(g: cpm.Grid, sym, peak: float) -> np.ndarray:
+    """Constant-envelope tones (cpm.tones) scaled to `peak` (tones_ahead sets it from a burst's envelope)."""
+    x = cpm.tones(g, np.asarray(sym))
+    return x * (peak / np.sqrt(2))
+
+
+def tones_ahead(g: cpm.Grid, sym, y: np.ndarray) -> np.ndarray:
+    """A front's audio (tones_audio) to go ahead of burst audio `y`, its envelope peak y's (dsp.envelope, as
+    arq.phy.full_scale measures it): the burst then goes out at its own level. A front set at y's sample peak
+    rippled past y's envelope at its tone changes (n10-256l-r3/4: 0.7%, the whole burst 0.06 dB down)."""
+    from .waveform import dsp
+
+    a = tones_audio(g, sym, 1.0)
+    return a * (float(np.max(dsp.envelope(y))) / float(np.max(dsp.envelope(a))))
+
+
+def ofdm_samples() -> int:
+    return len(FAMILY[0]) * OFDM_GRID.T
+
+
+def ofdm_lead() -> int:
+    """Samples of modem.modulate's audio before its lead-in: the front on HF, 0 on FM (no fronts)."""
+    return ofdm_samples() if ENABLED else 0
+
+
+def cpm_lead(grid: str) -> int:
+    """Samples of cpm.modulate's audio before a burst's own rows on `grid`: the floor head, a light grid's
+    family front; 0 on FM (no fronts: a genie's start)."""
+    if not ENABLED:
+        return 0
+    return ofdm_samples() if grid in LIGHT_GRIDS else floor_head_samples()
+
+
+# --- the floor header ---------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class FloorHeader:
+    mode: int  # FLOOR_MODES index, or MODE_CONNECT
+    n_data: int  # 0..15 (MAX_DATA used); the callee hash under MODE_CONNECT
+    dup: bool
+    version: int = VERSION
+    reserved: int = 0
+
+    def bits(self) -> np.ndarray:
+        v = (self.version << 10) | (self.mode << 6) | (self.n_data << 2) | (int(self.dup) << 1) | self.reserved
+        return ((v >> np.arange(HDR_K - 1, -1, -1)) & 1).astype(np.uint8)
+
+    @classmethod
+    def from_bits(cls, b: np.ndarray) -> "FloorHeader":
+        v = int(b @ (1 << np.arange(HDR_K - 1, -1, -1)))
+        return cls(mode=(v >> 6) & 15, n_data=(v >> 2) & 15, dup=bool((v >> 1) & 1), version=v >> 10, reserved=v & 1)
+
+
+def crc8(bits: np.ndarray) -> np.ndarray:
+    reg = CRC8_INIT
+    for b in bits:
+        fb = ((reg >> 7) & 1) ^ int(b)
+        reg = ((reg << 1) & 0xFF) ^ (CRC8_POLY if fb else 0)
+    return ((reg >> np.arange(7, -1, -1)) & 1).astype(np.uint8)
+
+
+@lru_cache(maxsize=1)
+def _book() -> np.ndarray:
+    """(2^20, FLOOR_HDR_SYMS) uint8: every word's tones (Gray, as cpm.to_tones), word index = info bits | CRC."""
+    k, b = HDR_K + HDR_CRC, FLOOR_GRID.bits
+    path = config.data_path("floor_header_code.npy")
+    G = (np.load(path) if path.exists()
+         else np.random.default_rng(FLOOR_CODE_SEED).integers(0, 2, (k, FLOOR_HDR_SYMS * b)).astype(np.uint8))
+    words = ((np.arange(1 << k)[:, None] >> np.arange(k - 1, -1, -1)) & 1).astype(np.uint8)
+    cw = np.zeros((1 << k, FLOOR_HDR_SYMS * b), np.uint8)
+    for i in range(k):
+        cw ^= words[:, i:i + 1] * G[i]
+    cw = cw.reshape(1 << k, FLOOR_HDR_SYMS, b)
+    idx = np.zeros((1 << k, FLOOR_HDR_SYMS), np.uint8)
+    for j in range(b):
+        idx = (idx << 1) | cw[:, :, j]
+    return np.array([i ^ (i >> 1) for i in range(FLOOR_GRID.m)], np.uint8)[idx]
+
+
+def _word(h: FloorHeader) -> int:
+    b = h.bits()
+    w = np.concatenate([b, crc8(b)])
+    return int(w @ (1 << np.arange(len(w) - 1, -1, -1)))
+
+
+def floor_header_tones(h: FloorHeader) -> np.ndarray:
+    return _book()[_word(h)]
+
+
+def read_floor_header(metric: np.ndarray) -> tuple:
+    """(FLOOR_HDR_SYMS, 16) tone log-likelihoods (cpm.tone_metric; two copies' summed) -> (FloorHeader or None if
+    the ML word fails its CRC, the ML word's score over the runner-up's)."""
+    s = metric[np.arange(FLOOR_HDR_SYMS), _book()].sum(axis=1)
+    i2, i1 = np.argpartition(s, -2)[-2:]
+    if s[i2] > s[i1]:
+        i1, i2 = i2, i1
+    k = HDR_K + HDR_CRC
+    w = ((int(i1) >> np.arange(k - 1, -1, -1)) & 1).astype(np.uint8)
+    ok = bool((crc8(w[:HDR_K]) == w[HDR_K:]).all())
+    return (FloorHeader.from_bits(w[:HDR_K]) if ok else None), float(s[i1] - s[i2])
+
+
+def floor_header_for(spec, n_data: int, dup: bool, connect_hash: int | None = None) -> FloorHeader:
+    if connect_hash is not None:
+        assert 0 <= connect_hash < 1 << cpm.CONNECT_HASH_BITS
+        return FloorHeader(MODE_CONNECT, (CONNECT_GRIDS.index(spec.grid) << cpm.CONNECT_HASH_BITS) | connect_hash, False)
+    return FloorHeader(FLOOR_MODES.index(spec.name), n_data, dup)
+
+
+def floor_head_symbols(h: FloorHeader) -> np.ndarray:
+    """The head's tones on FLOOR_GRID: FLOOR, then the header."""
+    return np.concatenate([FLOOR, floor_header_tones(h)])
+
+
+def floor_copy_symbols(h: FloorHeader) -> np.ndarray:
+    """A dup burst's second copy: FLOOR_MID, then the header again."""
+    return np.concatenate([FLOOR_MID, floor_header_tones(h)])
+
+
+def floor_head_samples() -> int:
+    return (len(FLOOR) + FLOOR_HDR_SYMS) * FLOOR_GRID.T
+
+
+def floor_copy_rows(grid: str) -> tuple[int, int]:
+    """(first row, rows) of a dup burst's second copy in the burst's own rows (its symbols on `grid`, after the
+    head): the copy is floor_head_samples() long, a whole number of rows on every grid (12800 samples: c16r25 and
+    c8w50 40, c8r50 80, c32r62 100)."""
+    g = cpm.GRIDS[grid]
+    n = floor_head_samples()
+    assert n % g.T == 0, grid
+    first = FLOOR_MID_AT - n  # samples after the head
+    assert first % g.T == 0, grid
+    return first // g.T, n // g.T
+
+
+# --- detection -----------------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Hit:
+    kind: str  # "ofdm" (FAMILY), "floor" (FLOOR), "mid" (FLOOR_MID)
+    index: int  # FAMILY index (ofdm), else 0
+    start: int  # the front's first sample
+    cfo: float  # Hz
+    score: float  # share score
+    lam: float  # second stage
+
+    @property
+    def band(self) -> str | None:
+        """The OFDM sync band it names, None if reserved or not an OFDM front."""
+        return FAMILY_BAND[self.index] if self.kind == "ofdm" and self.index < len(FAMILY_BAND) else None
+
+    @property
+    def light(self) -> str | None:
+        """The LIGHT_GRIDS grid it names, if any."""
+        i = self.index - len(FAMILY_BAND)
+        return LIGHT_GRIDS[i] if self.kind == "ofdm" and 0 <= i < len(LIGHT_GRIDS) else None
+
+
+def templates():
+    """(kind, index, grid, pattern) of every front a listener scores."""
+    return ([("ofdm", i, OFDM_GRID, np.asarray(p)) for i, p in enumerate(FAMILY)]
+            + [("floor", 0, FLOOR_GRID, np.asarray(FLOOR)), ("mid", 0, FLOOR_GRID, np.asarray(FLOOR_MID))])
+
+
+def lam(g: cpm.Grid, pat: np.ndarray, x: np.ndarray, s0: int, cfo: float) -> float:
+    """The second stage: the pattern's tone LLRs (cpm.tone_llr) summed over its rows at a placement."""
+    E = cpm._energies(g, x, s0, len(pat), cfo)
+    return float(cpm.tone_llr(g, E)[np.arange(len(pat)), pat].sum())
+
+
+def refine(g: cpm.Grid, pat, x: np.ndarray, s0: int, cfo: float) -> tuple[int, float]:
+    """cpm.detect's fine stage for known tones `pat` (a front, or a front and its header): T / 32, R / 16."""
+    T, pat = g.T, np.asarray(pat)
+    rows = np.arange(len(pat))
+    cand = []
+    for dt in range(-T // 8, T // 8 + 1, max(1, T // 32)):
+        for df in np.arange(-0.125, 0.126, 0.0625) * g.rate:
+            E = cpm._energies(g, x, s0 + dt, len(pat), cfo + df)
+            cand.append((E[rows, pat].sum() / (E.sum() + 1e-30), s0 + dt, cfo + df))
+    _, s, f = max(cand)
+    return int(s), float(f)
+
+
+def scan(x: np.ndarray, lo: int = 0, hi: int | None = None) -> list[Hit]:
+    """Every front whose start is in [lo, hi) (default: all of x) over both stages, refined; per template the
+    best within each front's length. `x` must hold each front whole."""
+    hi = len(x) if hi is None else hi
+    out = []
+    by_grid = {}
+    for kind, i, g, pat in templates():
+        by_grid.setdefault(g.name, (g, []))[1].append((kind, i, pat))
+    for g, pats in by_grid.values():
+        extra = int(np.ceil(REACH_HZ / g.rate))
+        T = g.T
+        a = max(0, lo - T)
+        seg = x[a:min(len(x), hi + (16 + 1) * T)]
+        rows = [(ph * T // 4, cpm.coarse_rows(g, seg[ph * T // 4:], extra)) for ph in range(4)]
+        for kind, i, pat in pats:
+            n = len(pat)
+            cols = pat[:, None] + extra + np.arange(-extra, extra + 1)
+            cands = []
+            for off, E4 in rows:
+                J = len(E4) - n + 1
+                if J < 1:
+                    continue
+                for q in range(4):
+                    S = E4[:, q][np.arange(n)[:, None] + np.arange(J)][np.arange(n)[:, None], :, cols].sum(axis=0) / n
+                    best = S.max(axis=0)
+                    for j in np.flatnonzero(best > THRESHOLD[kind]):
+                        s0 = a + off + j * T
+                        if lo <= s0 < hi:
+                            dk = int(np.argmax(S[:, j]))
+                            cands.append((float(best[j]), s0, (dk - extra + q / 4) * g.rate))
+            cands.sort(reverse=True)
+            taken = []
+            for score, s0, f in cands:  # the best per front length, then the second stage
+                if any(abs(s0 - t) < n * T for t in taken):
+                    continue
+                taken.append(s0)
+                v = lam(g, pat, x, s0, f)
+                if v > LAMBDA_THR * n / 16:
+                    s, fr = refine(g, pat, x, s0, f)
+                    out.append(Hit(kind, i, s, fr, score, v))
+    return sorted(out, key=lambda h: h.start)
+
+
+# --- floor locks ---------------------------------------------------------------------------------------------------
+
+def _hdr_metric(x: np.ndarray, s: int, cfo: float) -> np.ndarray:
+    g = FLOOR_GRID
+    return cpm.tone_metric(g, cpm._energies(g, x, s, FLOOR_HDR_SYMS, cfo), "lock")
+
+
+def floor_lock(x: np.ndarray, hit: Hit) -> dict | None:
+    """A FLOOR or FLOOR_MID hit -> cpm's lock dict for the burst it heads (cpm.receive reads it), or None (the
+    header fails its CRC, names a reserved mode or version, or a mid hit's burst is not dup). A FLOOR hit reads
+    copy 1, else (x holding copy 2) copies 1 and 2 combined; a mid hit both copies. Timing and CFO are refined
+    on the hit's 40 known symbols (its front and header) once the header is read."""
+    g, T = FLOOR_GRID, FLOOR_GRID.T
+    nf = len(FLOOR)
+    if hit.kind == "floor":
+        s0, f = hit.start, hit.cfo
+    elif hit.kind == "mid":
+        s0, f = hit.start - FLOOR_MID_AT, hit.cfo
+    else:
+        raise ValueError(hit.kind)
+    c2 = s0 + FLOOR_MID_AT + nf * T  # copy 2's header, if the burst has one
+    have2 = c2 + FLOOR_HDR_SYMS * T <= len(x)
+    m1 = _hdr_metric(x, s0 + nf * T, f) if s0 >= 0 else None
+    h, both = None, hit.kind != "floor"  # both: the header read from copies 1 and 2 combined
+    if hit.kind == "floor":
+        if m1 is None:
+            return None  # its head starts before x (refined off a front at x's first samples)
+        h, _ = read_floor_header(m1)
+        if h is None and have2:
+            h, _ = read_floor_header(m1 + _hdr_metric(x, c2, f))
+            h, both = (h, True) if h is not None and h.dup else (None, False)
+    elif have2:
+        m2 = _hdr_metric(x, c2, f)
+        h, _ = read_floor_header(m2 if m1 is None else m1 + m2)
+        h = h if h is not None and h.dup else None
+    if h is None or h.version != VERSION or h.reserved:
+        return None
+    connect = h.mode == MODE_CONNECT
+    if connect:
+        gi = h.n_data >> cpm.CONNECT_HASH_BITS
+        if gi >= len(CONNECT_GRIDS):
+            return None
+        spec = cpm.SPECS[cpm.CONNECT_HEADER[CONNECT_GRIDS[gi]]]
+    elif h.mode < len(FLOOR_MODES) and h.n_data <= cpm.MAX_DATA:
+        spec = cpm.SPECS[FLOOR_MODES[h.mode]]
+    else:
+        return None  # a reserved mode (a newer station's) or length
+    n_data, dup = (0, False) if connect else (h.n_data, h.dup)
+    if hit.kind == "floor":
+        s0, f = refine(g, floor_head_symbols(h), x, s0, f)
+    else:  # the copy's 40 known symbols: the head may be the part that faded
+        s_c, f = refine(g, floor_copy_symbols(h), x, hit.start, f)
+        s0 = s_c - FLOOR_MID_AT
+    start = s0 + floor_head_samples()
+    gr = cpm.GRIDS[spec.grid]
+    lay = cpm.layout(spec.grid, cpm.stream_symbols(spec.grid, n_data, dup))
+    out = dict(spec=spec, n_data=n_data, dup=dup, start=int(start), cfo=float(f), score=hit.score,
+               header_score=hit.lam, header_margin=0.0, end=int(start + lay.n * gr.T),
+               header_end=int(c2 + FLOOR_HDR_SYMS * T if both else start), band=spec.grid,
+               family="cpm", copies=2 if both else 1, head=int(s0))  # head: its transmission's start
+    if connect:
+        out["connect_hash"] = h.n_data & ((1 << cpm.CONNECT_HASH_BITS) - 1)
+    return out
+
+
+# Priming (the expected reply, receiver.Receiver.expect / cpm.prime_lock's role): in the expected window, the
+# PRIME_TOP placements with the best FLOOR tone LLRs (starts T / 4 apart, CFO within R / 16 of the peer's), their
+# header read (ML, CRC-8), and the front's and the header's tone LLRs summed over PRIME_THR. PRIME_THR: over
+# the largest such sum on noise and on other grids' data windows (scripts/front_prime_fa.py).
+PRIME_TOP = 3
+PRIME_CFO = (-1 / 16, 0.0, 1 / 16)
+# 6000 windows (2026-11-29): noise max 17.1, other grids' data max 14.7; true heads the blind scan missed read
+# 21.4 at their 10th percentile (awgn -16 dB), 19.3 (mpp -12)
+PRIME_THR = 20.0
+
+
+def prime_score(x: np.ndarray, lo: int, hi: int, cfo: float) -> tuple[float, Hit | None]:
+    """(best primed score, its FLOOR hit) for a floor head starting in [lo, hi] at a CFO near `cfo`; (-inf, None)
+    if no candidate's header passes its CRC. x must hold the head of a start at hi."""
+    g, T = FLOOR_GRID, FLOOR_GRID.T
+    nf, n = len(FLOOR), len(FLOOR) + FLOOR_HDR_SYMS
+    cands = []
+    for s0 in range(max(0, lo), min(hi, len(x) - n * T) + 1, T // 4):
+        for df in PRIME_CFO:
+            L = cpm.tone_llr(g, cpm._energies(g, x, s0, n, cfo + df * g.rate))
+            cands.append((float(L[np.arange(nf), FLOOR].sum()), s0, cfo + df * g.rate, L))
+    best = (-np.inf, None)
+    for fl, s0, f, L in sorted(cands, key=lambda c: -c[0])[:PRIME_TOP]:
+        h, _ = read_floor_header(_hdr_metric(x, s0 + nf * T, f))
+        if h is None:
+            continue
+        sc = fl + float(L[nf + np.arange(FLOOR_HDR_SYMS), floor_header_tones(h)].sum())
+        if sc > best[0]:
+            best = (sc, Hit("floor", 0, s0, f, 0.0, fl))
+    return best
+
+
+def prime_lock(x: np.ndarray, lo: int, hi: int, cfo: float) -> dict | None:
+    """floor_lock's dict for a floor burst whose head starts in [lo, hi] near `cfo`, or None (under PRIME_THR)."""
+    sc, hit = prime_score(x, lo, hi, cfo)
+    if hit is None or sc < PRIME_THR:
+        return None
+    lock = floor_lock(x, hit)
+    return None if lock is None else dict(lock, primed=True)
+
+
+def prime_need(grids) -> int:
+    """Samples past an expected window's last start that prime_any reads."""
+    n = floor_head_samples() if any(g not in LIGHT_GRIDS for g in grids) else 0
+    for g in grids:
+        if g in LIGHT_GRIDS:
+            n = max(n, ofdm_samples() + cpm.hdr_span(g, 2))
+    return n + FLOOR_GRID.T
+
+
+def prime_any(x: np.ndarray, lo: int, hi: int, cfo: float, grids) -> dict | None:
+    """The expected reply's primed lock over [lo, hi] (transmission starts) in any of `grids`: the floor head
+    (prime_lock) for the floor grids, and for a LIGHT_GRIDS grid cpm.prime_lock over its own mid block and
+    header copies after its front (a light front missed at mpg -12: c32r62 bursts 84 of 356, today 4 of 357)."""
+    if any(g not in LIGHT_GRIDS for g in grids):
+        lock = prime_lock(x, lo, hi, cfo)
+        if lock is not None and lock["band"] in grids:
+            return lock
+    for g in grids:
+        if g in LIGHT_GRIDS:
+            n = ofdm_samples()
+            lock = cpm.prime_lock(cpm.GRIDS[g], x, lo + n, hi + n, cfo)
+            if lock is not None:
+                return dict(lock, head=int(lock["start"] - n))
+    return None
+
+
+FRONT_TAIL = (len(FLOOR) + 1) * FLOOR_GRID.T  # a stream scans starts this far behind its newest sample
+
+
+def shifted(hit: Hit, by: int) -> Hit:
+    from dataclasses import replace
+
+    return replace(hit, start=hit.start + by)
+
+
+def light_front(grid: str) -> tuple:
+    return FAMILY[len(FAMILY_BAND) + LIGHT_GRIDS.index(grid)]
+
+
+def light_lock(x: np.ndarray, hit: Hit, copies: int = 1) -> dict | None:
+    """A LIGHT_GRIDS front's burst (it starts after the front): cpm's early lock from its first header copy, or
+    with copies=2 (x holding the second) from both; None if the header doesn't read."""
+    g = cpm.GRIDS[hit.light]
+    s0 = ofdm_end(hit)
+    if s0 + cpm.hdr_span(g.name, copies) > len(x):
+        return None
+    h, ok = cpm._lock_header(g, x, s0, hit.cfo, copies)
+    if not ok:
+        return None
+    return dict(cpm._lock(g, s0, hit.cfo, hit.score, h, copies, connect_hash=h[6]), head=int(hit.start))
+
+
+def ofdm_end(hit: Hit) -> int:
+    """The sample after an OFDM front: where its burst (modem.modulate's audio, lead-in first) starts."""
+    return hit.start + ofdm_samples()

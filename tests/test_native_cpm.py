@@ -102,9 +102,14 @@ def test_modulate(native, reference):
             sym = rng.integers(0, g.m, 50)
             np.testing.assert_allclose(native.cpm.tones(g.name, sym), ref(reference, "tones")(g, sym), rtol=0,
                                        atol=1e-12)
+            from data2g import front
+
+            if front.ENABLED and spec.name not in front.FLOOR_MODES:
+                continue  # (a wide toolbox grid: no floor header to send behind the universal front)
             want = ref(reference, "modulate")(spec, coded, dup)
             x = native.cpm.modulate(spec.name, coded, dup)
-            np.testing.assert_allclose(native.cpm.bandpass(g.name, x), want, rtol=0, atol=1e-9)
+            # (cpm.modulate is tx_audio's: bandpass, then a light grid's family front, data2g.front)
+            np.testing.assert_allclose(native.cpm.tx_audio(spec.name, coded, dup), want, rtol=0, atol=1e-9)
             for cap in (1, 2):  # ARQ phy's TX filter at each bandwidth cap
                 np.testing.assert_allclose(native.cpm.bandpass(g.name, x, cap), ref(reference, "bandpass")(g, x, cap),
                                            rtol=0, atol=1e-9)
@@ -118,6 +123,7 @@ WIDE_CASES = [("fsk8w50-r1/2", 1, False, 7.0, 0.4), ("fsk16w125-r1/3", 2, True, 
               ("fsk8w50-r1/3", 0, True, -3.0, 0.8)]
 
 
+@pytest.mark.own_sync("native against Python on today's own-sync CPM receiver")
 @pytest.mark.parametrize("case", CASES + WIDE_CASES, ids=[c[0] for c in CASES + WIDE_CASES])
 def test_receive_chain(native, reference, case):
     name, n_data, dup, cfo, sigma = case
@@ -198,6 +204,7 @@ def test_spread_on_selective_fading_matches(native, reference, name):
 
 @pytest.mark.parametrize("name,n_data", [(s.name, n) for s in DATA_SPECS.values() if s.name.endswith("r1/2")
                                          for n in (0, 3)])
+@pytest.mark.own_sync("native against Python on today's own-sync CPM receiver")
 def test_late_lock(native, reference, name, n_data):
     """A burst whose first header copy faded: find's candidate before the
     second copy is in (wait), late_lock's lock after, and find on the whole
@@ -229,6 +236,7 @@ def test_late_lock(native, reference, name, n_data):
 
 @pytest.mark.parametrize("name,n_data", [(s.name, n) for s in DATA_SPECS.values() if s.name.endswith("r1/2")
                                          for n in (0, 3)])
+@pytest.mark.own_sync("native against Python on today's own-sync CPM receiver")
 def test_confirm(native, reference, name, n_data):
     """An early lock's second look (the mid block and second header copy at
     its word): on the burst, and on one that stops after its first copy."""
@@ -258,6 +266,7 @@ def test_llrs_zero_padded(native, reference):
     np.testing.assert_array_equal(native.cpm.llrs(g.name, E), ref(reference, "llrs")(g, E))
 
 
+@pytest.mark.own_sync("native against Python on today's own-sync CPM receiver")
 def test_codes_roundtrip_through_native_modulate(native):
     """A real control + data burst (data2g.codes), native modulation, Python's receiver."""
     rng = np.random.default_rng(5)
@@ -272,6 +281,7 @@ def test_codes_roundtrip_through_native_modulate(native):
 
 @pytest.mark.parametrize("name,n_data", [(s.name, n) for s in DATA_SPECS.values() if s.name.endswith("r1/2")
                                          for n in (0, 3)])
+@pytest.mark.own_sync("native against Python on today's own-sync CPM receiver")
 def test_find_mid(native, reference, name, n_data):
     """A burst whose front and first header copy faded: the mid block's
     detection, peak ratio and find_mid's lock, alike in both."""
@@ -298,6 +308,7 @@ def test_find_mid(native, reference, name, n_data):
                 assert a[k] == pytest.approx(c[k], rel=RTOL, abs=1e-12), (kw, k)
 
 
+@pytest.mark.own_sync("native against Python on today's own-sync CPM receiver")
 @pytest.mark.parametrize("case", CASES + WIDE_CASES, ids=[c[0] for c in CASES + WIDE_CASES])
 def test_coherent(native, reference, case):
     """Coherent detection (cpm.py's section): bins, coh_metric, the coherent
@@ -354,6 +365,7 @@ def test_coherent(native, reference, case):
                                        rtol=1e-12, atol=1e-12)
 
 
+@pytest.mark.own_sync("native against Python on today's own-sync CPM receiver")
 @pytest.mark.parametrize("case", CASES[:2] + WIDE_CASES[:2], ids=[c[0] for c in CASES[:2] + WIDE_CASES[:2]])
 def test_per_tone_floors(native, reference, case):
     """A steady carrier in the passband: tone_floors' path through the tone
@@ -413,6 +425,7 @@ def test_per_tone_floors(native, reference, case):
         np.testing.assert_allclose(M, ref(reference, "dd_metric")(r, {}, slot), rtol=1e-9, atol=1e-9)
 
 
+@pytest.mark.own_sync("native against Python on today's own-sync CPM receiver")
 def test_coarse_track(native, reference):
     """C++ CoarseTrack fed as a receiver feeds it (20 ms, buffer trimmed to
     a second): detect and find reading it as Python's do reading cpm.py's."""
@@ -456,6 +469,7 @@ def test_presence_matches(native, reference):
             assert tn.present(123, 123 + L) == tp.present(123, 123 + L)
 
 
+@pytest.mark.own_sync("native against Python on today's own-sync CPM receiver")
 def test_coarse_track_shared(native, reference):
     """A wide grid's rows summed from its on-air grid's (c8w50 on c8r50):
     the same as its own transforms, in C++ and in Python, as a receiver feeds them."""
@@ -560,6 +574,7 @@ def test_leak_model(native, reference, name, chan):
         np.testing.assert_allclose(a, b, rtol=1e-9, atol=1e-9)
 
 
+@pytest.mark.own_sync("native against Python on today's own-sync CPM receiver")
 def test_connect_header_parity(native, reference):
     """CPM CONNECT header words (docs/pending-header.md): modulate, find,
     find_mid, confirm, refine and dd_metric carry and recover the 3-bit callee

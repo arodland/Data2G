@@ -62,6 +62,27 @@ def test_connect_exchange_disconnect(tmp_path):
     assert '"kind": "tx"' in log and '"kind": "rx"' in log and list((tmp_path / "a").glob("rx_*.npz"))
 
 
+@pytest.mark.hf_only("CAP_NOFRONT: the universal front is HF's (data2g.front)")
+def test_set_nofront_from_the_next_session():
+    """Engine.set_nofront (the host's "Drop fronts in sessions"; native's Engine::set_nofront): the idle session
+    and the next ones, never one in progress. Off, the station leaves CAP_NOFRONT out: its peer keeps every front
+    toward it and it skips the band search, while the peer, which still advertises it, gets frontless bursts."""
+    a, b = Engine("W1AW", seed=1), Engine("K2XYZ", seed=2)
+    assert a.session.nofront and a.session.local_caps() & F.CAP_NOFRONT
+    a.set_nofront(False)
+    assert not a.session.nofront and not a.session.local_caps() & F.CAP_NOFRONT
+    b.listen()
+    a.connect("K2XYZ", 2)
+    assert link(a, b, 12, 60, lambda: a.session.state == S.CONNECTED and b.session.state == S.CONNECTED)
+    assert not a.session.band_search() and b.session.band_search()
+    assert a.session.station.nofront_peer and not b.session.station.nofront_peer
+    # the shifter's two sides: my bursts (front) and the peer's to me (rx_front, which recommend() sizes)
+    pa, pb = a.session.policy, b.session.policy
+    assert (pa.front, pa.rx_front) == (False, True) and (pb.front, pb.rx_front) == (True, False)
+    a.set_nofront(True)
+    assert a.nofront and not a.session.nofront  # on mid-session: from the next one
+
+
 def test_id_frames_during_and_after_a_session(tmp_path):
     """ID frames (mask 0): each station's goes ahead of its own turn when due
     and once more after the session, and the peer hears every one without

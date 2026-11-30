@@ -7,12 +7,15 @@ from data2g import codes, hfchannel, modem
 from data2g.arq import phy as PHY
 from data2g.arq.link import Slot, TxBurst
 from data2g.config import SC_BANDS, SUBMODES
+from conftest import cpm_rx
 
 SPEC = SUBMODES["w48-qpsk-r1/2"]
 
 
 def burst(payloads, rv=0, key=7):
-    return TxBurst(SPEC.name, [Slot((key, 0, i), rv, p) for i, p in enumerate(payloads)], 0)
+    # without the universal front: as a CAP_NOFRONT session sends it, read by modem.receive's own search, so
+    # an SNR here is the burst's (the front's energy in the reference cost w48 ~2 dB on a 1-codeword burst)
+    return TxBurst(SPEC.name, [Slot((key, 0, i), rv, p) for i, p in enumerate(payloads)], 0, front=False)
 
 
 def hear(b, snr=None, seed=0):
@@ -248,7 +251,7 @@ def test_a_listener_connects_on_two_weak_tries_of_one_connect(monkeypatch):
     for seed in (2, 4):
         y = hfchannel.awgn(np.concatenate([np.zeros(FS // 2), x, np.zeros(FS // 2)]), -15.0, seed=seed,
                            s_power=hfchannel.active_power(x))
-        heard.append(cpm.receive(y, cpm.find(cpm.GRIDS["c16r25"], y)))
+        heard.append(cpm_rx(y, "c16r25"))
     assert all(PHY.ModemRx(r, {}).decode(0, B.COMPACT_CONNECT, 0, None) is None for r in heard)
     b = S.Session("K2XYZ", GearShifter(), rng=random.Random(2))
     b.listen()
@@ -269,7 +272,8 @@ def test_data_mer_catches_tx_distortion_and_leaves_clean_links_unchanged():
     spec = SUBMODES["w48-256l-r5/8"]
     rng = np.random.default_rng(7)
     pl = [bytes(rng.integers(0, 256, codes.payload_bytes(spec), dtype=np.uint8)) for _ in range(8)]
-    b = TxBurst(spec.name, [Slot((7, 0, i), 0, p) for i, p in enumerate(pl)], 0)
+    # (without the universal front: the clip level is the OFDM burst's RMS, data2g.front)
+    b = TxBurst(spec.name, [Slot((7, 0, i), 0, p) for i, p in enumerate(pl)], 0, front=False)
     x = PHY.tx_audio(b)
     pad = np.zeros(2400)
 

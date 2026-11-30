@@ -85,6 +85,7 @@ private:
     QCheckBox* live_;
     QCheckBox* busy_sense_;
     QCheckBox* nods_;
+    QCheckBox* drop_fronts_;
     QSlider* noise_rule_;  // the noise rule's weight x 100 (NOISE_RULE_STEPS)
     QSlider* effort_;      // decoder effort, the LDPC iteration cap / 5 (EFFORT_MIN-EFFORT_MAX steps)
     QComboBox* cw_id_;     // off, add, only (its item data)

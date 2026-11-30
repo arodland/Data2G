@@ -49,6 +49,9 @@ inline constexpr int TLV_CRITICAL = 128;  // 1..127 ignorable if unknown; 128..2
 
 // Capability / constraint bitmasks exchanged in CONNECT and CONNECT_ACK (wire 1.0).
 inline constexpr int CAP_NODS = 1 << 0;  // this station listens for nods (docs/arq.md §3b; cleared by --no-nods)
+// this station also runs its band searches in a session, so the peer may send it OFDM bursts without the
+// universal front (front.hpp, docs/universal-front.md section 6)
+inline constexpr int CAP_NOFRONT = 1 << 1;
 inline constexpr int CAP_EXT = 1 << 15;  // escape hatch: extended capability/constraint TLV (T_CAPS) follows
 inline constexpr int DEFAULT_CAPS = CAP_NODS;
 inline constexpr int SUPPORTED_REQ = 0;  // mandatory peer-constraint bits this version knows how to honor

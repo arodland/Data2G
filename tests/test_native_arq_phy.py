@@ -17,6 +17,7 @@ from data2g.arq import phy as PHY
 from data2g.arq.link import Slot, TxBurst, ctl_mask, data_mask
 from data2g.config import FS, SUBMODES
 from data2g.hfchannel import FadingPreset
+from conftest import cpm_rx
 
 TOL = 1e-9  # audio, soft bits, buffers: relative to the largest value
 MEAS_TOL = 1e-6
@@ -105,7 +106,7 @@ def _cpm_received(seed=1, noise=0.05):
                 + [Slot(data_mask(0, i, 3), 0, bytes([i]) * codes.payload_bytes(spec)) for i in (1, 2)], 0)
     y = np.concatenate([np.zeros(2000), PHY.tx_audio(b), np.zeros(2000)])
     y += np.random.default_rng(seed).normal(0, noise, len(y))
-    return cpm.receive(y, cpm.find(cpm.GRIDS[spec.grid], y))
+    return cpm_rx(y, spec.grid)
 
 
 @pytest.mark.hf_only("built on test_dd's burst: a seed picked on HF mpd (a 4 ms echo, past FM's CP)")
@@ -176,9 +177,9 @@ def test_cpm_decodes_match(native, pure):
     assert [nat.decode(*p) for p in probes] == [py.decode(*p) for p in probes]
 
 
-# fsk16r25 at the floor: (noise sigma, seed) where the square law fails both data slots (one at 7.5) and coherent
-# DD (cpm.dd_metric) rescues them
-@pytest.mark.parametrize("sigma,seed", [(8.0, 0), (8.0, 3), (7.5, 2)])
+# fsk16r25 at the floor: (noise sigma, seed) where the square law fails both data slots and coherent DD
+# (cpm.dd_metric) rescues them, behind the universal front (picked again 2026-11-30: 15 of 40 seeds at 8.0, 3 at 7.5)
+@pytest.mark.parametrize("sigma,seed", [(8.0, 1), (8.0, 2), (7.5, 1)])
 def test_cpm_coherent_dd_match(native, pure, sigma, seed):
     """CPM's coherent DD: plain decodes, keyed decodes (the store), and with DD off, alike in both."""
     spec = cpm.SPECS["fsk16r25-r1/3"]
@@ -186,7 +187,7 @@ def test_cpm_coherent_dd_match(native, pure, sigma, seed):
     b = TxBurst(spec.name, [Slot(ctl_mask(0, 0, 3), 0, pl[0])] + [Slot(data_mask(0, i, 3), 0, pl[i]) for i in (1, 2)], 0)
     y = np.concatenate([np.zeros(2000), PHY.tx_audio(b), np.zeros(2000)])
     y += np.random.default_rng(seed).normal(0, sigma, len(y))
-    r = cpm.receive(y, cpm.find(cpm.GRIDS[spec.grid], y))
+    r = cpm_rx(y, spec.grid)
     masks = [ctl_mask(0, 0, 3), data_mask(0, 1, 3), data_mask(0, 2, 3)]
     for dd in (False, True):
         PHY.CPM_DD = dd
