@@ -37,6 +37,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <numbers>
 #include <optional>
 #include <cmath>
 #include <string>
@@ -491,7 +492,7 @@ void listen(double seconds, bool cpm_only, int expect) {
         if (qrm_db && static_cast<int>(k / (QRM_PERIOD_S * 50)) % 2 == 1) {  // the noise's power in 2500 Hz, scaled
             const double a = std::sqrt(2 * 0.01 * 2500.0 / (config::FS / 2.0) * std::pow(10.0, *qrm_db / 10));
             for (int i = 0; i < n; ++i)
-                x[static_cast<std::size_t>(i)] += a * std::sin(2 * M_PI * 1500.0 * static_cast<double>(fed + i) / config::FS);
+                x[static_cast<std::size_t>(i)] += a * std::sin(2 * std::numbers::pi * 1500.0 * static_cast<double>(fed + i) / config::FS);
         }
 #if BENCH_PRIMED
         if (expect && k % 400 == 100) {  // every 8 s (prime_lock waits ~3.9 s for both header copies), a reply
