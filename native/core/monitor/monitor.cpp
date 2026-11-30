@@ -633,7 +633,11 @@ void Monitor::flush(Side& s, int key, int dir, Dump& d) {
 }
 
 std::vector<Dump> Monitor::feed(std::span<const double> x, const std::function<std::string(double t)>& when) {
-    if (!receiver_) receiver_ = std::make_unique<receiver::Receiver>(receive_accept(), all_grids());
+    if (!receiver_) {
+        receiver_ = std::make_unique<receiver::Receiver>(receive_accept(), all_grids());
+        // the sessions it reads may drop their OFDM fronts (CAP_NOFRONT): their peers band-search, and so does it
+        receiver_->band_search = true;
+    }
     std::vector<Dump> out;
     for (auto& ev : receiver_->feed(x)) {
         auto* b = std::get_if<receiver::BurstEvent>(&ev);

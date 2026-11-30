@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdlib>
@@ -61,15 +60,7 @@ std::string_view Hit::light() const {
                                                                                      : std::string_view{};
 }
 
-namespace {
-std::atomic<bool> on{[] {
-    const char* v = std::getenv("DATA2G_FRONT");
-    return !(v && std::string_view(v) == "0") && config::PROFILE == "hf";  // on unless DATA2G_FRONT=0 (front.py)
-}()};
-}  // namespace
-
-bool enabled() { return on.load(std::memory_order_relaxed); }
-void set_enabled(bool v) { on.store(v, std::memory_order_relaxed); }
+bool enabled() { return config::PROFILE == "hf"; }
 
 bool is_light(std::string_view grid) {
     return std::find(LIGHT_GRIDS.begin(), LIGHT_GRIDS.end(), grid) != LIGHT_GRIDS.end();

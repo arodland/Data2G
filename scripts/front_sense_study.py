@@ -1,10 +1,11 @@
 """data2g_on_air on bursts joined partway, through the streaming Receiver (sense on): today against the universal
 front's energy-gated sensing (#375, receiver.Receiver.SENSE_GATE_DB). Per cell, the fraction of the burst's
 time, after PRESENCE_S of it, that data2g_on_air holds; and on noise alone, the fraction it holds after
-SENSE_BLIND_S. The arm is DATA2G_FRONT (run once each, the same seeds).
+SENSE_BLIND_S. The arm was DATA2G_FRONT (run once each, the same seeds); the switch is gone (#375, after
+061bd8f): check out 061bd8f or earlier for the off arm.
 
     python -m scripts.front_sense_study --jobs 12 --out runs/front_sense_on.json
-    DATA2G_FRONT=0 python -m scripts.front_sense_study --jobs 12 --out runs/front_sense_off.json
+    DATA2G_FRONT=0 python -m scripts.front_sense_study --jobs 12 --out runs/front_sense_off.json   (061bd8f or earlier)
     python -m scripts.front_sense_study --compare runs/front_sense_off.json runs/front_sense_on.json
 """
 

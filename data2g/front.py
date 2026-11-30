@@ -3,10 +3,8 @@ ahead of every HF burst that tells a listener where a burst starts, roughly
 at what CFO, and what kind it is, so idle listening scores a few templates
 instead of every band's preamble and every CPM grid.
 
-A switch, on by default (the user, 2026-11-29, for CI builds to test):
-DATA2G_FRONT=0 turns it off (read at import, like the DATA2G_ study
-switches; native: front::enabled(), the same variable, native/core/front). Tests that flip it flip native's too
-(data2g_native.front.set_enabled). HF only: FM omits the fronts.
+Every HF burst has one (ENABLED; native: front::enabled()). FM omits the
+fronts: its bursts keep their own sync, as every burst had before the front.
 
 Fronts (scripts/front_search.py, scripts/front_floor.py):
 - FAMILY[0..7]: 16 symbols on 8 tones 50 Hz apart around 1500 Hz (0.32 s).
@@ -25,7 +23,6 @@ this second stage brings it within 4x of white noise), then cpm.detect's
 fine stage.
 """
 
-import os
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -34,7 +31,7 @@ import numpy as np
 from . import config, cpm
 from .config import FS
 
-ENABLED = os.environ.get("DATA2G_FRONT", "") != "0" and config.PROFILE == "hf"
+ENABLED = config.PROFILE == "hf"
 
 REACH_HZ = 150.0  # the CFO search, as cpm.detect's
 OFDM_GRID = cpm.Grid("f8r50", 8, 50.0)

@@ -10,6 +10,7 @@
 
 #include "arq/phy.hpp"
 #include "check.hpp"
+#include "front/front.hpp"
 #include "kisslink/kisslink.hpp"
 #include "util/pool.hpp"
 
@@ -17,6 +18,19 @@ using namespace data2g;
 using namespace data2g::arq;
 
 namespace {
+
+// A CPM burst's lock as the receiver takes it: on HF from its universal front (the floor head, or a light grid's
+// front then its own header copies), on FM from its own sync (cpm::find).
+std::optional<cpm::Lock> lock_of(const cpm::Grid& g, std::span<const double> y) {
+    if (!front::enabled()) return cpm::find(g, y);
+    for (const auto& hit : front::scan(y)) {
+        const auto lock = hit.kind == front::Kind::floor ? front::floor_lock(y, hit)
+                          : hit.light() == g.name         ? front::light_lock(y, hit)
+                                                          : std::nullopt;
+        if (lock) return lock;
+    }
+    return std::nullopt;
+}
 
 std::vector<double> on_air(const std::vector<double>& x, double sigma, unsigned seed) {
     std::vector<double> y(2400, 0.0);
@@ -242,7 +256,7 @@ int main() {
         for (int i = 1; i <= n_data; ++i)
             b.slots.push_back({data_mask(0, i, 3), 0, payload(codes::spec(cs).payload_bytes, static_cast<unsigned>(i))});
         const auto y = on_air(tx_audio(b), sigma, 4);
-        const auto lock = cpm::find(g, y);
+        const auto lock = lock_of(g, y);
         check::is_true(lock && lock->n_data == n_data, "locked");
         if (!lock) continue;
         const cpm::Received whole = cpm::receive(y, *lock);

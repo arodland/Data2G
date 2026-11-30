@@ -1,9 +1,9 @@
 # Universal front (#375): wire proposal for 1.0
 
-Status: approved 2026-11-29. Steps 1-3 done: `data2g/front.py` and its
-native port (`native/core/front`, the receivers, CAP_NOFRONT), on by
-default on HF since 2026-11-29 (the user, for CI-build testing);
-`DATA2G_FRONT=0` restores today's format. CAP_NOFRONT (advertised
+Status: approved 2026-11-29, implemented. Every HF burst has a front
+(`data2g/front.py`, `native/core/front`, the receivers, CAP_NOFRONT); FM
+keeps today's format. The study switch (`DATA2G_FRONT`) is gone (the user,
+2026-11-30). CAP_NOFRONT (advertised
 unless `Session.nofront` is off: the host's "Drop fronts in sessions",
 `--no-drop-fronts`, `Engine::set_nofront`) and the c32r62 light front are part of it
 (the user, 2026-11-29); the 8-symbol OFDM front and the control-only copy
@@ -378,7 +378,7 @@ lost. Keep or drop by its own measurement.
 
 ## 10. Implementation order, if approved
 
-1. Python, behind a study switch (on by default since 2026-11-29). Front TX, the
+1. Python, behind a study switch (on by default 2026-11-29, removed 2026-11-30). Front TX, the
    detector with its second stage, the receive paths in sections 4 and 5,
    and the floor header code search.
 2. Streamed false-lock and receiver-state harness runs.

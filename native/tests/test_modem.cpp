@@ -9,6 +9,7 @@
 
 #include "check.hpp"
 #include "codes/codes.hpp"
+#include "front/front.hpp"
 #include "modem/modem.hpp"
 #include "waveform/dsp.hpp"
 #include "waveform/ofdm.hpp"
@@ -27,6 +28,12 @@ std::vector<std::vector<std::uint8_t>> payloads(const config::Submode& s, int n,
 }
 
 // pad, burst, pad, plus white noise at `sigma` per sample
+// The burst without HF's universal front: what a CAP_NOFRONT session sends, read by the modem's own search
+// (the front's path: tests/test_front.py, test_native_front.py).
+std::vector<double> bare(const std::vector<double>& x) {
+    return {x.begin() + (front::enabled() ? front::ofdm_samples() : 0), x.end()};
+}
+
 std::vector<double> on_air(const std::vector<double>& x, std::size_t pad, double sigma, unsigned seed) {
     std::vector<double> y(pad, 0.0);
     y.insert(y.end(), x.begin(), x.end());
@@ -80,7 +87,7 @@ int main() {
         if (!config::submode(name)) continue;  // FM has no n4
         const auto& s = *config::submode(name);
         const auto sent = payloads(s, 2, 7);
-        const auto y = on_air(modem::modulate(sent, s), 3000, 0.05, 3);
+        const auto y = on_air(bare(modem::modulate(sent, s)), 3000, 0.05, 3);
         const auto b = modem::demodulate(y);
         check::is_true(b.spec == &s && b.payloads == sent && b.crc_ok == std::vector<bool>{true, true},
                        std::string(name) + " loopback");
@@ -99,7 +106,7 @@ int main() {
     {
         const auto& s = *config::submode("qpsk-r1/5");
         const auto sent = payloads(s, 1, 9);
-        auto x = modem::modulate(sent, s);
+        auto x = bare(modem::modulate(sent, s));
         const int wipe = config::preamble_samples(config::band("w")) + modem::header_samples("w");
         std::fill(x.begin() + config::LEADIN_SAMPLES, x.begin() + config::LEADIN_SAMPLES + wipe, 0.0);
         const auto y = on_air(x, 2000, 0.05, 5);

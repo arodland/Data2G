@@ -11,9 +11,9 @@ cpm.receive once it has ended. Its input is impulse-blanked (audio.Blanker).
 
 Here:
 - search_span, receive_any: the same search offline, over a whole
-  recording (replay, studies). Under the universal front's study switch
-  (data2g.front, on unless DATA2G_FRONT=0; native too) receive_any and Receiver
-  scan the fronts instead (Receiver._find_front), with no supersede yet.
+  recording (replay, studies). Under the universal front
+  (data2g.front, every HF burst's; native too) receive_any and Receiver
+  scan the fronts instead (Receiver._find_front).
 - NoiseProfile: the passband's noise between bursts (the engine records it
   with each burst heard; the outcome model's noise inputs).
 - Receiver: the streaming receiver.

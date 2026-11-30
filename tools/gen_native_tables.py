@@ -501,8 +501,8 @@ FILES["predictor.cpp"] = predictor_cpp
 
 
 def _front(on: bool, fn):
-    """fn() with the universal front's switch (data2g.front.ENABLED) set, every data2g cache cleared on the way in
-    and out: tables that depend on it are generated for both states, whatever DATA2G_FRONT is."""
+    """fn() with data2g.front.ENABLED set (every data2g cache cleared on the way in and out): a table generated as
+    if the profile had no fronts (cpm_wide's toolbox grids)."""
     from data2g import front
 
     def clear():
@@ -525,9 +525,9 @@ def _front(on: bool, fn):
 def mode_peaks_cpp() -> str:
     """Each mode's burst peak-to-average by bandwidth cap (arq.phy.peak_db),
     apart from predictor.cpp because it depends on the sample rate (a profile
-    builds its own) and the outcome model does not. Twice: without and with the
-    universal front (MODE_PEAK_DB_FRONT: its constant envelope lowers an OFDM
-    burst's by up to 2.3 dB), native choosing by front::enabled()."""
+    builds its own) and the outcome model does not. Measured on the burst
+    without its universal front (phy.peak_db), so the front moves only the CPM
+    floor bursts' rows (their own sync and header rows give way to the head)."""
     from data2g.arq import phy as PHY
     from data2g.arq.modes import MODES as ALL_MODES
 
@@ -535,12 +535,9 @@ def mode_peaks_cpp() -> str:
         return ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(PHY.peak_db(m, c)) for c in range(3))}}}}}"
                           for m in ALL_MODES)
 
-    peaks, peaks_front = _front(False, rows), _front(True, rows)
     return (HEADER.format(src="data2g/arq/phy.py") + '#include "tables/predictor.hpp"\n\nnamespace data2g::tables {\n\n'
-            f"namespace {{\nconstexpr ModePeak peaks[] = {{\n{peaks}}};\n"
-            f"constexpr ModePeak peaks_front[] = {{\n{peaks_front}}};\n}}  // namespace\n\n"
-            "const std::span<const ModePeak> MODE_PEAK_DB = peaks;\n"
-            "const std::span<const ModePeak> MODE_PEAK_DB_FRONT = peaks_front;\n\n}  // namespace data2g::tables\n")
+            f"namespace {{\nconstexpr ModePeak peaks[] = {{\n{rows()}}};\n}}  // namespace\n\n"
+            "const std::span<const ModePeak> MODE_PEAK_DB = peaks;\n\n}  // namespace data2g::tables\n")
 
 
 FILES["mode_peaks.cpp"] = mode_peaks_cpp

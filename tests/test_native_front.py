@@ -1,7 +1,7 @@
 """native/core/front against data2g/front.py (#375): the floor header (every
 12-bit value's CRC and tones, ML reads of noisy and random metrics), the
 detector's stages (lam, refine) and scan over fronts at fractional starts and
-CFOs in noise, and the primed floor score. None of it reads DATA2G_FRONT."""
+CFOs in noise, and the primed floor score."""
 
 import numpy as np
 import pytest
@@ -107,30 +107,7 @@ def test_prime_score(native):
         assert (nhit["start"], nhit["cfo"], nhit["lam"]) == pytest.approx((hit.start, hit.cfo, hit.lam), rel=1e-9)
 
 
-# --- the switch on (N2): layouts, TX, locks and receive_any, native as Python -----------------------------------
-
-def _clear():
-    import sys
-
-    import native_subs
-
-    fns = [v for name, mod in list(sys.modules.items()) if name == "data2g" or name.startswith("data2g.")
-           for v in list(vars(mod).values())] + list(native_subs.originals.values())  # the substituted Pythons' too
-    for v in fns:
-        if callable(getattr(v, "cache_clear", None)):
-            v.cache_clear()
-
-
-@pytest.fixture
-def on(native, monkeypatch):
-    monkeypatch.setattr(F, "ENABLED", True)
-    was = native.front.enabled()
-    native.front.set_enabled(True)
-    _clear()
-    yield
-    native.front.set_enabled(was)  # (on by default: as Python's)
-    _clear()
-
+# --- layouts, TX, locks and receive_any, native as Python (N2) -----------------------------------------------
 
 def _coded(spec, n_data, dup, rng):
     ctl = cpm.CTL[spec.grid]
@@ -138,7 +115,7 @@ def _coded(spec, n_data, dup, rng):
     return c * (1 + dup) + [rng.integers(0, 2, spec.coded_bits).astype(np.uint8) for _ in range(n_data)]
 
 
-def test_front_layouts_and_lengths(native, reference, on):
+def test_front_layouts_and_lengths(native, reference):
     from data2g import config
 
     layout = reference(cpm, "layout")
@@ -157,7 +134,7 @@ def test_front_layouts_and_lengths(native, reference, on):
             reference(modem, "burst_seconds")(config.SUBMODES[name], 2), abs=1e-12)
 
 
-def test_front_tx_audio(native, reference, on):
+def test_front_tx_audio(native, reference):
     from data2g import config
 
     rng = np.random.default_rng(21)
@@ -208,7 +185,7 @@ def _same_lock(a, b):
     assert (a["cfo"], a["score"], a["header_score"]) == pytest.approx((b["cfo"], b["score"], b["header_score"]), rel=1e-9)
 
 
-def test_front_locks(native, on):
+def test_front_locks(native):
     cases = [("fsk16r25-r1/2", 1, True, 1, False), ("fsk8w50-r1/3", 0, False, 2, False),
              ("fsk8r50-r1/2", 2, True, 3, True), ("fsk32r62-r1/2", 1, False, 4, False),
              ("fsk32r62-r2/3", 0, True, 5, False)]
@@ -230,7 +207,7 @@ def test_front_locks(native, on):
     assert {"floor", "mid", "light"} <= seen
 
 
-def test_front_receive_any(native, reference, on):
+def test_front_receive_any(native, reference):
     import sys
     from pathlib import Path
 

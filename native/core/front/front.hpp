@@ -36,9 +36,8 @@ struct Hit {
 // The sample after an OFDM front: where its burst (lead-in first) starts.
 std::int64_t ofdm_end(const Hit& h);
 
-// The switch (front.ENABLED): on, on HF, unless DATA2G_FRONT=0, read once; set_enabled for the parity tests.
+// front.ENABLED: every HF burst has a front; FM's keep their own sync.
 bool enabled();
-void set_enabled(bool on);
 bool is_light(std::string_view grid);  // a LIGHT_GRIDS grid
 
 const cpm::Grid& floor_grid();

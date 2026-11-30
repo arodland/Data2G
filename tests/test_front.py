@@ -1,4 +1,4 @@
-"""The universal front (data2g.front, #375) behind its study switch."""
+"""The universal front (data2g.front, #375): every HF burst's."""
 
 import numpy as np
 import pytest
@@ -9,40 +9,6 @@ from data2g.config import FS, PROFILE, SUBMODES
 pytestmark = pytest.mark.skipif(PROFILE != "hf", reason="FM omits the universal front (data2g.front)")
 
 LEAD = 4000
-
-
-def _clear_layouts():  # every cache built on layout(), the substituted Python functions' too (pytest --native)
-    import sys
-
-    import native_subs
-
-    fns = [v for name, mod in list(sys.modules.items()) if name == "data2g" or name.startswith("data2g.")
-           for v in list(vars(mod).values())] + list(native_subs.originals.values())
-    for v in fns:
-        if callable(getattr(v, "cache_clear", None)):
-            v.cache_clear()
-
-
-def _native_front(on: bool | None) -> bool | None:
-    """Set the native module's switch, when it is built (pytest --native substitutes it); its old value."""
-    import native_subs
-
-    n, _ = native_subs.import_native()
-    if n is None or on is None:
-        return None
-    was = n.front.enabled()
-    n.front.set_enabled(on)
-    return was
-
-
-@pytest.fixture
-def on(monkeypatch):
-    monkeypatch.setattr(front, "ENABLED", True)
-    was = _native_front(True)
-    _clear_layouts()
-    yield
-    _native_front(was)  # (on by default: as Python's)
-    _clear_layouts()
 
 
 def _air(x, snr, cfo, seed):
@@ -88,7 +54,7 @@ def test_scan_on_noise_is_quiet():
 
 
 @pytest.mark.parametrize("mode", ["ack-1f", "n10-ack-4f", "n4-ack-2f", "qpsk-r1/2"])
-def test_ofdm_burst_round_trips_behind_its_front(on, mode):
+def test_ofdm_burst_round_trips_behind_its_front(mode):
     spec = SUBMODES[mode]
     rng = np.random.default_rng(3)
     pl = [rng.bytes(codes.payload_bytes(spec))]
@@ -98,16 +64,9 @@ def test_ofdm_burst_round_trips_behind_its_front(on, mode):
     assert b.submode == spec and b.crc_ok == [True] and b.payloads == pl
 
 
-@pytest.mark.skipif(front.ENABLED, reason="the switch is on (DATA2G_FRONT=0 turns it off)")
-def test_front_off_leaves_ofdm_audio_alone():
-    spec = SUBMODES["ack-1f"]
-    x = modem.modulate([bytes(codes.payload_bytes(spec))], spec)
-    assert len(x) == round(modem.burst_seconds(spec, 1) * FS) and not front.ENABLED
-
-
 @pytest.mark.parametrize("mode", ["fsk16r25-r1/2", "fsk8r50-r1/3", "fsk32r62-r1/2", "fsk8w50-r1/2"])
 @pytest.mark.parametrize("dup", [False, True])
-def test_floor_burst_round_trips_behind_the_head(on, mode, dup):
+def test_floor_burst_round_trips_behind_the_head(mode, dup):
     spec = cpm.SPECS[mode]
     ctl = cpm.CTL[spec.grid]
     pl = np.random.default_rng(5).bytes(codes.payload_bytes(ctl))
@@ -118,7 +77,7 @@ def test_floor_burst_round_trips_behind_the_head(on, mode, dup):
     assert codes.decode(ctl, r["soft"][0]) == (pl, True)
 
 
-def test_dup_burst_locks_from_its_mid_front_when_the_head_is_lost(on):
+def test_dup_burst_locks_from_its_mid_front_when_the_head_is_lost():
     spec = cpm.SPECS["fsk16r25-r1/2"]
     ctl = cpm.CTL[spec.grid]
     pl = np.random.default_rng(7).bytes(codes.payload_bytes(ctl))
@@ -132,7 +91,7 @@ def test_dup_burst_locks_from_its_mid_front_when_the_head_is_lost(on):
     assert lock is not None and lock["dup"] and abs(lock["start"] - LEAD - front.floor_head_samples()) <= 16
 
 
-def test_connect_header_carries_grid_and_hash(on):
+def test_connect_header_carries_grid_and_hash():
     for grid, name in cpm.CONNECT_HEADER.items():
         spec = cpm.SPECS[name]
         h = front.floor_header_for(spec, 0, False, connect_hash=5)
@@ -142,14 +101,14 @@ def test_connect_header_carries_grid_and_hash(on):
         assert lock["spec"] == spec and lock["connect_hash"] == 5 and lock["n_data"] == 0
 
 
-def test_reserved_front_reads_no_burst(on):
+def test_reserved_front_reads_no_burst():
     y = _air(front.tones_audio(front.OFDM_GRID, front.FAMILY[5], 1.0), 10.0, 0.0, 10)
     hits = front.scan(y)
     assert any(h.index == 5 and h.band is None for h in hits)
     assert receiver.receive_any(y, lead=FS) is None
 
 
-def test_streaming_receiver_hears_every_kind_of_burst(on):
+def test_streaming_receiver_hears_every_kind_of_burst():
     rng = np.random.default_rng(11)
     parts, sent = [np.zeros(FS)], []
     for mode in ("ack-1f", "n4-ack-2f"):
@@ -168,7 +127,7 @@ def test_streaming_receiver_hears_every_kind_of_burst(on):
     assert [d["header"]["spec"].name for d in got] == sent and all(d["rx"] is not None for d in got)
 
 
-def test_prime_lock_reads_a_head_in_its_window_and_not_noise(on):
+def test_prime_lock_reads_a_head_in_its_window_and_not_noise():
     spec = cpm.SPECS["fsk8w50-r1/2"]
     ctl = cpm.CTL[spec.grid]
     x = cpm.modulate(spec, [codes.encode(ctl, bytes(codes.payload_bytes(ctl)))], False)
@@ -179,14 +138,14 @@ def test_prime_lock_reads_a_head_in_its_window_and_not_noise(on):
     assert front.prime_lock(noise, LEAD - 1200, LEAD + 1200, 0.0) is None
 
 
-def test_floor_lock_of_a_head_starting_before_the_buffer_is_none(on):
+def test_floor_lock_of_a_head_starting_before_the_buffer_is_none():
     h = front.FloorHeader(1, 0, False)
     x = front.tones_audio(front.FLOOR_GRID, front.floor_head_symbols(h), 1.0)[40:]
     hit = front.Hit("floor", 0, -40, 0.0, 0.5, 30.0)
     assert front.floor_lock(x, hit) is None
 
 
-def test_nofront_cap_and_frontless_tx(on, monkeypatch):
+def test_nofront_cap_and_frontless_tx():
     import random
 
     from data2g.arq import frames as F
@@ -205,7 +164,7 @@ def test_nofront_cap_and_frontless_tx(on, monkeypatch):
     assert len(with_f) - len(bare) == front.ofdm_samples()
 
 
-def test_band_search_finds_a_frontless_ofdm_burst(on):
+def test_band_search_finds_a_frontless_ofdm_burst():
     spec = SUBMODES["n10-ack-4f"]
     pl = [np.random.default_rng(15).bytes(codes.payload_bytes(spec))]
     bare = modem.modulate_bits(codes.spread(np.stack([codes.encode(spec, pl[0], index=0)]), spec.bits_per_cu), spec)
@@ -215,7 +174,7 @@ def test_band_search_finds_a_frontless_ofdm_burst(on):
     assert b.crc_ok == [True] and b.payloads == pl
 
 
-def test_c32r62_opens_with_its_light_front_and_keeps_its_own_copies(on):
+def test_c32r62_opens_with_its_light_front_and_keeps_its_own_copies():
     spec = cpm.SPECS["fsk32r62-r1/2"]
     ctl = cpm.CTL[spec.grid]
     pl = np.random.default_rng(17).bytes(codes.payload_bytes(ctl))
@@ -226,7 +185,7 @@ def test_c32r62_opens_with_its_light_front_and_keeps_its_own_copies(on):
     assert hit.light == "c32r62" and abs(hit.start - LEAD) <= front.OFDM_GRID.T // 4
 
 
-def test_a_nofront_link_times_its_ofdm_bursts_without_the_front(on):
+def test_a_nofront_link_times_its_ofdm_bursts_without_the_front():
     """GearShifter.front (off once the peer advertised CAP_NOFRONT): my OFDM bursts' airtime and SIZE_S fit
     lose the front's 0.32 s; a CPM burst keeps its head either way."""
     from data2g.arq.policy import SIZE_S, GearShifter, slots_for
