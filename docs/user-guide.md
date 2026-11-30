@@ -267,6 +267,8 @@ On the headless host, a sound card or radio flag on the command line (`--input-d
 - Set the receive level using the meter on the right edge of the waterfall (section 7). Band noise should sit well up the bar in the green, and **CLIP** should never appear.
 - Data2G transmissions can be long and close to full power for their whole length. Respect your radio's duty cycle rating. Many 100 W radios are happier at 30 to 50 W on data.
 
+<!-- FM is not in releases yet (release.yml: fm: false). Remove this comment's markers when it ships.
+
 ### FM radios (VHF/UHF)
 
 These notes apply to the FM build of Data2G.
@@ -280,6 +282,8 @@ These notes apply to the FM build of Data2G.
   - **IC-9700**: DATA MOD USB, USB MOD level about 10% (at 40% its limiter distorts the signal and throughput drops by about a quarter). Its USB AF output carries NARROW only; for WIDE use "USB Output IF".
   - **TH-D75** through an AIOC: mic level high, PTT on the AIOC's serial port with DTR high and RTS low. Its receive audio limits S/N to about 15 dB, which caps the speed of anything sent to it.
   - **FT-8800R** through a DigiRig: data port set to 9600, TX path flat. Turn off the DigiRig sound chip's **Auto Gain Control** (in `alsamixer` or your mixer): left on, it overloads the input from a 9600 port even at the lowest gain.
+
+-->
 
 ### Your callsign
 
@@ -481,7 +485,7 @@ The square plot beside the waterfall shows the last burst as the demodulator saw
 
 ### BUSY and PTT indicators
 
-- **BUSY** lights amber while Data2G hears a signal on the frequency. Data2G holds back new calls and broadcasts while it is lit, so that it doesn't transmit over someone. Connected applications see it too, and many refuse to start a call while the channel is busy.
+- **BUSY** lights amber while Data2G hears a signal on the frequency, including a Data2G transmission whose start it missed. Data2G holds back new calls and broadcasts while it is lit, so that it doesn't transmit over someone. Connected applications see it too, and many refuse to start a call while the channel is busy.
 - **PTT** lights red while Data2G is transmitting.
 
 ### Buttons
@@ -533,7 +537,7 @@ The same settings appear in the GUI's settings dialog (tabs **Station** and **Ri
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
-Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, output volume, PTT delays, decoder effort, noise rule, nods, CW ID, live constellation and recording all apply without a restart.
+Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, output volume, PTT delays, decoder effort, noise rule, nods, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
 
 The web UI's Settings tab has the same fields on one page:
 
@@ -544,6 +548,7 @@ The web UI's Settings tab has the same fields on one page:
 - **Callsign**: your station's callsign.
 - **Decode on a worker thread**: leave on. It lets Data2G keep listening for new signals while it decodes a long burst.
 - **Live constellation**: fills in the constellation plot while a burst is still arriving, at a small cost in CPU. Turn it off on a slow machine.
+- **Mid-burst BUSY**: detects ongoing Data2G transmissions whose start was missed, lights BUSY and holds KISS broadcasts. Leave on; turn it off if passband interference keeps BUSY stuck on.<!-- FM, unhide when it ships: It is off by default on FM, where it hasn't been tested yet. -->
 - **Decoder effort**: how hard the error-correction decoder works on each burst before giving up. Higher values recover slightly more in deep fades and take longer on bursts that fail anyway. The default is 25. On a slow machine such as a Raspberry Pi 4, try 15 or 20.
 - **CW ID**: adds a Morse ID (`DE` and your callsign, on 1500 Hz) to the normal ID bursts, or sends it in their place. The box beside it sets the speed, from 15 to 40 words per minute.
 

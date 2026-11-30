@@ -30,7 +30,7 @@
 #                          PTT (docs/EMBEDDING.md). No Qt. HF profile only.
 
 cmake_minimum_required(VERSION 3.24)
-project(data2g_native VERSION 0.5.3 LANGUAGES CXX)
+project(data2g_native VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

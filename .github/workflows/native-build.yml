@@ -28,6 +28,12 @@ on:
           while not signing a release is caught by the guard step below.
         type: boolean
         default: false
+      fm:
+        description: >-
+          Package the FM profile beside HF's. Off for releases until FM ships;
+          FM is built and tested either way.
+        type: boolean
+        default: true
 
 jobs:
   # 32-bit Raspberry Pi OS (armhf): saves memory on the small boards. GitHub
@@ -57,9 +63,11 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: echo "pkg=data2g${VERSION:+-$VERSION}-linux-armhf" >> "$GITHUB_ENV"
       - name: Build, test, package (armhf container)
+        env:
+          FM_DIR: ${{ inputs.fm && 'native/build-fm' || '' }}
         run: |
           docker run --rm --platform linux/arm/v7 -v "$PWD:/src" -w /src \
-            -e pkg debian:trixie bash -euo pipefail -c '
+            -e pkg -e FM_DIR debian:trixie bash -euo pipefail -c '
             uname -m
             apt-get update -qq
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
@@ -81,13 +89,15 @@ jobs:
               -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps"
             cmake --build native/build-fm --parallel
             ctest --test-dir native/build-fm --output-on-failure --timeout 600
-            tools/package_app.sh native/build dist native/build-fm
+            tools/package_app.sh native/build dist "${FM_DIR:-}"
             dist/data2g/data2g host --help > /dev/null
             dist/data2g/data2g web --help > /dev/null
             QT_QPA_PLATFORM=offscreen timeout 8 dist/data2g/data2g || [ $? -eq 124 ]
-            dist/data2g/data2g fm host --help > /dev/null
-            dist/data2g/data2g-fm web --help > /dev/null
-            QT_QPA_PLATFORM=offscreen timeout 8 dist/data2g/data2g-fm || [ $? -eq 124 ]
+            if [ -n "${FM_DIR:-}" ]; then
+              dist/data2g/data2g fm host --help > /dev/null
+              dist/data2g/data2g-fm web --help > /dev/null
+              QT_QPA_PLATFORM=offscreen timeout 8 dist/data2g/data2g-fm || [ $? -eq 124 ]
+            fi
             tar czf "$pkg.tar.gz" -C dist .
             tools/make_installer.sh dist "$pkg"
             # uname says aarch64 in here; check what was actually built.
@@ -340,7 +350,8 @@ jobs:
         run: pytest tests -q --native -rs
       # --- the FM profile (VHF/UHF) ------------------------------------------
       # Its own tree (native/build-fm, where tests/native_subs looks for it), same
-      # options; packaged beside HF's below (tools/package_app.sh's third argument).
+      # options; packaged beside HF's below (tools/package_app.sh's third
+      # argument) unless inputs.fm is off.
       - name: Configure (FM)
         shell: bash
         env:
@@ -373,7 +384,9 @@ jobs:
       # --- packaging -------------------------------------------------------
       - name: Stage a runnable app
         shell: bash
-        run: tools/package_app.sh native/build dist native/build-fm
+        env:
+          FM_DIR: ${{ inputs.fm && 'native/build-fm' || '' }}
+        run: tools/package_app.sh native/build dist "${FM_DIR:-}"
       # Before the run check: the hardened runtime that signing turns on can
       # stop an app that ran unsigned, so check what operators get.
       - name: Sign the app
@@ -403,6 +416,8 @@ jobs:
       # The staged tree, not the build tree: only it has to carry Qt itself.
       - name: The packaged app runs
         shell: bash
+        env:
+          FM: ${{ inputs.fm && '1' || '' }}
         run: |
           case "$(uname -s)" in
             Darwin) dir=dist/Data2G.app/Contents/MacOS; host="$dir/data2g-host"; web="$dir/data2g-web"; gui="$dir/data2g-gui" ;;
@@ -434,21 +449,23 @@ jobs:
           if kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; echo "data2g-gui started and stayed up"
           else wait "$pid"; echo "the packaged GUI exited on its own" >&2; exit 1; fi
           # The FM profile, packaged beside HF's: its host, web station and GUI start too.
-          case "$(uname -s)" in
-            Darwin) fdir="dist/Data2G FM.app/Contents/MacOS"; fhost=("$fdir/data2g-host-fm"); fweb=("$fdir/data2g-web-fm"); fgui=("$fdir/data2g-gui-fm") ;;
-            MINGW*|MSYS*) fhost=("$dir/data2g-host-fm.exe"); fweb=("$dir/data2g-web-fm.exe"); fgui=("$dir/data2g-gui-fm.exe") ;;
-            *) fhost=("$dir/data2g" fm host); fweb=("$dir/data2g" fm web); fgui=("$dir/data2g-fm") ;;
-          esac
-          "${fhost[@]}" --help > /dev/null && echo "data2g-host-fm starts"
-          "${fweb[@]}" --help > /dev/null && echo "data2g-web-fm starts"
-          if [ "$(uname -s)" = Darwin ]; then
-            exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "dist/Data2G FM.app/Contents/Info.plist")"
-            [ "$exe" = data2g-gui-fm ] || { echo "Data2G FM.app launches $exe, not data2g-gui-fm" >&2; exit 1; }
+          if [ -n "$FM" ]; then
+            case "$(uname -s)" in
+              Darwin) fdir="dist/Data2G FM.app/Contents/MacOS"; fhost=("$fdir/data2g-host-fm"); fweb=("$fdir/data2g-web-fm"); fgui=("$fdir/data2g-gui-fm") ;;
+              MINGW*|MSYS*) fhost=("$dir/data2g-host-fm.exe"); fweb=("$dir/data2g-web-fm.exe"); fgui=("$dir/data2g-gui-fm.exe") ;;
+              *) fhost=("$dir/data2g" fm host); fweb=("$dir/data2g" fm web); fgui=("$dir/data2g-fm") ;;
+            esac
+            "${fhost[@]}" --help > /dev/null && echo "data2g-host-fm starts"
+            "${fweb[@]}" --help > /dev/null && echo "data2g-web-fm starts"
+            if [ "$(uname -s)" = Darwin ]; then
+              exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "dist/Data2G FM.app/Contents/Info.plist")"
+              [ "$exe" = data2g-gui-fm ] || { echo "Data2G FM.app launches $exe, not data2g-gui-fm" >&2; exit 1; }
+            fi
+            QT_QPA_PLATFORM=offscreen "${fgui[@]}" & pid=$!
+            sleep 8
+            if kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; echo "data2g-gui-fm started and stayed up"
+            else wait "$pid"; echo "the packaged FM GUI exited on its own" >&2; exit 1; fi
           fi
-          QT_QPA_PLATFORM=offscreen "${fgui[@]}" & pid=$!
-          sleep 8
-          if kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; echo "data2g-gui-fm started and stayed up"
-          else wait "$pid"; echo "the packaged FM GUI exited on its own" >&2; exit 1; fi
       # Named after what they run on, not the runner image; versioned only
       # for a release (a CI run is identified by its run).
       - name: Name the package
