@@ -233,6 +233,17 @@ def test_receive_matches_with_a_tone(native, py, tone_hz, preset):
     _receive_parity(native, py, y, "w48-qpsk-r1/3")
 
 
+@pytest.mark.hf_only("the w band's delay resolution: two paths 1.5 ms apart read as one")
+def test_receive_matches_where_the_tracker_stepped_and_the_window_stayed(native, py):
+    """Six codewords over two paths 1.5 ms apart: the timing tracker steps 4 samples and the window shift is 0,
+    where native reuses its pilot-symbol pass and demodulates the other symbols afterwards. Those lacked
+    demod_frames' phase for the steps, and raw was off by half its norm."""
+    y = _burst("qpsk-r1/2", 6, 12.0, hfchannel.FadingPreset("two-path", 0.5, 1.5), seed=38)
+    r = py.receive(y)
+    assert r["shift"] == 0 and np.any(r["steps"])
+    _receive_parity(native, py, y, "qpsk-r1/2")
+
+
 def _receive_parity(native, py, y, name):
     r = py.receive(y)
     same_received(native.modem.receive(y), r)

@@ -2546,8 +2546,10 @@ Received receive_from(HeaderRead hd, waveform::Acquisition acq, std::vector<cd> 
     int shift = equalizer::window_shift(seen);
     Frames fr;
     if (shift == 0) {
-        // Reuse pass 2's pilots, steps, and slips; demodulate only the skipped non-pilot symbols.
+        // Reuse pass 2's pilots, steps, and slips; demodulate only the skipped non-pilot symbols, with
+        // demod_frames' phase for the tracker's steps (pass 2 applied it to its own symbols alone).
         const auto& db_band = waveform::band(db);
+        const auto ph = equalizer::time_shift_phase(fr0.steps, bbd);
         int64_t p = hd.p0;
         for (int f = 0; f < n_air; ++f) {
             p += slips[static_cast<size_t>(f)];
@@ -2556,7 +2558,8 @@ Received receive_from(HeaderRead hd, waveform::Acquisition acq, std::vector<cd> 
             for (int s = 0; s < SYMS_PER_FRAME; ++s) {
                 if ((mask >> s) & 1u) continue;
                 const auto w = db_band.demod_window(z, pf + s * NSYM + NCP, DEMOD_BACKOFF);
-                std::copy(w.begin(), w.end(), fr0.raw[static_cast<size_t>(f * SYMS_PER_FRAME + s)]);
+                cd* row = fr0.raw[static_cast<size_t>(f * SYMS_PER_FRAME + s)];
+                for (size_t k = 0; k < nc_db; ++k) row[k] = w[k] * ph[static_cast<size_t>(f)][k];
             }
             p += FRAME_SAMPLES;
         }
