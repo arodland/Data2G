@@ -344,10 +344,15 @@ lost. Keep or drop by its own measurement.
     `data2g-bench-rx --listen 60 --sense`, 6 alternating rounds, engine
     bands and all bands): 3.1-3.4% of a core (one round 4.9%), p99 feed
     7-8 ms, max 23-25 ms; today 60-63%, p99 162-172 ms, max 198-279 ms. Sense
-    off with the front: 3.2-3.5%. This is noise only: while another signal
-    holds the gate open, the cost is today's. A first gate (floor from
-    single blocks, no skip) opened ~12% of the time on white noise and
-    cost 20% of a core with 2.7 s feeds.
+    off with the front: 3.2-3.5%. A first gate (floor from single blocks, no
+    skip) opened ~12% of the time on white noise and cost 20% of a core with
+    2.7 s feeds. Python skips on reopening as native does (front_sense_study:
+    every cell within 0.03 of native-only skip).
+  - Sensing with another signal (CM4, `--qrm DB`: a 1500 Hz carrier 10 s on /
+    10 s off, 4 rounds, today / front): -10 dB 63-64% / 39-40% of a core;
+    0 dB 76-77% / 44%; +10 dB 82-85% / 44-45%. p99 feed 171-262 ms / 145-162
+    ms; but the worst feed 0.26-1.0 s / 1.38-1.42 s, once per reopening (1.75 s
+    of statistics rebuilt in one feed): #384.
   - Lengths: `modes.burst_seconds(..., front=True)`, `slots_for` and the
     session's airtime count the front, unless the peer sent CAP_NOFRONT.
   - DISC: `DISC_BUDGET_S` stays 29 s (BPQ32's 30 s ABORT, #215), so two
@@ -366,15 +371,33 @@ lost. Keep or drop by its own measurement.
   +22%, hilat-d +20 +16%, lowlat-d 0 +10%; dips awgn -8 -4%, mpg -4 -5%,
   mpg +10 -3%. Codeword failure as run 10.0% against 10.7%.
 
+- After the switch's removal (2026-11-30, `runs/front_measure/`; today is
+  061bd8f with `DATA2G_FRONT=0`):
+  - PEP-fair floors (`front_rx_study valid`, `DATA2G_PEP_REF_DB=5`, 100 a
+    cell), decoded 10% points today -> front: within 0.7 dB on awgn, mpp and
+    mpd for fsk16r25-r1/2, fsk8w50-r1/2 and fsk32r62-r1/2; mpg behind,
+    fsk16r25 -11.0 -> -10.4, fsk8w50 -12.3 -> -10.0 (received 3-4 dB later on
+    mpg, as at average power). fsk32r62's light front is received 4 dB later
+    on fading, decoded the same.
+  - Joined partway (`scripts/front_join_study.py`, 100 a cell, awgn -8 / mpp
+    -6, locked and control decoded): a single-control floor burst joined 0.5
+    s or more in is lost (0.00-0.10, today 0.71-1.00 up to 2 s, 0.53-0.79 at 3
+    s: its two header copies and mid block); a dup burst is read from its mid
+    front up to 2 s in (1.00, today 0.80-1.00), and lost at 3 s (today
+    0.59-0.79).
+  - CAP_NOFRONT in 500 Hz sessions (`--cap 0`, `fronts_lcb05`, 24 seeds from
+    8000, `DATA2G_STUDY_NOFRONT=0` for off): dropping the fronts gains +4% to
+    +16% in every cell (awgn +10 +16.4%, mpd 0 +9.6%, mpp 0 +10.7%), despite
+    the in-session band search's n10/n4 MPD loss (#383).
+  - FM: `fm_rx_study base` at HEAD and at the branch's base (ee34886) wrote
+    identical CSVs: FM is untouched.
+  - Outcome model: lowlat-d +10 -18.6% (SE 6.3%, 48 seeds from 7000) against
+    nextd_lcb025: #385.
+
 ## 9. Not measured yet
 
-- Streamed false locks through `receiver.Receiver` (AGENTS.md section 11),
-  with the front detector in the receiver.
-- PEP-fair floors (`DATA2G_PEP_REF_DB=5`); the figures above are average
-  power.
-- The real floor header code, and the receiver joining mid-burst (today's
-  mid block covered it; under this proposal only dup bursts have a mid
-  front).
+- The real floor header code on air.
+- The wide (toolbox) CPM grids have no front: #386.
 
 ## 10. Implementation order, if approved
 
