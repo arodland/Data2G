@@ -7,6 +7,7 @@ import pytest
 from data2g import codes, cpm
 from data2g.config import FS
 from data2g.modem import crc6
+from conftest import cpm_rx
 
 # every compiled-in grid: the on-air ones, then the wide toolbox ones (DATA2G_CPM_ONAIR may put some on air)
 GRIDS = list(cpm.GRIDS.values()) + [g for n, g in cpm.WIDE_GRIDS.items() if n not in cpm.GRIDS]
@@ -573,6 +574,9 @@ def test_leak_model(native, reference, name, chan):
     assert a[0] == s1 and a[1] == pytest.approx(f1, rel=RTOL)
     want, E1 = ref(reference, "soft")(g, spec, y, s1, f1, n_data, dup)
     r = dict(r, Z=ref(reference, "bins")(g, y, s1, lay.n, f1))
+    if dt := cpm._rake_dt(g):  # dd_metric's Rake fingers, as receive reads them
+        r.update(finger_dt=dt, Z_early=ref(reference, "bins")(g, y, s1 - dt, lay.n, f1),
+                 Z_late=ref(reference, "bins")(g, y, s1 + dt, lay.n, f1))
     if cpm.COH_CTL:
         for s in range(1 + dup):
             if not ref(reference, "ctl_square")(g, E1, s):
@@ -652,3 +656,27 @@ def test_coh_metric_synthetic(native, reference, m, L, W, n):
         n0 = ref(reference, "_n0")(np.abs(Z) ** 2)
         np.testing.assert_allclose(native.cpm.coh_metric(Z, P, W, n0, L), ref(reference, "coh_metric")(Z, P, W, n0, L),
                                    rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("name", ("fsk32r62-r1/2", "fsk8r50-r1/2"))
+def test_dd_metric_rake_parity(native, reference, name, monkeypatch):
+    """Shifted-window Rake (#364) in dd_metric matches Python on a 2-path
+    multipath channel with DATA2G_CPM_RAKE=1 and 0."""
+    rng = np.random.default_rng(42)
+    spec = cpm.SPECS[name]
+    g = cpm.GRIDS[spec.grid]
+    coded = _burst(spec, 1, False, rng)
+    x = ref(reference, "modulate")(spec, coded, False)
+    pad = np.concatenate([np.zeros(2000), x, np.zeros(2000)])
+    delay = int(round(0.0035 * FS))
+    y = pad + 0.9 * np.roll(pad, delay) + rng.normal(0, 0.15, len(pad))
+    for flag in ("0", "1"):
+        monkeypatch.setenv("DATA2G_CPM_RAKE", flag)
+        r = cpm_rx(y, g.name)
+        assert r is not None
+        for slot in range(r["n_cw"]):
+            M_py = ref(reference, "dd_metric")(r, {}, slot)
+            M_cc = native.cpm.dd_metric(spec.name, r["dup"], r["n_cw"], r["Z"], {}, slot,
+                                        finger_dt=int(r.get("finger_dt", 0)), Z_early=r.get("Z_early"),
+                                        Z_late=r.get("Z_late"))
+            np.testing.assert_allclose(M_cc, M_py, rtol=1e-9, atol=1e-9)
