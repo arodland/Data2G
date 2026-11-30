@@ -76,6 +76,9 @@ def test_set_nofront_from_the_next_session():
     assert link(a, b, 12, 60, lambda: a.session.state == S.CONNECTED and b.session.state == S.CONNECTED)
     assert not a.session.band_search() and b.session.band_search()
     assert a.session.station.nofront_peer and not b.session.station.nofront_peer
+    # the shifter's two sides: my bursts (front) and the peer's to me (rx_front, which recommend() sizes)
+    pa, pb = a.session.policy, b.session.policy
+    assert (pa.front, pa.rx_front) == (False, True) and (pb.front, pb.rx_front) == (True, False)
     a.set_nofront(True)
     assert a.nofront and not a.session.nofront  # on mid-session: from the next one
 

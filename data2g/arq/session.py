@@ -524,7 +524,7 @@ class Session:
         self.state, self.close_reason = CLOSED, why
         self._out, self._due = (final, now) if final is not None else (None, None)
         if hasattr(self.policy, "front"):
-            self.policy.front = True
+            self.policy.front = self.policy.rx_front = True
         self._deadline = None
         return None
 
@@ -852,8 +852,9 @@ class Session:
                                      cap=self.cap, max_misses=None, chat=self.chat,
                                      nod=self.nods, nod_peer=bool(c.caps & F.CAP_NODS),
                                      nofront_peer=bool(c.caps & F.CAP_NOFRONT))
-            if hasattr(self.policy, "front"):  # (my link's OFDM bursts: data2g.front)
+            if hasattr(self.policy, "front"):  # (my link's OFDM bursts: data2g.front; the peer's to me)
                 self.policy.front = not (c.caps & F.CAP_NOFRONT)
+                self.policy.rx_front = not (self.local_caps() & F.CAP_NOFRONT)
             self._follow_start = False
             self._robust_start(f["mode"])
             self._flush_writes()
@@ -875,8 +876,9 @@ class Session:
                                      cap=self.cap, max_misses=None, chat=self.chat,
                                      nod=self.nods, nod_peer=bool(a.caps & F.CAP_NODS),
                                      nofront_peer=bool(a.caps & F.CAP_NOFRONT))
-            if hasattr(self.policy, "front"):  # (my link's OFDM bursts: data2g.front)
+            if hasattr(self.policy, "front"):  # (my link's OFDM bursts: data2g.front; the peer's to me)
                 self.policy.front = not (a.caps & F.CAP_NOFRONT)
+                self.policy.rx_front = not (self.local_caps() & F.CAP_NOFRONT)
             self._follow_start = False
             self._robust_start(f["mode"])
             self._flush_writes()

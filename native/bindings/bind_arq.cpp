@@ -215,6 +215,7 @@ void bind_arq(py::module_& m) {
         .def_readwrite("gap_s", &Shifter::gap_s)
         .def_readwrite("use_cpm", &Shifter::use_cpm)
         .def_readwrite("front", &Shifter::front)
+        .def_readwrite("rx_front", &Shifter::rx_front)
         .def_readwrite("min_success", &Shifter::min_success)
         .def_readwrite("measured_band", &Shifter::measured_band)
         .def_readwrite("measured_at", &Shifter::measured_at)

@@ -299,7 +299,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         const auto sh = shift.find(s.band);
         const double sh0 = sh == shift.end() ? 0.0 : sh->second;
         const double qb = quantize_boost(boost);
-        return std::tuple<double, double, int>{round2(burst_seconds(s, n_cw, false, front)), qb > 0.0 ? sh0 - qb : sh0, i};
+        return std::tuple<double, double, int>{round2(burst_seconds(s, n_cw, false, rx_front)), qb > 0.0 ? sh0 - qb : sh0, i};
     };
     auto predicted_at = [&](const Mode& s, int n_cw, double boost = 0.0) -> const Outcome& {
         const auto key = key_of(s, n_cw, boost);
@@ -373,7 +373,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         const auto sh_it = shift.find(cur->band);
         const double cur_mi = shifted(me, sh_it == shift.end() ? 0.0 : sh_it->second).mi[ci];
         int max_data = 0;
-        for (const double sz : SIZE_S) max_data = std::max(max_data, slots_for(*cur, sz, true, false, front) - ctl_slots(*cur));
+        for (const double sz : SIZE_S) max_data = std::max(max_data, slots_for(*cur, sz, true, false, rx_front) - ctl_slots(*cur));
         const std::size_t lim = std::min<std::size_t>(st.harq.size(), static_cast<std::size_t>(max_data));
         std::map<std::vector<std::pair<int, double>>, double> bmemo;
         cur_boosts.reserve(lim);
@@ -395,11 +395,11 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         };
         for (const Mode* s : cands) want(*s, 1);
         for (const Mode* s : data_cands)
-            for (const double sz : SIZE_S) want(*s, slots_for(*s, sz, true, false, front));
+            for (const double sz : SIZE_S) want(*s, slots_for(*s, sz, true, false, rx_front));
         if (!cur_boosts.empty()) {
             const int c_cur = ctl_slots(*cur);
             for (const double sz : SIZE_S) {
-                const int n = slots_for(*cur, sz, true, false, front);
+                const int n = slots_for(*cur, sz, true, false, rx_front);
                 const std::size_t lim = std::min<std::size_t>(cur_boosts.size(), static_cast<std::size_t>(std::max(0, n - c_cur)));
                 for (std::size_t j = 0; j < lim; ++j)
                     if (cur_boosts[j] > 0.0) want(*cur, n, cur_boosts[j]);
@@ -432,7 +432,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     for (const Mode* s : data_cands) {
         const int pb = payload_bytes(*s), c = ctl_slots(*s);
         for (int hint = 0; hint < static_cast<int>(SIZE_S.size()); ++hint) {
-            int n = slots_for(*s, SIZE_S[hint], true, false, front);
+            int n = slots_for(*s, SIZE_S[hint], true, false, rx_front);
             int k = 0;
             if (chat) {
                 k = cdiv(queued, pb);
@@ -449,7 +449,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
             }
             if (ok_ctl * (pn + bonus / std::max(n - c, 1)) < min_success) continue;
             const bool dup = s->is_cpm() && ok_ctl < DUP_BELOW;
-            const double tb = burst_seconds(*s, n + dup, dup, front);
+            const double tb = burst_seconds(*s, n + dup, dup, rx_front);
             double t = tb + 2 * TURN_S + reply_c + (1 - ok_ctl) * TIMEOUT_S;
             // lost, the burst leaves (LINK_LOST_S - tb) to recover in: each
             // try a poll and its reply, both at about my reply's P
@@ -474,7 +474,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         best_name = fallback(st.cap), best_hint = 1;
     } else {
         best_name = best->name;
-        const int nb = slots_for(*best, SIZE_S[best_hint], true, false, front);
+        const int nb = slots_for(*best, SIZE_S[best_hint], true, false, rx_front);
         predicted = {{std::string(best->name), {q_burst(*best, nb), q_cw(*best, nb)}}};
         want_dup = predicted.begin()->second.first < DUP_BELOW || start_bound;
         if (reply) predicted[std::string(reply->name)] = {q_burst(*reply, 1), q_cw(*reply, 1)};

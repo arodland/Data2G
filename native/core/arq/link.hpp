@@ -99,6 +99,7 @@ public:
     // my link's OFDM bursts carry the universal front (Session: off to a CAP_NOFRONT peer); has_front: the
     // policy keeps the flag (Session::airtime_of adjusts by it)
     virtual void set_front(bool) {}
+    virtual void set_rx_front(bool) {}  // the peer's OFDM bursts to me carry the front (GearShifter::rx_front)
     virtual std::optional<bool> front() const { return std::nullopt; }
     virtual std::string connect_mode(int /*cap*/, int /*tries*/, bool /*last*/) { return {}; }  // last: a CONNECT's last try
     // Session::robust_start, the caller's: the peer's last burst as measured says the path is why the cap's

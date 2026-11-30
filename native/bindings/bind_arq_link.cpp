@@ -74,6 +74,9 @@ public:
     void set_front(bool on) override {
         if (py::hasattr(obj, "front")) obj.attr("front") = on;
     }
+    void set_rx_front(bool on) override {
+        if (py::hasattr(obj, "rx_front")) obj.attr("rx_front") = on;
+    }
     std::optional<bool> front() const override {
         if (!py::hasattr(obj, "front")) return std::nullopt;
         return obj.attr("front").cast<bool>();
@@ -295,6 +298,7 @@ protected:
         auto st = std::make_shared<PyStation>(direction, policy, master_, key, std::nullopt, cap, chat);
         st->nod = nods;  // as Session::make_station
         policy->set_front((peer_caps & CAP_NOFRONT) == 0);
+        policy->set_rx_front((local_caps() & CAP_NOFRONT) == 0);
         st->nod_peer = (peer_caps & CAP_NODS) != 0;
         st->nofront_peer = (peer_caps & CAP_NOFRONT) != 0;
         return st;

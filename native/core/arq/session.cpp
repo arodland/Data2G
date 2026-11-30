@@ -119,6 +119,7 @@ std::shared_ptr<Station> Session::make_station(int direction, bool master_, int 
     st->nod_peer = (peer_caps & CAP_NODS) != 0;
     st->nofront_peer = (peer_caps & CAP_NOFRONT) != 0;
     policy->set_front(!st->nofront_peer);  // (my link's OFDM bursts)
+    policy->set_rx_front((local_caps() & CAP_NOFRONT) == 0);  // (the peer's to me)
     return st;
 }
 
@@ -461,6 +462,7 @@ void Session::close(const std::string& why, TxBurstPtr final_burst, double now) 
     }
     state = SessionState::CLOSED;
     policy->set_front(true);  // (session.py _close)
+    policy->set_rx_front(true);
     close_reason = why;
     if (final_burst) {
         out = std::move(final_burst);

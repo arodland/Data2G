@@ -316,8 +316,11 @@ def view(station) -> StationView:
 @dataclass
 class GearShifter(L.Policy):
     # my link's OFDM bursts carry the universal front (data2g.front): False once my peer advertised CAP_NOFRONT
-    # (the session sets it). My peer's bursts are taken to carry it: an estimate 0.32 s long is the safe side
+    # (the session sets it)
     front: bool = True
+    # the peer's OFDM bursts to me carry it: False once I advertised CAP_NOFRONT (the session sets it; recommend()
+    # sizes and predicts the peer's bursts by it, my reply by `front`: they differ when only one side drops)
+    rx_front: bool = True
     gap_s: float = 2.5  # the gap input without a clock (StationView.tx_end None: KISS, tests)
     use_cpm: bool = True  # recommend CPM modes (only once the outcome model has learned them)
     # data modes need P(usable) x P(codeword) at least this: the KISS TNC
@@ -699,7 +702,7 @@ class GearShifter(L.Policy):
         def predicted(s, n_cw, boost_db=0.0):
             qb = quantize_boost(boost_db)
             sh = shift.get(s.band, 0.0) - qb if qb > 0.0 else shift.get(s.band, 0.0)
-            key = (round(burst_seconds(s, n_cw, front=self.front), 2), sh)
+            key = (round(burst_seconds(s, n_cw, front=self.rx_front), 2), sh)  # (the peer's burst, as I hear it)
             if key not in omemo:
                 omemo[key] = P.predict_outcome(P.shifted(m, sh), self.measured_band, gap, key[0], cands, prev,
                                                gated, cond)
@@ -765,7 +768,7 @@ class GearShifter(L.Policy):
             ci = 0 if is_cpm(s_cur) else P.CONSTS.index(P.const_family(s_cur.constellation))
             cur_mi = P.shifted(m, shift.get(s_cur.band, 0.0))[f"mi_{P.CONSTS[ci]}"]
             bmemo = {}
-            max_data = max(max(0, slots_for(s_cur, target, front=self.front) - ctl_slots(s_cur)) for target in SIZE_S)
+            max_data = max(max(0, slots_for(s_cur, target, front=self.rx_front) - ctl_slots(s_cur)) for target in SIZE_S)
             boosts = []
             for txs in harq[:max_data]:
                 key_tx = tuple((rv, mi4[ci]) for rv, mi4 in txs)
@@ -776,7 +779,7 @@ class GearShifter(L.Policy):
         for s in data_cands:
             pb, c = codes.payload_bytes(s), ctl_slots(s)
             for hint, target in enumerate(SIZE_S):
-                n = slots_for(s, target, front=self.front)
+                n = slots_for(s, target, front=self.rx_front)
                 if chat:
                     # CHAT ON: the least expected time to get a message across,
                     # every codeword of it (sizes are caps: take the smallest that fits)
@@ -794,7 +797,7 @@ class GearShifter(L.Policy):
                 # a CPM burst whose control is at risk goes with it twice (one
                 # more slot, its short control codeword: choose(), slots_for)
                 dup = is_cpm(s) and ok_ctl < DUP_BELOW
-                tb = burst_seconds(s, n + dup, dup, self.front)
+                tb = burst_seconds(s, n + dup, dup, self.rx_front)
                 t = tb + 2 * TURN_S + reply_c + (1 - ok_ctl) * TIMEOUT_S
                 # lost, the burst leaves (LINK_LOST_S - tb) to recover in:
                 # each try a poll and its reply, both at about my reply's P
@@ -822,7 +825,7 @@ class GearShifter(L.Policy):
             best = (FALLBACK[st.cap], 1)
         else:
             s = MODES[best[0]]
-            nb = slots_for(s, SIZE_S[best[1]], front=self.front)
+            nb = slots_for(s, SIZE_S[best[1]], front=self.rx_front)
             self.predicted = {s.name: (q_burst(s, nb), q_cw(s, nb))}
             # its control at risk: ask for it twice (one codeword of the burst;
             # at MPP -4 dB 73% of data bursts lost their control while 172 of

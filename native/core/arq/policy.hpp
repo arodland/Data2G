@@ -122,8 +122,11 @@ public:
     double gap_s = 2.5;  // the gap input without a clock (StationView::tx_end nullopt: KISS, tests)
     bool use_cpm = true;
     // my link's OFDM bursts carry the universal front (front.hpp): false once my peer advertised CAP_NOFRONT
-    // (the session sets it, Policy::set_front). My peer's are taken to carry it (the safe side)
+    // (the session sets it, Policy::set_front)
     bool front = true;
+    // the peer's OFDM bursts to me carry it: false once I advertised CAP_NOFRONT (Policy::set_rx_front;
+    // recommend() sizes and predicts the peer's bursts by it, my reply by `front`), as policy.py's
+    bool rx_front = true;
     double min_success = 0.0;
     std::optional<Measured> measured;  // the peer's last burst
     std::string measured_band = "w";
@@ -213,6 +216,7 @@ public:
     std::string measured_extra() override;
     double airtime(const std::string& submode, int n_cw, bool dup) override;
     void set_front(bool on) override { shifter.front = on; }
+    void set_rx_front(bool on) override { shifter.rx_front = on; }
     std::optional<bool> front() const override { return shifter.front; }
     std::string connect_mode(int cap, int tries, bool last) override;
     bool weak_path() override { return shifter.weak_path(); }
