@@ -4,7 +4,9 @@ import numpy as np
 import pytest
 
 from data2g import codes, cpm, front, hfchannel, modem, receiver
-from data2g.config import FS, SUBMODES
+from data2g.config import FS, PROFILE, SUBMODES
+
+pytestmark = pytest.mark.skipif(PROFILE != "hf", reason="FM omits the universal front (data2g.front)")
 
 LEAD = 4000
 

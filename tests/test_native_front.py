@@ -7,6 +7,9 @@ import numpy as np
 import pytest
 
 from data2g import cpm, front, hfchannel, modem
+from data2g import config
+
+pytestmark = pytest.mark.skipif(config.PROFILE != "hf", reason="FM omits the universal front (data2g.front)")
 
 F = front
 
