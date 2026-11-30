@@ -271,7 +271,8 @@ def test_data_mer_catches_tx_distortion_and_leaves_clean_links_unchanged():
     spec = SUBMODES["w48-256l-r5/8"]
     rng = np.random.default_rng(7)
     pl = [bytes(rng.integers(0, 256, codes.payload_bytes(spec), dtype=np.uint8)) for _ in range(8)]
-    b = TxBurst(spec.name, [Slot((7, 0, i), 0, p) for i, p in enumerate(pl)], 0)
+    # (without the universal front: the clip level is the OFDM burst's RMS, data2g.front)
+    b = TxBurst(spec.name, [Slot((7, 0, i), 0, p) for i, p in enumerate(pl)], 0, front=False)
     x = PHY.tx_audio(b)
     pad = np.zeros(2400)
 

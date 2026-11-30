@@ -116,7 +116,10 @@ def _peak_db(submode: str, cap: int) -> float:
     spec = MODES[submode]
     rng = np.random.default_rng(0)
     rand = lambda sp: bytes(rng.integers(0, 256, codes.payload_bytes(sp), dtype=np.uint8))  # noqa: E731
-    burst = TxBurst(submode, [Slot(ctl_mask(0, 0, 5), 0, rand(ctl_spec(spec))), Slot(data_mask(0, 1, 5), 0, rand(spec))], 0, cap)
+    # an OFDM burst without the universal front (data2g.front): the burst's own peak over average, which the
+    # energy reading over it (engine: the span from the burst, not its front) and its PEP SNR mean as today
+    burst = TxBurst(submode, [Slot(ctl_mask(0, 0, 5), 0, rand(ctl_spec(spec))), Slot(data_mask(0, 1, 5), 0, rand(spec))], 0, cap,
+                    front=False)
     x = tx_audio(burst)
     return round(float(10 * np.log10(np.max(dsp.envelope(x) ** 2) / 2 / dsp.active_power(x))), 3)
 

@@ -130,6 +130,12 @@ public:
     static constexpr int HOP = config::FS / 4;
     static constexpr int MARGIN = 320;  // audio kept either side of an OFDM burst's span (receiver.Receiver.MARGIN)
     static constexpr double ON_AIR_DB = 3.0;
+    // receiver.Receiver.SENSE_GATE_DB / FLOOR_MIN_BLOCKS: under the universal front sense_on_air feeds the band
+    // detectors only while the block power over PRESENCE_S stands this far over the floor (sense_gate)
+    static constexpr double SENSE_GATE_DB = 0.6;
+    static constexpr double GATE_CORE_HZ[2] = {1250.0, 1750.0};  // ... or this band's CORE_GATE_DB over its floor
+    static constexpr double CORE_GATE_DB = 1.3;
+    static constexpr std::size_t FLOOR_MIN_BLOCKS = 50;
     static constexpr std::size_t FLOOR_BLOCKS = 1200;
     static constexpr int REVISIT = 2 * HOP;
     static constexpr int CPM_TAIL = config::FS / 20;  // kept before a CPM burst's end (receiver.Receiver.CPM_TAIL)
@@ -220,6 +226,8 @@ private:
 
     void check_pilots();
     void sense_on_air();
+    bool sense_gate() const;
+    void gate_core_push();  // the block just summed: its GATE_CORE_HZ power into gate_core_
     void partial(std::vector<Item>& out, const Pending& p);
     void trim(std::int64_t n);
     Stats stats(std::int64_t w0 = 0);
@@ -229,7 +237,9 @@ private:
     bool unconfirmed(std::vector<Item>& out);
     std::optional<modem::Lock> find_copy();  // (extends the detectors' pair products)
     std::optional<cpm::Lock> find_cpm();
-    std::optional<Pending> find_front();  // under the universal front: a waiting hit's lock, buffer indices
+    // under the universal front: a waiting hit's lock, buffer indices; before (stream index): only hits starting
+    // before it (supersede: a later burst's stays waiting)
+    std::optional<Pending> find_front(std::optional<std::int64_t> before = std::nullopt);
     std::optional<cpm::Lock> primed();  // expect()'s lock in its next grid, buffer indices, once its window is complete
     std::int64_t decided(std::string_view key) const;
     std::int64_t decided_mid(const cpm::Grid& g) const;
@@ -258,6 +268,9 @@ private:
     int dark_ = 0;  // the pending lock's latest pilot checks in a row with its pilots measurably absent
     bool looked_ = false;  // the pending CPM lock's second look is done (unconfirmed)
     std::deque<double> powers_;  // in-band power of 0.1 s blocks
+    std::deque<double> gate_powers_;  // the same, kept across resets (sense_gate: the floor before our own burst)
+    std::deque<double> gate_core_;    // ... and their GATE_CORE_HZ band's
+    std::vector<double> blk_;  // the block being summed's audio (its GATE_CORE_HZ power, gate_core_)
     double ps_ = 0.0;
     int pn_ = 0;
     std::int64_t fresh_ = HOP, last_start_ = -1;

@@ -1,5 +1,5 @@
 """Universal front (#375) through the streaming receiver: the Python
-receiver.Receiver with the front (DATA2G_FRONT=1) against without, run as
+receiver.Receiver with the front (the default) against without (DATA2G_FRONT=0), run as
 two processes on the same seeds (the switch is read at import).
 
   hold   false locks: seconds the receiver stays BUSY with nothing on air,
@@ -11,8 +11,8 @@ two processes on the same seeds (the switch is read at import).
          (OFDM) or control (CPM) decoded. Bursts are sent as each arm's
          transmitter sends them, so the front arm's carry fronts
 
-    DATA2G_FRONT=1 python -m scripts.front_rx_study hold --out runs/front_rx_hold_on.csv
-    python -m scripts.front_rx_study hold --out runs/front_rx_hold_off.csv
+    python -m scripts.front_rx_study hold --out runs/front_rx_hold_on.csv
+    DATA2G_FRONT=0 python -m scripts.front_rx_study hold --out runs/front_rx_hold_off.csv
     (valid likewise; then `compare OFF.csv ON.csv`)
 
 Found (2026-11-29, next + front-impl, Python receivers, 12 workers):

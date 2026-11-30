@@ -36,7 +36,7 @@ struct Hit {
 // The sample after an OFDM front: where its burst (lead-in first) starts.
 std::int64_t ofdm_end(const Hit& h);
 
-// The study switch (front.ENABLED): DATA2G_FRONT=1 on HF, read once; set_enabled for the parity tests.
+// The switch (front.ENABLED): on, on HF, unless DATA2G_FRONT=0, read once; set_enabled for the parity tests.
 bool enabled();
 void set_enabled(bool on);
 bool is_light(std::string_view grid);  // a LIGHT_GRIDS grid
@@ -50,6 +50,9 @@ int ofdm_samples();
 // Constant-envelope tones (cpm::tones) scaled to `peak`: the burst's own peak, so the front is PEP-equal.
 std::vector<double> tones_audio(const cpm::Grid& g, std::span<const std::uint8_t> sym, double peak);
 std::span<const std::uint8_t> light_front(std::string_view grid);
+// front.tones_ahead: a front to go ahead of burst audio y, its envelope peak y's (|hilbert|, as phy::full_scale
+// measures it), so the burst goes out at its own level.
+std::vector<double> tones_ahead(const cpm::Grid& g, std::span<const std::uint8_t> sym, std::span<const double> y);
 int floor_head_samples();
 // A stream scans starts this far behind its newest sample.
 int front_tail();

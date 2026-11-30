@@ -180,6 +180,7 @@ def test_cpm_decodes_match(native, pure):
 # fsk16r25 at the floor: (noise sigma, seed) where the square law fails both data slots (one at 7.5) and coherent
 # DD (cpm.dd_metric) rescues them
 @pytest.mark.parametrize("sigma,seed", [(8.0, 0), (8.0, 3), (7.5, 2)])
+@pytest.mark.pinned_draws("draws where the square law fails both data slots and coherent DD rescues them")
 def test_cpm_coherent_dd_match(native, pure, sigma, seed):
     """CPM's coherent DD: plain decodes, keyed decodes (the store), and with DD off, alike in both."""
     spec = cpm.SPECS["fsk16r25-r1/3"]

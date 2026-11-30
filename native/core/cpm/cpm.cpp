@@ -468,9 +468,7 @@ std::vector<double> tx_audio(const Spec& s, const std::vector<std::vector<std::u
     const Grid& g = grid_of(s);
     auto x = bandpass(g, modulate(s, coded, dup, cap, connect_hash), cap);
     if (!front::enabled() || !front::is_light(g.name)) return x;
-    double peak = 0.0;
-    for (const double v : x) peak = std::max(peak, std::abs(v));
-    const auto f = front::tones_audio(front::OFDM_GRID, front::light_front(g.name), peak);
+    const auto f = front::tones_ahead(front::OFDM_GRID, front::light_front(g.name), x);
     x.insert(x.begin(), f.begin(), f.end());
     return x;
 }

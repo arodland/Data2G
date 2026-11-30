@@ -951,7 +951,9 @@ class Engine:
                 spec = MODES.get(ev["spec"].name)
                 start, secs = _heard_span(ev, t, spec)
                 self.noise.mark(start, start + (secs if spec else MAX_BURST_S))
-                self._span = (start, start + secs, spec.name) if spec else None
+                # the energy span from the burst behind an OFDM front (phy.peak_db's burst), to its end
+                lead = front.ofdm_samples() / FS if "head" in ev and spec and not is_cpm(spec) else 0.0
+                self._span = (start + lead, start + secs, spec.name) if spec else None
                 self._pending_resolve()  # a superseded header's
                 if self._pend is None and self.session.state == S.LISTEN and self._pending_match(ev):
                     self._pend = [start + burst_seconds(spec, ev["n_cw"]) + PENDING_SLACK_S, False]

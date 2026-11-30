@@ -125,7 +125,7 @@ def on(native, monkeypatch):
     native.front.set_enabled(True)
     _clear()
     yield
-    native.front.set_enabled(was)  # (DATA2G_FRONT=1 runs: on, as Python's)
+    native.front.set_enabled(was)  # (on by default: as Python's)
     _clear()
 
 

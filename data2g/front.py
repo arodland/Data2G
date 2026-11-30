@@ -3,9 +3,9 @@ ahead of every HF burst that tells a listener where a burst starts, roughly
 at what CFO, and what kind it is, so idle listening scores a few templates
 instead of every band's preamble and every CPM grid.
 
-A study switch, off by default: DATA2G_FRONT=1 (read at import, like the
-other DATA2G_ study switches; native: front::enabled(), the same variable,
-native/core/front). Tests that flip it flip native's too
+A switch, on by default (the user, 2026-11-29, for CI builds to test):
+DATA2G_FRONT=0 turns it off (read at import, like the DATA2G_ study
+switches; native: front::enabled(), the same variable, native/core/front). Tests that flip it flip native's too
 (data2g_native.front.set_enabled). HF only: FM omits the fronts.
 
 Fronts (scripts/front_search.py, scripts/front_floor.py):
@@ -34,7 +34,7 @@ import numpy as np
 from . import config, cpm
 from .config import FS
 
-ENABLED = os.environ.get("DATA2G_FRONT", "") == "1" and config.PROFILE == "hf"
+ENABLED = os.environ.get("DATA2G_FRONT", "") != "0" and config.PROFILE == "hf"
 
 REACH_HZ = 150.0  # the CFO search, as cpm.detect's
 OFDM_GRID = cpm.Grid("f8r50", 8, 50.0)
@@ -86,9 +86,19 @@ def band_front(sync_band: str) -> int:
 
 
 def tones_audio(g: cpm.Grid, sym, peak: float) -> np.ndarray:
-    """Constant-envelope tones (cpm.tones) scaled to `peak`: the burst's own peak, so the front is PEP-equal."""
+    """Constant-envelope tones (cpm.tones) scaled to `peak` (tones_ahead sets it from a burst's envelope)."""
     x = cpm.tones(g, np.asarray(sym))
     return x * (peak / np.sqrt(2))
+
+
+def tones_ahead(g: cpm.Grid, sym, y: np.ndarray) -> np.ndarray:
+    """A front's audio (tones_audio) to go ahead of burst audio `y`, its envelope peak y's (dsp.envelope, as
+    arq.phy.full_scale measures it): the burst then goes out at its own level. A front set at y's sample peak
+    rippled past y's envelope at its tone changes (n10-256l-r3/4: 0.7%, the whole burst 0.06 dB down)."""
+    from .waveform import dsp
+
+    a = tones_audio(g, sym, 1.0)
+    return a * (float(np.max(dsp.envelope(y))) / float(np.max(dsp.envelope(a))))
 
 
 def ofdm_samples() -> int:

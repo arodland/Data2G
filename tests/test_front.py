@@ -39,7 +39,7 @@ def on(monkeypatch):
     was = _native_front(True)
     _clear_layouts()
     yield
-    _native_front(was)  # (DATA2G_FRONT=1 runs: on, as Python's)
+    _native_front(was)  # (on by default: as Python's)
     _clear_layouts()
 
 
@@ -96,7 +96,7 @@ def test_ofdm_burst_round_trips_behind_its_front(on, mode):
     assert b.submode == spec and b.crc_ok == [True] and b.payloads == pl
 
 
-@pytest.mark.skipif(front.ENABLED, reason="DATA2G_FRONT=1: the switch is on")
+@pytest.mark.skipif(front.ENABLED, reason="the switch is on (DATA2G_FRONT=0 turns it off)")
 def test_front_off_leaves_ofdm_audio_alone():
     spec = SUBMODES["ack-1f"]
     x = modem.modulate([bytes(codes.payload_bytes(spec))], spec)

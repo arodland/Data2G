@@ -631,14 +631,14 @@ def modulate(payloads: list[bytes], submode: str | SubmodeSpec, rvs=None, tx_pat
 
 def with_front(y: np.ndarray, spec: SubmodeSpec) -> np.ndarray:
     """A burst's audio as sent: under the universal front (data2g.front, HF), its sync band's front ahead of the
-    lead-in, PEP-equal (the burst's own peak). modulate_bits stays front-free for the measurements that read its
+    lead-in, PEP-equal (the burst's envelope peak: front.tones_ahead). modulate_bits stays front-free for the measurements that read its
     output at fixed offsets (_sc_cal)."""
     from . import front
 
     if not front.ENABLED or config.PROFILE != "hf":
         return y
     pat = front.FAMILY[front.band_front(spec.sync_band)]
-    return np.concatenate([front.tones_audio(front.OFDM_GRID, pat, float(np.max(np.abs(y)))), y])
+    return np.concatenate([front.tones_ahead(front.OFDM_GRID, pat, y), y])
 
 
 def modulate_bits(bits: np.ndarray, spec: SubmodeSpec, tx_path: str | None = None,

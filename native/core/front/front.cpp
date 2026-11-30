@@ -64,7 +64,7 @@ std::string_view Hit::light() const {
 namespace {
 std::atomic<bool> on{[] {
     const char* v = std::getenv("DATA2G_FRONT");
-    return v && std::string_view(v) == "1" && config::PROFILE == "hf";
+    return !(v && std::string_view(v) == "0") && config::PROFILE == "hf";  // on unless DATA2G_FRONT=0 (front.py)
 }()};
 }  // namespace
 
@@ -98,6 +98,21 @@ std::vector<double> tones_audio(const cpm::Grid& g, std::span<const std::uint8_t
     auto x = cpm::tones(g, t);
     for (auto& v : x) v *= peak / std::numbers::sqrt2;
     return x;
+}
+
+namespace {
+double envelope_peak(std::span<const double> x) {
+    double m = 0.0;
+    for (const auto& z : dsp::hilbert(x)) m = std::max(m, std::abs(z));
+    return m;
+}
+}  // namespace
+
+std::vector<double> tones_ahead(const cpm::Grid& g, std::span<const std::uint8_t> sym, std::span<const double> y) {
+    auto a = tones_audio(g, sym, 1.0);
+    const double k = envelope_peak(y) / envelope_peak(a);
+    for (auto& v : a) v *= k;
+    return a;
 }
 
 std::span<const std::uint8_t> light_front(std::string_view grid) {

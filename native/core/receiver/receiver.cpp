@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "dsp/dsp.hpp"
+#include "dsp/fft.hpp"
 #include "front/front.hpp"
 #include "util/pool.hpp"
 #include "waveform/dsp.hpp"
@@ -310,6 +311,7 @@ void Receiver::reset() {
     looked_ = false;
     powers_.clear();
     ps_ = 0.0;
+    blk_.clear();
     pn_ = 0;
     fresh_ = HOP;  // search at once
     last_start_ = -1;
@@ -398,8 +400,32 @@ std::optional<std::pair<double, double>> ReplySlot::nod_window(double tx_end) co
     return std::make_pair(tx_end + g - NOD_HALF_S, tx_end + g + NOD_HALF_S);
 }
 
+void Receiver::gate_core_push() {
+    std::vector<std::complex<double>> z(blk_.begin(), blk_.end());
+    const auto Z = dsp::fft(z, true);
+    std::vector<double> e;
+    for (int k = static_cast<int>(std::ceil(GATE_CORE_HZ[0] / 10)); k <= static_cast<int>(GATE_CORE_HZ[1] / 10); ++k)
+        e.push_back(Z[static_cast<std::size_t>(k)].real() * Z[static_cast<std::size_t>(k)].real() +
+                    Z[static_cast<std::size_t>(k)].imag() * Z[static_cast<std::size_t>(k)].imag());
+    gate_core_.push_back(dsp::pairwise_sum(e));
+    if (gate_core_.size() > FLOOR_BLOCKS) gate_core_.pop_front();
+    blk_.clear();
+}
+
+bool Receiver::sense_gate() const {
+    if (!front::enabled()) return true;
+    if (gate_powers_.size() < FLOOR_MIN_BLOCKS || gate_core_.size() < FLOOR_MIN_BLOCKS) return true;
+    const auto over = [](const std::deque<double>& p, double db) {
+        const double floor = dsp::quantile(std::vector<double>(p.begin(), p.end()), 0.05);
+        const std::size_t n = std::min(p.size(), static_cast<std::size_t>(PRESENCE_S * 10));
+        const std::vector<double> last(p.end() - static_cast<std::ptrdiff_t>(n), p.end());
+        return mean(last) > floor * std::pow(10.0, db / 10);
+    };
+    return over(gate_powers_, SENSE_GATE_DB) || over(gate_core_, CORE_GATE_DB);
+}
+
 bool Receiver::on_air() const {
-    if (powers_.size() < 50) return false;
+    if (powers_.size() < FLOOR_MIN_BLOCKS) return false;
     const double floor = dsp::quantile(std::vector<double>(powers_.begin(), powers_.end()), 0.05);
     const double last[] = {powers_[powers_.size() - 3], powers_[powers_.size() - 2], powers_.back()};
     return mean(last) > floor * std::pow(10.0, ON_AIR_DB / 10);
@@ -409,6 +435,11 @@ void Receiver::sense_on_air() {
     const int64_t start = std::max(off_, heard_to_);
     const int64_t end = off_ + len();
     if (end >= static_cast<int64_t>(SENSE_BLIND_S * config::FS)) blind_ = false;  // (stream indices count from the reset)
+    // under the universal front: read only while energy stands over the floor or a burst reads present
+    // (receiver.py); the band detectors fed here then, the band search not having fed them
+    if (!present_ && !sense_gate()) return;
+    // ponytail: fed through stats(), its statistic built and dropped; a feed-only split if the gate's open time costs
+    if (front::enabled() && !band_search) (void)stats();
     constexpr int64_t FR = config::FRAME_SAMPLES;
     constexpr int64_t PF = static_cast<int64_t>(modem::COPY_PAIRS) * FR;
     for (auto& det : detectors_) {
@@ -802,7 +833,7 @@ int64_t Receiver::decided_mid(const cpm::Grid& g) const {
     return it == decided_mid_.end() ? 0 : it->second;
 }
 
-std::optional<Pending> Receiver::find_front() {
+std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
     const int64_t end = off_ + len();
     const int64_t lo = std::max(front_lo_, off_), hi = end - front::front_tail();
     if (hi > lo) {
@@ -820,6 +851,10 @@ std::optional<Pending> Receiver::find_front() {
     };
     for (std::size_t i = 0; i < front_wait_.size();) {
         const front::Hit h = front_wait_[i];
+        if (before && h.start >= *before) {  // (supersede's: a burst after the pending one's span keeps its hit)
+            ++i;
+            continue;
+        }
         front::Hit loc = h;
         loc.start -= off_;
         const auto take = [&] { front_wait_.erase(front_wait_.begin() + static_cast<std::ptrdiff_t>(i)); };
@@ -891,12 +926,24 @@ std::optional<Pending> Receiver::find_front() {
 bool Receiver::supersede(std::vector<Item>& out, bool whole) {
     fresh_ %= HOP;  // searches on the stream's HOP grid (receiver.py's fresh)
     const Pending p = *pending_;
-    if (p.is_cpm() || front::enabled()) return false;  // scores aren't comparable across families; no supersede
-                                                       // under the front yet
+    if (p.is_cpm()) return false;  // scores aren't comparable across families
     std::optional<Pending> q;
+    const bool suspect = p.copy() || p.score() < SUSPECT_SCORE;
+    if (front::enabled()) {
+        // under the universal front: a front's lock past the pending one's start (a burst's own data raises no
+        // front) replaces it if it is CPM or the pending one suspect, or scores SUPERSEDE_MARGIN better; else,
+        // in a CAP_NOFRONT session, the band search below as today (receiver.py)
+        q = find_front(p.end());
+        if (q) {
+            q->shift(off_);
+            if (q->start() <= p.start() || !(q->is_cpm() || suspect || q->score() >= p.score() + SUPERSEDE_MARGIN))
+                q.reset();
+        }
+        if (!q && !band_search) return false;
+    }
     // under a suspect header, any CPM lock replaces it (a false n4 header
     // claiming 52 s hid three FSK bursts: recordings/20261024-190009)
-    if (!p.copy() && p.score() < SUSPECT_SCORE) {
+    if (!q && !front::enabled() && !p.copy() && p.score() < SUSPECT_SCORE) {
         if (auto c = find_cpm()) {  // (else the OFDM search below marks both searched)
             searched();
             q = Pending{*c};
@@ -1013,11 +1060,19 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
         std::span<const double> rest = sq;
         while (!rest.empty()) {
             const auto take = std::min<std::size_t>(rest.size(), static_cast<std::size_t>(config::FS / 10 - pn_));
+            if (front::enabled()) {  // the block's audio, for its GATE_CORE_HZ power (sense_gate)
+                const auto from = x.size() - rest.size();
+                blk_.insert(blk_.end(), x.begin() + static_cast<std::ptrdiff_t>(from),
+                            x.begin() + static_cast<std::ptrdiff_t>(from + take));
+            }
             ps_ += dsp::pairwise_sum(rest.first(take));
             pn_ += static_cast<int>(take);
             rest = rest.subspan(take);
             if (pn_ == config::FS / 10) {
                 powers_.push_back(ps_ / pn_);
+                gate_powers_.push_back(powers_.back());
+                if (gate_powers_.size() > FLOOR_BLOCKS) gate_powers_.pop_front();
+                if (front::enabled()) gate_core_push();
                 if (powers_.size() > FLOOR_BLOCKS) powers_.pop_front();
                 ps_ = 0.0;
                 pn_ = 0;

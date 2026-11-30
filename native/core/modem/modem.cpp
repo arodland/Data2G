@@ -639,9 +639,7 @@ std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads
 
 std::vector<double> with_front(std::vector<double> y, const Spec& spec) {
     if (!front::enabled() || config::PROFILE != "hf") return y;
-    double peak = 0.0;
-    for (const double v : y) peak = std::max(peak, std::abs(v));
-    const auto f = front::tones_audio(front::OFDM_GRID, front::FAMILY[front::band_front(spec.sync_band)], peak);
+    const auto f = front::tones_ahead(front::OFDM_GRID, front::FAMILY[front::band_front(spec.sync_band)], y);
     y.insert(y.begin(), f.begin(), f.end());
     return y;
 }

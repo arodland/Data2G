@@ -119,7 +119,9 @@ def test_a_false_lock_on_data_does_not_cost_the_next_burst(monkeypatch):
     monkeypatch.setitem(modem.HEADER_MIN_SCORE, "w", 0.25)  # 0.33 now rejects the false locks this needs
     _whole_buffer_search(monkeypatch)
     spec = SUBMODES["qpsk-r1/2"]
-    cut = LEADIN_SAMPLES + BANDS[spec.sync_band].preamble_samples + modem.header_samples(spec.sync_band)
+    from data2g import front
+
+    cut = front.ofdm_lead() + LEADIN_SAMPLES + BANDS[spec.sync_band].preamble_samples + modem.header_samples(spec.sync_band)
     got_any = 0
     for seed in range(4):
         rng = np.random.default_rng(seed)
@@ -129,6 +131,7 @@ def test_a_false_lock_on_data_does_not_cost_the_next_burst(monkeypatch):
                             modem.modulate(real, spec), np.zeros(2 * FS)])
         y = hfchannel.awgn(x, 12, seed=seed, s_power=1.0)
         rx = receiver.Receiver(modem.Accept.of(None, 16.0))
+        rx.band_search = True  # (under the universal front: a CAP_NOFRONT session's search, which can false-lock)
         bursts = [ev for i in range(0, len(y), FS // 10) for k, ev in rx.feed(y[i:i + FS // 10]) if k == "burst"]
         ok = [modem.decode_received(b["rx"]).payloads == real for b in bursts if b["rx"] is not None]
         assert any(ok), (seed, [(b["header"]["spec"].name, b["header"]["score"]) for b in bursts])
@@ -241,6 +244,7 @@ def _false_lock_clip(starts):
     return false_locks
 
 
+@pytest.mark.own_sync("a protocol-12 recording: its CPM bursts carry no universal front")
 @pytest.mark.hf_only("an 8 kHz HF recording, HF protocol headers")
 def test_a_cpm_burst_replaces_a_suspect_header_claiming_its_span(protocol):
     """A CPM lock replaces a suspect header while it is pending, and a CPM
@@ -253,6 +257,7 @@ def test_a_cpm_burst_replaces_a_suspect_header_claiming_its_span(protocol):
     assert _false_lock_clip([1760, 180]) == 2, "the clip no longer meets its false headers: re-pick the starts"
 
 
+@pytest.mark.own_sync("a protocol-12 recording: its CPM bursts carry no universal front")
 @pytest.mark.slow
 @pytest.mark.hf_only("an 8 kHz HF recording, HF protocol headers")
 def test_a_cpm_burst_survives_a_suspect_header_at_every_search_phase(protocol):

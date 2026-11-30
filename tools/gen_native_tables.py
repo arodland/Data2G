@@ -265,9 +265,9 @@ def cpm_wide_cpp() -> str:
                        "_w")
     added = {n: s for n, s in cpm.WIDE_SPECS.items() if n not in MD.MODES}
     MD.MODES.update(added)  # peak_db looks a mode up in MODES: the wide ones for this table only
-    try:
-        peaks = ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(PHY.peak_db(m, c)) for c in range(3))}}}}}"
-                           for m in cpm.WIDE_SPECS)
+    try:  # (without the universal front: a toolbox grid has no floor header to send behind one)
+        peaks = _front(False, lambda: ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(PHY.peak_db(m, c)) for c in range(3))}}}}}"
+                                                 for m in cpm.WIDE_SPECS))
     finally:
         for n in added:
             del MD.MODES[n]
@@ -500,17 +500,47 @@ def predictor_cpp() -> str:
 FILES["predictor.cpp"] = predictor_cpp
 
 
+def _front(on: bool, fn):
+    """fn() with the universal front's switch (data2g.front.ENABLED) set, every data2g cache cleared on the way in
+    and out: tables that depend on it are generated for both states, whatever DATA2G_FRONT is."""
+    from data2g import front
+
+    def clear():
+        for name, mod in list(sys.modules.items()):
+            if name == "data2g" or name.startswith("data2g."):
+                for v in list(vars(mod).values()):
+                    if callable(getattr(v, "cache_clear", None)):
+                        v.cache_clear()
+
+    was = front.ENABLED
+    front.ENABLED = on and config.PROFILE == "hf"
+    clear()
+    try:
+        return fn()
+    finally:
+        front.ENABLED = was
+        clear()
+
+
 def mode_peaks_cpp() -> str:
     """Each mode's burst peak-to-average by bandwidth cap (arq.phy.peak_db),
     apart from predictor.cpp because it depends on the sample rate (a profile
-    builds its own) and the outcome model does not."""
+    builds its own) and the outcome model does not. Twice: without and with the
+    universal front (MODE_PEAK_DB_FRONT: its constant envelope lowers an OFDM
+    burst's by up to 2.3 dB), native choosing by front::enabled()."""
     from data2g.arq import phy as PHY
     from data2g.arq.modes import MODES as ALL_MODES
 
-    peaks = ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(PHY.peak_db(m, c)) for c in range(3))}}}}}" for m in ALL_MODES)
+    def rows():
+        return ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(PHY.peak_db(m, c)) for c in range(3))}}}}}"
+                          for m in ALL_MODES)
+
+    peaks, peaks_front = _front(False, rows), _front(True, rows)
     return (HEADER.format(src="data2g/arq/phy.py") + '#include "tables/predictor.hpp"\n\nnamespace data2g::tables {\n\n'
-            f"namespace {{\nconstexpr ModePeak peaks[] = {{\n{peaks}}};\n}}  // namespace\n\n"
-            "const std::span<const ModePeak> MODE_PEAK_DB = peaks;\n\n}  // namespace data2g::tables\n")
+            f"namespace {{\nconstexpr ModePeak peaks[] = {{\n{peaks}}};\n"
+            f"constexpr ModePeak peaks_front[] = {{\n{peaks_front}}};\n}}  // namespace\n\n"
+            "const std::span<const ModePeak> MODE_PEAK_DB = peaks;\n"
+            "const std::span<const ModePeak> MODE_PEAK_DB_FRONT = peaks_front;\n\n}  // namespace data2g::tables\n")
 
 
 FILES["mode_peaks.cpp"] = mode_peaks_cpp

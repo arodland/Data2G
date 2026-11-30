@@ -12,7 +12,7 @@ cpm.receive once it has ended. Its input is impulse-blanked (audio.Blanker).
 Here:
 - search_span, receive_any: the same search offline, over a whole
   recording (replay, studies). Under the universal front's study switch
-  (data2g.front, DATA2G_FRONT=1; native too) receive_any and Receiver
+  (data2g.front, on unless DATA2G_FRONT=0; native too) receive_any and Receiver
   scan the fronts instead (Receiver._find_front), with no supersede yet.
 - NoiseProfile: the passband's noise between bursts (the engine records it
   with each burst heard; the outcome model's noise inputs).
@@ -456,6 +456,10 @@ class Receiver:
         self.blanker = audio.Blanker() if blank else None
         self.band_search = False  # under the front: the band searches too (a CAP_NOFRONT session; the engine sets it)
         self.sense = False  # read data2g_on_air (arq.engine turns it on; offline searches leave it off)
+        # the block powers the sense gate reads (_sense_gate): kept across resets, so the floor after our own
+        # burst is the one before it (we are not fed our own audio), not a burst begun under ours
+        self._gate_powers = deque(maxlen=self.FLOOR_BLOCKS)
+        self._gate_core = deque(maxlen=self.FLOOR_BLOCKS)  # ... and their GATE_CORE_HZ band's
         self.reset()
 
     # new audio between preamble searches (one is ~40 ms of CPU at +-150 Hz):
@@ -478,6 +482,7 @@ class Receiver:
         self._looked = False  # the pending CPM lock's second look is done (_unconfirmed)
         self.powers = deque(maxlen=self.FLOOR_BLOCKS)  # in-band power of 0.1 s blocks (on_air)
         self._ps, self._pn = 0.0, 0  # the block being summed
+        self._blk = []  # the block being summed's audio (its core power: _gate_core)
         # samples fed since the last preamble search (search at once), less
         # whole hops only: searches stay on the stream's HOP grid. Reset to 0
         # (at the first search, once min_search was in, or as a burst
@@ -602,9 +607,57 @@ class Receiver:
     ON_AIR_DB = 3.0
     FLOOR_BLOCKS = 1200  # 0.1 s blocks: two minutes
 
+    FLOOR_MIN_BLOCKS = 50  # 5 s of block powers before on_air reads a floor
+    # Under the universal front (data2g.front) _sense's readings feed the band detectors and CPM tracks, which
+    # nothing else does there: it reads them only while the block power over PRESENCE_S stands SENSE_GATE_DB over
+    # the floor (5th percentile; on Gaussian noise ~0.35 dB under the mean, the window's mean within 0.05 dB SD).
+    # A burst at -10 dB SNR (2500 Hz) raises it ~0.26 dB.
+    SENSE_GATE_DB = 0.6
+    # ... or its GATE_CORE_HZ band's (the fronts', the floor grids', n10's) CORE_GATE_DB over its own floor: a
+    # c16r25 burst at -12 dB moved the whole band too little (front_sense_study: awgn -12 held 0.94 today, 0.33
+    # gated on the whole band). A block's 51 bins of 10 Hz: ~14% SD, the window's mean ~0.15 dB SD, the floor
+    # ~0.7 dB under the mean
+    GATE_CORE_HZ = (1250.0, 1750.0)
+    CORE_GATE_DB = 1.3
+
+    _core_bins = np.arange(int(np.ceil(GATE_CORE_HZ[0] / 10)), int(GATE_CORE_HZ[1] / 10) + 1)  # 10 Hz bins (0.1 s)
+
+    def _sense_gate(self) -> bool:
+        """_sense reads presence: always but under the front; there, while energy stands over the floor
+        (_gate_powers', across resets; open until it has FLOOR_MIN_BLOCKS)."""
+        from . import front
+
+        if not front.ENABLED:
+            return True
+        p, c = self._gate_powers, self._gate_core
+        if len(p) < self.FLOOR_MIN_BLOCKS or len(c) < self.FLOOR_MIN_BLOCKS:
+            return True
+        n = int(self.PRESENCE_S * 10)
+        return (float(np.mean(list(p)[-n:])) > float(np.percentile(p, 5)) * 10 ** (self.SENSE_GATE_DB / 10)
+                or float(np.mean(list(c)[-n:])) > float(np.percentile(c, 5)) * 10 ** (self.CORE_GATE_DB / 10))
+
+    def _feed_detectors(self):
+        """The band detectors and their combs fed the new audio (the statistic left to _stats)."""
+        for b, d in self.detectors.items():
+            if d.fed < self.off:  # its audio was trimmed away: start over
+                d.restart_at(self.off)
+            d.feed(dsp.to_baseband(self.buf[d.fed - self.off:], d.fed))
+            # no search looks further back than `keep` (the statistic grew
+            # with a long burst in the buffer, and was copied every hop)
+            d.trim(self.off + len(self.buf) - self.keep - d.span)
+            if b in self.combs:
+                c = self.combs[b]
+                if c.fed < self.off:
+                    c.restart_at(self.off)
+                c.feed(dsp.to_baseband(self.buf[c.fed - self.off:], c.fed))
+                d.trim_outputs(c.fed - len(c.tail))
+                c.trim(self.off + len(self.buf) - self.keep - d.span)
+            elif b in modem.SC_BANDS:
+                d.trim_outputs(d.fed)
+
     @property
     def on_air(self) -> bool:
-        if len(self.powers) < 50:
+        if len(self.powers) < self.FLOOR_MIN_BLOCKS:
             return False
         floor = np.percentile(self.powers, 5)
         return float(np.mean(list(self.powers)[-3:])) > floor * 10 ** (self.ON_AIR_DB / 10)
@@ -637,6 +690,12 @@ class Receiver:
         end = self.off + len(self.buf)
         if end >= self.SENSE_BLIND_S * FS:  # (stream indices count from the reset)
             self._blind = False
+        from . import front
+
+        if not self._present and not self._sense_gate():  # (open while a burst reads present: a floor learned
+            return  # under one that began under ours, the engine just started, would close it on the burst)
+        if front.ENABLED and not self.band_search:  # (else the band search fed them this hop)
+            self._feed_detectors()
         for band, d in self.detectors.items():
             if band in modem.SC_BANDS:
                 continue
@@ -759,22 +818,8 @@ class Receiver:
         """Per band, the detection statistic for buf[w0:]'s starts (new audio
         fed first), starts already decided masked out (-1)."""
         out = {}
+        self._feed_detectors()
         for b, d in self.detectors.items():
-            if d.fed < self.off:  # its audio was trimmed away: start over
-                d.restart_at(self.off)
-            d.feed(dsp.to_baseband(self.buf[d.fed - self.off:], d.fed))
-            # no search looks further back than `keep` (the statistic grew
-            # with a long burst in the buffer, and was copied every hop)
-            d.trim(self.off + len(self.buf) - self.keep - d.span)
-            if b in self.combs:
-                c = self.combs[b]
-                if c.fed < self.off:
-                    c.restart_at(self.off)
-                c.feed(dsp.to_baseband(self.buf[c.fed - self.off:], c.fed))
-                d.trim_outputs(c.fed - len(c.tail))
-                c.trim(self.off + len(self.buf) - self.keep - d.span)
-            elif b in modem.SC_BANDS:
-                d.trim_outputs(d.fed)
             n = len(self.buf) - w0 - d.span + 1
             if n <= 0:
                 continue
@@ -876,10 +921,23 @@ class Receiver:
 
         self.fresh %= self.HOP
         p = self.pending
-        if p.get("family") == "cpm" or front.ENABLED:
+        if p.get("family") == "cpm":
             return False  # scores aren't comparable across families; CPM bursts are long and certain
         q = None
-        if "copy" not in p and p["score"] < self.SUSPECT_SCORE:
+        suspect = "copy" in p or p["score"] < self.SUSPECT_SCORE
+        if front.ENABLED:
+            # under the universal front: a front's lock past the pending one's start (a burst's own data raises
+            # no front) replaces it if it is CPM or the pending one suspect, or scores SUPERSEDE_MARGIN better;
+            # else, in a CAP_NOFRONT session, the band search below as today
+            q = self._find_front(before=p["end"])
+            if q is not None:
+                q = _shift(q, self.off)
+                if q["start"] <= p["start"] or not (q.get("family") == "cpm" or suspect
+                                                    or q["score"] >= p["score"] + self.SUPERSEDE_MARGIN):
+                    q = None
+            if q is None and not self.band_search:
+                return False
+        if q is None and not front.ENABLED and "copy" not in p and p["score"] < self.SUSPECT_SCORE:
             q = self._find_cpm()
             if q is not None:  # (else the OFDM search below marks both searched)
                 self._searched()
@@ -969,11 +1027,12 @@ class Receiver:
         lock, k = best
         return _shift(lock, k)
 
-    def _find_front(self) -> dict | None:
+    def _find_front(self, before: int | None = None) -> dict | None:
         """Under the universal front (data2g.front): scan the starts not yet scanned, and return the first waiting
         hit whose header reads, as find_burst's / cpm's lock dict (buffer indices), or None. An OFDM hit waits for
         its band's header; a FLOOR hit for its own, and then (failing) for a dup burst's second copy; a mid hit for
-        the second copy. A reserved pattern is logged and dropped."""
+        the second copy. A reserved pattern is logged and dropped. `before` (stream index): only hits starting
+        before it are read (_supersede: a later burst's stays waiting)."""
         from . import cpm, front
 
         end = self.off + len(self.buf)
@@ -984,6 +1043,8 @@ class Receiver:
             self.front_lo = hi
         self.front_wait = [h for h in self.front_wait if h.start >= self.off]
         for h in sorted(self.front_wait, key=lambda h: h.start):
+            if before is not None and h.start >= before:
+                continue  # (supersede's: a burst after the pending one's span keeps its hit)
             loc = front.shifted(h, -self.off)
             if h.kind == "ofdm" and h.light is not None:  # a LIGHT_GRIDS burst: its own header copies
                 g = cpm.GRIDS[h.light]
@@ -1080,13 +1141,23 @@ class Receiver:
         if self.blanker is not None:
             x = self.blanker(x)
         # 0.1 s block powers for the noise floor (feeds may be any size)
-        sq = np.asarray(x, dtype=np.float64) ** 2
+        from . import front
+
+        xs = np.asarray(x, dtype=np.float64)
+        sq = xs ** 2
         while len(sq):
             take = min(len(sq), FS // 10 - self._pn)
-            self._ps, self._pn, sq = self._ps + float(np.sum(sq[:take])), self._pn + take, sq[take:]
+            if front.ENABLED:  # the block's audio, for its GATE_CORE_HZ power (_sense_gate)
+                self._blk.append(xs[:take])
+            self._ps, self._pn, sq, xs = self._ps + float(np.sum(sq[:take])), self._pn + take, sq[take:], xs[take:]
             if self._pn == FS // 10:
                 self.powers.append(self._ps / self._pn)
+                self._gate_powers.append(self.powers[-1])
                 self._ps = self._pn = 0
+                if front.ENABLED:
+                    Z = np.fft.fft(np.concatenate(self._blk))
+                    self._gate_core.append(float(np.sum(Z.real[self._core_bins] ** 2 + Z.imag[self._core_bins] ** 2)))
+                    self._blk = []
         self.buf = np.concatenate([self.buf, x])
         self.fresh += len(x)
         out = []

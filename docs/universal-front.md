@@ -1,12 +1,15 @@
 # Universal front (#375): wire proposal for 1.0
 
 Status: approved 2026-11-29. Steps 1-3 done: `data2g/front.py` and its
-native port (`native/core/front`, the receivers, CAP_NOFRONT) behind
-`DATA2G_FRONT=1`, off by default. CAP_NOFRONT (advertised
+native port (`native/core/front`, the receivers, CAP_NOFRONT), on by
+default on HF since 2026-11-29 (the user, for CI-build testing);
+`DATA2G_FRONT=0` restores today's format. CAP_NOFRONT (advertised
 unless `Session.nofront` is off) and the c32r62 light front are part of it
 (the user, 2026-11-29); the 8-symbol OFDM front and the control-only copy
 were measured and removed. TX, `receiver.receive_any`, the streaming
-`Receiver` and priming read it; supersede is still off under the front. Python idle
+`Receiver` and priming read it. Under the front, sensing is energy-gated,
+burst lengths count the front, DISC gets two tries in its 29 s budget, and
+a front lock supersedes an unconfirmed OFDM one (section 8a). Python idle
 CPU on noise, 120 s: 0.021 s per audio s against 0.125 today. The
 configuration measured last is in section 8a. Every number
 below is from the offline screens on branch `study-universal-front`
@@ -326,6 +329,27 @@ lost. Keep or drop by its own measurement.
   reach their 10% points on these presets within the harness's +4 dB grid;
   the loss study's +8 / +12 cells cover them.
 
+- Under the front (2026-11-29, `front-impl`):
+  - Sensing: the detectors run only while block energy rises over the
+    floor (`Receiver.SENSE_GATE_DB` 0.6 dB full band, `CORE_GATE_DB` 1.3 dB
+    in 1250-1750 Hz, floor after `FLOOR_MIN_BLOCKS` 50). Streamed
+    `scripts/front_sense_study.py` (10 seeds from 375, bursts joined 3 s in):
+    OFDM data2g_on_air unchanged within noise; c16r25 matches today with
+    the core gate (awgn -12: 0.94 / 0.94); noise alone 0.001 against 0.002.
+    Native idle on x86 with sense on: 0.21% of a core against 3.9%. The CM4
+    bench above ran with sense off; rerun it with sense on.
+  - Lengths: `modes.burst_seconds(..., front=True)`, `slots_for` and the
+    session's airtime count the front, unless the peer sent CAP_NOFRONT.
+  - DISC: `DISC_BUDGET_S` stays 29 s (BPQ32's 30 s ABORT, #215), so two
+    tries on ROBUST_FAST and the default ladder.
+  - Supersede: a later front lock replaces an unconfirmed OFDM pending lock
+    if it is CPM, the pending one is suspect, or it scores `SUPERSEDE_MARGIN`
+    better; with band_search, today's band search.
+  - Level: the front's envelope peak equals the burst's, so the OFDM part
+    goes out at today's level (within 1e-6). `peak_db` is measured on the
+    burst without its front; the OFDM rows equal today's, CPM rows move by
+    up to 0.16 dB (`MODE_PEAK_DB_FRONT`).
+
 ## 9. Not measured yet
 
 - Streamed false locks through `receiver.Receiver` (AGENTS.md section 11),
@@ -340,7 +364,7 @@ lost. Keep or drop by its own measurement.
 
 ## 10. Implementation order, if approved
 
-1. Python, behind a study switch that defaults off. Front TX, the
+1. Python, behind a study switch (on by default since 2026-11-29). Front TX, the
    detector with its second stage, the receive paths in sections 4 and 5,
    and the floor header code search.
 2. Streamed false-lock and receiver-state harness runs.

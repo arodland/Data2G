@@ -71,11 +71,11 @@ def pytest_collection_modifyitems(config, items):
                 it.add_marker(pytest.mark.skip(reason=f"not in native yet: {m.args[0] if m.args else ''}"))
     # @pytest.mark.own_sync("what"): today's CPM receiver on a burst's own front, header copies and mid
     # block (cpm.find, find_mid, late_lock, confirm, detect, prime_lock): under the universal front
-    # (DATA2G_FRONT=1, data2g.front) a floor burst has none of them, so the test skips
+    # (data2g.front, on unless DATA2G_FRONT=0) a floor burst has none of them, so the test skips
     from data2g import front as data2g_front
 
     # @pytest.mark.pinned_draws("what"): seeds picked as draws that fail, or pass, a margin in today's
-    # format; the front's longer bursts draw differently, so it skips under DATA2G_FRONT=1 until the
+    # format; the front's longer bursts draw differently, so it skips with the front on until the
     # seeds are picked again for it (when the front becomes the default)
     if data2g_front.ENABLED:
         for it in items:

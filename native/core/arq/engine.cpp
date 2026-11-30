@@ -1080,7 +1080,9 @@ void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
             if (m && front::enabled() && !head && !m->is_cpm())
                 secs -= static_cast<double>(front::ofdm_samples()) / config::FS;
             noise_.mark(start, start + (m ? secs : MAX_BURST_S));
-            span_ = m ? std::optional(Span{start, start + secs, std::string(m->name)}) : std::nullopt;
+            // the energy span from the burst behind an OFDM front (phy peak_db's burst), to its end (engine.py)
+            const double lead = head && m && !m->is_cpm() ? static_cast<double>(front::ofdm_samples()) / config::FS : 0.0;
+            span_ = m ? std::optional(Span{start + lead, start + secs, std::string(m->name)}) : std::nullopt;
             pending_resolve();  // a superseded header's
             // PENDING on a CONNECT header whose callee hash matches a registered call (docs/pending-header.md)
             if (m && !pend_ && session_->state == SessionState::LISTEN && pending != "off") {

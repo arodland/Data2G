@@ -62,7 +62,9 @@ def _mixed(seed=0, seconds=60):
             continue
         x = PHY.tx_audio(O.burst(name, n, rng))
         if name == "qpsk-r1/5":  # its preamble and header faded
-            head = LEADIN_SAMPLES + BANDS["w"].preamble_samples + modem.header_samples("w")
+            from data2g import front
+
+            head = front.ofdm_lead() + LEADIN_SAMPLES + BANDS["w"].preamble_samples + modem.header_samples("w")
             x = np.concatenate([np.zeros(head), x[head:]])
         x = hfchannel.freq_shift(x, float(rng.uniform(-40, 40))) * 0.3
         if at + len(x) > len(y):
@@ -73,6 +75,7 @@ def _mixed(seed=0, seconds=60):
 
 
 def _events(rx, y, chunk):
+    rx.band_search = True  # (under the universal front: a CAP_NOFRONT session's, so the copy path runs)
     return [ev for i in range(0, len(y), chunk) for ev in rx.feed(y[i:i + chunk])]
 
 

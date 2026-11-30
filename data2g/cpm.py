@@ -592,8 +592,8 @@ def modulate(spec: CpmSpec, coded: list, dup: bool, cap: int = 0, connect_hash: 
         sym[rows] = h
     sym[lay.data_rows] = stream
     x = bandpass(g, tones(g, sym, tx_filter(g.name, cap).glide), cap)
-    if front.ENABLED:  # a LIGHT_GRIDS burst: its family front first, at the burst's peak
-        x = np.concatenate([front.tones_audio(front.OFDM_GRID, front.light_front(spec.grid), float(np.max(np.abs(x)))), x])
+    if front.ENABLED:  # a LIGHT_GRIDS burst: its family front first, at the burst's envelope peak
+        x = np.concatenate([front.tones_ahead(front.OFDM_GRID, front.light_front(spec.grid), x), x])
     return x
 
 
