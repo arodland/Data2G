@@ -40,6 +40,7 @@ threads.limit(1)
 
 import argparse  # noqa: E402
 import csv  # noqa: E402
+import os  # noqa: E402
 from multiprocessing import Pool  # noqa: E402
 
 import numpy as np  # noqa: E402
@@ -59,6 +60,9 @@ VALID_MODES = ("ack-1f", "n10-ack-4f", "n4-ack-2f", "qpsk-r1/2", "w48-qpsk-r1/2"
                "fsk16r25-r1/2", "fsk8w50-r1/2", "fsk32r62-r1/2")
 CHANNELS = ("awgn", "mpg", "mpp", "mpd")
 SNRS = tuple(range(4, -19, -2))
+# DATA2G_PEP_REF_DB (valid): SNR against each burst's envelope peak, as phy_session's, so a constant-envelope
+# floor burst and its head read alike; unset, against the burst's average power (its OFDM front left out)
+PEP_REF_DB = float(os.environ["DATA2G_PEP_REF_DB"]) if os.environ.get("DATA2G_PEP_REF_DB") else None
 # hfchannel.apply_channel's order (clock, CFO, fading, noise), with the noise's reference given
 
 
@@ -133,7 +137,10 @@ def valid_job(args):
     y = hfchannel.freq_shift(hfchannel.sample_clock_offset(y, 10), float(rng.uniform(-40, 40)))
     if ch != "awgn":  # the CCIR presets, or the ITU F.1487 severe ones (hilat-m/-d, lowlat-d, nvis-d)
         y = hfchannel.fading(y, hfchannel.ITU_PRESETS.get(ch, ch), seed=seed)
-    y = hfchannel.awgn(y, snr, seed=seed + 1, s_power=hfchannel.active_power(bare))
+    s_power = hfchannel.active_power(bare)
+    if PEP_REF_DB is not None:  # noise against the burst's envelope peak (the front's, at the burst's, included)
+        s_power = float(np.max(np.abs(hfchannel._analytic(x)) ** 2)) / 2 / 10 ** (PEP_REF_DB / 10)
+    y = hfchannel.awgn(y, snr, seed=seed + 1, s_power=s_power)
     r = rx()
     got = dec = False
     for i in range(0, len(y) - BLK + 1, BLK):
