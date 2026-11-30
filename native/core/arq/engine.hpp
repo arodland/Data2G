@@ -321,6 +321,9 @@ public:
     // Nods (docs/arq.md §3b) from the next session (one in progress keeps what it told its peer).
     void set_nods(bool on);
     bool nods() const { return nods_; }
+    // CAP_NOFRONT (Session::nofront, docs/universal-front.md) from the next session, as set_nods.
+    void set_nofront(bool on);
+    bool nofront() const { return nofront_; }
     std::optional<double> next_event() { return session_->next_event(); }
     const std::optional<Tx>& tx() const { return tx_; }
     // The burst on air's submode (the session's, when an ID rides with it); nullptr: nothing on air.
@@ -590,6 +593,7 @@ private:
     };
     std::optional<NodWatch> nod_watch_;
     bool nods_ = true;
+    bool nofront_ = true;
     void watch_nods(std::int64_t end);
     void nod_collect(std::span<const double> x, double t);
     double hand_hold_ = 0.0;  // no CQ/broadcast/CW starts before this (an open window)

@@ -400,6 +400,7 @@ void Engine::new_session() {
                                                           cfg_.stats_interval_s);
     session_->set_chat(chat_);
     session_->nods = nods_;
+    session_->nofront = nofront_;
     if (idle_close_) session_->tune.idle_close_s = *idle_close_;
     session_->accept_connect = accept_connect;
     store_.clear();
@@ -409,6 +410,11 @@ void Engine::new_session() {
 void Engine::set_nods(bool on) {
     nods_ = on;
     if (!session_->station) session_->nods = on;  // no station yet: this session's too
+}
+
+void Engine::set_nofront(bool on) {
+    nofront_ = on;
+    if (!session_->station) session_->nofront = on;  // no station yet: this session's too
 }
 
 void Engine::listen(bool on) {

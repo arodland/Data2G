@@ -4,7 +4,8 @@ Status: approved 2026-11-29. Steps 1-3 done: `data2g/front.py` and its
 native port (`native/core/front`, the receivers, CAP_NOFRONT), on by
 default on HF since 2026-11-29 (the user, for CI-build testing);
 `DATA2G_FRONT=0` restores today's format. CAP_NOFRONT (advertised
-unless `Session.nofront` is off) and the c32r62 light front are part of it
+unless `Session.nofront` is off: the host's "Drop fronts in sessions",
+`--no-drop-fronts`, `Engine::set_nofront`) and the c32r62 light front are part of it
 (the user, 2026-11-29); the 8-symbol OFDM front and the control-only copy
 were measured and removed. TX, `receiver.receive_any`, the streaming
 `Receiver` and priming read it. Under the front, sensing is energy-gated,
