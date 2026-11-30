@@ -13,7 +13,9 @@ SPEC = SUBMODES["w48-qpsk-r1/2"]
 
 
 def burst(payloads, rv=0, key=7):
-    return TxBurst(SPEC.name, [Slot((key, 0, i), rv, p) for i, p in enumerate(payloads)], 0)
+    # without the universal front: as a CAP_NOFRONT session sends it, read by modem.receive's own search, so
+    # an SNR here is the burst's (the front's energy in the reference cost w48 ~2 dB on a 1-codeword burst)
+    return TxBurst(SPEC.name, [Slot((key, 0, i), rv, p) for i, p in enumerate(payloads)], 0, front=False)
 
 
 def hear(b, snr=None, seed=0):
@@ -205,7 +207,6 @@ def test_duplicated_control_pair_is_pinned_once_combined():
 
 
 @pytest.mark.hf_only("seed-picked draws at an HF-calibrated SNR on HF channels; FM picks its own on fmchannel")
-@pytest.mark.pinned_draws("draws 1 and 51 fail alone at -1 dB and decode summed")
 def test_a_repeated_control_combines_but_never_reads_as_the_burst_before():
     """decode_repeat (docs/arq.md §3a): a codeword that fails in two bursts
     decodes from their sum. A different burst, summed with a strong earlier

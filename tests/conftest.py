@@ -69,21 +69,15 @@ def pytest_collection_modifyitems(config, items):
         for it in items:
             if m := it.get_closest_marker("python_only"):
                 it.add_marker(pytest.mark.skip(reason=f"not in native yet: {m.args[0] if m.args else ''}"))
-    # @pytest.mark.own_sync("what"): today's CPM receiver on a burst's own front, header copies and mid
-    # block (cpm.find, find_mid, late_lock, confirm, detect, prime_lock): under the universal front
-    # (data2g.front, on HF) a floor burst has none of them, so the test skips
+    # @pytest.mark.own_sync("what"): the CPM receiver on a burst's own front, header copies and mid block
+    # (cpm.find, find_mid, late_lock, confirm, detect, prime_lock): under the universal front (data2g.front,
+    # HF) a floor burst has none of them, so the test runs on FM's profile only (#388)
     from data2g import front as data2g_front
 
-    # @pytest.mark.pinned_draws("what"): seeds picked as draws that fail, or pass, a margin in today's
-    # format; the front's longer bursts draw differently, so it skips with the front on until the
-    # seeds are picked again for it (when the front becomes the default)
     if data2g_front.ENABLED:
         for it in items:
             if m := it.get_closest_marker("own_sync"):
                 it.add_marker(pytest.mark.skip(reason=f"own-sync CPM receiver, not under the front: "
-                                                      f"{m.args[0] if m.args else ''}"))
-            if m := it.get_closest_marker("pinned_draws"):
-                it.add_marker(pytest.mark.skip(reason=f"draws picked for today's format: "
                                                       f"{m.args[0] if m.args else ''}"))
 
 

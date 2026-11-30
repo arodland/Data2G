@@ -177,10 +177,9 @@ def test_cpm_decodes_match(native, pure):
     assert [nat.decode(*p) for p in probes] == [py.decode(*p) for p in probes]
 
 
-# fsk16r25 at the floor: (noise sigma, seed) where the square law fails both data slots (one at 7.5) and coherent
-# DD (cpm.dd_metric) rescues them
-@pytest.mark.parametrize("sigma,seed", [(8.0, 0), (8.0, 3), (7.5, 2)])
-@pytest.mark.pinned_draws("draws where the square law fails both data slots and coherent DD rescues them")
+# fsk16r25 at the floor: (noise sigma, seed) where the square law fails both data slots and coherent DD
+# (cpm.dd_metric) rescues them, behind the universal front (picked again 2026-11-30: 15 of 40 seeds at 8.0, 3 at 7.5)
+@pytest.mark.parametrize("sigma,seed", [(8.0, 1), (8.0, 2), (7.5, 1)])
 def test_cpm_coherent_dd_match(native, pure, sigma, seed):
     """CPM's coherent DD: plain decodes, keyed decodes (the store), and with DD off, alike in both."""
     spec = cpm.SPECS["fsk16r25-r1/3"]

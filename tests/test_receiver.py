@@ -165,7 +165,6 @@ def test_a_half_arrived_header_is_waited_for_not_misread():
 
 @pytest.mark.hf_only("its false headers are a seed-picked chance under HF's CRC seed and 8 kHz samples; "
                      "FM's seed meets none, so the run-on it guards never starts")
-@pytest.mark.pinned_draws("a cut whose data reads as a false header claiming ~5.5 s")
 def test_busy_ends_with_the_signal_not_a_false_headers_claim(monkeypatch):
     """A burst whose preamble was missed reads as false headers claiming up
     to 15 s past where the audio ends. BUSY (Receiver.channel_busy, what the
@@ -192,7 +191,7 @@ def test_busy_ends_with_the_signal_not_a_false_headers_claim(monkeypatch):
 
     monkeypatch.setitem(modem.HEADER_MIN_SCORE, "w", 0.25)
     _whole_buffer_search(monkeypatch)
-    rng = np.random.default_rng(1)
+    rng = np.random.default_rng(2)  # (a draw whose cut reads as a false header behind the universal front)
     x = PHY.tx_audio(O.burst("qpsk-r1/2", 20, rng))
     from data2g import front
 
@@ -216,7 +215,7 @@ def test_busy_ends_with_the_signal_not_a_false_headers_claim(monkeypatch):
         return busy_after, held_after
 
     busy_after, held_after = after(0.0)
-    assert busy_after <= 1.0 and held_after > 4.0, (busy_after, held_after)  # 5.5 s
+    assert busy_after <= 1.0 and held_after > 4.0, (busy_after, held_after)  # 11.6 s
     busy_after, held_after = after(release_s)  # RELEASE_S dark in a row
     assert busy_after <= 1.0 and held_after <= release_s + 1.0, (busy_after, held_after)
 
