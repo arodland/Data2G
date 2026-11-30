@@ -238,6 +238,7 @@ class Engine:
         self._inc_rx = None  # (header start, its ModemRx): the burst being decoded as it arrives
         self.chat = False
         self._idle_close_s = None  # set_idle_close
+        self.nofront = True  # set_nofront: Session.nofront (CAP_NOFRONT) for the next session
         self._extra: list = []  # bursts outside any session (CQ frames), sent when the channel is free
         self._ping_replied: dict = {}  # caller -> time of our last ping reply (PG.REPLY_HOLDOFF_S)
         self._ping_sent: set = set()  # stations we pinged, until their reply
@@ -337,6 +338,7 @@ class Engine:
                                  accept_connect=self.accept_connect)
         self.session.set_chat(self.chat)
         self.session.idle_close_s = self._idle_close_s
+        self.session.nofront = self.nofront
         self.store = {}
         self.session_snr = None  # the last of its peer's bursts claimed: snr_est (host SN)
 
@@ -382,6 +384,13 @@ class Engine:
     def set_chat(self, on: bool):
         self.chat = on
         self.session.set_chat(on)
+
+    def set_nofront(self, on: bool):
+        """CAP_NOFRONT (Session.nofront: the peer may drop its in-session OFDM fronts, this station band-searches)
+        from the next session; the idle one too (the host's "Drop fronts in sessions")."""
+        self.nofront = on
+        if self.session.station is None:
+            self.session.nofront = on
 
     def set_idle_close(self, s: float | None):
         """A connected session with no data this long, seconds, disconnects;

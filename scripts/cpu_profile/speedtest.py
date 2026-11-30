@@ -18,7 +18,7 @@ A_BYTES=0, B_BYTES=n. With `--both`, both write at once, A ceil(n/2) bytes
 and B floor(n/2), and the time runs until both hold all of theirs acked (and
 both copies checked).
 
-    python scripts/cpu_profile/speedtest.py <awgn|mpg|mpp|mpd|mps | doppler_hz:delay_ms> <snr_db> [--bytes 20000] [--seed 0] [--reverse | --both]
+    python scripts/cpu_profile/speedtest.py <awgn|mpg|mpp|mpd|mps | doppler_hz:delay_ms> <snr_db> [--bytes 20000] [--seed 0] [--reverse | --both] [--no-drop-fronts]
 """
 import argparse
 import logging
@@ -52,6 +52,16 @@ def log_arg(ap):
     """--log-level: data2g's log (data2g-host's), to stderr. Unconfigured,
     Python prints its warnings bare (receiver "burst lost" lines)."""
     ap.add_argument("--log-level", default="ERROR", help="data2g's log on stderr (the host's is INFO)")
+
+
+def nofront_arg(ap):
+    """--drop-fronts / --no-drop-fronts -> a.drop_fronts: CAP_NOFRONT on both stations (the host's setting)."""
+    ap.add_argument("--drop-fronts", action=argparse.BooleanOptionalAction, default=True,
+                    help="advertise CAP_NOFRONT: in-session OFDM bursts without the universal front (default on)")
+
+
+def nofront_tag(drop_fronts):
+    return "" if drop_fronts else " fronts kept"
 
 
 def direction_arg(ap):
@@ -110,11 +120,14 @@ class Side:
 
 
 def run(chan, snr, nbytes, seed=0, warm=32, cap=2, latency=LATENCY_S, limit_s=3600.0, record=None,
-        direction="forward"):
+        direction="forward", nofront=True):
     """-> dict: phase reached ('done' or where it failed), times, rates.
     direction: who sends the bulk data: 'forward' the caller (A), 'reverse'
     the callee (B), 'both' each half of it at once (A the odd byte); then
-    seconds is until both are done, and seconds_a/seconds_b each one's."""
+    seconds is until both are done, and seconds_a/seconds_b each one's.
+    nofront: both stations advertise CAP_NOFRONT (the host's "Drop fronts in
+    sessions", default on): in-session OFDM bursts go without the universal
+    front, each receiver band-searches; off, every burst keeps its front."""
     assert direction in ("forward", "reverse", "both"), direction
     fade = None
     if chan != "awgn":
@@ -124,6 +137,8 @@ def run(chan, snr, nbytes, seed=0, warm=32, cap=2, latency=LATENCY_S, limit_s=36
     delay = int(round(latency * FS_DEV))
     a = Side("W1AW", 3 * seed + 1, fade and fade(3 * seed + 11), delay, record and Path(record, "rec_a"))
     b = Side("K2XYZ", 3 * seed + 2, fade and fade(3 * seed + 12), delay, record and Path(record, "rec_b"))
+    for s in (a, b):
+        s.eng.set_nofront(nofront)
     noise = Noise(seed)
     rng = np.random.default_rng(seed + 1000)
     to_a, to_b = np.zeros(BLK), np.zeros(BLK)
@@ -200,12 +215,14 @@ def main():
     ap.add_argument("--latency", type=float, default=LATENCY_S, help="one-way audio latency, s")
     ap.add_argument("--record", metavar="DIR", help="record both stations (DIR/rec_a, rec_b), as data2g-host does")
     ap.add_argument("--limit", type=float, default=3600.0, help="give up after this much simulated time, s")
+    nofront_arg(ap)
     direction_arg(ap)
     log_arg(ap)
     a = ap.parse_args()
     log_setup(a)
-    r = run(a.channel, a.snr, a.bytes, a.seed, a.warm, BW["BW" + a.bw], a.latency, a.limit, a.record, a.direction)
-    head = f"{a.channel} {a.snr:g} dB seed {a.seed}{direction_tag(a.direction)}:"
+    r = run(a.channel, a.snr, a.bytes, a.seed, a.warm, BW["BW" + a.bw], a.latency, a.limit, a.record, a.direction,
+            a.drop_fronts)
+    head = f"{a.channel} {a.snr:g} dB seed {a.seed}{direction_tag(a.direction)}{nofront_tag(a.drop_fronts)}:"
     if r["phase"] == "done":
         each = (f"; A->B {r['seconds_a']:.1f} s, B->A {r['seconds_b']:.1f} s"
                 if "seconds_a" in r and "seconds_b" in r else "")
