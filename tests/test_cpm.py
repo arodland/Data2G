@@ -513,3 +513,30 @@ def test_coh_metric_2d_slepian_vs_boxcar(monkeypatch):
     m0 = float(np.mean(M0[np.arange(n), tones] - M0.mean(axis=1)))
     m1 = float(np.mean(M1[np.arange(n), tones] - M1.mean(axis=1)))
     assert m1 > m0 + 2.0, (m0, m1)
+
+
+@pytest.mark.python_only("monkeypatches module-level cpm.COH2D; native caches DATA2G_CPM_COH2D once")
+def test_coh_metric_2d_slepian_wide_grid(monkeypatch):
+    """A wide grid (L = 2 sub-window rows a symbol) gets the 2D estimate too,
+    leaving out each row's whole symbol, and beats the boxcar on selective
+    fading."""
+    rng = np.random.default_rng(78)
+    n, m, L = 60, 8, 2
+    W = cpm.WIDE_COH_W["c8w50"][0]
+    tones = rng.integers(0, m, n)
+    H_true = 0.7 * np.exp(1j * 0.2) + 0.7 * np.exp(-2j * np.pi * 0.12 * np.arange(m))
+    Z = (rng.normal(0, 0.35, (n * L, m)) + 1j * rng.normal(0, 0.35, (n * L, m))) / np.sqrt(2)
+    Z[np.arange(n * L), np.repeat(tones, L)] += H_true[np.repeat(tones, L)] / np.sqrt(L)
+    P = np.full((n, m), 0.02 / (m - 1))
+    P[np.arange(n), tones] = 0.98
+    n0 = cpm._n0(np.abs(Z) ** 2, L)
+
+    monkeypatch.setattr(cpm, "COH2D", False)
+    M0 = cpm.coh_metric(Z, P, W, n0, L)
+    monkeypatch.setattr(cpm, "COH2D", True)
+    M1 = cpm.coh_metric(Z, P, W, n0, L)
+    assert M1.shape == (n, m)
+    m0 = float(np.mean(M0[np.arange(n), tones] - M0.mean(axis=1)))
+    m1 = float(np.mean(M1[np.arange(n), tones] - M1.mean(axis=1)))
+    assert m1 > m0 + 1.0, (m0, m1)
+

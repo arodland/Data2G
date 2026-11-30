@@ -1940,8 +1940,9 @@ Mat<double> slepian_basis(std::size_t m, std::size_t d_dim, double bw) {
 }
 
 // Leave-one-row-out 2D Slepian channel estimate (cpm._loo_slepian).
+// cpm._loo_slepian: leave-one-symbol-out (L rows: a wide grid's sub-windows) ridge on the Slepian basis Phi.
 Mat<cdouble> loo_slepian(const Mat<cdouble>& Z, const Mat<double>& Pw, int W, double tau, const Mat<double>& Phi,
-                         double lam) {
+                         double lam, std::size_t Ls) {
     const std::size_t n = Z.rows, m = Z.cols, D = Phi.cols;
     std::vector<double> kern(W + 1, 0.0);
     for (int l = 1; l <= W; ++l) kern[l] = std::exp(-static_cast<double>(l) / tau);
@@ -1968,7 +1969,7 @@ Mat<cdouble> loo_slepian(const Mat<cdouble>& Z, const Mat<double>& Pw, int W, do
         const std::size_t lo = i >= static_cast<std::size_t>(W) ? i - W : 0;
         const std::size_t hi = std::min(n, i + static_cast<std::size_t>(W) + 1);
         for (std::size_t j = lo; j < hi; ++j) {
-            if (j == i) continue;
+            if (j / Ls == i / Ls) continue;
             const double w = kern[j > i ? j - i : i - j];
             for (std::size_t a = 0; a < D; ++a) {
                 rhs_re[a] += w * b_row[j][a].real();
@@ -2145,8 +2146,8 @@ Mat<double> coh_metric_impl(const Mat<cdouble>& Z0, const Mat<double>& P1, int W
     for (std::size_t r = 0; r < n; ++r)
         for (std::size_t k = 0; k < m; ++k) H[r][k] = h[r];
 
-    // the 2D Slepian candidates: narrow-grid slots only (a wide grid's and header reads keep the boxcar)
-    if (coh2d() && L == 1 && W > COH_HDR_W && static_cast<int>(n) >= COH2D_MIN_ROWS) {
+    // the 2D Slepian candidates on slots (header reads keep the boxcar); a wide grid's leave out row i's symbol
+    if (coh2d() && W > COH_HDR_W && n >= static_cast<std::size_t>(COH2D_MIN_ROWS) * L) {
         Mat<double> Pw = P;
         if (!nb.empty()) {
             for (std::size_t r = 0; r < n; ++r)
@@ -2171,7 +2172,7 @@ Mat<double> coh_metric_impl(const Mat<cdouble>& Z0, const Mat<double>& P1, int W
             const std::size_t lo = i >= static_cast<std::size_t>(wf) ? i - wf : 0;
             const std::size_t hi = std::min(n, i + static_cast<std::size_t>(wf) + 1);
             for (std::size_t j = lo; j < hi; ++j) {
-                if (j == i) continue;
+                if (j / L == i / L) continue;
                 const double kw = std::exp(-static_cast<double>(j > i ? j - i : i - j) / COH2D_FAST_TAU);
                 num_v += kw * pwz_sum[j];
                 den_v += kw * pw_sum[j];
@@ -2184,14 +2185,14 @@ Mat<double> coh_metric_impl(const Mat<cdouble>& Z0, const Mat<double>& P1, int W
         if (m <= 16) {
             const double bw = COH2D_DELAY_S * (m <= 8 ? 50.0 : 25.0);
             H2 = loo_slepian(Z_sel, Pw, std::min(n1, COH2D_NARROW_SLOW_W), COH2D_NARROW_SLOW_TAU,
-                             slepian_basis(m, std::min<std::size_t>(m, COH2D_NARROW_SLOW_D), bw), COH2D_NARROW_SLOW_LAM);
+                             slepian_basis(m, std::min<std::size_t>(m, COH2D_NARROW_SLOW_D), bw), COH2D_NARROW_SLOW_LAM, L);
             H3 = loo_slepian(Z_sel, Pw, std::min(n1, COH2D_NARROW_FAST_W), COH2D_NARROW_FAST_TAU,
-                             slepian_basis(m, std::min<std::size_t>(m, COH2D_NARROW_FAST_D), bw), COH2D_NARROW_FAST_LAM);
+                             slepian_basis(m, std::min<std::size_t>(m, COH2D_NARROW_FAST_D), bw), COH2D_NARROW_FAST_LAM, L);
         } else {
             H2 = loo_slepian(Z_sel, Pw, std::min(n1, COH2D_WIDE_SLOW_W), COH2D_WIDE_SLOW_TAU,
-                             slepian_basis(m, COH2D_WIDE_SLOW_D, COH2D_WIDE_SLOW_BW), COH2D_WIDE_SLOW_LAM);
+                             slepian_basis(m, COH2D_WIDE_SLOW_D, COH2D_WIDE_SLOW_BW), COH2D_WIDE_SLOW_LAM, L);
             H3 = loo_slepian(Z_sel, Pw, std::min(n1, COH2D_WIDE_FAST_W), COH2D_WIDE_FAST_TAU,
-                             slepian_basis(m, COH2D_WIDE_FAST_D, COH2D_WIDE_FAST_BW), COH2D_WIDE_FAST_LAM);
+                             slepian_basis(m, COH2D_WIDE_FAST_D, COH2D_WIDE_FAST_BW), COH2D_WIDE_FAST_LAM, L);
         }
         const auto loo_loss = [&](const Mat<cdouble>& Zc, const Mat<cdouble>& Hc) {
             std::vector<double> rsum(n), rbuf(m);

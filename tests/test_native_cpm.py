@@ -623,3 +623,32 @@ def test_connect_header_parity(native, reference):
         M_py = ref(reference, "dd_metric")(rec, {}, 0)
         M_nat = native.cpm.dd_metric(mname, False, 1, Z_nat, {}, 0, h)
         np.testing.assert_allclose(M_nat, M_py, rtol=1e-9, atol=1e-9)
+
+
+def _selective(rng, m, n, L, carrier):
+    """(n * L, m) bins of a two-path channel (a wide grid: L rows a symbol) and P (n, m) for coh_metric."""
+    k = np.arange(m)
+    H = 0.7 * np.exp(1j * rng.uniform(0, 6)) + 0.7 * np.exp(-2j * np.pi * rng.uniform(0, 0.15) * k)
+    t = rng.integers(0, m, n)
+    Z = (rng.normal(0, 0.5, (n * L, m)) + 1j * rng.normal(0, 0.5, (n * L, m))) / np.sqrt(2)
+    Z[np.arange(n * L), np.repeat(t, L)] += H[np.repeat(t, L)] / np.sqrt(L)
+    if carrier:  # tone_floors' path
+        Z[:, m // 3] += 3.0
+    P = rng.dirichlet(np.ones(m) * 0.3, n)
+    P[np.arange(n), t] += 2
+    return Z, P / P.sum(axis=1, keepdims=True)
+
+
+@pytest.mark.parametrize("m", [8, 16, 32])
+@pytest.mark.parametrize("L,W", [(1, cpm.COH_W), (2, cpm.WIDE_COH_W["c8w50"][0])])
+@pytest.mark.parametrize("n", [cpm.COH2D_MIN_ROWS, 30])
+def test_coh_metric_synthetic(native, reference, m, L, W, n):
+    """coh_metric on synthetic selective fading, narrow and wide, short and long windows, with and without a
+    carrier: the 2D estimator's paths (the receive-chain parity tests are own-sync only)."""
+    assert native.cpm.coh2d() == cpm.COH2D
+    rng = np.random.default_rng(1000 * m + 10 * n + L)
+    for trial in range(6):
+        Z, P = _selective(rng, m, n, L, trial % 2)
+        n0 = ref(reference, "_n0")(np.abs(Z) ** 2)
+        np.testing.assert_allclose(native.cpm.coh_metric(Z, P, W, n0, L), ref(reference, "coh_metric")(Z, P, W, n0, L),
+                                   rtol=1e-9, atol=1e-9)
