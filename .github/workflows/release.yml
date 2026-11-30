@@ -131,6 +131,7 @@ jobs:
       release-tag: ${{ needs.resolve.outputs.tag }}
       ref: ${{ needs.resolve.outputs.sha }}
       sign: true
+      fm: false  # FM is not released yet: built and tested, not packaged
     secrets: inherit
 
   # After the native build, so a native failure never leaves a Play upload
