@@ -700,7 +700,16 @@ class Receiver:
 
         if not self._present and not self._sense_gate():  # (open while a burst reads present: a floor learned
             return  # under one that began under ours, the engine just started, would close it on the burst)
+        # Under the front the gate may have been shut since the last feed: the presence folds read only the newest
+        # PRESENCE_S of products (presence_window), so the detectors and combs skip to that far back, their level
+        # history kept, rather than catch up on all of `keep` (2.7 s in one 20 ms feed on a CM4)
+        back = end - int(self.PRESENCE_S * FS) - modem.COPY_PAIRS * modem.FRAME_SAMPLES - modem.M
         if front.ENABLED and not self.band_search:  # (else the band search fed them this hop)
+            for b, d in self.detectors.items():
+                if d.fed < back - 2 * d.span:
+                    d.skip_to(back - 2 * d.span)
+                if b in self.combs and self.combs[b].fed < back - 2 * d.span:
+                    self.combs[b].skip_to(back - 2 * d.span)
             self._feed_detectors()
         for band, d in self.detectors.items():
             if band in modem.SC_BANDS:
@@ -726,6 +735,8 @@ class Receiver:
             if band in self.sense_combs:
                 if c.fed < self.off:
                     c.restart_at(self.off)
+                if front.ENABLED and c.fed < back - c.lag - c.decim:
+                    c.skip_to(back - c.lag - c.decim)  # (as the detectors above)
                 if c.fed < end:
                     c.feed(dsp.to_baseband(self.buf[c.fed - self.off:], c.fed))
                 c.trim(end - int(self.PRESENCE_S * FS) - c.lag - modem.M - c.decim)

@@ -1515,6 +1515,12 @@ class CombStream:
         self.reset()
         self.fed = pos
 
+    def skip_to(self, pos: int):
+        """restart_at(pos) keeping the noise level history (as StreamDetector.skip_to)."""
+        levels = self.levels
+        self.restart_at(pos)
+        self.levels, self.c0, self._c_head, self.d0 = levels, pos, pos, pos
+
     def feed(self, z: np.ndarray):
         """The next baseband samples of the stream (contiguous; dsp.to_baseband with their stream index)."""
         new = len(z)

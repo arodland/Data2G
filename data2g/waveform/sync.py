@@ -263,6 +263,12 @@ class StreamDetector:
         self.reset()
         self.fed = pos
 
+    def skip_to(self, pos: int):
+        """restart_at(pos) keeping the noise level history (receiver._sense, the gate reopened: native's)."""
+        levels = self.levels
+        self.restart_at(pos)
+        self.levels, self.s0, self.c0, self.d0 = levels, pos, pos, pos
+
     def feed(self, z: np.ndarray):
         """The next baseband samples of the stream (contiguous)."""
         if not len(self.S[0]) and not len(self.tail):

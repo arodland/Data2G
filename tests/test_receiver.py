@@ -466,6 +466,44 @@ def test_a_burst_joined_partway_reads_as_data2g_on_air(kind):
         assert all(c for t, a, b, c in on if 10.0 <= t < 14.0 and not b)
 
 
+@pytest.mark.hf_only("the universal front's sense gate (data2g.front: HF)")
+@pytest.mark.python_only("watches Python's band detectors; native's skip is receiver.cpp sense_on_air's (the CM4 bench)")
+def test_sense_gate_reopening_skips_the_detectors_ahead():
+    """Under the front, `sense` feeds the band detectors only while the energy gate is open. Reopened after a
+    long quiet stretch, they skip to the last PRESENCE_S (presence_window reads no further back) instead of
+    catching up on the whole buffer (2.7 s in one feed on a CM4), and still read the burst."""
+    from data2g.arq.policy import slots_for
+
+    rng = np.random.default_rng(1)
+    spec = SUBMODES["qpsk-r1/2"]
+    x = modem.modulate([rng.bytes(codes.payload_bytes(spec)) for _ in range(slots_for(spec, 12.0))], spec)[3 * FS:9 * FS]
+    y = hfchannel.awgn(np.concatenate([np.zeros(30 * FS), x, np.zeros(2 * FS)]), 0, seed=6,
+                       s_power=hfchannel.active_power(x))
+    rx = receiver.Receiver(modem.Accept.of(None, 16.0))
+    rx.sense = True
+    longest = {}  # per detector, the most audio one feed() call took
+
+    def watch(b, d):
+        f = d.feed
+
+        def feed(z):
+            longest[b] = max(longest.get(b, 0), len(z))
+            return f(z)
+        d.feed = feed
+
+    for b, d in rx.detectors.items():
+        watch(b, d)
+    bound = int(rx.PRESENCE_S * FS) + modem.COPY_PAIRS * modem.FRAME_SAMPLES + modem.M
+    on = False
+    for i in range(0, len(y), FS // 10):
+        rx.feed(y[i:i + FS // 10])
+        on = on or (i >= 31 * FS and rx.data2g_on_air)
+    assert longest  # the gate reopened and fed them
+    for b, d in rx.detectors.items():
+        assert longest.get(b, 0) <= bound + 2 * d.span + receiver.Receiver.HOP, (b, longest.get(b))
+    assert on
+
+
 @pytest.mark.hf_only("CPM and HF interference presets")
 @pytest.mark.parametrize("kind", ["carriers", "edge", "qrm_wide", "imp_long", "carrier_1500", "ssb_400_2200"])
 def test_interference_does_not_stick_busy(kind):
