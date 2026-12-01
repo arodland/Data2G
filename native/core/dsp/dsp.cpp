@@ -159,9 +159,15 @@ std::vector<cdouble> fftconvolve_valid(std::span<const cdouble> a, std::span<con
 
 void mix_symbols(std::span<const double> x, std::int64_t start, int n_sym, std::size_t T, double freq_hz, double fs,
                  cdouble* dst) {
+    constexpr std::int64_t BLK = 64;
     const double w = (-2.0 * std::numbers::pi) * freq_hz;
-    const double dw = w / fs;
-    const double dr = std::cos(dw), di = std::sin(dw);
+    double arg_k[BLK], tab_r[BLK], tab_i[BLK];
+    for (std::int64_t k = 0; k < BLK; ++k) {
+        const double ak = w * (static_cast<double>(k) / fs);
+        arg_k[k] = ak;
+        tab_r[k] = std::cos(ak);
+        tab_i[k] = std::sin(ak);
+    }
     const std::int64_t len = static_cast<std::int64_t>(x.size());
     const std::int64_t Ti = static_cast<std::int64_t>(T);
     for (int r = 0; r < n_sym; ++r) {
@@ -169,20 +175,23 @@ void mix_symbols(std::span<const double> x, std::int64_t start, int n_sym, std::
         const std::int64_t s_begin = std::max<std::int64_t>(0, sym_start);
         const std::int64_t s_end = std::min<std::int64_t>(len, sym_start + Ti);
         cdouble* out = dst + static_cast<std::size_t>(r) * T;
-        double cr = 1.0, ci = 0.0;
-        for (std::int64_t s = s_begin; s < s_end; ++s) {
-            if (((s - s_begin) & 63) == 0) {
-                const double arg = w * (static_cast<double>(s) / fs);
-                cr = std::cos(arg);
-                ci = std::sin(arg);
-            } else {
-                const double nr = cr * dr - ci * di;
-                const double ni = cr * di + ci * dr;
-                cr = nr;
-                ci = ni;
+        for (std::int64_t s0 = s_begin; s0 < s_end; s0 += BLK) {
+            const double arg0 = w * (static_cast<double>(s0) / fs);
+            const double ar = std::cos(arg0), ai = std::sin(arg0);
+            const std::int64_t n = std::min(BLK, s_end - s0);
+            const double* xp = x.data() + static_cast<std::size_t>(s0);
+            cdouble* op = out + static_cast<std::size_t>(s0 - sym_start);
+            for (std::int64_t k = 0; k < n; ++k) {
+                const double cr0 = ar * tab_r[k] - ai * tab_i[k];
+                const double ci0 = ar * tab_i[k] + ai * tab_r[k];
+                // First-order phase correction for floating-point rounding between w*(s0/fs)+w*(k/fs)
+                // and w*((s0+k)/fs): |delta| ~ 1e-12, so delta^2/2 ~ 1e-24 (matches per-sample cos/sin to ~1 ULP).
+                const double delta = (w * (static_cast<double>(s0 + k) / fs) - arg0) - arg_k[k];
+                const double cr = cr0 - delta * ci0;
+                const double ci = ci0 + delta * cr0;
+                const double v = xp[k];
+                op[k] = {v * cr, v * ci};
             }
-            const double v = x[static_cast<std::size_t>(s)];
-            out[static_cast<std::size_t>(s - sym_start)] = {v * cr, v * ci};
         }
     }
 }
