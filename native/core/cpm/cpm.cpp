@@ -42,30 +42,41 @@ double logaddexp(double x, double y) {
     return d;
 }
 
-// Mix real samples x[start .. start + N) down by freq_hz into zero-initialized dst[0..N),
-// re-anchoring the complex oscillator every 64 samples (within ~1e-14 of per-sample cos/sin).
-void mix_reanchored(std::span<const double> x, std::int64_t start, std::size_t N, double freq_hz, cdouble* dst) {
+// Mix n_sym contiguous symbols of T real samples each from x[start + r*T ..) down by freq_hz into
+// zero-initialized dst, re-anchoring the complex oscillator every 64 samples within each symbol
+// (within ~1e-14 of per-sample cos/sin, and bit-identical whether symbols are mixed one-by-one or together).
+void mix_symbols(std::span<const double> x, std::int64_t start, int n_sym, std::size_t T, double freq_hz,
+                 cdouble* dst) {
     const double w = (-2.0 * PI) * freq_hz;
     const double dw = w / FS;
     const double dr = std::cos(dw), di = std::sin(dw);
     const std::int64_t len = static_cast<std::int64_t>(x.size());
-    const std::int64_t s_begin = std::max<std::int64_t>(0, start);
-    const std::int64_t s_end = std::min<std::int64_t>(len, start + static_cast<std::int64_t>(N));
-    double cr = 1.0, ci = 0.0;
-    for (std::int64_t s = s_begin; s < s_end; ++s) {
-        if (((s - s_begin) & 63) == 0) {
-            const double arg = w * (static_cast<double>(s) / FS);
-            cr = std::cos(arg);
-            ci = std::sin(arg);
-        } else {
-            const double nr = cr * dr - ci * di;
-            const double ni = cr * di + ci * dr;
-            cr = nr;
-            ci = ni;
+    const std::int64_t Ti = static_cast<std::int64_t>(T);
+    for (int r = 0; r < n_sym; ++r) {
+        const std::int64_t sym_start = start + static_cast<std::int64_t>(r) * Ti;
+        const std::int64_t s_begin = std::max<std::int64_t>(0, sym_start);
+        const std::int64_t s_end = std::min<std::int64_t>(len, sym_start + Ti);
+        cdouble* out = dst + static_cast<std::size_t>(r) * T;
+        double cr = 1.0, ci = 0.0;
+        for (std::int64_t s = s_begin; s < s_end; ++s) {
+            if (((s - s_begin) & 63) == 0) {
+                const double arg = w * (static_cast<double>(s) / FS);
+                cr = std::cos(arg);
+                ci = std::sin(arg);
+            } else {
+                const double nr = cr * dr - ci * di;
+                const double ni = cr * di + ci * dr;
+                cr = nr;
+                ci = ni;
+            }
+            const double v = x[static_cast<std::size_t>(s)];
+            out[static_cast<std::size_t>(s - sym_start)] = {v * cr, v * ci};
         }
-        const double v = x[static_cast<std::size_t>(s)];
-        dst[static_cast<std::size_t>(s - start)] = {v * cr, v * ci};
     }
+}
+
+void mix_reanchored(std::span<const double> x, std::int64_t start, std::size_t N, double freq_hz, cdouble* dst) {
+    mix_symbols(x, start, 1, N, freq_hz, dst);
 }
 
 // rows x T complex, contiguous -> each row's forward FFT (numpy's fft, axis=1).
@@ -536,7 +547,7 @@ std::vector<double> modulate(const Spec& s, const std::vector<std::vector<std::u
 Mat<double> energies(const Grid& g, std::span<const double> x, std::int64_t start, int n_sym, double cfo, int extra) {
     const std::size_t T = g.T, N = static_cast<std::size_t>(n_sym) * T;
     std::vector<cdouble> z(N);
-    mix_reanchored(x, start, N, g.f0 - extra * g.rate + cfo, z.data());
+    mix_symbols(x, start, n_sym, T, g.f0 - extra * g.rate + cfo, z.data());
     return tone_energy(g, z, n_sym, g.m + 2 * extra);
 }
 
@@ -1784,22 +1795,121 @@ void Stream::feed(std::span<const double> more) {
     advance();
 }
 
+void Stream::init_state() {
+    const Grid& g = grid_of(*lock_.spec);
+    layout_ = layout(g, stream_symbols(g, lock_.n_data, lock_.dup));
+    rows_ = slot_rows(g, lock_.n_data, lock_.dup);
+    const int n_ctl = 1 + lock_.dup;
+    const int n_cw = n_ctl + lock_.n_data;
+    slot_e_off_.resize(static_cast<std::size_t>(n_cw));
+    std::size_t off = 0;
+    for (int k = 0; k < n_cw; ++k) {
+        slot_e_off_[static_cast<std::size_t>(k)] = off;
+        off += rows_[static_cast<std::size_t>(k)].size();
+    }
+    const std::size_t gm = static_cast<std::size_t>(g.m);
+    E_all_ = Mat<double>(static_cast<std::size_t>(layout_.n), gm, 0.0);
+    r_ = Received{lock_.spec,
+                  n_cw,
+                  n_ctl,
+                  lock_.dup,
+                  std::vector<std::vector<double>>(static_cast<std::size_t>(n_cw)),
+                  Mat<double>(layout_.data_rows.size(), gm, 0.0),
+                  lock_.cfo,
+                  lock_.start,
+                  lock_.header_end,
+                  coherent(g) ? Mat<cdouble>(static_cast<std::size_t>(layout_.n) * static_cast<std::size_t>(g.L), gm, 0.0)
+                              : Mat<cdouble>{},
+                  {},
+                  lock_.connect_hash};
+    slot_done_.assign(static_cast<std::size_t>(n_cw), false);
+    ctl_coh_done_.assign(static_cast<std::size_t>(n_ctl), false);
+    r_done_ = 0;
+}
+
+void Stream::compute_rows(int target) {
+    if (target <= r_done_) return;
+    const Grid& g = grid_of(*lock_.spec);
+    const int count = target - r_done_;
+    const std::int64_t chunk_start = at_->first + static_cast<std::int64_t>(r_done_) * g.T;
+    const std::size_t gl = static_cast<std::size_t>(g.L), gm = static_cast<std::size_t>(g.m);
+    if (coherent(g)) {
+        const Mat<cdouble> Zc = bins(g, x_, chunk_start, count, at_->second);
+        std::copy(Zc.data.begin(), Zc.data.end(), r_.Z[static_cast<std::size_t>(r_done_) * gl]);
+        for (int i = 0; i < count; ++i) {
+            const std::size_t r = static_cast<std::size_t>(r_done_ + i);
+            double* er = E_all_[r];
+            for (std::size_t l = static_cast<std::size_t>(g.guard); l < gl; ++l) {
+                const cdouble* zr = r_.Z[r * gl + l];
+                for (std::size_t k = 0; k < gm; ++k) {
+                    const double e = zr[k].real() * zr[k].real() + zr[k].imag() * zr[k].imag();
+                    er[k] = l == static_cast<std::size_t>(g.guard) ? e : er[k] + e;
+                }
+            }
+        }
+    } else {
+        const Mat<double> Ec = energies(g, x_, chunk_start, count, at_->second);
+        std::copy(Ec.data.begin(), Ec.data.end(), E_all_[static_cast<std::size_t>(r_done_)]);
+    }
+    r_done_ = target;
+}
+
+void Stream::finalize_slots(bool all) {
+    const Grid& g = grid_of(*lock_.spec);
+    const int n_ctl = 1 + lock_.dup;
+    const int n_cw = n_ctl + lock_.n_data;
+    const std::size_t gm = static_cast<std::size_t>(g.m);
+    for (int k = 0; k < n_cw; ++k) {
+        const auto ku = static_cast<std::size_t>(k);
+        if (slot_done_[ku]) continue;
+        const auto& sr = rows_[ku];
+        if (!all && !sr.empty() && sr.back() >= r_done_) continue;
+        Mat<double> part(sr.size(), gm);
+        const std::size_t e_off = slot_e_off_[ku];
+        for (std::size_t i = 0; i < sr.size(); ++i) {
+            const double* src = E_all_[static_cast<std::size_t>(sr[i])];
+            std::copy_n(src, gm, part[i]);
+            std::copy_n(src, gm, r_.E[e_off + i]);
+        }
+        r_.soft[ku] = k < n_ctl ? llrs(g, part) : symbol_ll(g, part);
+        slot_done_[ku] = true;
+    }
+    if (coherent(g) && coh_ctl()) {
+        const int ws = (coh_w(g) + g.L - 1) / g.L;
+        for (int k = 0; k < n_ctl; ++k) {
+            const auto ku = static_cast<std::size_t>(k);
+            if (!slot_done_[ku] || ctl_coh_done_[ku]) continue;
+            const auto& sr = rows_[ku];
+            const int b = sr.empty() ? 0 : std::min(layout_.n, sr.back() + 1 + ws);
+            if (!all && r_done_ < b) continue;
+            if (!ctl_square(g, r_.E, k)) r_.soft[ku] = dd_soft(r_, dd_metric(r_, {}, k), k);
+            ctl_coh_done_[ku] = true;
+        }
+    }
+}
+
 void Stream::advance() {
     const Grid& g = grid_of(*lock_.spec);
     const auto len = static_cast<std::int64_t>(x_.size());
-    if (!at_ && len >= refine_need_)
+    if (!at_ && len >= refine_need_) {
         at_ = refine(g, x_, lock_.start, lock_.cfo, *lock_.spec, lock_.n_data, lock_.dup, lock_.connect_hash);
-    if (!at_ || !pass_) return;
+        init_state();
+    }
+    if (!at_) return;
+    const std::int64_t avail = len >= at_->first ? (len - at_->first) / g.T : 0;
+    const int target = static_cast<int>(std::min<std::int64_t>(layout_.n, avail));
+    if (target > r_done_) {
+        compute_rows(target);
+        finalize_slots(false);
+    }
+    if (!pass_) return;
     const int n_ctl = 1 + lock_.dup;
-    const auto rows = slot_rows(g, lock_.n_data, lock_.dup);
-    const int n = layout(g, stream_symbols(g, lock_.n_data, lock_.dup)).n;
-    std::optional<Received> r;
+    const int ws = (coh_w(g) + g.L - 1) / g.L;
     for (int k = n_ctl; k < n_ctl + lock_.n_data; ++k) {
         if (passes_.count(k)) continue;
-        const std::int64_t b = std::min(n, rows[k].back() + 1 + (coh_w(g) + g.L - 1) / g.L);  // dd_metric's window
-        if (len < at_->first + b * g.T) break;  // its rows and its metric's window are not all in yet
-        if (!r) r = receive_refined(x_, lock_, *at_);  // rows past the audio read as zeros; this slot's don't
-        Pass p = pass_(*r, k, earlier_);
+        const int b = std::min(layout_.n, rows_[static_cast<std::size_t>(k)].back() + 1 + ws);  // dd_metric's window
+        if (r_done_ < b) break;  // its rows and its metric's window are not all in yet
+        Pass p = pass_(r_, k, earlier_);
         if (!p.post.empty()) earlier_[k] = p.post;
         passes_[k] = std::move(p);
     }
@@ -1807,10 +1917,14 @@ void Stream::advance() {
 
 Received Stream::finish() {
     const Grid& g = grid_of(*lock_.spec);
-    if (!at_) at_ = refine(g, x_, lock_.start, lock_.cfo, *lock_.spec, lock_.n_data, lock_.dup, lock_.connect_hash);
-    Received r = receive_refined(x_, lock_, *at_);
-    r.passes = std::move(passes_);
-    return r;
+    if (!at_) {
+        at_ = refine(g, x_, lock_.start, lock_.cfo, *lock_.spec, lock_.n_data, lock_.dup, lock_.connect_hash);
+        init_state();
+    }
+    compute_rows(layout_.n);
+    finalize_slots(true);
+    r_.passes = std::move(passes_);
+    return std::move(r_);
 }
 
 // --- coherent detection ---
@@ -1907,7 +2021,7 @@ bool coh2d() {
 Mat<cdouble> bins(const Grid& g, std::span<const double> x, std::int64_t start, int n_sym, double cfo) {
     const std::size_t T = g.T, N = static_cast<std::size_t>(n_sym) * T;
     std::vector<cdouble> z(N);
-    mix_reanchored(x, start, N, g.f0 + cfo, z.data());
+    mix_symbols(x, start, n_sym, T, g.f0 + cfo, z.data());
     const std::size_t rows = static_cast<std::size_t>(n_sym) * g.L, ns = nsub(g);  // a wide grid: its sub-windows
     const auto F = fft_rows(z, rows, ns);
     Mat<cdouble> out(rows, g.m);

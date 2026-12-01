@@ -388,13 +388,23 @@ public:
     int passes_made() const { return static_cast<int>(passes_.size()); }
 
 private:
+    void init_state();
+    void compute_rows(int target);
+    void finalize_slots(bool all);
     void advance();
     std::vector<double> x_;
     Lock lock_;
     PassFn pass_;
     std::optional<std::pair<std::int64_t, double>> at_;
     std::int64_t refine_need_;  // x_ size refine needs
-    std::vector<std::int64_t> slot_need_;  // per data slot (index 0 = first data slot): x_ size its pass needs
+    Layout layout_;
+    std::vector<std::vector<int>> rows_;
+    std::vector<std::size_t> slot_e_off_;  // per slot: starting row offset in r_.E
+    int r_done_ = 0;
+    Mat<double> E_all_;
+    Received r_{};
+    std::vector<bool> slot_done_;
+    std::vector<bool> ctl_coh_done_;
     std::map<int, Pass> passes_;
     Posts earlier_;
 };
