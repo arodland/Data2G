@@ -278,6 +278,7 @@ void bind_cpm(py::module_& m) {
         for (const auto& s : cpm::receive(view(x), l).soft) out.append(np(s));
         return out;
     });
+    c.def("coh2d", &cpm::coh2d);
     c.def("bins", [](const std::string& g, const In<double>& x, long start, int n_sym, double cfo) {
         return np(cpm::bins(grid(g), view(x), start, n_sym, cfo));
     });

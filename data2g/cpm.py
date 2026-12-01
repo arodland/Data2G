@@ -1713,6 +1713,67 @@ COH_PREGATE = (12.0, 10.0)
 # within +-0.12 (after the data's DD, as ModemRx's soft then gives it:
 # awgn -1.70, -1.89, -1.13). DATA2G_CPM_COH_CTL=0: the square law.
 COH_CTL = os.environ.get("DATA2G_CPM_COH_CTL", "1") == "1"
+# 2D Slepian (time, tone) LOO channel estimation in coh_metric (#363).
+# Tuned on paired scripts/loss_study.py fading cells on master (seeds 7000..7019, confirmed 7500..7519).
+# On next (20 seeds x 600 s from 7000, PEP 5, native, DD unbudgeted): mpp -16 +17.9%, -14 +30.8%, -12 +9.0%,
+# mpd -13 +9.4%, mpg -10 +8.7%, no cell worse. Wide grids (leave-one-symbol-out, same row constants: c8w50's
+# rows are c8r50's symbols): fsk8w50 10% points (scripts/ladder_study.py, seed 9100) mpp -0.75 / -1.13 dB,
+# mpd -0.38 / -0.19 dB (r1/3, r1/2), awgn and mpg unchanged. DATA2G_CPM_COH2D=1 (default); any other value disables.
+COH2D = os.environ.get("DATA2G_CPM_COH2D", "1") == "1"
+COH2D_MIN_ROWS = 12  # minimum window length (symbols) to enable 2D estimation
+COH2D_NEAR_TONE_STEP = 2  # max |d| tone jump for near-tone residual CFO estimate
+COH2D_MIN_NEAR_PAIRS = 4  # min near-tone pairs needed to estimate nu_sel
+COH2D_FAST_W = 3  # fast exponential flat kernel half-width (rows)
+COH2D_FAST_TAU = 1.5  # fast exponential flat kernel decay (rows)
+COH2D_TIE_REL = 1e-9  # relative LOO-loss margin to replace incumbent (Python/C++ tie-breaking parity)
+COH2D_DELAY_S = 0.0035  # nominal multipath delay spread (s) for m <= 16 (bw = delay * df_hz cycles/tone)
+COH2D_NARROW_SLOW = (12, 6.0, 4, 0.30)  # (W rows, tau rows, D basis, lam ridge) for m <= 16 slow fading
+COH2D_NARROW_FAST = (5, 2.2, 3, 0.45)  # (W rows, tau rows, D basis, lam ridge) for m <= 16 fast fading
+COH2D_WIDE_SLOW = (18, 8.0, 5, 0.08, 0.35)  # (W, tau, D, bw cycles/tone, lam) for m > 16 slow fading
+COH2D_WIDE_FAST = (12, 5.0, 9, 0.15, 0.50)  # (W, tau, D, bw cycles/tone, lam) for m > 16 fast fading
+
+
+@lru_cache(maxsize=None)
+def _slepian_basis(m: int, d_dim: int, bw: float) -> np.ndarray:
+    """Top `d_dim` real Slepian sequences on `m` tones for normalized delay
+    half-width `bw` (cycles/tone), scaled to column norm sqrt(m)."""
+    idx = np.arange(m, dtype=np.float64)
+    C = np.sinc(2.0 * bw * (idx[:, None] - idx[None, :]))
+    _, vecs = np.linalg.eigh(C)
+    return vecs[:, -d_dim:][:, ::-1] * np.sqrt(m)
+
+
+def _loo_conv(x: np.ndarray, kern: np.ndarray, L: int = 1) -> np.ndarray:
+    """x (n, ...) convolved over rows with the symmetric kern (2W + 1, centre 0),
+    leaving out row i's own symbol (L rows, a wide grid's sub-windows)."""
+    W, n = len(kern) // 2, len(x)
+    y = np.stack([np.convolve(c, kern, "full")[W:W + n] for c in x.reshape(n, -1).T], axis=1).reshape(x.shape)
+    i = np.arange(n)
+    for dj in range(1, min(L, W + 1)):  # the own symbol's other rows: i +- dj within i's L-row block
+        for sgn in (-1, 1):
+            j = i + sgn * dj
+            ok = (j >= 0) & (j < n) & (j // L == i // L)
+            y[ok] -= kern[W + sgn * dj] * x[j[ok]]
+    return y
+
+
+def _loo_slepian(Z: np.ndarray, Pw: np.ndarray, W: int, tau: float, Phi: np.ndarray, lam: float,
+                 L: int = 1) -> np.ndarray:
+    """Leave-one-symbol-out 2D time-frequency channel estimate on real Slepian basis Phi."""
+    n = len(Z)
+    D = Phi.shape[1]
+    kern = np.exp(-np.abs(np.arange(-W, W + 1, dtype=np.float64)) / tau)
+    kern[W] = 0.0
+    b_row = (Pw * Z) @ Phi  # (n, D) complex
+    G_row = np.einsum("jk,ka,kb->jab", Pw, Phi, Phi)  # (n, D, D) real symmetric
+    B_re = _loo_conv(b_row.real, kern, L)
+    B_im = _loo_conv(b_row.imag, kern, L)
+    G_sum = _loo_conv(G_row, kern, L)
+    G_reg = G_sum + lam * np.eye(D)[None]
+    rhs = np.stack([B_re, B_im], axis=-1)  # (n, D, 2)
+    sol = np.linalg.solve(G_reg, rhs)
+    c = sol[..., 0] + 1j * sol[..., 1]
+    return c @ Phi.T
 
 
 def bins(g: Grid, x: np.ndarray, start: int, n_sym: int, cfo: float) -> np.ndarray:
@@ -1730,21 +1791,31 @@ def bins(g: Grid, x: np.ndarray, start: int, n_sym: int, cfo: float) -> np.ndarr
 def coh_metric(Z: np.ndarray, P: np.ndarray, W: int, n0: float, L: int = 1) -> np.ndarray:
     """(n, m) complex bins of consecutive rows and P (n, m) the probability
     of each tone sent (one-hot where known) -> (n, m) tone log-likelihoods,
-    coherent: Z_k = h_i + CN(0, N0 + s2) on the sent tone, noise alone
-    elsewhere, h_i = sum over rows j != i within +-W of sum_k P_j(k) Z_j[k],
-    s2 its error (the residual's mean less N0). The residual timing's
+    coherent: Z_k = h_{i,k} + CN(0, N0 + s2) on the sent tone, noise alone
+    elsewhere, s2 its error (the residual's mean less N0). The residual timing's
     per-tone phase ramp and the residual CFO come out first, from the
     decided tones' consecutive pairs weighted by their probabilities.
     L > 1 (a wide grid): Z's rows are sub-windows, L a symbol, P a row per
     symbol; h_i leaves out row i's whole symbol (its tone is the unknown),
-    and a symbol's rows' log-likelihoods are summed: (n / L, m)."""
+    and a symbol's rows' log-likelihoods are summed: (n / L, m).
+
+    For slot metrics (W > COH_HDR_W, n >= COH2D_MIN_ROWS symbols,
+    DATA2G_CPM_COH2D=1 (default); any other value disables), selects by
+    leave-one-symbol-out error among the +-W flat boxcar, a fast exponential
+    flat kernel, and two real-Slepian delay-subspace ridge predictors using
+    near-tone (|d| <= 2) CFO, whitened by tone_floors when a carrier is
+    present, with closed-form LOO Stein shrinkage toward the boxcar (#363).
+    Window and decay constants count rows (a wide grid's sub-windows, as long
+    as its narrow twin's symbols). Header reads (W <= COH_HDR_W) stay on the
+    flat boxcar unchanged."""
     if L > 1:
         P = np.repeat(P, L, axis=0)
-    n, m = Z.shape
+    Z0 = Z
+    n, m = Z0.shape
     r = np.arange(n)
     t = P.argmax(axis=1)
     c = P[r, t]
-    a = Z[r, t]
+    a = Z0[r, t]
     d = np.diff(t)
     p = a[1:] * np.conj(a[:-1]) * c[1:] * c[:-1]  # ~ exp(i (nu - 2 pi d delta))
     grid = np.linspace(-0.5, 0.5, 401)
@@ -1752,24 +1823,69 @@ def coh_metric(Z: np.ndarray, P: np.ndarray, W: int, n0: float, L: int = 1) -> n
     q = np.zeros(len(dv), complex)
     np.add.at(q, inv, p)
     delta = grid[np.argmax(np.abs(np.exp(2j * np.pi * np.outer(grid, dv)) @ q))]
-    nu = np.angle(np.sum(p * np.exp(2j * np.pi * delta * d)))
-    Z = Z * np.exp(2j * np.pi * delta * np.arange(m))[None] * np.exp(-1j * nu * r)[:, None]
+    p_rot = p * np.exp(2j * np.pi * delta * d)
+    nu = np.angle(np.sum(p_rot))
+    tone_rot = np.exp(2j * np.pi * delta * np.arange(m))[None]
+    Z = Z0 * tone_rot * np.exp(-1j * nu * r)[:, None]
+    Ez = _sq(Z)
+    nb = tone_floors(Ez, n0)
     a = (P * Z).sum(axis=1)
-    k = np.ones(2 * W + 1)
-    if L == 1:
-        k[W] = 0.0
-        h = np.convolve(a, k, "same") / np.maximum(np.convolve(np.ones(n), k, "same"), 1)
-    else:
+    k0 = np.ones(2 * W + 1)
+
+    def boxcar(a):  # the mean over rows j outside row i's symbol within +-W
+        if L == 1:
+            k0[W] = 0.0
+            return np.convolve(a, k0, "full")[W:W + n] / np.maximum(np.convolve(np.ones(n), k0, "full")[W:W + n], 1)
         own = np.repeat(a.reshape(-1, L).sum(axis=1), L)
-        h = (np.convolve(a, k, "same") - own) / np.maximum(np.convolve(np.ones(n), k, "same") - L, 1)
-    res = _sq(Z - h[:, None])
-    nb = tone_floors(_sq(Z), n0)  # (a wide grid's rows are sub-windows: one exponential each)
+        return (np.convolve(a, k0, "same") - own) / np.maximum(np.convolve(np.ones(n), k0, "same") - L, 1)
+
+    h_base = boxcar(a)[:, None]
+    H = h_base
+    if COH2D and W > COH_HDR_W and n >= COH2D_MIN_ROWS * L:
+        Pw = P if nb is None else P * (n0 / nb)[None]
+        near = np.abs(d) <= COH2D_NEAR_TONE_STEP
+        if int(near.sum()) >= COH2D_MIN_NEAR_PAIRS:
+            nu_sel = np.angle(np.sum(p_rot[near]))
+            Z_sel = Z0 * tone_rot * np.exp(-1j * nu_sel * r)[:, None]
+        else:
+            Z_sel = Z
+        wf = min(W, COH2D_FAST_W)
+        k1 = np.exp(-np.abs(np.arange(-wf, wf + 1, dtype=np.float64)) / COH2D_FAST_TAU)
+        k1[wf] = 0.0
+        h1 = (_loo_conv((Pw * Z).sum(axis=1), k1, L) / np.maximum(_loo_conv(Pw.sum(axis=1), k1, L), 1e-9))[:, None]
+        if m <= 16:
+            bw = COH2D_DELAY_S * (50.0 if m <= 8 else 25.0)
+            w2, t2, d2, l2 = COH2D_NARROW_SLOW
+            w3, t3, d3, l3 = COH2D_NARROW_FAST
+            h2 = _loo_slepian(Z_sel, Pw, min(n - 1, w2), t2, _slepian_basis(m, min(m, d2), bw), l2, L)
+            h3 = _loo_slepian(Z_sel, Pw, min(n - 1, w3), t3, _slepian_basis(m, min(m, d3), bw), l3, L)
+        else:
+            w2, t2, d2, bw2, l2 = COH2D_WIDE_SLOW
+            w3, t3, d3, bw3, l3 = COH2D_WIDE_FAST
+            h2 = _loo_slepian(Z_sel, Pw, min(n - 1, w2), t2, _slepian_basis(m, d2, bw2), l2, L)
+            h3 = _loo_slepian(Z_sel, Pw, min(n - 1, w3), t3, _slepian_basis(m, d3, bw3), l3, L)
+        cands = [(Z, np.broadcast_to(h_base, (n, m))), (Z, np.broadcast_to(h1, (n, m))), (Z_sel, h2), (Z_sel, h3)]
+        losses = [float(np.mean((Pw * _sq(Zc - hc)).sum(axis=1))) for Zc, hc in cands]
+        best_idx = 0
+        best_loss = losses[0]
+        for i in range(1, len(losses)):
+            if losses[i] < best_loss * (1.0 - COH2D_TIE_REL):
+                best_idx = i
+                best_loss = losses[i]
+        if best_idx > 0:
+            Z, hb = cands[best_idx]
+            hb0 = boxcar((P * Z).sum(axis=1))[:, None] if Z is Z_sel else h_base
+            diff = hb - hb0
+            num = float(np.real(np.sum(Pw * (Z - hb0) * np.conj(diff))))
+            den = float(np.sum(Pw * _sq(diff)))
+            H = hb0 + np.clip(num / max(den, 1e-30), 0.0, 1.0) * diff
+    res = _sq(Z - H)
     if nb is not None:  # per-tone floors: Z_k = h_i + CN(0, N_k + s2) on the sent tone, CN(0, N_k) elsewhere
         s2 = max(float(np.mean((P * (res - nb[None])).sum(axis=1))), n0 * 1e-3)
-        M = _sq(Z) / nb - res / (nb + s2) - np.log1p(s2 / nb)
+        M = Ez / nb - res / (nb + s2) - np.log1p(s2 / nb)
     else:
         v = max(float(np.mean((P * res).sum(axis=1))), n0 * (1 + 1e-3))
-        M = _sq(Z) / n0 - res / v
+        M = Ez / n0 - res / v
     return M if L == 1 else M.reshape(-1, L, m).sum(axis=1)
 
 

@@ -401,6 +401,8 @@ void Engine::new_session() {
     session_->set_chat(chat_);
     session_->nods = nods_;
     session_->nofront = nofront_;
+    session_->tx_const_env = tx_const_env_;
+    session_->policy->set_tx_const_env(tx_const_env_ && (SUPPORTED_REQ & REQ_TX_CONST_ENV));
     if (idle_close_) session_->tune.idle_close_s = *idle_close_;
     session_->accept_connect = accept_connect;
     store_.clear();
@@ -415,6 +417,14 @@ void Engine::set_nods(bool on) {
 void Engine::set_nofront(bool on) {
     nofront_ = on;
     if (!session_->station) session_->nofront = on;  // no station yet: this session's too
+}
+
+void Engine::set_tx_const_env(bool on) {
+    tx_const_env_ = on;
+    if (!session_->station) {
+        session_->tx_const_env = on;  // no station yet: this session's too (and CQ/ID frames while idle)
+        session_->policy->set_tx_const_env(on && (SUPPORTED_REQ & REQ_TX_CONST_ENV));
+    }
 }
 
 void Engine::listen(bool on) {
@@ -564,7 +574,7 @@ void Engine::probe_check(double t) {
 TxBurstPtr Engine::open_frame(int cap, int ext, const Bytes& body) const {
     const std::string mode = session_->policy->connect_mode(cap, 0, false);
     Control ctl{Core{.ftype = SESSION}, {{ext, body}}};
-    const auto payloads = ctl.pack(session_->policy->payload_bytes(mode));
+    const auto payloads = ctl.pack(session_->policy->ctl_payload_bytes(mode));
     auto b = std::make_shared<TxBurst>();
     b->submode = mode;
     b->cap = cap;
@@ -1578,7 +1588,7 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
             return;
         }
     }
-    if (cq(rx, &ev, t)) return;
+    if (cq(rx, &ev)) return;
     // a whole codeword under another key: its measurements and its loss are not my peer's
     if (!ours && rx.converged(0, false) && session_->foreign(rx)) {
         log_write(LOG, INFO, format("RX %s x%d: another station's", rx.submode().c_str(), rx.n_cw()));
@@ -1631,7 +1641,7 @@ std::vector<TxBurstPtr> Engine::kiss_burst(std::int64_t k, bool busy) {
 // A CQ frame (notified: CQFRAME call cap) or an ID frame (ID call key)? Then
 // nothing else to do. A malformed one (docs/arq.md §4) is dropped as if it
 // had not decoded.
-bool Engine::cq(ModemRx& rx, const receiver::BurstEvent* ev, double t) {
+bool Engine::cq(ModemRx& rx, const receiver::BurstEvent* ev) {
     const auto first = rx.decode(0, ctl_mask(0, 0, 0), 0, nullptr);
     if (!first) return false;
     const Core core = Core::unpack(*first);

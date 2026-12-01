@@ -231,7 +231,8 @@ int main() {
         const auto i1 = frame("KC2G", "W1AW", 0x00, "connected hello");
         a.enqueue(i1);
         auto [b1, f1] = over_air(a, b, 1);
-        check::is_true(b1->submode == "qpsk-r1/5" && f1 == Got{{0, i1, 0}}, "no report yet: broadcast");
+        const Got want1{{0, i1, 0}};
+        check::is_true(b1->submode == "qpsk-r1/5" && f1 == want1, "no report yet: broadcast");
         b.enqueue(frame("W1AW", "KC2G", 0x21, ""));
         auto [b2, f2] = over_air(b, a, 2);
         check::equal(static_cast<int>(f2.size()), 1, "the RR crosses with its report");

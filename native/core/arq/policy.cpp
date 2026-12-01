@@ -1,12 +1,13 @@
 #include "arq/policy.hpp"
 
 #include <algorithm>
-#include <tuple>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <set>
 #include <stdexcept>
+#include <tuple>
 
 #include "cpm/cpm.hpp"
 #include "dsp/dsp.hpp"
@@ -71,10 +72,15 @@ bool is_robust(std::string_view submode) {
     return std::find(m.begin(), m.end(), submode) != m.end();
 }
 
-std::string_view connect_mode(int cap, int tries, bool last) {
+std::string_view connect_mode(int cap, int tries, bool last, bool const_env) {
     cap_hz(cap);
     // policy.py connect_mode: the retries in CONNECT_SEQ's modes in turn, its last past its end; `last`, the
     // host's last try, in its last letter's once one retry went ahead (master's: ROBUST_FAST)
+    if (const_env && config::PROFILE != "fm") {
+        const auto& c = robust().connects;
+        if (last && tries >= 2) return c.back();
+        return c[static_cast<std::size_t>(std::min<int>(tries, static_cast<int>(c.size()) - 1))];
+    }
     if (tries) {
         const auto& c = robust().connects;
         if (last && tries >= 2) return c.back();
@@ -98,6 +104,7 @@ int slots_for(const Mode& m, double seconds, bool data, bool dup, bool front) {
 std::pair<std::string_view, int> GearShifter::choose(const StationView& st, int escalation) const {
     const auto rec = st.pending ? st.peer_recommend : st.peer_reply_recommend;
     const auto ok = allowed(st.cap);
+    const bool ce = tx_const_env && config::PROFILE != "fm";
     // escalation 1 and 3: the peer's reply mode; 2: ALT_POLL; 4 on, answering
     // the peer's robust poll, or my floor there with no data: control only in
     // ROBUST_CONNECT (policy.py)
@@ -105,25 +112,29 @@ std::pair<std::string_view, int> GearShifter::choose(const StationView& st, int 
     if (escalation && heard && is_robust(*heard))  // the peer's robust poll: answered in its mode
         return {mode_at(*heard).name, 1};
     if (escalation >= ROBUST_ESCALATION || robust_floor) return {robust_mode(), 1};
-    if (escalation == 2) return {ALT_POLL, 2};
+    if (escalation == 2) return ce ? std::pair{robust_mode(), 1} : std::pair{ALT_POLL, 2};
     if (escalation) {
         const Mode* r = st.peer_reply_recommend ? decode(*st.peer_reply_recommend) : nullptr;
+        if (ce) return {r && r->is_cpm() && std::find(ok.begin(), ok.end(), r) != ok.end() ? r->name : robust_mode(), 1};
         return {r && std::find(ok.begin(), ok.end(), r) != ok.end() ? r->name : fallback(st.cap), 2};
     }
     if (!rec) {
-        // nothing recommended yet and my floor is the robust mode (session._robust_start): control only, in it
-        if (st.esc_floor >= ROBUST_ESCALATION) return {robust_mode(), 1};
+        // nothing recommended yet and my floor is the robust mode (session._robust_start), or TX is const-env only
+        if (st.esc_floor >= ROBUST_ESCALATION || ce) return {robust_mode(), 1};
         return {fallback(st.cap), 2};
     }
     const Mode* m = decode(*rec);
-    if (!m || std::find(ok.begin(), ok.end(), m) == ok.end()) return {fallback(st.cap), 2};
+    if (!m || std::find(ok.begin(), ok.end(), m) == ok.end() || (ce && !m->is_cpm()))
+        return ce ? std::pair{robust_mode(), 1} : std::pair{fallback(st.cap), 2};
     return {m->name, slots_for(*m, SIZE_S.at(st.peer_size_hint), st.pending, st.peer_wants_dup, front)};
 }
 
 int GearShifter::next_capacity(const StationView& st) const {
     const Mode* m = st.peer_recommend ? decode(*st.peer_recommend) : nullptr;
     const auto ok = allowed(st.cap);
-    if (!m || std::find(ok.begin(), ok.end(), m) == ok.end()) m = &mode_at(fallback(st.cap));
+    const bool ce = tx_const_env && config::PROFILE != "fm";
+    if (!m || std::find(ok.begin(), ok.end(), m) == ok.end() || (ce && !m->is_cpm()))
+        m = &mode_at(ce ? robust_mode() : fallback(st.cap));
     const int n = slots_for(*m, SIZE_S.at(st.peer_size_hint), true, false, front);
     return (n - ctl_slots(*m)) * payload_bytes(*m);
 }
@@ -222,8 +233,15 @@ int GearShifter::gate() const {
 }
 
 double GearShifter::reply_hold(const StationView& st, std::string_view submode) const {
-    std::vector<std::string_view> ms = {log.empty() ? fallback(st.cap) : std::string_view(log.back().reply)};
-    if (st.misses) ms.insert(ms.end(), {fallback(st.cap), ALT_POLL});
+    const bool pce = peer_const_env && config::PROFILE != "fm";
+    const std::string_view fb = pce ? robust_mode() : fallback(st.cap);
+    std::vector<std::string_view> ms = {log.empty() ? fb : std::string_view(log.back().reply)};
+    if (st.misses) {
+        if (pce)
+            for (auto m : arq::robust().modes) ms.push_back(m);
+        else
+            ms.insert(ms.end(), {fallback(st.cap), ALT_POLL});
+    }
     if (is_robust(submode) || st.esc_floor >= ROBUST_ESCALATION)
         for (auto m : arq::robust().modes) ms.push_back(m);  // one on FM (policy.py ROBUST_MODES)
     double t = 0.0;
@@ -270,13 +288,15 @@ void GearShifter::outcome(std::string_view submode, int decoded, int sent, std::
 }
 
 GearRecommendation GearShifter::recommend(const StationView& st) {
+    const bool pce = peer_const_env && config::PROFILE != "fm";
+    const std::string_view fb_name = pce ? robust_mode() : fallback(st.cap);
     if (!measured) {
-        const int fb = encode(fallback(st.cap));
+        const int fb = encode(fb_name);
         return {fb, 1, fb};
     }
     std::vector<const Mode*> cands;
     for (const Mode* s : allowed(st.cap))
-        if (outcome_knows(s->name) && (!s->is_cpm() || use_cpm)) cands.push_back(s);  // a mode added since: not until a model knows it
+        if (outcome_knows(s->name) && (pce ? s->is_cpm() : (!s->is_cpm() || use_cpm))) cands.push_back(s);  // a mode added since: not until a model knows it
     std::optional<Prev> pv;
     // older history is used as PREV_MAX_S old, not dropped (policy.py)
     if (prev) pv = Prev{prev->m, prev->band, std::min(measured_at - prev->at, PREV_MAX_S)};
@@ -389,9 +409,10 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     {  // every prediction the loops below ask for, in one batch (the weights read once);
        // predicted_at computes any other lazily (the chat size cut, the final pick)
         std::vector<std::tuple<double, double, int>> keys;
+        std::set<std::tuple<double, double, int>> seen;
         auto want = [&](const Mode& s, int n_cw, double boost = 0.0) {
             const auto key = key_of(s, n_cw, boost);
-            if (!memo.count(key) && std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+            if (!memo.count(key) && seen.insert(key).second) keys.push_back(key);
         };
         for (const Mode* s : cands) want(*s, 1);
         for (const Mode* s : data_cands)
@@ -407,10 +428,24 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         }
         std::map<double, std::vector<std::size_t>> by_shift;  // one batch per noise-rule / HARQ-boost shift
         for (std::size_t k = 0; k < keys.size(); ++k) by_shift[std::get<1>(keys[k])].push_back(k);
+        std::vector<Measured> ms;
+        std::vector<std::vector<ModeQuery>> qss;
+        std::vector<const std::vector<std::size_t>*> kss;
+        ms.reserve(by_shift.size());
+        qss.reserve(by_shift.size());
+        kss.reserve(by_shift.size());
         for (const auto& [sh, ks] : by_shift) {
+            ms.push_back(shifted(me, sh));
             std::vector<ModeQuery> qs;
+            qs.reserve(ks.size());
             for (const std::size_t k : ks) qs.push_back({std::get<0>(keys[k]), std::get<2>(keys[k])});
-            const auto got = predict_queries(shifted(me, sh), measured_band, gp, pv ? &*pv : nullptr, gated, qs);
+            qss.push_back(std::move(qs));
+            kss.push_back(&ks);
+        }
+        const auto got_all = predict_queries_batch(ms, measured_band, gp, pv ? &*pv : nullptr, gated, qss);
+        for (std::size_t b = 0; b < kss.size(); ++b) {
+            const auto& ks = *kss[b];
+            const auto& got = got_all[b];
             for (std::size_t j = 0; j < ks.size(); ++j) memo.emplace(keys[ks[j]], got[j]);
         }
     }
@@ -471,7 +506,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     }
     std::string_view best_name;
     if (!best) {
-        best_name = fallback(st.cap), best_hint = 1;
+        best_name = fb_name, best_hint = 1;
     } else {
         best_name = best->name;
         const int nb = slots_for(*best, SIZE_S[best_hint], true, false, rx_front);
@@ -479,7 +514,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         want_dup = predicted.begin()->second.first < DUP_BELOW || start_bound;
         if (reply) predicted[std::string(reply->name)] = {q_burst(*reply, 1), q_cw(*reply, 1)};
     }
-    const std::string_view reply_name = reply ? reply->name : fallback(st.cap);
+    const std::string_view reply_name = reply ? reply->name : fb_name;
     log.push_back({std::string(best_name), best_hint, std::string(reply_name)});
     peer_had_data = st.last_rx_data;
     return {encode(best_name), best_hint, encode(reply_name)};
@@ -554,6 +589,11 @@ std::string GearPolicy::measured_extra() {
 double GearPolicy::airtime(const std::string& m, int n_cw, bool dup) {
     return burst_seconds(mode_at(m), n_cw, dup, shifter.front);
 }
-std::string GearPolicy::connect_mode(int cap, int tries, bool last) { return std::string(arq::connect_mode(cap, tries, last)); }
+std::string GearPolicy::connect_mode(int cap, int tries, bool last) {
+    return std::string(arq::connect_mode(cap, tries, last, shifter.tx_const_env));
+}
+std::string GearPolicy::peer_connect_mode(int cap) {
+    return std::string(arq::connect_mode(cap, 0, false, shifter.peer_const_env));
+}
 
 }  // namespace data2g::arq

@@ -3,79 +3,104 @@
 #include <cmath>
 #include <cstddef>
 
+#include "util/simd.hpp"
+
 namespace data2g::linalg {
 
-// Complex arithmetic below is spelled out on the (re, im) pairs that
-// std::complex guarantees: without -ffast-math, operator* checks every
-// product for NaN, which keeps GCC from vectorizing the inner loops.
-
-bool cholesky(cd* a, int n) {
-    for (int j = 0; j < n; ++j) {
-        const double* rj = reinterpret_cast<const double*>(a + j * n);
-        double d = a[j * n + j].real();
-        for (int m = 0; m < j; ++m) d -= rj[2 * m] * rj[2 * m] + rj[2 * m + 1] * rj[2 * m + 1];
+namespace {
+// Right-looking outer-product Cholesky kernels (SIMD-vectorizable, exact same m = 0..j-1
+// subtraction order as left-looking -> bit-exact). No std::vector inside DATA2G_SIMD_CLONES.
+DATA2G_SIMD_CLONES bool cholesky_cd_impl(double* __restrict a, double* __restrict cr, double* __restrict ci, int n) {
+    const std::size_t un = static_cast<std::size_t>(n);
+    for (std::size_t j = 0; j < un; ++j) {
+        const double d = a[2 * (j * un + j)];
         if (!(d > 0.0)) return false;
         const double ljj = std::sqrt(d), inv = 1.0 / ljj;
-        a[j * n + j] = ljj;
-        for (int i = j + 1; i < n; ++i) {
-            double* ri = reinterpret_cast<double*>(a + i * n);
-            double re = ri[2 * j], im = ri[2 * j + 1];
-            for (int m = 0; m < j; ++m) {  // - L[i,m] * conj(L[j,m])
-                re -= ri[2 * m] * rj[2 * m] + ri[2 * m + 1] * rj[2 * m + 1];
-                im -= ri[2 * m + 1] * rj[2 * m] - ri[2 * m] * rj[2 * m + 1];
+        a[2 * (j * un + j)] = ljj;
+        a[2 * (j * un + j) + 1] = 0.0;
+        for (std::size_t i = j + 1; i < un; ++i) {
+            cr[i] = (a[2 * (i * un + j)] *= inv);
+            ci[i] = (a[2 * (i * un + j) + 1] *= inv);
+        }
+        for (std::size_t i = j + 1; i < un; ++i) {
+            const double xr = cr[i], xi = ci[i];
+            double* __restrict ri = a + 2 * i * un;
+            for (std::size_t k = j + 1; k <= i; ++k) {
+                ri[2 * k] -= xr * cr[k] + xi * ci[k];
+                ri[2 * k + 1] -= xi * cr[k] - xr * ci[k];
             }
-            ri[2 * j] = re * inv;
-            ri[2 * j + 1] = im * inv;
         }
     }
     return true;
 }
 
-void forward_solve(const cd* l, int n, cd* b, int nrhs) {
-    for (int i = 0; i < n; ++i) {
-        double* bi = reinterpret_cast<double*>(b + i * nrhs);
-        for (int j = 0; j < i; ++j) {
-            const double lr = l[i * n + j].real(), li = l[i * n + j].imag();
-            const double* bj = reinterpret_cast<const double*>(b + j * nrhs);
-            for (int c = 0; c < nrhs; ++c) {
+DATA2G_SIMD_CLONES bool cholesky_d_impl(double* __restrict a, double* __restrict c, int n) {
+    const std::size_t un = static_cast<std::size_t>(n);
+    for (std::size_t j = 0; j < un; ++j) {
+        const double d = a[j * un + j];
+        if (!(d > 0.0)) return false;
+        const double ljj = std::sqrt(d), inv = 1.0 / ljj;
+        a[j * un + j] = ljj;
+        for (std::size_t i = j + 1; i < un; ++i) c[i] = (a[i * un + j] *= inv);
+        for (std::size_t i = j + 1; i < un; ++i) {
+            const double x = c[i];
+            double* __restrict ri = a + i * un;
+            for (std::size_t k = j + 1; k <= i; ++k) ri[k] -= x * c[k];
+        }
+    }
+    return true;
+}
+
+DATA2G_SIMD_CLONES void forward_solve_cd_impl(const double* __restrict l, int n, double* __restrict b, int nrhs) {
+    const std::size_t un = static_cast<std::size_t>(n), m = static_cast<std::size_t>(nrhs);
+    for (std::size_t i = 0; i < un; ++i) {
+        double* __restrict bi = b + 2 * i * m;
+        for (std::size_t j = 0; j < i; ++j) {
+            const double lr = l[2 * (i * un + j)], li = l[2 * (i * un + j) + 1];
+            const double* __restrict bj = b + 2 * j * m;
+            for (std::size_t c = 0; c < m; ++c) {
                 bi[2 * c] -= lr * bj[2 * c] - li * bj[2 * c + 1];
                 bi[2 * c + 1] -= lr * bj[2 * c + 1] + li * bj[2 * c];
             }
         }
-        const double inv = 1.0 / l[i * n + i].real();
-        for (int c = 0; c < 2 * nrhs; ++c) bi[c] *= inv;
+        const double inv = 1.0 / l[2 * (i * un + i)];
+        for (std::size_t c = 0; c < 2 * m; ++c) bi[c] *= inv;
     }
+}
+
+DATA2G_SIMD_CLONES void forward_solve_d_impl(const double* __restrict l, int n, double* __restrict b, int nrhs) {
+    const std::size_t un = static_cast<std::size_t>(n), m = static_cast<std::size_t>(nrhs);
+    for (std::size_t i = 0; i < un; ++i) {
+        double* __restrict bi = b + i * m;
+        for (std::size_t j = 0; j < i; ++j) {
+            const double lij = l[i * un + j];
+            const double* __restrict bj = b + j * m;
+            for (std::size_t c = 0; c < m; ++c) bi[c] -= lij * bj[c];
+        }
+        const double inv = 1.0 / l[i * un + i];
+        for (std::size_t c = 0; c < m; ++c) bi[c] *= inv;
+    }
+}
+}  // namespace
+
+bool cholesky(cd* a, int n) {
+    thread_local std::vector<double> cr, ci;
+    if (static_cast<int>(cr.size()) < n) cr.resize(static_cast<std::size_t>(n)), ci.resize(static_cast<std::size_t>(n));
+    return cholesky_cd_impl(reinterpret_cast<double*>(a), cr.data(), ci.data(), n);
+}
+
+void forward_solve(const cd* l, int n, cd* b, int nrhs) {
+    forward_solve_cd_impl(reinterpret_cast<const double*>(l), n, reinterpret_cast<double*>(b), nrhs);
 }
 
 bool cholesky(double* a, int n) {
-    for (int j = 0; j < n; ++j) {
-        const double* rj = a + j * n;
-        double d = rj[j];
-        for (int m = 0; m < j; ++m) d -= rj[m] * rj[m];
-        if (!(d > 0.0)) return false;
-        const double ljj = std::sqrt(d), inv = 1.0 / ljj;
-        a[j * n + j] = ljj;
-        for (int i = j + 1; i < n; ++i) {
-            double* ri = a + i * n;
-            double s = ri[j];
-            for (int m = 0; m < j; ++m) s -= ri[m] * rj[m];
-            ri[j] = s * inv;
-        }
-    }
-    return true;
+    thread_local std::vector<double> c;
+    if (static_cast<int>(c.size()) < n) c.resize(static_cast<std::size_t>(n));
+    return cholesky_d_impl(a, c.data(), n);
 }
 
 void forward_solve(const double* l, int n, double* b, int nrhs) {
-    for (int i = 0; i < n; ++i) {
-        double* bi = b + i * nrhs;
-        for (int j = 0; j < i; ++j) {
-            const double lij = l[i * n + j];
-            const double* bj = b + j * nrhs;
-            for (int c = 0; c < nrhs; ++c) bi[c] -= lij * bj[c];
-        }
-        const double inv = 1.0 / l[i * n + i];
-        for (int c = 0; c < nrhs; ++c) bi[c] *= inv;
-    }
+    forward_solve_d_impl(l, n, b, nrhs);
 }
 
 // Cyclic Jacobi, after SSTVAE's real jacobi_eigen (native/core/modem/

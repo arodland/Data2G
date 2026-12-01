@@ -118,9 +118,14 @@ public:
     // under the universal front (front::enabled()): advertises CAP_NOFRONT unless off (a CPU-constrained
     // station that wants no detector but the front's)
     bool nofront = true;
+    // TX constant-envelope (CPM/FSK) only (issue #211): advertises REQ_TX_CONST_ENV in CONNECT / CONNECT_ACK
+    bool tx_const_env = false;
     int local_caps() const {
         return caps ? *caps
                     : ((nod_default() && nods) ? CAP_NODS : 0) | ((front::enabled() && nofront) ? CAP_NOFRONT : 0);
+    }
+    int local_req() const {
+        return req | ((tx_const_env && (SUPPORTED_REQ & REQ_TX_CONST_ENV)) ? REQ_TX_CONST_ENV : 0);
     }
     // In a session where I advertised CAP_NOFRONT: my receiver also runs its band searches.
     // session._airtime: policy->airtime for a burst with or without the universal front (an OFDM burst's

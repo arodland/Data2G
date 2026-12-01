@@ -127,7 +127,7 @@ def test_caps_and_req_negotiation_and_nak_details():
     # 2. Unknown req bit in CONNECT -> NAK_CAPS with detail = unsupported mask
     a2 = S.Session("W1AW", _ConnectPolicy(), rng=random.Random(3))
     b2 = S.Session("K2XYZ", _ConnectPolicy(), rng=random.Random(4))
-    a2.req = 0x05
+    a2.req = 0x06  # bits 1 and 2 are unsupported (bit 0 is REQ_TX_CONST_ENV)
     b2.listen()
     a2.connect("K2XYZ", 2, 0.0)
     conn2 = a2.poll(0.0)
@@ -136,9 +136,9 @@ def test_caps_and_req_negotiation_and_nak_details():
     assert b2.state == S.LISTEN and nak is not None
     ctl = F.Control.unpack([s.payload for s in nak.slots])
     kn = F.ConnectNak.unpack(ctl.ext[F.T_SESS])
-    assert kn.reason == S.NAK_CAPS and kn.detail == 0x05
+    assert kn.reason == S.NAK_CAPS and kn.detail == 0x06
     a2.on_rx(_rx(nak), 1.0)
-    assert a2.state == S.CLOSED and a2.close_reason == "CAPS 0x05"
+    assert a2.state == S.CLOSED and a2.close_reason == "CAPS 0x06"
 
     # 3. Incompatible major version -> NAK_VERSION with detail = (MIN<<4)|MAX
     b3 = S.Session("K2XYZ", _ConnectPolicy(), rng=random.Random(5))

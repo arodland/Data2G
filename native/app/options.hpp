@@ -58,6 +58,7 @@ struct Args {
     std::string pending = "all";  // arq::Engine::pending: off, fsk, ofdm, all
     bool nods = true;             // arq::Engine::set_nods: short keyed CPM replies (docs/arq.md §3b)
     bool drop_fronts = true;      // arq::Engine::set_nofront: CAP_NOFRONT, the peer's OFDM bursts without the front
+    bool tx_const_env = false;    // arq::Engine::set_tx_const_env: REQ_TX_CONST_ENV, constant-envelope TX only (#211)
     // additions
     bool decode_worker = true;
     int rx_stall_ms = 0;   // testing: the receive loop sleeps this long after every block (a busy machine)

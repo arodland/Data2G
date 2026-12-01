@@ -1424,6 +1424,7 @@ std::pair<Mat<cd>, Mat<double>> sc_refine(const Received& r, const Mat<cd>& z, c
 void sc_clear_weights() {
     std::lock_guard lk(cache_mu);
     cache.clear();
+    cache_lru.clear();
     cache_bytes = 0;
 }
 
@@ -1833,6 +1834,7 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
     }
 
     double nr_sc = n0_y / (g * g) / p_sig, nr_full = n0 / p_sig;
+    std::optional<SlepianPrep> cached_prep;
     if (!spread) {
         std::vector<double> cand;
         if (loo_rule) cand.assign(SC_SPREADS_SLOW.begin(), SC_SPREADS_SLOW.end());
@@ -1845,14 +1847,14 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
         const auto n_p_search = sc_pilot_counts(nci, search);
         enum class Mode { Joint, Sep, Slep };
         auto pick = [&](Mode mode, const std::vector<double>& cs) {
-            std::vector<Joint> fits;
-            std::optional<SlepianPrep> prep;
-            if (mode == Mode::Slep) prep = slepian_prep(o, db, sup, nr_sc, nr_full, kw_pick);
-            for (double v : cs) {
-                if (mode == Mode::Slep) fits.push_back(slepian(o, *prep, search, v, p_sig, true));
-                else if (mode == Mode::Sep) fits.push_back(separable(o, search, db, sup, v, nr_sc, nr_full, p_sig, true, kw_pick));
-                else fits.push_back(joint(o, search, db, sup, v, nr_sc, nr_full, p_sig, true, kw_pick));
-            }
+            std::vector<Joint> fits(cs.size());
+            if (mode == Mode::Slep && !cached_prep) cached_prep = slepian_prep(o, db, sup, nr_sc, nr_full, kw_pick);
+            pool::parallel_for(cs.size(), [&](size_t ci) {
+                const double v = cs[ci];
+                if (mode == Mode::Slep) fits[ci] = slepian(o, *cached_prep, search, v, p_sig, true);
+                else if (mode == Mode::Sep) fits[ci] = separable(o, search, db, sup, v, nr_sc, nr_full, p_sig, true, kw_pick);
+                else fits[ci] = joint(o, search, db, sup, v, nr_sc, nr_full, p_sig, true, kw_pick);
+            });
             std::vector<char> skip0(nc, 0);
             for (size_t k = 0; k < nc; ++k) skip0[k] = (n_p_search[k] == 0 || hot_pow[k]) ? 1 : 0;
             std::vector<double> loo;
@@ -1892,15 +1894,16 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
     const bool sep = loo_rule && *spread <= SC_SEP_HZ;
     est.spread_hz = std::min(*spread, sep ? SC_SEP_REPORT_HZ : 4.0);
     est.filter_spread_hz = *spread;
-    auto est_fn = [&](std::span<const double> w) {
+    auto est_fn = [&](std::span<const double> w, bool reuse_prep = false) {
         if (slep_all || (slep && !sep)) {
+            if (reuse_prep && cached_prep && !any_hot_pow) return slepian(o, *cached_prep, norm, *spread, p_sig, false);
             const auto prep = slepian_prep(o, db, sup, nr_sc, nr_full, w);
             return slepian(o, prep, norm, *spread, p_sig, false);
         }
         return sep ? separable(o, norm, db, sup, *spread, nr_sc, nr_full, p_sig, false, w)
                    : joint(o, norm, db, sup, *spread, nr_sc, nr_full, p_sig, false, w);
     };
-    auto J = est_fn(kw_init);
+    auto J = est_fn(kw_init, true);
     auto [hot, extra] = sc_hot(J.loo, J.model, n_p_norm, n0_y / (g * g));
     if (any_hot_u) {
         for (size_t k = 0; k < nc; ++k)

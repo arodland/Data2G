@@ -31,7 +31,7 @@ data2g/arq/__init__.py lists the modules and how they layer. By section (Python 
 | §9 host interface | `data2g/host.py` (native: `native/core/host/`) |
 | §9a stream framing, compression | `frames.py` (`to_records`, `deflate`); `link.py` (`TxSide`, `RxSide`) |
 | §3a primed reception | `link.py` (`Station.expect`, `_primed`, `_implausible`, `expected_modes`), `phy.py` (`ModemRx.decode_known`), `session.py` (`_primed_frame`, `expecting`), `cpm.py` (`prime_lock`), `receiver.py` (`ReplySlot`, `Receiver.expect`), `engine.py` (`_expect_reply`) |
-| §3b nods | `nod.py` (`family`, `detect`, `CODEBOOK`, `NodRx`); `frames.py` (`CAP_NODS`); `link.py` (`Station._nod_of`, `nod_family`, `nod_payload`, `nod_peer`); `session.py` (`nods`, `local_caps`, direct replies `build(nod=True)`); `engine.py` (`_watch_nods`, `_nod_feed`) |
+| §3b nods | `nod.py` (`family`, `detect`, `CODEBOOK`, `NodRx`); `frames.py` (`CAP_NODS`); `link.py` (`Station._nod_of`, `_nod_fate`, `nod_family`, `nod_payload`, `nod_peer`); `session.py` (`nods`, `local_caps`, direct replies `build(nod=True)`); `engine.py` (`_watch_nods`, `_nod_feed`) |
 | §10 state agreement | `link.py` (`Station._check`, the watchdog) |
 
 ## 1. Terms
@@ -168,6 +168,13 @@ for Data2G).
     (`_implausible`: acted-on resolves, `cum` in `[base, next]`, an abandon at my
     cumulative). A blind control saying otherwise fails the session (§10); a primed one is
     only dropped. Then `rx_primed` counts it.
+  - The score clips polar soft bits to ±`codes.SCORE_POLAR_CAP` (4), so a few confidently
+    wrong bits (an echo past a CPM symbol) cannot veto a right codeword. Under a
+    one-symbol echo as strong as the direct path (8 dB per tone), 22% of CRC-right primed
+    controls scored 10 uncapped and 47% capped. The noise bound is unchanged (noise passes
+    scoring 10: 44/305 and 24/328 at every cap). A related codeword is still rejected
+    when over ~17% of its bits differ: polar controls' neighbours were 20% or more away,
+    high-rate LDPC's 3.7%, so LDPC is not clipped (issue #342).
 - **Connect frames** (`Session._primed_frame`). A caller waiting for its CONNECT_ACK knows
   all of it but the callee's cap, t_turn, caps and req: tried with defaults/mine, then unknown. A
   listener knows over a third of a CONNECT (the version, its own base-40 callsign), then a cap,
@@ -282,6 +289,13 @@ everywhere (Python too) for A/B runs.
   the width). A nod is
   never repeated on a timeout (its listener looks in its reply slot only): the master
   polls instead, in full.
+- **Lost nods** (`Station._nod_fate`, #403). A nod's fate is settled on the peer's next
+  decoded burst. Heard: it acts on the nod's burst. Lost: it acts on another of mine (a
+  repeat, or a poll). The master also counts a skip in the callee's burst seq as heard:
+  the callee only sends in answer, so a burst it sent that I never decoded answered the
+  nod. The callee can't use a skip: the master's polls take new seqs unanswered. After a
+  lost nod my next 2^(n-1) bursts go in full (n nods lost in a row, at most
+  `NOD_HOLD_MAX` 8); a heard one resets n. Stats `nod_heard`, `nod_lost`.
 - **Why not polls.** A poll restates a burst its peer may not have heard, and then the
   peer cannot expand it (nor looks for it): at mpg -12, 35 of 66 poll nods went where
   the callee had missed that burst (each a further timeout), 30 were heard, 1 scored
@@ -289,11 +303,26 @@ everywhere (Python too) for A/B runs.
   (305 of 305, 8 cells). Their 6 meanings were dropped from the codebook.
 - **Detection** (`nod.detect`). The square-law tone metric over the window in T/4 steps
   at the slot's CFO, then the best 4 sequences rescored coherently
-  (`cpm._coh_run_llr`). Accepted: the best score at least `nod.thr` and the runner-up
-  under it. `THR` = 37.0 for the ±0.15 s slot (8 starts): the exponential tail fitted
-  over the 90% point of 100,000 noise slots' best (max seen 31.2, scale 2.08) at 1e-6
-  false accepts per slot, 36.85. A wider window adds 2.08 per e-fold of starts, holding
-  1e-6: 39.8 at ±0.6 s (31 starts), costing 0.1 dB awgn, 0.25-0.5 dB fading at 10%.
+  (`cpm._coh_run_llr`). Accepted on either score, each with its runner-up under its
+  threshold and a used meaning: the coherent score at least `nod.thr`, or the square
+  law's at least `nod.sq_thr` (#400). None if the two accept different meanings.
+  - Why both: on fast fading the coherent score fails for nods the square law ranks
+    first. hilat-d 0 dB: 0.72 detected on the coherent score alone, 1.00 with both.
+  - Thresholds: the exponential tail over the 90% point of 100,000 noise slots' best
+    (±0.15 s, 8 starts; `runs/sig2`), each at 0.5e-6 false accepts per slot so the pair
+    holds 1e-6. `THR` 38.44 (scale 2.08; 37.0 alone at 1e-6), `SQ_THR` 21.96 (scale 1.79).
+    A wider window adds each scale per e-fold of starts: at ±0.6 s (31 starts) 41.26 and
+    24.38. 20,000 noise slots at ±0.6 s fit 39.05 and 23.50 there, with no false accept.
+  - `scripts/nod_accept_study.py` (200 paired trials a cell, ±0.6 s), 10% points,
+    coherent alone -> either: awgn -19.1 -> -19.0, mpg -12.0 -> -11.8, mpp -15.8 ->
+    -15.9, mpd -15.4 -> -16.0, hilat-m -14.2 -> -16.0, hilat-d -10.0 -> -12.4 dB (mean
+    power in 2500 Hz). No wrong meaning in either arm.
+  - Sessions (`loss_study`, PEP 5, shift+cpm, seeds 400-415 x 600 s, Python, paired
+    against the coherent score alone; caller sends / callee sends `--callee-sends`):
+    hilat-d -4 +5.8% / +13.9%, +4 +24.4% / +73.5%, +12 +29.9% / +84.3%. Nods heard on
+    hilat-d +12: 82/248 -> 323/324 (callee sends 136/394 -> 329/329). awgn -16/-18,
+    mpp -14/-16, mpg -12, mpd -13, hilat-m -8/0, lowlat-d -4/0: identical sessions, every
+    nod decided the same.
 - **CPU** (`data2g-bench-rx --nod 50`: one search of the ±0.15 s slot, after each of my
   bursts, on the session stage): x86 desktop 4 ms (C++), 6-13 ms (Python); Raspberry
   Pi 4 10.6-11 ms (17.6 ms with the governor still ramping), whether a nod is there or
@@ -702,7 +731,7 @@ type-1 control codeword; CQ, ID and ping frames keep 6-bit callsign packing (8 B
 
 | frame | contents |
 |---|---|
-| CONNECT (20 B) | version (4 bits), caller (54 bits, base-40), callee (54 bits, base-40), nonce (16 bits), bandwidth cap (2 bits), `T_turn` (6 bits, tenths of a second), `caps` (16 bits, optional capabilities: bit 0 `CAP_NODS`, bit 15 `CAP_EXT`), `req` (8 bits, required-feature mask) |
+| CONNECT (20 B) | version (4 bits), caller (54 bits, base-40), callee (54 bits, base-40), nonce (16 bits), bandwidth cap (2 bits), `T_turn` (6 bits, tenths of a second), `caps` (16 bits, optional capabilities: bit 0 `CAP_NODS`, bit 1 `CAP_NOFRONT`, bit 15 `CAP_EXT`), `req` (8 bits, mandatory peer constraints: bit 0 `REQ_TX_CONST_ENV`) |
 | CONNECT_ACK (8 B) | subtype, nonce echo (2 B), accepted cap (1 B, minimum of both), `T_turn` (1 B), `caps` (2 B), `req` (1 B) |
 | CONNECT_NAK (5 B) | subtype, nonce echo (2 B), reason (1 B: 1 version, 2 not listening, 3 busy, 4 refused by the host, 5 caps), detail (1 B: `(MIN_VERSION << 4) | MAX_VERSION` for reason 1, unsupported `req` bitmask for reason 5, 0 otherwise) |
 | DISC / DISC_ACK (1 B) | graceful close; DISC is retried 3 times |
@@ -712,6 +741,13 @@ is rejected immediately by the callee with `CONNECT_NAK` reason 5 (`NAK_CAPS`, d
 and a caller that receives an unsupported `req` in `CONNECT_ACK` closes immediately (`refused: CAPS 0x<hex>`).
 A callee whose `[MIN_VERSION, MAX_VERSION]` excludes the caller's version replies with `CONNECT_NAK` reason 1
 (`NAK_VERSION`, detail = `(MIN_VERSION << 4) | MAX_VERSION`).
+
+`REQ_TX_CONST_ENV` (bit 0 of `req`, HF only; issue #211): set by a station whose transmitter only supports
+constant-envelope waveforms (e.g. a QDX or QMX in DIGI mode; `--tx-const-env`, `Engine.set_tx_const_env`).
+That station transmits only CPM/FSK modes (including `CONNECT`, cross-mode `CONNECT_ACK`/`CONNECT_NAK`,
+`DISC`/`DISC_ACK`, CQ and ID frames), while still receiving OFDM normally. Its peer constrains its gear-shifter
+recommendations (`policy.peer_const_env`) to CPM/FSK modes for that direction while continuing to send OFDM
+in the other direction. On FM (which has no CPM modes), `SUPPORTED_REQ` excludes `REQ_TX_CONST_ENV`.
 
 CONNECT retries: 6 tries, 3-5 s apart with jitter, then fail to the host.
 A CONNECT_NAK ends them at once: the caller closes with `refused: <reason>`.

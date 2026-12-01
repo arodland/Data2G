@@ -81,9 +81,19 @@ public:
         if (!py::hasattr(obj, "front")) return std::nullopt;
         return obj.attr("front").cast<bool>();
     }
+    void set_tx_const_env(bool on) override {
+        if (py::hasattr(obj, "tx_const_env")) obj.attr("tx_const_env") = on;
+    }
+    void set_peer_const_env(bool on) override {
+        if (py::hasattr(obj, "peer_const_env")) obj.attr("peer_const_env") = on;
+    }
     // last only when set: a Python policy written before it takes (cap, tries)
     std::string connect_mode(int cap, int tries, bool last) override {
         return (last ? obj.attr("connect_mode")(cap, tries, true) : obj.attr("connect_mode")(cap, tries)).cast<std::string>();
+    }
+    std::string peer_connect_mode(int cap) override {
+        return overrides("peer_connect_mode") ? obj.attr("peer_connect_mode")(cap).cast<std::string>()
+                                              : connect_mode(cap, 0, false);
     }
     bool weak_path() override { return overrides("weak_path") && obj.attr("weak_path")().cast<bool>(); }
     void robust_started() override {
@@ -299,6 +309,8 @@ protected:
         st->nod = nods;  // as Session::make_station
         policy->set_front((peer_caps & CAP_NOFRONT) == 0);
         policy->set_rx_front((local_caps() & CAP_NOFRONT) == 0);
+        policy->set_tx_const_env((local_req() & REQ_TX_CONST_ENV) != 0);
+        policy->set_peer_const_env((peer_req & REQ_TX_CONST_ENV) != 0);
         st->nod_peer = (peer_caps & CAP_NODS) != 0;
         st->nofront_peer = (peer_caps & CAP_NOFRONT) != 0;
         return st;
@@ -707,13 +719,14 @@ void bind_arq_link(py::module_& m) {
         .def_readwrite("chat", &Session::chat)  // Python's attribute: set_chat() is the one that reaches the station
         .def_readwrite("nods", &Session::nods)
         .def_readwrite("nofront", &Session::nofront)
-        .def_readwrite("nofront", &Session::nofront)
+        .def_readwrite("tx_const_env", &Session::tx_const_env)
         .def("band_search", &Session::band_search)
         .def_readwrite("caps", &Session::caps)
         .def_readwrite("req", &Session::req)
         .def_readwrite("peer_caps", &Session::peer_caps)
         .def_readwrite("peer_req", &Session::peer_req)
         .def("local_caps", &Session::local_caps)
+        .def("local_req", &Session::local_req)
         .def_property_readonly("aliases", [](const Session& s) { return py::tuple(py::cast(s.aliases)); })
         .def_readwrite("stats_interval_s", &Session::stats_interval_s)
         .def_readwrite("accept_connect", &Session::accept_connect)

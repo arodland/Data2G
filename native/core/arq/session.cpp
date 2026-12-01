@@ -105,7 +105,18 @@ void Session::robust_start(const std::string& mode) {
     // mode among its retries, and by more than the try's number, which the callee does not know
     if (mode == policy->connect_mode(cap, 0, false) || !policy->robust(mode)) return;
     if (!station->master) {
-        follow_start = true;
+        if (peer_req & REQ_TX_CONST_ENV) {
+            // a REQ_TX_CONST_ENV caller always connects in CPM regardless of path quality:
+            // don't pin a linear callee to the robust floor on a strong path
+            if (policy->weak_path()) {
+                log_write(LOG, INFO,
+                          format("connected to const-env caller in %s on a weak path: starting at the robust floor",
+                                 mode.c_str()));
+                station->esc_floor = MAX_ESCALATION;
+            }
+        } else {
+            follow_start = true;
+        }
     } else if (policy->weak_path()) {
         log_write(LOG, INFO, format("connected in %s on a weak path: starting at the robust floor", mode.c_str()));
         station->esc_floor = MAX_ESCALATION;
@@ -120,6 +131,8 @@ std::shared_ptr<Station> Session::make_station(int direction, bool master_, int 
     st->nofront_peer = (peer_caps & CAP_NOFRONT) != 0;
     policy->set_front(!st->nofront_peer);  // (my link's OFDM bursts)
     policy->set_rx_front((local_caps() & CAP_NOFRONT) == 0);  // (the peer's to me)
+    policy->set_tx_const_env((local_req() & REQ_TX_CONST_ENV) != 0);
+    policy->set_peer_const_env((peer_req & REQ_TX_CONST_ENV) != 0);
     return st;
 }
 
@@ -138,6 +151,7 @@ void Session::connect(const std::string& peer_, int cap_, double now) {
     state = SessionState::CONNECTING;
     nonce = rng->randrange(1 << 16);
     tries = 0;
+    policy->set_tx_const_env((local_req() & REQ_TX_CONST_ENV) != 0);
     queue(connect_burst(), now);
 }
 
@@ -294,7 +308,7 @@ void Session::on_header(const std::string& submode, int n_cw, double now) {
     if (deadline) {
         // a peer's ID burst (one codeword in the connect mode) runs straight
         // into its reply, whose header must still be found (engine ID_INTERVAL_S)
-        const bool is_id = n_cw == 1 && submode == policy->connect_mode(cap, 0, false);
+        const bool is_id = n_cw == 1 && submode == policy->peer_connect_mode(cap);
         deadline = std::max(*deadline, end + peer_turn() + (is_id ? tune.reply_start_s : 0.0));
     }
     if (!master()) quiet_from = std::max(quiet_from, end);
@@ -463,6 +477,7 @@ void Session::close(const std::string& why, TxBurstPtr final_burst, double now) 
     state = SessionState::CLOSED;
     policy->set_front(true);  // (session.py _close)
     policy->set_rx_front(true);
+    policy->set_peer_const_env(false);
     close_reason = why;
     if (final_burst) {
         out = std::move(final_burst);
@@ -564,6 +579,9 @@ void Session::on_timeout(double now) {
 
 TxBurstPtr Session::session_burst(int direction, int key, const Bytes& body, std::optional<std::string> mode, int sub) {
     const bool is_connect = sub == CONNECT;
+    if (mode && !mode->empty() && (local_req() & REQ_TX_CONST_ENV)) {
+        if (const Mode* md = arq::mode(*mode); md && !md->is_cpm()) mode = policy->connect_mode(cap, 0, false);
+    }
     const std::string m = (mode && !mode->empty()) ? *mode : policy->connect_mode(cap, tries, is_connect && tries == tune.connect_tries - 1);
     const int cpb = policy->ctl_payload_bytes(m);
     auto b = std::make_shared<TxBurst>();
@@ -588,14 +606,14 @@ TxBurstPtr Session::session_burst(int direction, int key, const Bytes& body, std
 }
 
 TxBurstPtr Session::connect_burst() {
-    return session_burst(0, 0, Connect{VERSION, call, peer, nonce, cap, tenths(t_turn), local_caps(), req}.pack(),
+    return session_burst(0, 0, Connect{VERSION, call, peer, nonce, cap, tenths(t_turn), local_caps(), local_req()}.pack(),
                          std::nullopt, CONNECT);
 }
 
 TxBurstPtr Session::disc_burst() { return session_burst(station->direction, station->key, Bytes{DISC}, disc_mode); }
 
 TxBurstPtr Session::accept_burst() {
-    return session_burst(1, 0, ConnectAck{nonce, cap, tenths(t_turn), local_caps(), req}.pack(), answer_mode);
+    return session_burst(1, 0, ConnectAck{nonce, cap, tenths(t_turn), local_caps(), local_req()}.pack(), answer_mode);
 }
 
 // A CONNECT_NAK for this CONNECT, unless a burst of the session's own is

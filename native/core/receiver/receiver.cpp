@@ -332,6 +332,12 @@ void Receiver::reset() {
     expected_.reset();
     front_lo_ = 0;
     front_wait_.clear();
+    front_coarse_.reset();
+    if (front::enabled())
+        front_coarse_.emplace(std::array<cpm::CoarseTrack, 2>{
+            cpm::CoarseTrack(front::OFDM_GRID, front::REACH_HZ),
+            cpm::CoarseTrack(front::floor_grid(), front::REACH_HZ),
+        });
     for (auto& d : detectors_) {
         d.d.reset();
         d.copy_fold.reset();
@@ -855,7 +861,22 @@ std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
     const int64_t end = off_ + len();
     const int64_t lo = std::max(front_lo_, off_), hi = end - front::front_tail();
     if (hi > lo) {
-        for (auto h : front::scan(buf_, lo - off_, hi - off_)) {
+        const std::array<const cpm::CoarseTrack*, 2>* ftracks = nullptr;
+        std::array<const cpm::CoarseTrack*, 2> fptrs{};
+        if (front_coarse_) {
+            const int64_t a0 = std::max(off_, lo - front::OFDM_GRID.T);
+            const int64_t a1 = std::max(off_, lo - front::floor_grid().T);
+            if (a0 % (front::OFDM_GRID.T / 4) == 0) {
+                (*front_coarse_)[0].feed(buf_, off_);
+                fptrs[0] = &(*front_coarse_)[0];
+            }
+            if (a1 % (front::floor_grid().T / 4) == 0) {
+                (*front_coarse_)[1].feed(buf_, off_);
+                fptrs[1] = &(*front_coarse_)[1];
+            }
+            if (fptrs[0] || fptrs[1]) ftracks = &fptrs;
+        }
+        for (auto h : front::scan(buf_, lo - off_, hi - off_, ftracks, off_)) {
             h.start += off_;
             front_wait_.push_back(h);
         }

@@ -330,6 +330,7 @@ bool Station::update(const Args& b) {
         modem::set_tx_path(b.tx_path);  // process-wide, read at each burst's modulation
         e.set_nods(b.nods);
         e.set_nofront(b.drop_fronts);
+        e.set_tx_const_env(b.tx_const_env);
         if (b.mycall != a.mycall) {
             try {
                 e.set_call(b.mycall.value_or("NOCALL"), e.aliases());
@@ -489,6 +490,7 @@ void Station::start() {
         engine_->pending = a_.pending;
         engine_->set_nods(a_.nods);
         engine_->set_nofront(a_.drop_fronts);
+        engine_->set_tx_const_env(a_.tx_const_env);
         engine_->set_sense(a_.busy_sense);
         host_ = std::make_unique<host::Host>(*engine_, a_.buffer_credit < 0 ? std::nullopt : std::optional<int>(a_.buffer_credit));
         host_->output_volume = a_.output_volume;

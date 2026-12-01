@@ -325,6 +325,7 @@ def test_coherent(native, reference, case):
     assert native.cpm.coh_ctl() == cpm.COH_CTL
     assert [native.cpm.coh_w(g.name, h) for h in (False, True)] == [cpm._coh_w(g, h) for h in (False, True)]
     W = cpm._coh_w(g)
+    assert native.cpm.coh2d() == cpm.COH2D
 
     s0, f = ref(reference, "detect")(g, y)[1:]
     for start, n in ((s0, 40), (-50, 10)):  # (a wide grid's: sub-window rows, L a symbol)
@@ -347,6 +348,9 @@ def test_coherent(native, reference, case):
     P = rng.dirichlet(np.ones(g.m) * 0.3, lay.n)
     np.testing.assert_allclose(native.cpm.coh_metric(Zr, P, W, n0, g.L), ref(reference, "coh_metric")(Zr, P, W, n0, g.L),
                                rtol=1e-9, atol=1e-9)
+    if g.L == 1:  # Short window (n=12 <= 2*W2): Python and native match (wide grids keep the boxcar)
+        np.testing.assert_allclose(native.cpm.coh_metric(Zr[:12], P[:12], cpm.COH_W, n0),
+                                   ref(reference, "coh_metric")(Zr[:12], P[:12], cpm.COH_W, n0), rtol=1e-9, atol=1e-9)
     L = rng.normal(size=(30, g.m))
     np.testing.assert_allclose(native.cpm.bit_llrs(g.name, L), ref(reference, "bit_llrs")(g, L), rtol=RTOL, atol=1e-12)
 
@@ -418,6 +422,9 @@ def test_per_tone_floors(native, reference, case):
     P = rng.dirichlet(np.ones(g.m) * 0.3, lay.n)
     np.testing.assert_allclose(native.cpm.coh_metric(Zr, P, W, n0, g.L), ref(reference, "coh_metric")(Zr, P, W, n0, g.L),
                                rtol=1e-9, atol=1e-9)
+    if g.L == 1:  # Short window (n=12 <= 2*W2): Python and native match (wide grids keep the boxcar)
+        np.testing.assert_allclose(native.cpm.coh_metric(Zr[:12], P[:12], cpm.COH_W, n0),
+                                   ref(reference, "coh_metric")(Zr[:12], P[:12], cpm.COH_W, n0), rtol=1e-9, atol=1e-9)
     n_cw = 1 + dup + n_data
     r = dict(spec=spec, band=g.name, n_cw=n_cw, n_ctl_slots=1 + dup, dup=dup, Z=Z)
     for slot in range(n_cw):
@@ -616,3 +623,32 @@ def test_connect_header_parity(native, reference):
         M_py = ref(reference, "dd_metric")(rec, {}, 0)
         M_nat = native.cpm.dd_metric(mname, False, 1, Z_nat, {}, 0, h)
         np.testing.assert_allclose(M_nat, M_py, rtol=1e-9, atol=1e-9)
+
+
+def _selective(rng, m, n, L, carrier):
+    """(n * L, m) bins of a two-path channel (a wide grid: L rows a symbol) and P (n, m) for coh_metric."""
+    k = np.arange(m)
+    H = 0.7 * np.exp(1j * rng.uniform(0, 6)) + 0.7 * np.exp(-2j * np.pi * rng.uniform(0, 0.15) * k)
+    t = rng.integers(0, m, n)
+    Z = (rng.normal(0, 0.5, (n * L, m)) + 1j * rng.normal(0, 0.5, (n * L, m))) / np.sqrt(2)
+    Z[np.arange(n * L), np.repeat(t, L)] += H[np.repeat(t, L)] / np.sqrt(L)
+    if carrier:  # tone_floors' path
+        Z[:, m // 3] += 3.0
+    P = rng.dirichlet(np.ones(m) * 0.3, n)
+    P[np.arange(n), t] += 2
+    return Z, P / P.sum(axis=1, keepdims=True)
+
+
+@pytest.mark.parametrize("m", [8, 16, 32])
+@pytest.mark.parametrize("L,W", [(1, cpm.COH_W), (2, cpm.WIDE_COH_W["c8w50"][0])])
+@pytest.mark.parametrize("n", [cpm.COH2D_MIN_ROWS, 30])
+def test_coh_metric_synthetic(native, reference, m, L, W, n):
+    """coh_metric on synthetic selective fading, narrow and wide, short and long windows, with and without a
+    carrier: the 2D estimator's paths (the receive-chain parity tests are own-sync only)."""
+    assert native.cpm.coh2d() == cpm.COH2D
+    rng = np.random.default_rng(1000 * m + 10 * n + L)
+    for trial in range(6):
+        Z, P = _selective(rng, m, n, L, trial % 2)
+        n0 = ref(reference, "_n0")(np.abs(Z) ** 2)
+        np.testing.assert_allclose(native.cpm.coh_metric(Z, P, W, n0, L), ref(reference, "coh_metric")(Z, P, W, n0, L),
+                                   rtol=1e-9, atol=1e-9)

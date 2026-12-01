@@ -44,6 +44,7 @@ const char* USAGE =
     "                   [--tci | --no-tci] [--tci-host HOST[:PORT]] [--threads N] [--realtime | --no-realtime]\n"
     "                   [--live-constellation | --no-live-constellation] [--busy-sense | --no-busy-sense]\n"
     "                   [--nods | --no-nods] [--drop-fronts | --no-drop-fronts]\n"
+    "                   [--tx-const-env | --no-tx-const-env]\n"
     "                   [--dd-budget S] [--decoder-effort N] [--cw-id {off,add,only}] [--cw-wpm WPM]\n"
     "                   [--hand-decoder {full,cheap}] [--tx-path {mic,flat}]\n"
     "                   [--rig | --no-rig] [--list-rigs] [--rig-model N] [--rig-device DEVICE] [--rig-baud BAUD]\n"
@@ -133,6 +134,11 @@ const char* HELP =
     "                        let the connected station send its OFDM bursts without the universal front\n"
     "                        (0.32 s a burst); this station then searches every band during the session,\n"
     "                        which costs more CPU. HF only. Takes effect at the next session. (default: on)\n"
+    "  --tx-const-env, --no-tx-const-env\n"
+    "                        transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis\n"
+    "                        radios such as the QDX or QMX in DIGI mode (still receives OFDM; negotiates\n"
+    "                        REQ_TX_CONST_ENV in CONNECT). HF only. Takes effect at the next session.\n"
+    "                        (default: off)\n"
     "  --dd-budget S         seconds a burst's decode may spend re-estimating the channel from its own\n"
     "                        decoded codewords (DD), counted from its soft bits; the pass in progress is\n"
     "                        abandoned when it runs out. In a session DD also stops when the reply is\n"
@@ -234,6 +240,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--no-busy-sense", {&a.busy_sense, false}},
         {"--nods", {&a.nods, true}}, {"--no-nods", {&a.nods, false}},
         {"--drop-fronts", {&a.drop_fronts, true}}, {"--no-drop-fronts", {&a.drop_fronts, false}},
+        {"--tx-const-env", {&a.tx_const_env, true}}, {"--no-tx-const-env", {&a.tx_const_env, false}},
         {"--tci", {&a.tci, true}},     {"--no-tci", {&a.tci, false}},
         {"--rig", {&a.rig, true}},     {"--no-rig", {&a.rig, false}},
         {"--record", {&a.record, true}}, {"--no-record", {&a.record, false}},

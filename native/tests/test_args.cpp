@@ -230,6 +230,16 @@ void test_drop_fronts() {
                    "default on, --no-drop-fronts, the last wins");
 }
 
+void test_tx_const_env() {
+    check::current_step = "tx_const_env";
+    check::is_true(!parse({}).tx_const_env && parse({"--tx-const-env"}).tx_const_env &&
+                       !parse({"--tx-const-env", "--no-tx-const-env"}).tx_const_env,
+                   "default off, --tx-const-env, the last wins");
+    app::Args saved;
+    saved.tx_const_env = true;
+    check::is_true(app::from_settings(app::settings_map(saved), app::Args{}).tx_const_env, "survives settings map");
+}
+
 void test_busy_sense() {
     check::current_step = "busy_sense";
     check::is_true(parse({}).busy_sense == (config::PROFILE != "fm") && !parse({"--no-busy-sense"}).busy_sense &&
@@ -257,6 +267,7 @@ int main() {
     test_cw_id();
     test_nods();
     test_drop_fronts();
+    test_tx_const_env();
     test_busy_sense();
     test_realtime_switch();
     return check::report("args");

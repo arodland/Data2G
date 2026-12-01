@@ -70,6 +70,8 @@ REPEAT = os.environ.get("DATA2G_REPEAT", "1") != "0"
 # whose content is in the codebook goes as a nod to a peer that advertised
 # CAP_NODS in CONNECT/CONNECT_ACK (docs/arq.md §3b)
 NOD = os.environ.get("DATA2G_NOD", "1") != "0"
+# After a lost nod, full replies for 2^(n-1) of my bursts (n lost in a row), at most NOD_HOLD_MAX (#403)
+NOD_HOLD_MAX = 8
 _UNKNOWN = -1  # the reply recommendation the peer holds: not known to me
 NOD_MODE = "fsk16r25-r1/3"  # the mode a nod's control is packed and named in (its grid's control codeword)
 # soft-bit store keys of controls kept for that (RxBurst.decode_repeat): the link's, the session's connect frames
@@ -158,6 +160,10 @@ class Policy:
         """The mode of session frames at bandwidth cap `cap`, `tries` retries
         in; `last`, a CONNECT's last try."""
         raise NotImplementedError
+
+    def peer_connect_mode(self, cap: int) -> str:
+        """The peer's first-try connect / ID-frame mode at cap `cap`."""
+        return self.connect_mode(cap)
 
     def weak_path(self) -> bool:
         """Session._robust_start, the caller's: whether the peer's last burst
@@ -562,6 +568,9 @@ class Station:
     # same as decoded and which burst of mine it acted on
     nod: bool = False
     nod_peer: bool = False  # the peer hears nods (CAP_NODS in CONNECT/CONNECT_ACK): mine may go to it
+    _nod_out: tuple | None = None  # my last nod, its fate not yet known: (my bn, the peer seq it answered)
+    _nod_lost: int = 0  # my nods lost in a row
+    _nod_hold: int = 0  # my first bn that may nod again after a lost one
     # the peer runs its band searches in this session (CAP_NOFRONT): my OFDM bursts go without the front
     nofront_peer: bool = False
     _sent_ctl: dict = field(default_factory=dict)  # my bn -> (cum, recommend, acted-on seq, new end | None, _kept)
@@ -693,6 +702,7 @@ class Station:
                               self._kept(core, said, ext))
         self._record(bn, burst, conveyed, resend, new + [inline] * bool(inline))
         if burst.nod is not None:
+            self._nod_out = (bn, self.peer_burst)
             self.stats["tx_nod"] += 1
             log.info("TX b%d nod %d: %s", bn % F.BURST_MOD, burst.nod[0], nodmod.CODEBOOK[burst.nod[0]])
         if log.isEnabledFor(logging.INFO):
@@ -919,7 +929,7 @@ class Station:
         from R's; its kept fields R's."""
         if not (NOD and self.nod and self.nod_peer and submode in MODES and is_cpm(MODES[submode])
                 and set(ext) <= self.NOD_EXT and not core.reply_lost and core.k == 0
-                and core.recommend != REC_EXT and self._latest >= 0):
+                and core.recommend != REC_EXT and self._latest >= 0 and bn >= self._nod_hold):
             return None
         pa = self._peer_ctl_core.get(core.acted_on)
         if pa is None or pa[2] != self._latest:
@@ -934,6 +944,28 @@ class Station:
             return None
         dup = int(F.T_DUPCTL in ext)
         return nodmod.INDEX[(ack, step, dup)], (self.key, self.direction, bn % F.BURST_MOD, core.acted_on)
+
+    def _nod_fate(self, seq: int, acted: int) -> None:
+        """My last nod's fate, on the peer's next decoded burst (seq, acting
+        on my burst `acted`): heard if it acts on the nod; lost if it acts on
+        another of mine (a repeat, or a poll), unless I am the master and the
+        callee's seq skips one. The callee only sends in answer, so a skip is
+        a burst I never decoded, which answered the nod (the master's polls
+        take new seqs unanswered, so the callee goes by acted-on alone). A
+        lost one holds my nods for 2^(n-1) bursts (n lost in a row, at most
+        NOD_HOLD_MAX); a heard one ends the run (#403)."""
+        if self._nod_out is None:
+            return
+        (nb, answered), self._nod_out = self._nod_out, None
+        if acted == nb or (self.master and (seq - answered) % F.BURST_MOD >= 2):
+            self._nod_lost = 0
+            self.stats["nod_heard"] += 1
+            return
+        self._nod_lost += 1
+        hold = min(2 ** (self._nod_lost - 1), NOD_HOLD_MAX)
+        self._nod_hold = self._latest + 1 + hold
+        self.stats["nod_lost"] += 1
+        log.info("nod b%d lost (%d in a row): full replies for %d bursts", nb % F.BURST_MOD, self._nod_lost, hold)
 
     @staticmethod
     def _kept(core, said, ext) -> tuple:
@@ -1123,6 +1155,7 @@ class Station:
         except ProtocolError as e:
             self._fail(f"protocol: {e}")
             return True
+        self._nod_fate(core.burst_seq, acted)
         self._refine_measured(rx)
         self._note_harq(rx.submode, bool(slots) or F.T_INLINE in ext)
         if log.isEnabledFor(logging.INFO):

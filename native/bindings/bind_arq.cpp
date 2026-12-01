@@ -192,8 +192,10 @@ void bind_arq(py::module_& m) {
     });
     a.def("cap_hz", &arq::cap_hz);
     a.def("fallback", [](int cap) { return std::string(arq::fallback(cap)); });
-    a.def("connect_mode", [](int cap, int tries, bool last) { return std::string(arq::connect_mode(cap, tries, last)); },
-          py::arg("cap"), py::arg("tries") = 0, py::arg("last") = false);
+    a.def("connect_mode", [](int cap, int tries, bool last, bool const_env) {
+              return std::string(arq::connect_mode(cap, tries, last, const_env));
+          },
+          py::arg("cap"), py::arg("tries") = 0, py::arg("last") = false, py::arg("const_env") = false);
     a.def("width_hz", [](const std::string& n) { return arq::width_hz(amode(n)); });
     a.def("allowed", [](int cap) {
         std::vector<std::string> out;
@@ -214,6 +216,8 @@ void bind_arq(py::module_& m) {
         .def(py::init<>())
         .def_readwrite("gap_s", &Shifter::gap_s)
         .def_readwrite("use_cpm", &Shifter::use_cpm)
+        .def_readwrite("tx_const_env", &Shifter::tx_const_env)
+        .def_readwrite("peer_const_env", &Shifter::peer_const_env)
         .def_readwrite("front", &Shifter::front)
         .def_readwrite("rx_front", &Shifter::rx_front)
         .def_readwrite("min_success", &Shifter::min_success)

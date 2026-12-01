@@ -101,5 +101,9 @@ struct ModeQuery {
 };
 std::vector<Outcome> predict_queries(const Measured& m, std::string_view band, double gap, const Prev* prev, int model,
                                      const std::vector<ModeQuery>& qs);
+// Batched predict_queries across several shifted measurements: encodes all shifts in one encoder pass.
+std::vector<std::vector<Outcome>> predict_queries_batch(std::span<const Measured> ms, std::string_view band, double gap,
+                                                        const Prev* prev, int model,
+                                                        std::span<const std::vector<ModeQuery>> qss);
 
 }  // namespace data2g::arq

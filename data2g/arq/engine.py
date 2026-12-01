@@ -239,6 +239,7 @@ class Engine:
         self.chat = False
         self._idle_close_s = None  # set_idle_close
         self.nofront = True  # set_nofront: Session.nofront (CAP_NOFRONT) for the next session
+        self.tx_const_env = False  # set_tx_const_env: Session.tx_const_env (REQ_TX_CONST_ENV) for the next session
         self._extra: list = []  # bursts outside any session (CQ frames), sent when the channel is free
         self._ping_replied: dict = {}  # caller -> time of our last ping reply (PG.REPLY_HOLDOFF_S)
         self._ping_sent: set = set()  # stations we pinged, until their reply
@@ -339,6 +340,9 @@ class Engine:
         self.session.set_chat(self.chat)
         self.session.idle_close_s = self._idle_close_s
         self.session.nofront = self.nofront
+        self.session.tx_const_env = self.tx_const_env
+        if hasattr(self.session.policy, "tx_const_env"):
+            self.session.policy.tx_const_env = self.tx_const_env and bool(F.SUPPORTED_REQ & F.REQ_TX_CONST_ENV)
         self.store = {}
         self.session_snr = None  # the last of its peer's bursts claimed: snr_est (host SN)
 
@@ -391,6 +395,15 @@ class Engine:
         self.nofront = on
         if self.session.station is None:
             self.session.nofront = on
+
+    def set_tx_const_env(self, on: bool):
+        """REQ_TX_CONST_ENV (Session.tx_const_env: transmit constant-envelope CPM/FSK modes only, issue #211)
+        from the next session; the idle one too (also governs CQ/ID frames while idle)."""
+        self.tx_const_env = bool(on)
+        if self.session.station is None:
+            self.session.tx_const_env = self.tx_const_env
+            if hasattr(self.session.policy, "tx_const_env"):
+                self.session.policy.tx_const_env = self.tx_const_env and bool(F.SUPPORTED_REQ & F.REQ_TX_CONST_ENV)
 
     def set_idle_close(self, s: float | None):
         """A connected session with no data this long, seconds, disconnects;
@@ -675,7 +688,7 @@ class Engine:
         in the cap's connect mode."""
         policy = self.session.policy
         mode = policy.connect_mode(cap)
-        payloads = F.Control(F.Core(ftype=F.SESSION), {ext: body}).pack(policy.payload_bytes(mode))
+        payloads = F.Control(F.Core(ftype=F.SESSION), {ext: body}).pack(policy.ctl_payload_bytes(mode))
         return B.TxBurst(mode, [B.Slot(B.ctl_mask(0, i, 0), 0, p) for i, p in enumerate(payloads)], 0, cap)
 
     def _id_frame(self, s: S.Session) -> B.TxBurst:
@@ -1027,7 +1040,7 @@ class Engine:
                 if frames is not None:  # a broadcast burst: not the session's
                     self.kiss_rx += frames
                     continue
-            if self._cq(rx, ev, t):
+            if self._cq(rx, ev):
                 continue
             if not ours and rx.converged(0) and self.session.foreign(rx):
                 # a whole codeword under another key: its measurements and
@@ -1150,7 +1163,7 @@ class Engine:
             return [b] if b is not None else None
         return link.next_bursts()
 
-    def _cq(self, rx, ev: dict | None = None, t: float = 0.0) -> bool:
+    def _cq(self, rx, ev: dict | None = None) -> bool:
         """A CQ frame (notified: CQFRAME call cap), an ID frame (ID call key)
         or, on FM, a ping (_ping)? Then nothing else to do."""
         first = rx.decode(0, B.ctl_mask(0, 0, 0), 0, None)

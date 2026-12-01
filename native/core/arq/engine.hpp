@@ -324,6 +324,9 @@ public:
     // CAP_NOFRONT (Session::nofront, docs/universal-front.md) from the next session, as set_nods.
     void set_nofront(bool on);
     bool nofront() const { return nofront_; }
+    // REQ_TX_CONST_ENV (Session::tx_const_env, issue #211) from the next session, as set_nods.
+    void set_tx_const_env(bool on);
+    bool tx_const_env() const { return tx_const_env_; }
     std::optional<double> next_event() { return session_->next_event(); }
     const std::optional<Tx>& tx() const { return tx_; }
     // The burst on air's submode (the session's, when an ID rides with it); nullptr: nothing on air.
@@ -415,7 +418,7 @@ private:
     Done process_safe(Block& b);  // process(); a throw drops the session and plays silence
     void hear(std::vector<receiver::Receiver::Item>& items, double t);
     std::vector<TxBurstPtr> kiss_burst(std::int64_t k, bool busy);
-    bool cq(ModemRx& rx, const receiver::BurstEvent* ev = nullptr, double t = 0.0);
+    bool cq(ModemRx& rx, const receiver::BurstEvent* ev = nullptr);
     TxBurstPtr ping_burst(const std::string& to, const std::optional<Bytes>& report) const;
     void on_ping(ByteView body, const receiver::BurstEvent* ev);
     void probe_check(double t);
@@ -594,6 +597,7 @@ private:
     std::optional<NodWatch> nod_watch_;
     bool nods_ = true;
     bool nofront_ = true;
+    bool tx_const_env_ = false;
     void watch_nods(std::int64_t end);
     void nod_collect(std::span<const double> x, double t);
     double hand_hold_ = 0.0;  // no CQ/broadcast/CW starts before this (an open window)

@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "generated/config.hpp"
+
 namespace data2g::arq {
 
 using Bytes = std::vector<std::uint8_t>;
@@ -54,7 +56,10 @@ inline constexpr int CAP_NODS = 1 << 0;  // this station listens for nods (docs/
 inline constexpr int CAP_NOFRONT = 1 << 1;
 inline constexpr int CAP_EXT = 1 << 15;  // escape hatch: extended capability/constraint TLV (T_CAPS) follows
 inline constexpr int DEFAULT_CAPS = CAP_NODS;
-inline constexpr int SUPPORTED_REQ = 0;  // mandatory peer-constraint bits this version knows how to honor
+// Mandatory peer-constraint bits (req, 8 bits): a receiver that does not support a bit replies NAK_CAPS.
+inline constexpr int REQ_TX_CONST_ENV = 1 << 0;  // sender can only transmit constant-envelope (CPM/FSK) modes (issue #211)
+// FM has no CPM modes, so it cannot honor REQ_TX_CONST_ENV.
+inline constexpr int SUPPORTED_REQ = config::PROFILE == "fm" ? 0 : REQ_TX_CONST_ENV;
 // An extension type's short name ("ext N" for one not listed): monitor/'s
 // dumps. A new T_* gets its name here too. (Native only.)
 std::string ext_name(int t);
