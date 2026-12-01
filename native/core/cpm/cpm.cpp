@@ -42,35 +42,66 @@ double logaddexp(double x, double y) {
     return d;
 }
 
+void mix_symbols(std::span<const double> x, std::int64_t start, int n_sym, std::size_t T, double freq_hz,
+                 cdouble* dst) {
+    dsp::mix_symbols(x, start, n_sym, T, freq_hz, FS, dst);
+}
+
+void mix_reanchored(std::span<const double> x, std::int64_t start, std::size_t N, double freq_hz, cdouble* dst) {
+    dsp::mix_reanchored(x, start, N, freq_hz, FS, dst);
+}
+
+// Sum kept sub-window energies |Z[r * g.L + l][k]|^2 (l >= g.guard) for `count` symbols starting at symbol `row0`.
+void bins_to_energies(const Grid& g, const Mat<cdouble>& Z, std::size_t row0, std::size_t count, Mat<double>& E_all) {
+    const std::size_t gl = static_cast<std::size_t>(g.L), gm = static_cast<std::size_t>(g.m);
+    const std::size_t guard = static_cast<std::size_t>(g.guard);
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::size_t r = row0 + i;
+        double* er = E_all[r];
+        for (std::size_t l = guard; l < gl; ++l) {
+            const cdouble* zr = Z[r * gl + l];
+            for (std::size_t k = 0; k < gm; ++k) {
+                const double e = zr[k].real() * zr[k].real() + zr[k].imag() * zr[k].imag();
+                er[k] = l == guard ? e : er[k] + e;
+            }
+        }
+    }
+}
+
 // rows x T complex, contiguous -> each row's forward FFT (numpy's fft, axis=1).
-std::vector<cdouble> fft_rows(const std::vector<cdouble>& z, std::size_t rows, std::size_t T) {
-    std::vector<cdouble> out(z.size());
-    if (z.empty()) return out;
+std::vector<cdouble> fft_rows(const cdouble* z, std::size_t rows, std::size_t T) {
+    std::vector<cdouble> out(rows * T);
+    if (!rows) return out;
     const pocketfft::shape_t shape{rows, T};
     const pocketfft::stride_t stride{static_cast<std::ptrdiff_t>(T * sizeof(cdouble)),
                                      static_cast<std::ptrdiff_t>(sizeof(cdouble))};
-    pocketfft::c2c(shape, stride, stride, pocketfft::shape_t{1}, true, z.data(), out.data(), 1.0);
+    pocketfft::c2c(shape, stride, stride, pocketfft::shape_t{1}, true, z, out.data(), 1.0);
     return out;
 }
 
+std::vector<cdouble> fft_rows(const std::vector<cdouble>& z, std::size_t rows, std::size_t T) {
+    return fft_rows(z.data(), rows, T);
+}
+
 // `rows` symbols of T real samples from x, each zero-padded to 4T -> |rfft|^2 (numpy's rfft(n=4T),
-// re^2 + im^2): rows x (2T + 1), bins R / 4 apart (detect's coarse stage).
-Mat<double> padded_power(const double* x, std::size_t rows, std::size_t T) {
+// re^2 + im^2) for bins [bin0, bin0 + n_bins) only (detect's coarse stage).
+Mat<double> padded_power_slice(const double* x, std::size_t rows, std::size_t T, std::size_t bin0, std::size_t n_bins) {
     const std::size_t N = 4 * T, nf = 2 * T + 1;
-    Mat<double> P(rows, nf);
+    Mat<double> P(rows, n_bins);
     if (!rows) return P;
     std::vector<double> in(rows * N, 0.0);
-    for (std::size_t r = 0; r < rows; ++r) std::copy(x + r * T, x + (r + 1) * T, in.begin() + static_cast<std::ptrdiff_t>(r * N));
+    for (std::size_t r = 0; r < rows; ++r)
+        std::copy(x + r * T, x + (r + 1) * T, in.begin() + static_cast<std::ptrdiff_t>(r * N));
     std::vector<cdouble> out(rows * nf);
     pocketfft::r2c(pocketfft::shape_t{rows, N},
                    pocketfft::stride_t{static_cast<std::ptrdiff_t>(N * sizeof(double)), static_cast<std::ptrdiff_t>(sizeof(double))},
                    pocketfft::stride_t{static_cast<std::ptrdiff_t>(nf * sizeof(cdouble)), static_cast<std::ptrdiff_t>(sizeof(cdouble))},
                    pocketfft::shape_t{1}, true, in.data(), out.data(), 1.0);
-    for (std::size_t r = 0; r < rows; ++r)
-        for (std::size_t k = 0; k < nf; ++k) {
-            const cdouble z = out[r * nf + k];
-            P[r][k] = z.real() * z.real() + z.imag() * z.imag();
-        }
+    for (std::size_t r = 0; r < rows; ++r) {
+        const cdouble* src = out.data() + r * nf + bin0;
+        double* dst = P[r];
+        for (std::size_t k = 0; k < n_bins; ++k) dst[k] = src[k].real() * src[k].real() + src[k].imag() * src[k].imag();
+    }
     return P;
 }
 
@@ -87,7 +118,7 @@ Mat<double> power(const std::vector<cdouble>& Z, std::size_t rows, std::size_t T
 
 // cpm._tone_energy: n_sym symbols of mixed samples z (bin 0 at DC) -> (n_sym, nb) energies: one FFT a symbol,
 // or (a wide grid) one per sub-window, the kept sub-windows' energies summed in turn. Bins `rate` apart either way.
-Mat<double> tone_energy(const Grid& g, const std::vector<cdouble>& z, std::size_t n_sym, std::size_t nb) {
+Mat<double> tone_energy(const Grid& g, const cdouble* z, std::size_t n_sym, std::size_t nb) {
     if (g.L == 1) return power(fft_rows(z, n_sym, g.T), n_sym, g.T, nb);
     const std::size_t L = g.L, ns = nsub(g);
     const auto F = fft_rows(z, n_sym * L, ns);
@@ -100,6 +131,10 @@ Mat<double> tone_energy(const Grid& g, const std::vector<cdouble>& z, std::size_
                 E[r][k] = l == static_cast<std::size_t>(g.guard) ? e : E[r][k] + e;
             }
     return E;
+}
+
+Mat<double> tone_energy(const Grid& g, const std::vector<cdouble>& z, std::size_t n_sym, std::size_t nb) {
+    return tone_energy(g, z.data(), n_sym, nb);
 }
 
 // Python's round() for the half-way cases (banker's), as the layout uses it.
@@ -117,11 +152,14 @@ std::vector<int> gray(int m) {
 double median_rest(const Mat<double>& E) {
     std::vector<double> v;
     v.reserve(E.rows * (E.cols - 1));
-    std::vector<double> row(E.cols);
     for (std::size_t r = 0; r < E.rows; ++r) {
-        std::copy(E[r], E[r] + E.cols, row.begin());
-        std::sort(row.begin(), row.end());
-        v.insert(v.end(), row.begin(), row.end() - 1);
+        const double* row = E[r];
+        std::size_t mi = 0;
+        double mv = row[0];
+        for (std::size_t k = 1; k < E.cols; ++k)
+            if (row[k] > mv) mv = row[k], mi = k;
+        for (std::size_t k = 0; k < E.cols; ++k)
+            if (k != mi) v.push_back(row[k]);
     }
     const std::size_t n = v.size(), h = n / 2;
     std::nth_element(v.begin(), v.begin() + h, v.end());
@@ -497,15 +535,8 @@ std::vector<double> modulate(const Spec& s, const std::vector<std::vector<std::u
 
 Mat<double> energies(const Grid& g, std::span<const double> x, std::int64_t start, int n_sym, double cfo, int extra) {
     const std::size_t T = g.T, N = static_cast<std::size_t>(n_sym) * T;
-    const double w = (-2 * PI) * (g.f0 - extra * g.rate + cfo);
     std::vector<cdouble> z(N);
-    const std::int64_t len = static_cast<std::int64_t>(x.size());
-    for (std::size_t i = 0; i < N; ++i) {
-        const std::int64_t s = start + static_cast<std::int64_t>(i);
-        if (s < 0 || s >= len) continue;
-        const double arg = w * (static_cast<double>(s) / FS);
-        z[i] = {x[s] * std::cos(arg), x[s] * std::sin(arg)};
-    }
+    mix_symbols(x, start, n_sym, T, g.f0 - extra * g.rate + cfo, z.data());
     return tone_energy(g, z, n_sym, g.m + 2 * extra);
 }
 
@@ -527,13 +558,13 @@ std::pair<Mat<double>, Mat<double>> coarse_powers(const Grid& g, std::span<const
     if (raw4) *raw4 = Mat<double>(n, 4 * nb);
     if (!n) return {std::move(sh), std::move(raw)};
     const std::size_t L = static_cast<std::size_t>(g.L), ns = static_cast<std::size_t>(nsub(g));
-    const Mat<double> P = padded_power(x.data(), n * L, ns);  // a wide grid's every sub-window; the kept summed
     const std::int64_t bin0 = 4 * (static_cast<std::int64_t>(std::lround(g.f0 / g.rate)) - extra);
+    const Mat<double> P = padded_power_slice(x.data(), n * L, ns, static_cast<std::size_t>(bin0), 4 * nb);
     Mat<double> E(n, nb);
     for (int q = 0; q < 4; ++q) {
         for (std::size_t r = 0; r < n; ++r)
             for (std::size_t b = 0; b < nb; ++b) {
-                const std::size_t c = static_cast<std::size_t>(bin0 + q + 4 * static_cast<std::int64_t>(b));
+                const std::size_t c = static_cast<std::size_t>(q) + 4 * b;
                 double e = P[r * L + g.guard][c];
                 for (std::size_t l = g.guard + 1; l < L; ++l) e += P[r * L + l][c];
                 E[r][b] = e;
@@ -731,7 +762,8 @@ void CoarseTrack::feed(std::span<const double> buf, std::int64_t off) {
     std::erase_if(header_memo, [&](const HeaderMemo& m) { return m.s < off; });
     const std::size_t nb = static_cast<std::size_t>(g_->m + 2 * extra);
     const std::size_t w = 4 * nb, wr = 2 * nb;
-    for (int ph = 0; ph < 4; ++ph) {
+    pool::parallel_for(4, [&](std::size_t ph_u) {
+        const int ph = static_cast<int>(ph_u);
         auto& s = s_[ph];
         auto& E = E_[ph];
         auto& R = R_[ph];
@@ -750,25 +782,25 @@ void CoarseTrack::feed(std::span<const double> buf, std::int64_t off) {
             s = first;
         }
         const std::int64_t nxt = *s + static_cast<std::int64_t>(E.size() / w) * T;
-        if (end - nxt < T) continue;
+        if (end - nxt < T) return;
         if (keep_raw_) {
             Mat<double> raw4;
             auto [e_new, r_new] = coarse_powers(*g_, buf.subspan(static_cast<std::size_t>(nxt - off)), extra, &raw4);
             P_[ph].insert(P_[ph].end(), raw4.data.begin(), raw4.data.end());
             E.insert(E.end(), e_new.data.begin(), e_new.data.end());
             R.insert(R.end(), r_new.data.begin(), r_new.data.end());
-            continue;
+            return;
         }
         std::vector<double> got_e, got_r;
         if (source_ && sourced(nxt, (end - nxt) / T, got_e, got_r)) {
             E.insert(E.end(), got_e.begin(), got_e.end());
             R.insert(R.end(), got_r.begin(), got_r.end());
-            continue;
+            return;
         }
         auto [e_new, r_new] = coarse_powers(*g_, buf.subspan(static_cast<std::size_t>(nxt - off)), extra);
         E.insert(E.end(), e_new.data.begin(), e_new.data.end());
         R.insert(R.end(), r_new.data.begin(), r_new.data.end());
-    }
+    });
 }
 
 std::vector<std::pair<std::int64_t, Mat<double>>> CoarseTrack::rows(std::int64_t a, std::int64_t b) const {
@@ -1260,10 +1292,10 @@ Header read_header(const Grid& g, std::span<const double> x, std::int64_t s0, do
     return best;
 }
 
-Soft soft(const Grid& g, std::span<const double> x, std::int64_t s0, double cfo, int n_data, bool dup) {
-    const Layout L = layout(g, stream_symbols(g, n_data, dup));
+namespace {
+Soft soft_from_energies(const Grid& g, const Mat<double>& E_all, const Layout& L, int n_data, bool dup) {
     Soft out;
-    out.E = take_rows(energies(g, x, s0, L.n, cfo), L.data_rows);
+    out.E = take_rows(E_all, L.data_rows);
     std::size_t i = 0;
     for (int k = 0; k < 1 + dup + n_data; ++k) {
         const std::size_t n = k < 1 + dup ? ctl(g).n_sym : tables::CPM.data_n / g.bits;
@@ -1273,6 +1305,12 @@ Soft soft(const Grid& g, std::span<const double> x, std::int64_t s0, double cfo,
         i += n;
     }
     return out;
+}
+}  // namespace
+
+Soft soft(const Grid& g, std::span<const double> x, std::int64_t s0, double cfo, int n_data, bool dup) {
+    const Layout L = layout(g, stream_symbols(g, n_data, dup));
+    return soft_from_energies(g, energies(g, x, s0, L.n, cfo), L, n_data, dup);
 }
 
 namespace {
@@ -1611,18 +1649,19 @@ std::pair<std::int64_t, double> refine(const Grid& g, std::span<const double> x,
         }
     }
     const auto sc = [&](double e, int k) { return tg.flat() ? e * w : e * tg.gain[k] - tg.off[k]; };
-    const std::int64_t len = static_cast<std::int64_t>(x.size()), T = g.T, N = static_cast<std::int64_t>(n) * T;
+    const std::int64_t T = g.T, N = static_cast<std::int64_t>(n) * T;
     // the likelihood of mixed samples z (n symbols); the log-sum over tones max-shifted (numpy's
     // logaddexp.reduce rounds otherwise, within 1e-15: no tie it could break was seen)
     const auto ll = [&](const cdouble* z) {
-        const std::vector<cdouble> seg(z, z + N);
-        const Mat<double> E = tone_energy(g, seg, n, g.m);
+        const Mat<double> E = tone_energy(g, z, n, g.m);
         std::vector<double> vk(kr.size()), vu(ur.size());
         for (std::size_t i = 0; i < kr.size(); ++i) vk[i] = sc(E[kr[i]][known[kr[i]]], known[kr[i]]);
         for (std::size_t i = 0; i < ur.size(); ++i) {
             const double* e = E[ur[i]];
-            double mx = *std::max_element(e, e + g.m) * w;
-            if (!tg.flat()) {
+            double mx;
+            if (tg.flat()) {
+                mx = *std::max_element(e, e + g.m) * w;
+            } else {
                 mx = sc(e[0], 0);
                 for (int k = 1; k < g.m; ++k) mx = std::max(mx, sc(e[k], k));
             }
@@ -1645,13 +1684,7 @@ std::pair<std::int64_t, double> refine(const Grid& g, std::span<const double> x,
         // whose phase repeats every FS / sf samples: one sincos per table entry, not per sample per CFO.
         std::vector<cdouble> z[5];
         z[2].assign(M, 0.0);
-        const double w0 = (-2 * PI) * (g.f0 + f);
-        for (std::int64_t q = 0; q < M; ++q) {
-            const std::int64_t t = a0 + q;
-            if (t < 0 || t >= len) continue;
-            const double arg = w0 * (static_cast<double>(t) / FS);
-            z[2][q] = {x[t] * std::cos(arg), x[t] * std::sin(arg)};
-        }
+        mix_reanchored(x, a0, static_cast<std::size_t>(M), g.f0 + f, z[2].data());
         const double P = FS / sf;
         const std::int64_t Lt = (P == std::floor(P) && P <= static_cast<double>(M)) ? static_cast<std::int64_t>(P) : M;
         std::vector<cdouble> tab(Lt);
@@ -1662,8 +1695,10 @@ std::pair<std::int64_t, double> refine(const Grid& g, std::span<const double> x,
         const double cyc = (-2 * PI) * std::fmod(sf * static_cast<double>(a0) / FS, 1.0);
         const cdouble c0{std::cos(cyc), std::sin(cyc)};
         for (int j : {-2, -1, 1, 2}) z[j + 2].resize(M);
+        std::int64_t ti = 0;
         for (std::int64_t q = 0; q < M; ++q) {
-            const cdouble r1 = c0 * tab[q % Lt], r2 = r1 * r1, b = z[2][q];
+            const cdouble r1 = c0 * tab[ti], r2 = r1 * r1, b = z[2][q];
+            if (++ti == Lt) ti = 0;
             z[0][q] = b * std::conj(r2);
             z[1][q] = b * std::conj(r1);
             z[3][q] = b * r1;
@@ -1697,12 +1732,20 @@ Received receive(std::span<const double> x, const Lock& lock) {
 Received receive_refined(std::span<const double> x, const Lock& lock, std::pair<std::int64_t, double> at) {
     const Grid& g = grid_of(*lock.spec);
     const auto [s0, cfo] = at;
-    Soft s = soft(g, x, s0, cfo, lock.n_data, lock.dup);
+    if (!coherent(g)) {
+        Soft s = soft(g, x, s0, cfo, lock.n_data, lock.dup);
+        const int n = static_cast<int>(s.slots.size());
+        return Received{lock.spec, n, 1 + lock.dup, lock.dup, std::move(s.slots), std::move(s.E), lock.cfo, lock.start,
+                        lock.header_end, {}, {}, lock.connect_hash};
+    }
+    const Layout L = layout(g, stream_symbols(g, lock.n_data, lock.dup));
+    Mat<cdouble> Z = bins(g, x, s0, L.n, cfo);
+    Mat<double> E_all(static_cast<std::size_t>(L.n), static_cast<std::size_t>(g.m));
+    bins_to_energies(g, Z, 0, static_cast<std::size_t>(L.n), E_all);
+    Soft s = soft_from_energies(g, E_all, L, lock.n_data, lock.dup);
     const int n = static_cast<int>(s.slots.size());
     Received r{lock.spec, n, 1 + lock.dup, lock.dup, std::move(s.slots), std::move(s.E), lock.cfo, lock.start,
-               lock.header_end, {}, {}, lock.connect_hash};
-    if (!coherent(g)) return r;  // the square law alone (no Z: arq::phy's DD stays off)
-    r.Z = bins(g, x, s0, layout(g, stream_symbols(g, lock.n_data, lock.dup)).n, cfo);
+               lock.header_end, std::move(Z), {}, lock.connect_hash};
     if (coh_ctl())  // the control slots on the coherent metric (sync and header rows known, the rest square-law decided)
         for (int k = 0; k < r.n_ctl_slots; ++k)
             if (!ctl_square(g, r.E, k)) r.soft[k] = dd_soft(r, dd_metric(r, {}, k), k);
@@ -1732,22 +1775,110 @@ void Stream::feed(std::span<const double> more) {
     advance();
 }
 
+void Stream::init_state() {
+    const Grid& g = grid_of(*lock_.spec);
+    layout_ = layout(g, stream_symbols(g, lock_.n_data, lock_.dup));
+    rows_ = slot_rows(g, lock_.n_data, lock_.dup);
+    const int n_ctl = 1 + lock_.dup;
+    const int n_cw = n_ctl + lock_.n_data;
+    slot_e_off_.resize(static_cast<std::size_t>(n_cw));
+    std::size_t off = 0;
+    for (int k = 0; k < n_cw; ++k) {
+        slot_e_off_[static_cast<std::size_t>(k)] = off;
+        off += rows_[static_cast<std::size_t>(k)].size();
+    }
+    const std::size_t gm = static_cast<std::size_t>(g.m);
+    E_all_ = Mat<double>(static_cast<std::size_t>(layout_.n), gm, 0.0);
+    r_ = Received{lock_.spec,
+                  n_cw,
+                  n_ctl,
+                  lock_.dup,
+                  std::vector<std::vector<double>>(static_cast<std::size_t>(n_cw)),
+                  Mat<double>(layout_.data_rows.size(), gm, 0.0),
+                  lock_.cfo,
+                  lock_.start,
+                  lock_.header_end,
+                  coherent(g) ? Mat<cdouble>(static_cast<std::size_t>(layout_.n) * static_cast<std::size_t>(g.L), gm, 0.0)
+                              : Mat<cdouble>{},
+                  {},
+                  lock_.connect_hash};
+    slot_done_.assign(static_cast<std::size_t>(n_cw), false);
+    ctl_coh_done_.assign(static_cast<std::size_t>(n_ctl), false);
+    r_done_ = 0;
+}
+
+void Stream::compute_rows(int target) {
+    if (target <= r_done_) return;
+    const Grid& g = grid_of(*lock_.spec);
+    const int count = target - r_done_;
+    const std::int64_t chunk_start = at_->first + static_cast<std::int64_t>(r_done_) * g.T;
+    if (coherent(g)) {
+        const Mat<cdouble> Zc = bins(g, x_, chunk_start, count, at_->second);
+        std::copy(Zc.data.begin(), Zc.data.end(), r_.Z[static_cast<std::size_t>(r_done_) * static_cast<std::size_t>(g.L)]);
+        bins_to_energies(g, r_.Z, static_cast<std::size_t>(r_done_), static_cast<std::size_t>(count), E_all_);
+    } else {
+        const Mat<double> Ec = energies(g, x_, chunk_start, count, at_->second);
+        std::copy(Ec.data.begin(), Ec.data.end(), E_all_[static_cast<std::size_t>(r_done_)]);
+    }
+    r_done_ = target;
+}
+
+void Stream::finalize_slots(bool all) {
+    const Grid& g = grid_of(*lock_.spec);
+    const int n_ctl = 1 + lock_.dup;
+    const int n_cw = n_ctl + lock_.n_data;
+    const std::size_t gm = static_cast<std::size_t>(g.m);
+    for (int k = 0; k < n_cw; ++k) {
+        const auto ku = static_cast<std::size_t>(k);
+        if (slot_done_[ku]) continue;
+        const auto& sr = rows_[ku];
+        if (!all && !sr.empty() && sr.back() >= r_done_) continue;
+        Mat<double> part(sr.size(), gm);
+        const std::size_t e_off = slot_e_off_[ku];
+        for (std::size_t i = 0; i < sr.size(); ++i) {
+            const double* src = E_all_[static_cast<std::size_t>(sr[i])];
+            std::copy_n(src, gm, part[i]);
+            std::copy_n(src, gm, r_.E[e_off + i]);
+        }
+        r_.soft[ku] = k < n_ctl ? llrs(g, part) : symbol_ll(g, part);
+        slot_done_[ku] = true;
+    }
+    if (coherent(g) && coh_ctl()) {
+        const int ws = (coh_w(g) + g.L - 1) / g.L;
+        for (int k = 0; k < n_ctl; ++k) {
+            const auto ku = static_cast<std::size_t>(k);
+            if (!slot_done_[ku] || ctl_coh_done_[ku]) continue;
+            const auto& sr = rows_[ku];
+            const int b = sr.empty() ? 0 : std::min(layout_.n, sr.back() + 1 + ws);
+            if (!all && r_done_ < b) continue;
+            if (!ctl_square(g, r_.E, k)) r_.soft[ku] = dd_soft(r_, dd_metric(r_, {}, k), k);
+            ctl_coh_done_[ku] = true;
+        }
+    }
+}
+
 void Stream::advance() {
     const Grid& g = grid_of(*lock_.spec);
     const auto len = static_cast<std::int64_t>(x_.size());
-    if (!at_ && len >= refine_need_)
+    if (!at_ && len >= refine_need_) {
         at_ = refine(g, x_, lock_.start, lock_.cfo, *lock_.spec, lock_.n_data, lock_.dup, lock_.connect_hash);
-    if (!at_ || !pass_) return;
+        init_state();
+    }
+    if (!at_) return;
+    const std::int64_t avail = len >= at_->first ? (len - at_->first) / g.T : 0;
+    const int target = static_cast<int>(std::min<std::int64_t>(layout_.n, avail));
+    if (target > r_done_) {
+        compute_rows(target);
+        finalize_slots(false);
+    }
+    if (!pass_) return;
     const int n_ctl = 1 + lock_.dup;
-    const auto rows = slot_rows(g, lock_.n_data, lock_.dup);
-    const int n = layout(g, stream_symbols(g, lock_.n_data, lock_.dup)).n;
-    std::optional<Received> r;
+    const int ws = (coh_w(g) + g.L - 1) / g.L;
     for (int k = n_ctl; k < n_ctl + lock_.n_data; ++k) {
         if (passes_.count(k)) continue;
-        const std::int64_t b = std::min(n, rows[k].back() + 1 + (coh_w(g) + g.L - 1) / g.L);  // dd_metric's window
-        if (len < at_->first + b * g.T) break;  // its rows and its metric's window are not all in yet
-        if (!r) r = receive_refined(x_, lock_, *at_);  // rows past the audio read as zeros; this slot's don't
-        Pass p = pass_(*r, k, earlier_);
+        const int b = std::min(layout_.n, rows_[static_cast<std::size_t>(k)].back() + 1 + ws);  // dd_metric's window
+        if (r_done_ < b) break;  // its rows and its metric's window are not all in yet
+        Pass p = pass_(r_, k, earlier_);
         if (!p.post.empty()) earlier_[k] = p.post;
         passes_[k] = std::move(p);
     }
@@ -1755,10 +1886,14 @@ void Stream::advance() {
 
 Received Stream::finish() {
     const Grid& g = grid_of(*lock_.spec);
-    if (!at_) at_ = refine(g, x_, lock_.start, lock_.cfo, *lock_.spec, lock_.n_data, lock_.dup, lock_.connect_hash);
-    Received r = receive_refined(x_, lock_, *at_);
-    r.passes = std::move(passes_);
-    return r;
+    if (!at_) {
+        at_ = refine(g, x_, lock_.start, lock_.cfo, *lock_.spec, lock_.n_data, lock_.dup, lock_.connect_hash);
+        init_state();
+    }
+    compute_rows(layout_.n);
+    finalize_slots(true);
+    r_.passes = std::move(passes_);
+    return std::move(r_);
 }
 
 // --- coherent detection ---
@@ -1854,15 +1989,8 @@ bool coh2d() {
 
 Mat<cdouble> bins(const Grid& g, std::span<const double> x, std::int64_t start, int n_sym, double cfo) {
     const std::size_t T = g.T, N = static_cast<std::size_t>(n_sym) * T;
-    const double w = (-2 * PI) * (g.f0 + cfo);
     std::vector<cdouble> z(N);
-    const std::int64_t len = static_cast<std::int64_t>(x.size());
-    for (std::size_t i = 0; i < N; ++i) {
-        const std::int64_t s = start + static_cast<std::int64_t>(i);
-        if (s < 0 || s >= len) continue;
-        const double arg = (w * static_cast<double>(s)) / FS;  // cpm.bins: (-2 pi i (f0 + cfo) idx) / FS
-        z[i] = {x[s] * std::cos(arg), x[s] * std::sin(arg)};
-    }
+    mix_symbols(x, start, n_sym, T, g.f0 + cfo, z.data());
     const std::size_t rows = static_cast<std::size_t>(n_sym) * g.L, ns = nsub(g);  // a wide grid: its sub-windows
     const auto F = fft_rows(z, rows, ns);
     Mat<cdouble> out(rows, g.m);
@@ -1943,27 +2071,33 @@ Mat<double> slepian_basis(std::size_t m, std::size_t d_dim, double bw) {
 // cpm._loo_slepian: leave-one-symbol-out (L rows: a wide grid's sub-windows) ridge on the Slepian basis Phi.
 Mat<cdouble> loo_slepian(const Mat<cdouble>& Z, const Mat<double>& Pw, int W, double tau, const Mat<double>& Phi,
                          double lam, std::size_t Ls) {
-    const std::size_t n = Z.rows, m = Z.cols, D = Phi.cols;
+    const std::size_t n = Z.rows, m = Z.cols, D = Phi.cols, tri = D * (D + 1) / 2;
     std::vector<double> kern(W + 1, 0.0);
     for (int l = 1; l <= W; ++l) kern[l] = std::exp(-static_cast<double>(l) / tau);
-    Mat<cdouble> b_row(n, D, 0.0);
-    Mat<double> G_row(n, D * D, 0.0);
+    Mat<double> br_re(n, D, 0.0), br_im(n, D, 0.0);
+    Mat<double> G_tri(n, tri, 0.0);
     for (std::size_t r = 0; r < n; ++r) {
+        double* bre = br_re[r];
+        double* bim = br_im[r];
+        double* gr = G_tri[r];
         for (std::size_t k = 0; k < m; ++k) {
             const double pw = Pw[r][k];
-            const cdouble pwz = pw * Z[r][k];
+            const double zr = pw * Z[r][k].real(), zi = pw * Z[r][k].imag();
             const double* ph = Phi[k];
+            std::size_t idx = 0;
             for (std::size_t a = 0; a < D; ++a) {
-                b_row[r][a] += pwz * ph[a];
-                const double pwa = pw * ph[a];
-                for (std::size_t b = a; b < D; ++b) G_row[r][a * D + b] += pwa * ph[b];
+                const double pha = ph[a];
+                bre[a] += zr * pha;
+                bim[a] += zi * pha;
+                const double pwa = pw * pha;
+                for (std::size_t b = 0; b <= a; ++b) gr[idx++] += pwa * ph[b];
             }
         }
     }
     Mat<cdouble> H(n, m, 0.0);
-    std::vector<double> L(D * D), rhs_re(D), rhs_im(D), c_re(D), c_im(D);
+    std::vector<double> L(D * D), Ltri(tri), rhs_re(D), rhs_im(D), c_re(D), c_im(D);
     for (std::size_t i = 0; i < n; ++i) {
-        std::fill(L.begin(), L.end(), 0.0);
+        std::fill(Ltri.begin(), Ltri.end(), 0.0);
         std::fill(rhs_re.begin(), rhs_re.end(), 0.0);
         std::fill(rhs_im.begin(), rhs_im.end(), 0.0);
         const std::size_t lo = i >= static_cast<std::size_t>(W) ? i - W : 0;
@@ -1971,15 +2105,19 @@ Mat<cdouble> loo_slepian(const Mat<cdouble>& Z, const Mat<double>& Pw, int W, do
         for (std::size_t j = lo; j < hi; ++j) {
             if (j / Ls == i / Ls) continue;
             const double w = kern[j > i ? j - i : i - j];
+            const double* bre = br_re[j];
+            const double* bim = br_im[j];
             for (std::size_t a = 0; a < D; ++a) {
-                rhs_re[a] += w * b_row[j][a].real();
-                rhs_im[a] += w * b_row[j][a].imag();
-                for (std::size_t b = a; b < D; ++b) L[a * D + b] += w * G_row[j][a * D + b];
+                rhs_re[a] += w * bre[a];
+                rhs_im[a] += w * bim[a];
             }
+            const double* gr = G_tri[j];
+            for (std::size_t u = 0; u < tri; ++u) Ltri[u] += w * gr[u];
         }
+        std::size_t idx = 0;
         for (std::size_t a = 0; a < D; ++a) {
+            for (std::size_t b = 0; b <= a; ++b) L[a * D + b] = Ltri[idx++];
             L[a * D + a] += lam;
-            for (std::size_t b = a + 1; b < D; ++b) L[b * D + a] = L[a * D + b];
         }
         // Cholesky LL^T on D x D real SPD matrix L
         for (std::size_t a = 0; a < D; ++a) {
@@ -2063,16 +2201,24 @@ Mat<double> coh_metric_impl(const Mat<cdouble>& Z0, const Mat<double>& P1, int W
     static const Trig400 trig;
     int best_k = 200;
     double best2 = -1.0;
+    std::vector<int> idxs(q.size());
+    for (std::size_t i = 0; i < q.size(); ++i) {
+        int idx = (-200 * dv[i]) % 400;
+        if (idx < 0) idx += 400;
+        idxs[i] = idx;
+    }
     for (int k = 0; k < 401; ++k) {
-        const int kk = k - 200;
         double sr = 0.0, si = 0.0;
         for (std::size_t i = 0; i < q.size(); ++i) {
-            int idx = (kk * dv[i]) % 400;
-            if (idx < 0) idx += 400;
+            const int idx = idxs[i];
             const double cr = trig.c[idx], ci = trig.s[idx];
             const double qr = q[i].real(), qi = q[i].imag();
             sr += cr * qr - ci * qi;
             si += cr * qi + ci * qr;
+            int nxt = idx + dv[i];
+            if (nxt >= 400) nxt -= 400;
+            else if (nxt < 0) nxt += 400;
+            idxs[i] = nxt;
         }
         const double v2 = sr * sr + si * si;
         if (v2 > best2) best2 = v2, best_k = k;
@@ -2165,6 +2311,8 @@ Mat<double> coh_metric_impl(const Mat<cdouble>& Z0, const Mat<double>& P1, int W
         std::vector<double> pw_sum(n, 0.0);
         for (std::size_t r = 0; r < n; ++r)
             for (std::size_t k = 0; k < m; ++k) pwz_sum[r] += Pw[r][k] * Z[r][k], pw_sum[r] += Pw[r][k];
+        std::vector<double> kern_fast(static_cast<std::size_t>(wf) + 1, 0.0);
+        for (int l = 1; l <= wf; ++l) kern_fast[static_cast<std::size_t>(l)] = std::exp(-static_cast<double>(l) / COH2D_FAST_TAU);
         Mat<cdouble> H1(n, m);
         for (std::size_t i = 0; i < n; ++i) {
             cdouble num_v = 0.0;
@@ -2173,7 +2321,7 @@ Mat<double> coh_metric_impl(const Mat<cdouble>& Z0, const Mat<double>& P1, int W
             const std::size_t hi = std::min(n, i + static_cast<std::size_t>(wf) + 1);
             for (std::size_t j = lo; j < hi; ++j) {
                 if (j / L == i / L) continue;
-                const double kw = std::exp(-static_cast<double>(j > i ? j - i : i - j) / COH2D_FAST_TAU);
+                const double kw = kern_fast[j > i ? j - i : i - j];
                 num_v += kw * pwz_sum[j];
                 den_v += kw * pw_sum[j];
             }

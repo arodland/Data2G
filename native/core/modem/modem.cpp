@@ -1752,12 +1752,16 @@ std::pair<Mat<cd>, double> intra_frame_prods(const std::vector<Mat<cd>>& Cs, con
         Qs[c] = std::move(Q);
     }
     Mat<cd> P(nc * nb, n);
-    for (size_t t = 0; t < n; ++t) {
-        const size_t f_idx = static_cast<size_t>((s0_d + static_cast<int64_t>(t)) / static_cast<int64_t>(FR_d));
+    for (size_t t0 = 0; t0 < n;) {
+        const int64_t pos = s0_d + static_cast<int64_t>(t0);
+        const size_t f_idx = static_cast<size_t>(pos / static_cast<int64_t>(FR_d));
+        const size_t rem = FR_d - static_cast<size_t>(pos % static_cast<int64_t>(FR_d));
+        const size_t len = std::min(n - t0, rem);
         for (size_t c0 = 0; c0 < nc; ++c0) {
             const Mat<cd>& Q = Qs[(c0 + f_idx) % nc];
-            for (size_t b = 0; b < nb; ++b) P[c0 * nb + b][t] = Q[b][t];
+            for (size_t b = 0; b < nb; ++b) std::copy_n(Q[b] + t0, len, P[c0 * nb + b] + t0);
         }
+        t0 += len;
     }
     return {std::move(P), need_level ? std::sqrt(static_cast<double>(n_lags)) * min_lvl : 1.0};
 }

@@ -484,36 +484,46 @@ Estimate estimate(const Mat<cd>& h_pilot, Support support, std::span<const doubl
 
     e.h = Mat<cd>(static_cast<size_t>(n_f * S), static_cast<size_t>(nc));
     e.mse = Mat<double>(static_cast<size_t>(n_f * S), static_cast<size_t>(nc));
-    std::vector<double> a, x, rdp;
+    std::vector<double> a, x, rdp, m_vec;
+    int prev_rel = -1, prev_J = -1;
     for (int f = 0; f < n_f; ++f) {
         const int lo = std::max(0, std::min(f - TIME_TAPS + 1, n_p - 2 * TIME_TAPS));
         const int J = std::min(n_p, lo + 2 * TIME_TAPS) - lo;
-        a.assign(static_cast<size_t>(J * J), 0.0);
-        for (int i = 0; i < J; ++i)
-            for (int j = 0; j < J; ++j)
-                a[static_cast<size_t>(i * J + j)] =
-                    p_sig * doppler_corr((lo + i) * FRAME_S - (lo + j) * FRAME_S, fspread) + (i == j ? n0_s : 0.0);
-        rdp.assign(static_cast<size_t>(S * J), 0.0);
-        x.assign(static_cast<size_t>(J * S), 0.0);
-        for (int s = 0; s < S; ++s) {
-            const double t = f * FRAME_S + (s + 1) / static_cast<double>(config::SYMS_PER_FRAME) * FRAME_S;
-            for (int j = 0; j < J; ++j) {
-                const double v = p_sig * doppler_corr(t - (lo + j) * FRAME_S, fspread);
-                rdp[static_cast<size_t>(s * J + j)] = v;
-                x[static_cast<size_t>(j * S + s)] = v;
+        const int rel_f = f - lo;
+        if (rel_f != prev_rel || J != prev_J) {
+            prev_rel = rel_f;
+            prev_J = J;
+            a.assign(static_cast<size_t>(J * J), 0.0);
+            for (int i = 0; i < J; ++i)
+                for (int j = 0; j < J; ++j)
+                    a[static_cast<size_t>(i * J + j)] =
+                        p_sig * doppler_corr((i - j) * FRAME_S, fspread) + (i == j ? n0_s : 0.0);
+            rdp.assign(static_cast<size_t>(S * J), 0.0);
+            x.assign(static_cast<size_t>(J * S), 0.0);
+            for (int s = 0; s < S; ++s) {
+                const double t = rel_f * FRAME_S + (s + 1) / static_cast<double>(config::SYMS_PER_FRAME) * FRAME_S;
+                for (int j = 0; j < J; ++j) {
+                    const double v = p_sig * doppler_corr(t - j * FRAME_S, fspread);
+                    rdp[static_cast<size_t>(s * J + j)] = v;
+                    x[static_cast<size_t>(j * S + s)] = v;
+                }
+            }
+            linalg::lu_solve(a.data(), J, x.data(), S);  // x[j, s] = W[s, j]
+            m_vec.resize(static_cast<size_t>(S));
+            for (int s = 0; s < S; ++s) {
+                double m = 0.0;
+                for (int j = 0; j < J; ++j) m += x[static_cast<size_t>(j * S + s)] * rdp[static_cast<size_t>(s * J + j)];
+                m_vec[static_cast<size_t>(s)] = std::max(p_sig - m, 0.0);
             }
         }
-        linalg::lu_solve(a.data(), J, x.data(), S);  // x[j, s] = W[s, j]
         for (int s = 0; s < S; ++s) {
-            double m = 0.0;
-            for (int j = 0; j < J; ++j) m += x[static_cast<size_t>(j * S + s)] * rdp[static_cast<size_t>(s * J + j)];
             auto* hrow = e.h[static_cast<size_t>(f * S + s)];
             for (int j = 0; j < J; ++j) {
                 const double wsj = x[static_cast<size_t>(j * S + s)];
                 const cd* hp = hs[static_cast<size_t>(lo + j)];
                 for (int c = 0; c < nc; ++c) hrow[c] += wsj * hp[c];
             }
-            std::fill_n(e.mse[static_cast<size_t>(f * S + s)], nc, std::max(p_sig - m, 0.0));
+            std::fill_n(e.mse[static_cast<size_t>(f * S + s)], nc, m_vec[static_cast<size_t>(s)]);
         }
     }
     if (e.n0_k.empty() || !PER_CARRIER_NOISE) e.n0_k.assign(static_cast<size_t>(nc), n0);
@@ -634,8 +644,9 @@ std::pair<Mat<cd>, Mat<double>> refine(const Mat<cd>& h_pilot, std::span<const d
     std::vector<RowObs> row_obs(F * S);
     pool::parallel_for(F * S, [&](size_t i) {
         cancel::check();
-        std::vector<size_t> known;
-        std::vector<cd> a, x;
+        thread_local std::vector<size_t> known;
+        thread_local std::vector<cd> a, x;
+        known.clear();
         for (size_t c = 0; c < nc; ++c)
             if (w[i][c] > 0) known.push_back(c);
         if (known.empty()) return;
@@ -649,24 +660,24 @@ std::pair<Mat<cd>, Mat<double>> refine(const Mat<cd>& h_pilot, std::span<const d
             for (size_t c = 0; c < nc; ++c) x[u * nx + c] = Rf(known[u], c);
             x[u * nx + nc] = z[i][known[u]];
         }
-        std::vector<cd> vrow(nc);
-        std::vector<double> varrow(nc);
+        std::vector<cd> vrow(nc, cd(0.0));
+        std::vector<double> varrow(nc, 0.0);
         // Python's G = solve(S, Rf[k]).conj().T. S is Hermitian positive
         // definite, so with S = L L^H and Y = L^-1 x: vals = Y[:, :nc]^H Y[:, nc]
         // and G Rf[k, c] = |Y[:, c]|^2, forward solves only (2.5x faster).
         if (linalg::cholesky(a.data(), static_cast<int>(K))) {
             linalg::forward_solve(a.data(), static_cast<int>(K), x.data(), static_cast<int>(nx));
-            for (size_t c = 0; c < nc; ++c) {
-                cd hv = 0.0;
-                double m = 0.0;
-                for (size_t u = 0; u < K; ++u) {
-                    const cd y = x[u * nx + c], yz = x[u * nx + nc];
-                    hv += cd(y.real() * yz.real() + y.imag() * yz.imag(), y.real() * yz.imag() - y.imag() * yz.real());
-                    m += y.real() * y.real() + y.imag() * y.imag();
+            // u outer, c inner: contiguous SIMD accumulation in exact u = 0..K-1 order (bit-exact)
+            for (size_t u = 0; u < K; ++u) {
+                const cd* yu = x.data() + u * nx;
+                const double yzr = yu[nc].real(), yzi = yu[nc].imag();
+                for (size_t c = 0; c < nc; ++c) {
+                    const double yr = yu[c].real(), yi = yu[c].imag();
+                    vrow[c] += cd(yr * yzr + yi * yzi, yr * yzi - yi * yzr);
+                    varrow[c] += yr * yr + yi * yi;
                 }
-                vrow[c] = hv;
-                varrow[c] = std::max(p_sig - m, 1e-9 * p_sig);
             }
+            for (size_t c = 0; c < nc; ++c) varrow[c] = std::max(p_sig - varrow[c], 1e-9 * p_sig);
         } else {  // not numerically positive definite: LU, as numpy
             for (size_t u = 0; u < K; ++u) {
                 for (size_t v = 0; v < K; ++v) a[u * K + v] = Rf(known[u], known[v]);

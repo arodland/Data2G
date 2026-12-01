@@ -1122,7 +1122,6 @@ ModemRx::Est ModemRx::dd_estimate() const {
     const double g = est.gain, p = est.p_sig;
     Mat<cd> z(rows, nc);
     Mat<double> w(rows, nc);
-    std::vector<double> la1(static_cast<std::size_t>(m)), la0(static_cast<std::size_t>(m)), lp(M), prob(M);
     SymCache& cache = sym_cache_;
     if (cache.valid.size() != n_sym) {
         cache.L.assign(n_sym * static_cast<std::size_t>(m), 0.0);
@@ -1130,58 +1129,79 @@ ModemRx::Est ModemRx::dd_estimate() const {
         cache.w.assign(n_sym, 0.0);
         cache.valid.assign(n_sym, 0);
     }
-    // split: per symbol, independent
-    for (std::size_t j = 0; j < n_sym; ++j) {
-        if ((j & 255) == 0) cancel::check();
-        // no posterior for this symbol's codeword: no soft pilot (z, w stay 0), whatever the math says
-        if (!K[j * m]) continue;
-        const std::size_t row = j / nc, c = j % nc;
-        double* cL = &cache.L[j * static_cast<std::size_t>(m)];
-        if (cache.valid[j] && std::equal(cL, cL + m, &L[j * m])) {
+    // Per-symbol soft pilots: independent across j, parallelized in chunks.
+    // Converged codewords (all |L| >= 30) take an O(m) hard-bit fast path;
+    // soft symbols use factorized bit probabilities (m exp calls instead of M).
+    constexpr std::size_t CHUNK = 256;
+    const std::size_t n_chunks = (n_sym + CHUNK - 1) / CHUNK;
+    pool::parallel_for(n_chunks, [&](std::size_t ci) {
+        cancel::check();
+        const std::size_t j0 = ci * CHUNK;
+        const std::size_t j1 = std::min(n_sym, j0 + CHUNK);
+        double p0[8], p1[8], prob[256];
+        for (std::size_t j = j0; j < j1; ++j) {
+            // no posterior for this symbol's codeword: no soft pilot (z, w stay 0), whatever the math says
+            if (!K[j * m]) continue;
+            const std::size_t row = j / nc, c = j % nc;
+            double* cL = &cache.L[j * static_cast<std::size_t>(m)];
+            if (cache.valid[j] && std::equal(cL, cL + m, &L[j * m])) {
+                z[row][c] = cache.z[j];
+                w[row][c] = cache.w[j];
+                continue;
+            }
+            std::copy(&L[j * m], &L[j * m] + m, cL);
+            cache.valid[j] = 1;
+            cache.z[j] = 0.0;
+            cache.w[j] = 0.0;
+            bool all_hard = true;
+            std::size_t hard_idx = 0;
+            for (int b = 0; b < m; ++b) {
+                const double lj = L[j * m + b];
+                if (std::abs(lj) < 30.0) {
+                    all_hard = false;
+                    break;
+                }
+                hard_idx = (hard_idx << 1) | (lj < 0.0 ? 1u : 0u);
+            }
+            cd x = 0.0;
+            double v = 0.0;
+            if (all_hard) {
+                x = pts.points[hard_idx];
+                v = 0.0;
+            } else {
+                for (int b = 0; b < m; ++b) {
+                    const double l = std::clamp(L[j * m + b], -30.0, 30.0);
+                    p1[b] = 1.0 / (1.0 + std::exp(l));
+                    p0[b] = 1.0 - p1[b];
+                }
+                prob[0] = 1.0;
+                std::size_t cur = 1;
+                for (int b = 0; b < m; ++b) {
+                    const double q0 = p0[b], q1 = p1[b];
+                    for (std::size_t a = cur; a-- > 0;) {
+                        const double pa = prob[a];
+                        prob[2 * a] = pa * q0;
+                        prob[2 * a + 1] = pa * q1;
+                    }
+                    cur *= 2;
+                }
+                double e2 = 0.0;
+                for (std::size_t a = 0; a < M; ++a) {
+                    const double pa = prob[a];
+                    x += pa * pts.points[a];
+                    e2 += pa * std::norm(pts.points[a]);
+                }
+                v = std::max(e2 - std::norm(x), 0.0);
+            }
+            if (!(std::abs(x) > 1e-3)) continue;
+            cache.z[j] = modem::data_row(R.raw, row)[c] / (g * x);
+            // modem::noise_var's with |h|^2 at its expectation g^2 p, plus the soft symbol's own variance
+            const double n0 = est.n0_at(row, c);
+            cache.w[j] = g * g * std::norm(x) / (n0 + est.clip_ratio * (g * g) * p + g * g * p * v);
             z[row][c] = cache.z[j];
             w[row][c] = cache.w[j];
-            continue;
         }
-        std::copy(&L[j * m], &L[j * m] + m, cL);
-        cache.valid[j] = 1;
-        cache.z[j] = 0.0;
-        cache.w[j] = 0.0;
-        // log P(label) per point, labels MSB first (modulate's order)
-        for (int b = 0; b < m; ++b) {
-            const double l = std::clamp(L[j * m + b], -30.0, 30.0);
-            la1[b] = -std::log1p(std::exp(-std::abs(l))) - std::max(l, 0.0);   // -logaddexp(0, l)
-            la0[b] = -std::log1p(std::exp(-std::abs(l))) - std::max(-l, 0.0);  // -logaddexp(0, -l)
-        }
-        double top = -INFINITY;
-        for (std::size_t a = 0; a < M; ++a) {
-            double s1 = 0.0, s0 = 0.0;
-            for (int b = 0; b < m; ++b) {
-                if ((a >> (m - 1 - b)) & 1)
-                    s1 += la1[b];
-                else
-                    s0 += la0[b];
-            }
-            lp[a] = s1 + s0;
-            top = std::max(top, lp[a]);
-        }
-        double sum = 0.0;
-        for (std::size_t a = 0; a < M; ++a) sum += prob[a] = std::exp(lp[a] - top);
-        cd x = 0.0;
-        double e2 = 0.0;
-        for (std::size_t a = 0; a < M; ++a) {
-            prob[a] /= sum;
-            x += prob[a] * pts.points[a];
-            e2 += prob[a] * std::norm(pts.points[a]);
-        }
-        const double v = e2 - std::norm(x);
-        if (!(std::abs(x) > 1e-3)) continue;
-        cache.z[j] = modem::data_row(R.raw, row)[c] / (g * x);
-        // modem::noise_var's with |h|^2 at its expectation g^2 p, plus the soft symbol's own variance
-        const double n0 = est.n0_at(row, c);
-        cache.w[j] = g * g * std::norm(x) / (n0 + est.clip_ratio * (g * g) * p + g * g * p * v);
-        z[row][c] = cache.z[j];
-        w[row][c] = cache.w[j];
-    }
+    });
     Mat<cd> h;
     Mat<double> mse;
     if (R.sc) {  // scattered pilots (modem::ScInfo): the cells at their own symbols

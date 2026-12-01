@@ -39,17 +39,28 @@ static_assert(PER * STEP_HZ == FS);
 constexpr std::size_t PARALLEL_MIN = 6000;
 
 // S[k] = |sum_{r>=1} c[k + CP + rM] conj(c[k + CP + (r-1)M])| for k < n:
-// summed over repeats in Python's order, repeat-major so the loop over
-// starts vectorizes; the products spelled out (no std::complex NaN
-// fallback). Most of a StreamDetector hop after its FFTs: SIMD clones.
+// precomputes 1-lag products once (avoiding up to repeats-1 redundant multiplies when n > M),
+// then sums over repeats in Python's exact order (bit-exact).
 DATA2G_SIMD_CLONES void repeat_stat(const cdouble* __restrict c, int repeats, std::size_t n, double* __restrict S,
-                                   double* __restrict pr, double* __restrict pi) {  // pr, pi: n zeros
-    for (int rr = 1; rr < repeats; ++rr) {
-        const cdouble* x = c + PREAMBLE_CP + static_cast<std::size_t>(rr) * M;
-        const cdouble* y = x - M;
+                                   double* __restrict pr, double* __restrict pi,
+                                   double* __restrict lag_re, double* __restrict lag_im) {  // pr, pi: n zeros
+    if (repeats < 2) {
+        for (std::size_t k = 0; k < n; ++k) S[k] = 0.0;
+        return;
+    }
+    const std::size_t n_lag = n + static_cast<std::size_t>(repeats - 2) * M;
+    const cdouble* y = c + PREAMBLE_CP;
+    const cdouble* x = y + M;
+    for (std::size_t u = 0; u < n_lag; ++u) {
+        lag_re[u] = x[u].real() * y[u].real() + x[u].imag() * y[u].imag();
+        lag_im[u] = x[u].imag() * y[u].real() - x[u].real() * y[u].imag();
+    }
+    for (int rr = 0; rr < repeats - 1; ++rr) {
+        const double* lr = lag_re + static_cast<std::size_t>(rr) * M;
+        const double* li = lag_im + static_cast<std::size_t>(rr) * M;
         for (std::size_t k = 0; k < n; ++k) {
-            pr[k] += x[k].real() * y[k].real() + x[k].imag() * y[k].imag();
-            pi[k] += x[k].imag() * y[k].real() - x[k].real() * y[k].imag();
+            pr[k] += lr[k];
+            pi[k] += li[k];
         }
     }
     for (std::size_t k = 0; k < n; ++k) S[k] = std::sqrt(pr[k] * pr[k] + pi[k] * pi[k]);
@@ -132,7 +143,7 @@ DATA2G_SIMD_CLONES void cscale(const cdouble* __restrict a, cdouble w, cdouble* 
 // (megabytes) are given back after each task instead of held.
 struct Scratch {
     std::vector<cdouble> prod, c, row;
-    std::vector<double> p, pn, re, im, srow;
+    std::vector<double> p, pn, re, im, srow, lag_re, lag_im;
 };
 constexpr std::size_t SCRATCH_KEEP = 1 << 16;  // elements per buffer worth holding
 
@@ -516,12 +527,15 @@ RawStat raw_stat(std::span<const cdouble> z, const Band& band, double reach, int
             // std::complex's NaN fallback
             s.re.assign(n_out, 0.0);
             s.im.assign(n_out, 0.0);
+            const std::size_t n_lag = repeats >= 2 ? n_out + static_cast<std::size_t>(repeats - 2) * M : 0;
+            s.lag_re.resize(n_lag);
+            s.lag_im.resize(n_lag);
             if (!sink) {
-                repeat_stat(c, repeats, n_out, r.S[i], s.re.data(), s.im.data());
+                repeat_stat(c, repeats, n_out, r.S[i], s.re.data(), s.im.data(), s.lag_re.data(), s.lag_im.data());
                 return;
             }
             s.srow.resize(n_out);
-            repeat_stat(c, repeats, n_out, s.srow.data(), s.re.data(), s.im.data());
+            repeat_stat(c, repeats, n_out, s.srow.data(), s.re.data(), s.im.data(), s.lag_re.data(), s.lag_im.data());
             (*sink)(i, c, s.srow.data());
         });
     return r;

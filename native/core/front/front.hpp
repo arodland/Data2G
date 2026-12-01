@@ -64,7 +64,9 @@ std::pair<std::int64_t, double> refine(const cpm::Grid& g, std::span<const std::
                                        std::span<const double> x, std::int64_t s0, double cfo);
 // Every front starting in [lo, hi) (hi < 0: len(x)) over both stages, refined; per template the best
 // within each front's length. x must hold each front whole.
-std::vector<Hit> scan(std::span<const double> x, std::int64_t lo = 0, std::int64_t hi = -1);
+// tracks: optional per-grid CoarseTracks for {&OFDM_GRID, &floor_grid()} (x the stream from sample x0).
+std::vector<Hit> scan(std::span<const double> x, std::int64_t lo = 0, std::int64_t hi = -1,
+                      const std::array<const cpm::CoarseTrack*, 2>* tracks = nullptr, std::int64_t x0 = 0);
 
 struct FloorHeader {
     int mode = 0;    // FLOOR_MODES index, or MODE_CONNECT

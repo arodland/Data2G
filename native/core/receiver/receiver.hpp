@@ -298,6 +298,7 @@ private:
     // header (stream indices)
     std::int64_t front_lo_ = 0;
     std::vector<front::Hit> front_wait_;
+    std::optional<std::array<cpm::CoarseTrack, 2>> front_coarse_;  // OFDM_GRID, floor_grid() search rows (find_front)
 };
 
 // receiver.ReplySlot: where my peer's next burst should start (past my burst's end: the median of the last
