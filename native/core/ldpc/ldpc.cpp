@@ -209,9 +209,15 @@ float numpy_sum(const float* a, int d, int n, bool pairwise) {
         for (int i = 0; i < d; ++i) res += a[i];
         return res;
     }
+    if (d <= 8) {
+        // ph[e] >= 0.0f always, so trailing zero padding is an exact identity in pairwise order.
+        float r[8] = {};
+        for (int j = 0; j < d; ++j) r[j] = a[j];
+        return ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+    }
     auto val = [&](int i) { return i < d ? a[i] : 0.0f; };
     float r[8];
-    for (int j = 0; j < 8; ++j) r[j] = val(j);
+    for (int j = 0; j < 8; ++j) r[j] = a[j];
     int i = 8;
     for (; i < n - n % 8; i += 8)
         for (int j = 0; j < 8; ++j) r[j] += val(i + j);
