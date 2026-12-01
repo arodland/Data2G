@@ -157,4 +157,39 @@ std::vector<cdouble> fftconvolve_valid(std::span<const cdouble> a, std::span<con
     return {first, first + static_cast<std::ptrdiff_t>(a.size() - v.size() + 1)};
 }
 
+void mix_symbols(std::span<const double> x, std::int64_t start, int n_sym, std::size_t T, double freq_hz, double fs,
+                 cdouble* dst) {
+    const double w = (-2.0 * std::numbers::pi) * freq_hz;
+    const double dw = w / fs;
+    const double dr = std::cos(dw), di = std::sin(dw);
+    const std::int64_t len = static_cast<std::int64_t>(x.size());
+    const std::int64_t Ti = static_cast<std::int64_t>(T);
+    for (int r = 0; r < n_sym; ++r) {
+        const std::int64_t sym_start = start + static_cast<std::int64_t>(r) * Ti;
+        const std::int64_t s_begin = std::max<std::int64_t>(0, sym_start);
+        const std::int64_t s_end = std::min<std::int64_t>(len, sym_start + Ti);
+        cdouble* out = dst + static_cast<std::size_t>(r) * T;
+        double cr = 1.0, ci = 0.0;
+        for (std::int64_t s = s_begin; s < s_end; ++s) {
+            if (((s - s_begin) & 63) == 0) {
+                const double arg = w * (static_cast<double>(s) / fs);
+                cr = std::cos(arg);
+                ci = std::sin(arg);
+            } else {
+                const double nr = cr * dr - ci * di;
+                const double ni = cr * di + ci * dr;
+                cr = nr;
+                ci = ni;
+            }
+            const double v = x[static_cast<std::size_t>(s)];
+            out[static_cast<std::size_t>(s - sym_start)] = {v * cr, v * ci};
+        }
+    }
+}
+
+void mix_reanchored(std::span<const double> x, std::int64_t start, std::size_t N, double freq_hz, double fs,
+                    cdouble* dst) {
+    mix_symbols(x, start, 1, N, freq_hz, fs, dst);
+}
+
 }  // namespace data2g::dsp

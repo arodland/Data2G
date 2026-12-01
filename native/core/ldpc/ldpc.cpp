@@ -242,14 +242,9 @@ DATA2G_SIMD_CLONES void phi_all(float* __restrict v, std::size_t n) {
     for (std::size_t i = 0; i < n; ++i) {
         // np.clip(x, 1e-7, 30), NaN passing through. Selects are bitwise
         // throughout: GCC turns ?: into branches here and stops vectorizing.
-        auto pick = [](bool c, auto a, auto b) {
-            using U = std::conditional_t<sizeof(a) == 8, std::uint64_t, std::uint32_t>;
-            const U mask = -static_cast<U>(c);
-            return std::bit_cast<decltype(a)>((std::bit_cast<U>(a) & mask) | (std::bit_cast<U>(b) & ~mask));
-        };
         float x = v[i];
-        x = pick(x < 1e-7f, 1e-7f, x);
-        x = pick(x > 30.0f, 30.0f, x);
+        x = simd::pick(x < 1e-7f, 1e-7f, x);
+        x = simd::pick(x > 30.0f, 30.0f, x);
         const double h = x * 0.5f;
         // tanh(h) = (1 - e) / (1 + e), e = exp(-2h) = 2^-k exp(-r)
         const double xd = 2.0 * h;
@@ -265,7 +260,7 @@ DATA2G_SIMD_CLONES void phi_all(float* __restrict v, std::size_t n) {
         // Small h, where 1 - e cancels: the series to h^9 (error < h^11 / 100).
         const double h2 = h * h;
         const double t_ser = h * (1.0 + h2 * (-1.0 / 3 + h2 * (2.0 / 15 + h2 * (-17.0 / 315 + h2 * (62.0 / 2835)))));
-        const float t = static_cast<float>(pick(h < 0.0625, t_ser, t_exp));
+        const float t = static_cast<float>(simd::pick(h < 0.0625, t_ser, t_exp));
         // log(t) = k ln2 + log(mant), mant in [sqrt(1/2), sqrt(2)): 2 atanh(s),
         // series to s^13 (relative error < 2e-12).
         const std::uint32_t bits = std::bit_cast<std::uint32_t>(t) - 0x3f3504f3u;
@@ -287,14 +282,9 @@ DATA2G_SIMD_CLONES void phi_all_fast(float* __restrict v, std::size_t n) {
     constexpr float LOG2E = 1.442695041f, LN2_HI_F = 0.693145752f, LN2_LO_F = 1.42860677e-6f, SHIFT_F = 12582912.0f;
     constexpr float LN2_F = 0.693147182f;
     for (std::size_t i = 0; i < n; ++i) {
-        auto pick = [](bool c, auto a, auto b) {
-            using U = std::conditional_t<sizeof(a) == 8, std::uint64_t, std::uint32_t>;
-            const U mask = -static_cast<U>(c);
-            return std::bit_cast<decltype(a)>((std::bit_cast<U>(a) & mask) | (std::bit_cast<U>(b) & ~mask));
-        };
         float x = v[i];
-        x = pick(x < 1e-7f, 1e-7f, x);
-        x = pick(x > 30.0f, 30.0f, x);
+        x = simd::pick(x < 1e-7f, 1e-7f, x);
+        x = simd::pick(x > 30.0f, 30.0f, x);
         const float h = x * 0.5f;
         // e = exp(-x) = 2^-k exp(-r), r = x - k ln2, |r| <= ln2 / 2
         const float m = x * LOG2E + SHIFT_F;
@@ -306,7 +296,7 @@ DATA2G_SIMD_CLONES void phi_all_fast(float* __restrict v, std::size_t n) {
         const float t_exp = (1.0f - e) / (1.0f + e);
         const float h2 = h * h;
         const float t_ser = h * (1.0f + h2 * (-1.0f / 3 + h2 * (2.0f / 15 + h2 * (-17.0f / 315))));
-        const float t = pick(h < 0.125f, t_ser, t_exp);
+        const float t = simd::pick(h < 0.125f, t_ser, t_exp);
         // log(t) = k ln2 + 2 atanh(s), mant in [sqrt(1/2), sqrt(2))
         const std::uint32_t bits = std::bit_cast<std::uint32_t>(t) - 0x3f3504f3u;
         const int kk = static_cast<std::int32_t>(bits) >> 23;

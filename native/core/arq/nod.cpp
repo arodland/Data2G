@@ -7,6 +7,7 @@
 #include <numeric>
 
 #include "config/config.hpp"
+#include "dsp/dsp.hpp"
 #include "dsp/fft.hpp"
 #include "util/pool.hpp"
 
@@ -55,32 +56,10 @@ std::optional<Detection> detect(std::span<const double> x, std::int64_t lo, std:
     const std::size_t m_tones = static_cast<std::size_t>(g.m);
     const std::size_t uT = static_cast<std::size_t>(T);
 
-    // Mix x once over the union of all 4 quarter-symbol phases, re-anchoring the complex
-    // oscillator every 64 samples so trig calls drop by ~470x while staying within ~1e-14.
+    // Mix x once over the union of all 4 quarter-symbol phases, re-anchoring every 64 samples.
     const std::size_t total_N = static_cast<std::size_t>(3 * step) + rows * uT;
     std::vector<dsp::cdouble> z_all(total_N);
-    const double w = (-2.0 * std::numbers::pi) * (g.f0 + cfo);
-    const double dw = w / config::FS;
-    const double dr = std::cos(dw), di = std::sin(dw);
-    const std::int64_t len = static_cast<std::int64_t>(x.size());
-    const std::int64_t s_begin = std::max<std::int64_t>(0, lo);
-    const std::int64_t s_end = std::min<std::int64_t>(len, lo + static_cast<std::int64_t>(total_N));
-    double cr = 1.0, ci = 0.0;
-    for (std::int64_t s = s_begin; s < s_end; ++s) {
-        const std::size_t i = static_cast<std::size_t>(s - lo);
-        if (((s - s_begin) & 63) == 0) {
-            const double arg = (w * static_cast<double>(s)) / config::FS;
-            cr = std::cos(arg);
-            ci = std::sin(arg);
-        } else {
-            const double nr = cr * dr - ci * di;
-            const double ni = cr * di + ci * dr;
-            cr = nr;
-            ci = ni;
-        }
-        const double v = x[static_cast<std::size_t>(s)];
-        z_all[i] = {v * cr, v * ci};
-    }
+    dsp::mix_reanchored(x, lo, total_N, g.f0 + cfo, config::FS, z_all.data());
 
     struct PhaseRes {
         Mat<dsp::cdouble> Z;

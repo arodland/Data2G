@@ -301,17 +301,12 @@ DATA2G_SIMD_CLONES void bias_act(float* __restrict o, const float* __restrict bi
         }
         return;
     }
-    auto pick = [](bool c, float a, float b) {
-        const std::uint32_t mask = -static_cast<std::uint32_t>(c);
-        return std::bit_cast<float>((std::bit_cast<std::uint32_t>(a) & mask) |
-                                      (std::bit_cast<std::uint32_t>(b) & ~mask));
-    };
     for (std::size_t b = 0; b < B; ++b) {
         float* __restrict ob = o + b * out;
         for (std::size_t j = 0; j < out; ++j) {
             const float x = ob[j] + bias[j];
-            float xc = pick(x < -8.5f, -8.5f, x);
-            xc = pick(xc > 8.5f, 8.5f, xc);
+            float xc = simd::pick(x < -8.5f, -8.5f, x);
+            xc = simd::pick(xc > 8.5f, 8.5f, xc);
             const float u = xc * xc;
             const float num =
                 1.0f + u * (1.466666667e-01f +
@@ -326,8 +321,8 @@ DATA2G_SIMD_CLONES void bias_act(float* __restrict o, const float* __restrict bi
                                       u * (5.230467473e-06f +
                                            u * (1.519380530e-08f + u * 1.151045856e-11f)))));
             float y = (xc * num) / den;
-            y = pick(y < -1.0f, -1.0f, y);
-            y = pick(y > 1.0f, 1.0f, y);
+            y = simd::pick(y < -1.0f, -1.0f, y);
+            y = simd::pick(y > 1.0f, 1.0f, y);
             ob[j] = y;
         }
     }
@@ -539,6 +534,19 @@ std::vector<std::vector<Outcome>> predict_outcomes(const std::vector<OutcomeQuer
     return out;
 }
 
+namespace {
+std::vector<Outcome> cnp_eval_queries(const float* enc, std::size_t nz, std::span<const ModeQuery> qs) {
+    std::vector<std::pair<int, double>> q;
+    q.reserve(qs.size());
+    for (const auto& mq : qs) q.push_back({mq.mode, std::log2(mq.seconds)});
+    const auto z = cnp_heads(enc, nz, q);
+    std::vector<Outcome> out(qs.size());
+    for (std::size_t i = 0; i < qs.size(); ++i)
+        out[i] = {sigmoid(std::clamp(z[i][0], -40.0, 40.0)), sigmoid(std::clamp(z[i][1], -40.0, 40.0))};
+    return out;
+}
+}  // namespace
+
 std::vector<Outcome> predict_queries(const Measured& m, std::string_view band, double gap, const Prev* prev, int model,
                                      const std::vector<ModeQuery>& qs) {
     std::vector<Outcome> out(qs.size());
@@ -550,13 +558,7 @@ std::vector<Outcome> predict_queries(const Measured& m, std::string_view band, d
         const std::vector<std::vector<double>> xs = {
             outcome_inputs(m, band, gap, 1.0, prev, tables::OUTCOME_BANDS, tables::OUTCOME_ENERGY)};
         const auto enc = cnp_encode_batch(xs);
-        std::vector<std::pair<int, double>> q;
-        q.reserve(qs.size());
-        for (const auto& mq : qs) q.push_back({mq.mode, std::log2(mq.seconds)});
-        const auto z = cnp_heads(enc.data(), enc.size(), q);
-        for (std::size_t i = 0; i < qs.size(); ++i)
-            out[i] = {sigmoid(std::clamp(z[i][0], -40.0, 40.0)), sigmoid(std::clamp(z[i][1], -40.0, 40.0))};
-        return out;
+        return cnp_eval_queries(enc.data(), enc.size(), qs);
     }
     std::vector<double> secs;
     for (const auto& mq : qs)
@@ -585,16 +587,7 @@ std::vector<std::vector<Outcome>> predict_queries_batch(std::span<const Measured
                 xs.push_back(outcome_inputs(ms[b], band, gap, 1.0, prev, tables::OUTCOME_BANDS, tables::OUTCOME_ENERGY));
             const auto enc = cnp_encode_batch(xs);
             const std::size_t nz = enc.size() / B;
-            for (std::size_t b = 0; b < B; ++b) {
-                const auto& qs = qss[b];
-                std::vector<std::pair<int, double>> q;
-                q.reserve(qs.size());
-                for (const auto& mq : qs) q.push_back({mq.mode, std::log2(mq.seconds)});
-                const auto z = cnp_heads(enc.data() + b * nz, nz, q);
-                out[b].resize(qs.size());
-                for (std::size_t i = 0; i < qs.size(); ++i)
-                    out[b][i] = {sigmoid(std::clamp(z[i][0], -40.0, 40.0)), sigmoid(std::clamp(z[i][1], -40.0, 40.0))};
-            }
+            for (std::size_t b = 0; b < B; ++b) out[b] = cnp_eval_queries(enc.data() + b * nz, nz, qss[b]);
             return out;
         }
     }
