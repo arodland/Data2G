@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from data2g import codes, hfchannel, modem
+from data2g import codes, equalizer, hfchannel, modem
 from data2g.arq import phy
 from data2g.config import SUBMODES
 
@@ -33,6 +33,46 @@ def test_round_trip(name, n_cw):
         post = {i: 30.0 * (1 - 2.0 * codes.encode(spec, p, 0, index=i)) for i, p in enumerate(pl)}
         est = phy._dd_estimate(r, post)
         assert est["h"].shape == r["est"]["h"].shape and np.mean(est["mse"]) < np.mean(r["est"]["mse"])
+
+
+def test_a_second_path_the_support_missed_is_kept_by_the_padded_order():
+    """A w burst over two paths 1.5 ms apart, which its whole pilot symbols read as one delay. SUPPORT_SLACK left
+    the second path out of every projection and no codeword decoded (#374); _sc_padded sees it in the burst's comb
+    symbols and pads the estimate. On one path the order stays as it was, with a steady tone in the band too
+    (25 dB over the floor in 50 Hz: against the noise alone its energy read as a second path)."""
+    from data2g import front  # (the burst behind its universal front, if on)
+
+    from data2g.config import FS
+
+    spec = SUBMODES["16qam-r1/2"]
+    rng = np.random.default_rng(6)
+    pl = [rng.bytes(codes.payload_bytes(spec)) for _ in range(3)]
+    x = np.concatenate([np.zeros(2000), modem.modulate(pl, spec.name)[front.ofdm_lead():], np.zeros(2000)])
+    two_path = hfchannel.FadingPreset("two-path", 0.5, 1.5)
+    r = modem.receive(hfchannel.apply_channel(x, snr_db=16, fading_preset=two_path, seed=6))
+    assert r["support"][0] == r["support"][1] and r["est"]["slack"] == modem.SC_PADDED_SLACK
+    assert modem.decode_received(r).payloads == pl
+    y = hfchannel.awgn(x, 16, seed=6, s_power=1.0)
+    r = modem.receive(y)
+    assert r["support"][0] == r["support"][1] and r["est"]["slack"] == equalizer.SUPPORT_SLACK
+    sigma2 = (FS / 2) / hfchannel.SNR_REF_BW_HZ / 10**1.6
+    tone = np.sqrt(2 * sigma2 * 50.0 / (FS / 2) * 10**2.5) * np.cos(2 * np.pi * 1500.0 * np.arange(len(y)) / FS + 0.3)
+    r = modem.receive(y + tone)
+    assert r["support"][0] == r["support"][1] and r["est"]["slack"] == equalizer.SUPPORT_SLACK
+
+
+def test_a_one_frame_burst_keeps_the_tight_order():
+    """ack-1f's one frame is three comb symbols: on noise alone they passed _sc_padded's tests on 3% of bursts
+    (this one among them), and the padded order lost ACKs at their threshold. Under SC_PADDED_MIN_FRAMES frames
+    the order is not judged."""
+    from data2g import front  # (the burst behind its universal front, if on)
+
+    spec = SUBMODES["ack-1f"]
+    pl = [np.random.default_rng(41).bytes(codes.payload_bytes(spec))]
+    x = np.concatenate([np.zeros(2000), modem.modulate(pl, spec.name)[front.ofdm_lead():], np.zeros(2000)])
+    r = modem.receive(hfchannel.awgn(x, 0, seed=41, s_power=1.0))
+    assert r["est"]["slack"] == equalizer.SUPPORT_SLACK
+    assert modem.decode_received(r).payloads == pl
 
 
 def test_the_header_does_not_read_as_its_own_copy():

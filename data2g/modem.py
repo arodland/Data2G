@@ -2155,6 +2155,47 @@ def _sc_pilot_counts(nc: int, frames: np.ndarray) -> np.ndarray:
     return out
 
 
+# _sc_padded's padded order, samples either side of the support. A second path the band can't separate from the
+# first reads as one delay (on w, 1 to 1.5 ms out at 0.1 to 1 Hz: a quarter to a half of bursts), and SUPPORT_SLACK
+# leaves it out of every projection: 16qam-r1/2 at 16 dB on 0.5 Hz, 1.5 ms decoded 140 of 200 where pilot rows
+# decode all of them (#374). 12 of 8, 12 and 20: a fixed 8 left 13 of those 200 lost and 12 none (#374); 20 as the
+# padded order won 4 bursts in 1,200 on mpa and mps and lost 7 in 600 on w48's 64- and 256-point modes at 0.75 ms.
+SC_PADDED_SLACK = 12
+# ... and the frames a burst needs before _sc_padded judges it (8: a data codeword's): a frame is three comb symbols,
+# and on noise alone ack-1f's one frame passed both tests on 3% of bursts (47 of 1500 on awgn at -3, 0 and 6 dB),
+# ack-4f's four on 1 of 803. At 8 frames (polar-k96-f8, polar-k192-f8) none of 4,644 awgn and mpg bursts passed,
+# and none of 5,399 longer ones.
+SC_PADDED_MIN_FRAMES = 8
+
+
+def _sc_padded(ls: np.ndarray, norm: np.ndarray, nc: int, bb: np.ndarray, support: tuple[int, int], n0: float) -> int:
+    """equalizer.support_slack for an intra-comb scattered burst: SUPPORT_SLACK, or SC_PADDED_SLACK when the burst's
+    comb symbols (ls (n_f, nc), a frame's in turn, noise n0 a pilot) hold more energy in the dimensions padding
+    adds than equalizer.PADDED_GAIN x the noise there. Each comb symbol on its own carriers, since a frame's are
+    48 ms apart; from every frame, where the support itself is read from the burst's few whole pilot symbols.
+    The same energy must also exceed PADDED_GAIN x what the symbols hold outside the padded projection, per
+    dimension: a steady tone is white across delay and raises both alike (25 dB over the floor in 50 Hz it read
+    as a second path on 173 of 176 awgn bursts), a second path does not. Bursts under SC_PADDED_MIN_FRAMES frames
+    keep SUPPORT_SLACK."""
+    K, _, per = _sc_intra_spec(nc)
+    d0, d1 = int(support[0]), int(support[1])
+    pad = min(SC_PADDED_SLACK, (52 - (d1 - d0)) // 2)  # 52: the single comb's window, as _sc_slack
+    if pad <= equalizer.SUPPORT_SLACK or len(ls) < SC_PADDED_MIN_FRAMES:
+        return equalizer.SUPPORT_SLACK
+    gained, left, n = 0.0, 0.0, 0
+    for c in range(per):
+        y = ls[norm % per == c].reshape(-1, nc // K)
+        key = np.ascontiguousarray(bb[c::K], dtype=np.float64).tobytes()
+        Ut, rt, _ = equalizer._support_basis(key, d0, d1, equalizer.SUPPORT_SLACK)
+        Up, rp, _ = equalizer._support_basis(key, d0, d1, pad)
+        if len(y) and rp > rt:
+            yp = (y @ np.conj(Up)) @ Up.T
+            gained += float(np.sum(np.abs(yp - (yp @ np.conj(Ut)) @ Ut.T) ** 2)) / (rp - rt)
+            left += float(np.sum(np.abs(y - yp) ** 2)) / (nc // K - rp)
+            n += len(y)
+    return pad if n and gained > equalizer.PADDED_GAIN * max(n * n0, left) else equalizer.SUPPORT_SLACK
+
+
 def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
     """receive()'s raw and estimate from scattered pilots, in the shapes the
     pilot-row frames give ((n_f, 6, nc) with a row of the frame's pilots first
@@ -2223,6 +2264,9 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
     max_comb_d = 52  # fk3d2 (K=3) single-comb Nyquist window (52 samples = 6.5 ms)
     slack = int(np.clip((max_comb_d - (support[1] - support[0])) // 2, 0, equalizer.SUPPORT_SLACK))
     est["slack"] = slack if nc >= 24 else _sc_slack(nc)
+    pad = slack
+    if intra is not None and slack == equalizer.SUPPORT_SLACK:
+        pad = est["slack"] = _sc_padded(ls / g, norm, nc, b.bb, support, n0_y / g**2)
     # slow or fast by same-carrier pilots `per` frames apart (or intra-frame ds symbols apart on intra layouts)
     pair = np.flatnonzero(np.diff(norm) == 1)
     rho, rho_dt = 0.0, equalizer.FRAME_S
@@ -2260,7 +2304,8 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
     kind[0] = 2
     o_kind = np.concatenate([np.zeros(n_f * nc, dtype=int), np.repeat(kind, nc)])
     o_val = np.concatenate([(ls / g).ravel(), full.ravel()])
-    sup = support
+    # the padded order through the support, which every estimator pads by its own SUPPORT_SLACK
+    sup = (support[0] - pad + slack, support[1] + pad - slack) if pad > slack else support
     slep = nc >= 24
     # When delay span fits inside single-comb Nyquist (52 samples for K=3), _sc_slepian handles all spreads;
     # wider supports on K=3 (e.g. nvis-d's 56 samples at 1 Hz) keep _sc_separable for slow spreads <= SC_SEP_HZ.
@@ -2275,7 +2320,7 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
         from scipy.stats import gamma
 
         f_rows = full[1:]
-        hs_f, _, r_f, keep_f = equalizer.freq_smooth(f_rows, sup, b.bb, est["slack"])
+        hs_f, _, r_f, keep_f = equalizer.freq_smooth(f_rows, support, b.bb, est["slack"])
         if nc - r_f >= 2:
             n_fr = len(f_rows)
             pk_f = np.mean(np.abs(f_rows - hs_f) ** 2, axis=0) / np.maximum(keep_f, 1e-3)
