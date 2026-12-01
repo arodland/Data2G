@@ -68,7 +68,17 @@ public:
 
 private:
     Code code_;
-    std::vector<int> col_ptr_, col_edges_;  // symbol -> its edges (row-major slot ids)
+    int num_edges_ = 0;
+    int max_col_deg_ = 0;
+    int num_leaf_ = 0;
+    std::vector<int> col_ptr_, col_edges_;        // symbol -> compact edge ids [0..num_edges_)
+    std::vector<int> row_ptr_;                    // check row -> compact edge ids
+    std::vector<int> row_var_;                    // compact edge -> symbol
+    std::vector<std::uint16_t> row_h_q_;          // compact edge -> h[e] * q
+    std::vector<std::uint16_t> row_hinv_q_;       // compact edge -> inv[h[e]] * q
+    std::vector<int> row_leaf_idx_;               // compact edge -> leaf slot [0..num_leaf_) or -1
+    std::vector<std::uint8_t> var_is_leaf_;       // symbol -> 1 if deg==1 && v >= n0
+    std::vector<int> core_rows_, leaf_rows_;      // rows without / with a leaf edge
 };
 
 // (B, nbits) bits -> (B, k) symbols, p bits each MSB first, zero filled; and back.
