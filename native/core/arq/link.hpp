@@ -46,6 +46,8 @@ bool repeat_default();
 bool nod_default();
 inline constexpr int REPLY_UNKNOWN = -1, REPLY_NONE = -2;  // link._UNKNOWN, None: what the peer holds of T_REPLY
 inline constexpr const char* NOD_MODE = "fsk16r25-r1/3";  // the mode a nod's control is packed and named in
+// After a lost nod, full replies for 2^(n-1) of my bursts (n lost in a row), at most NOD_HOLD_MAX (link.NOD_HOLD_MAX)
+inline constexpr int NOD_HOLD_MAX = 8;
 
 // Python's logging, by logger name ("data2g.link", "data2g.session") and
 // level (20 info, 30 warning). Unset: silent. Set once, before any use.
@@ -308,6 +310,13 @@ public:
     // (CAP_NODS in CONNECT/CONNECT_ACK: mine may go to it).
     bool nod = false;
     bool nod_peer = false;
+    // My last nod whose fate is not yet known: (my bn, the peer seq it answered) (link.Station._nod_out);
+    // my nods lost in a row; my first bn that may nod again after a lost one (#403).
+    std::optional<std::pair<std::int64_t, int>> nod_out_;
+    int nod_lost_ = 0;
+    std::int64_t nod_hold_ = 0;
+    // My last nod's fate, on the peer's next decoded burst (link.Station._nod_fate).
+    void nod_fate(int seq, std::int64_t acted);
     // the peer runs its band searches in this session (CAP_NOFRONT): my OFDM bursts go without the front
     bool nofront_peer = false;
     // The reply recommendation the peer holds once it has my burst bn (link.Station._said): a mode code,
