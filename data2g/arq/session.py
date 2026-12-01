@@ -146,6 +146,7 @@ class Session:
     # under the universal front (data2g.front): advertises CAP_NOFRONT unless off (a CPU-constrained station that
     # wants no detector but the front's)
     nofront: bool = True
+    tx_const_env: bool = False  # TX constant-envelope (CPM/FSK) only (issue #211): advertises REQ_TX_CONST_ENV
     caps: int | None = None  # override local caps bitmask (None: CAP_NODS when nods enabled)
     req: int = 0  # local mandatory peer-constraint bitmask (8 bits)
     peer_caps: int = 0  # peer's caps from CONNECT / CONNECT_ACK
@@ -176,6 +177,8 @@ class Session:
         self.peer, self.cap, self.state = peer.upper(), cap, CONNECTING
         self._nonce = self.rng.randrange(1 << 16)
         self._tries = 0
+        if hasattr(self.policy, "tx_const_env"):
+            self.policy.tx_const_env = bool(self.local_req() & F.REQ_TX_CONST_ENV)
         self._queue(self._connect_burst(), now)
 
     def disconnect(self):
@@ -356,9 +359,9 @@ class Session:
         (caller), or hold a wake past it (callee)."""
         end = now + self._airtime(submode, n_cw, front=True)  # (my peer's: with its front, the safe side)
         if self._deadline is not None:
-            # a peer's ID burst (one codeword in the connect mode) runs straight
+            # a peer's ID burst (one codeword in the peer's connect mode) runs straight
             # into its reply, whose header must still be found (engine.ID_INTERVAL_S)
-            is_id = n_cw == 1 and submode == self.policy.connect_mode(self.cap)
+            is_id = n_cw == 1 and submode == self.policy.peer_connect_mode(self.cap)
             self._deadline = max(self._deadline, end + self.peer_turn() + (REPLY_START_S if is_id else 0.0))
         if not self.master:
             self._quiet_from = max(self._quiet_from, end)
@@ -525,6 +528,8 @@ class Session:
         self._out, self._due = (final, now) if final is not None else (None, None)
         if hasattr(self.policy, "front"):
             self.policy.front = self.policy.rx_front = True
+        if hasattr(self.policy, "peer_const_env"):
+            self.policy.peer_const_env = False
         self._deadline = None
         return None
 
@@ -622,6 +627,11 @@ class Session:
             return self.caps
         return (F.CAP_NODS if (L.NOD and self.nods) else 0) | (F.CAP_NOFRONT if front.ENABLED and self.nofront else 0)
 
+    def local_req(self) -> int:
+        """This station's 8-bit mandatory peer-constraint bitmask for CONNECT / CONNECT_ACK."""
+        ce = F.REQ_TX_CONST_ENV if (self.tx_const_env and (F.SUPPORTED_REQ & F.REQ_TX_CONST_ENV)) else 0
+        return self.req | ce
+
     # session frames: CONNECT uses the unified 20-byte COMPACT_CONNECT format
     # on all modes (key 0); CONNECT_ACK, CONNECT_NAK, DISC and DISC_ACK use a
     # control-only burst with T_SESS (key 0 for connect answers, session key for DISC).
@@ -629,9 +639,15 @@ class Session:
     def _session_burst(self, direction: int, key: int, body: bytes, mode: str | None = None,
                        sub: int | None = None) -> B.TxBurst:
         """`mode`: an answer goes in the mode its frame came in (a caller that
-        needed the robust connect mode hears its answer in it); otherwise
-        the policy's, more robust on retries."""
+        needed the robust connect mode hears its answer in it), unless this
+        station is TX constant-envelope only and `mode` is OFDM (then its own
+        CPM connect mode: cross-mode CONNECT/CONNECT_ACK); otherwise the
+        policy's, more robust on retries."""
+        from .modes import MODES, is_cpm
+
         is_connect = sub == F.CONNECT
+        if mode and (self.local_req() & F.REQ_TX_CONST_ENV) and mode in MODES and not is_cpm(MODES[mode]):
+            mode = self.policy.connect_mode(self.cap, 0)
         mode = mode or self.policy.connect_mode(self.cap, self._tries,
                                                 last=is_connect and self._tries == self._connect_limit() - 1)
         cpb = self.policy.ctl_payload_bytes(mode)
@@ -649,7 +665,7 @@ class Session:
 
     def _connect_burst(self) -> B.TxBurst:
         body = F.Connect(VERSION, self.call, self.peer, self._nonce, self.cap,
-                         round(self.t_turn * 10), self.local_caps(), self.req).pack()
+                         round(self.t_turn * 10), self.local_caps(), self.local_req()).pack()
         return self._session_burst(0, 0, body, sub=F.CONNECT)
 
     def _disc_burst(self) -> B.TxBurst:
@@ -727,7 +743,14 @@ class Session:
         if mode == self.policy.connect_mode(self.cap, 0) or not self.policy.robust(mode):
             return
         if not self.station.master:
-            self._follow_start = True
+            if self.peer_req & F.REQ_TX_CONST_ENV:
+                # a REQ_TX_CONST_ENV caller always connects in CPM regardless of path quality:
+                # don't pin a linear callee to the robust floor on a strong path
+                if self.policy.weak_path():
+                    log.info("connected to const-env caller in %s on a weak path: starting at the robust floor", mode)
+                    self.station.esc_floor = L.MAX_ESCALATION
+            else:
+                self._follow_start = True
         elif self.policy.weak_path():
             log.info("connected in %s on a weak path: starting at the robust floor", mode)
             self.station.esc_floor = L.MAX_ESCALATION
@@ -855,6 +878,9 @@ class Session:
             if hasattr(self.policy, "front"):  # (my link's OFDM bursts: data2g.front; the peer's to me)
                 self.policy.front = not (c.caps & F.CAP_NOFRONT)
                 self.policy.rx_front = not (self.local_caps() & F.CAP_NOFRONT)
+            if hasattr(self.policy, "tx_const_env"):
+                self.policy.tx_const_env = bool(self.local_req() & F.REQ_TX_CONST_ENV)
+                self.policy.peer_const_env = bool(c.req & F.REQ_TX_CONST_ENV)
             self._follow_start = False
             self._robust_start(f["mode"])
             self._flush_writes()
@@ -879,6 +905,9 @@ class Session:
             if hasattr(self.policy, "front"):  # (my link's OFDM bursts: data2g.front; the peer's to me)
                 self.policy.front = not (a.caps & F.CAP_NOFRONT)
                 self.policy.rx_front = not (self.local_caps() & F.CAP_NOFRONT)
+            if hasattr(self.policy, "tx_const_env"):
+                self.policy.tx_const_env = bool(self.local_req() & F.REQ_TX_CONST_ENV)
+                self.policy.peer_const_env = bool(a.req & F.REQ_TX_CONST_ENV)
             self._follow_start = False
             self._robust_start(f["mode"])
             self._flush_writes()
@@ -907,7 +936,7 @@ class Session:
             self._queue(self._nak, now)
 
     def _accept_burst(self) -> B.TxBurst:
-        body = F.ConnectAck(self._nonce, self.cap, round(self.t_turn * 10), self.local_caps(), self.req).pack()
+        body = F.ConnectAck(self._nonce, self.cap, round(self.t_turn * 10), self.local_caps(), self.local_req()).pack()
         return self._session_burst(1, 0, body, self._answer_mode)
 
     def _flush_writes(self):

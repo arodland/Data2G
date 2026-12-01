@@ -161,6 +161,10 @@ class Policy:
         in; `last`, a CONNECT's last try."""
         raise NotImplementedError
 
+    def peer_connect_mode(self, cap: int) -> str:
+        """The peer's first-try connect / ID-frame mode at cap `cap`."""
+        return self.connect_mode(cap)
+
     def weak_path(self) -> bool:
         """Session._robust_start, the caller's: whether the peer's last burst
         as measured (a CONNECT_ACK in a retry's robust mode) says the path is

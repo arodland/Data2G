@@ -103,7 +103,10 @@ public:
     virtual void set_front(bool) {}
     virtual void set_rx_front(bool) {}  // the peer's OFDM bursts to me carry the front (GearShifter::rx_front)
     virtual std::optional<bool> front() const { return std::nullopt; }
+    virtual void set_tx_const_env(bool) {}    // this station transmits constant-envelope (CPM) modes only (issue #211)
+    virtual void set_peer_const_env(bool) {}  // the peer advertised REQ_TX_CONST_ENV: recommend CPM modes only
     virtual std::string connect_mode(int /*cap*/, int /*tries*/, bool /*last*/) { return {}; }  // last: a CONNECT's last try
+    virtual std::string peer_connect_mode(int cap) { return connect_mode(cap, 0, false); }
     // Session::robust_start, the caller's: the peer's last burst as measured says the path is why the cap's
     // connect mode was not answered (no opinion: it was not, as robust()); and whether a submode is a robust control mode
     virtual bool weak_path() { return false; }

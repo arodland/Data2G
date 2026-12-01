@@ -323,6 +323,10 @@ class GearShifter(L.Policy):
     rx_front: bool = True
     gap_s: float = 2.5  # the gap input without a clock (StationView.tx_end None: KISS, tests)
     use_cpm: bool = True  # recommend CPM modes (only once the outcome model has learned them)
+    # this station can only transmit constant-envelope (CPM/FSK) modes (issue #211, HF only)
+    tx_const_env: bool = False
+    # the connected peer advertised REQ_TX_CONST_ENV: recommend only CPM/FSK modes to it (HF only)
+    peer_const_env: bool = False
     # data modes need P(usable) x P(codeword) at least this: the KISS TNC
     # sets it (no resends there; a lost codeword is a lost AX.25 frame and a
     # retry), the ARQ doesn't (IR resends recover codewords)
@@ -386,11 +390,21 @@ class GearShifter(L.Policy):
         of it (RETRIES 1 keeps its one retry in ROBUST_CONNECT). A study's
         DATA2G_CONNECT_SEQ the same way: its letters in turn, the last one past
         its end and on the host's last try."""
+        if self.tx_const_env and PROFILE != "fm":
+            if last and tries >= 2:
+                return ROBUST_CONNECTS[-1]
+            return ROBUST_CONNECTS[min(tries, len(ROBUST_CONNECTS) - 1)]
         if tries == 0:
             return CONNECT[cap]
         if last and tries >= 2:
             return ROBUST_CONNECTS[-1]
         return ROBUST_CONNECTS[min(tries, len(ROBUST_CONNECTS)) - 1]
+
+    def peer_connect_mode(self, cap: int) -> str:
+        """The peer's connect / ID-frame mode at cap `cap` (ROBUST_CONNECT if peer advertised REQ_TX_CONST_ENV)."""
+        if self.peer_const_env and PROFILE != "fm":
+            return ROBUST_CONNECT
+        return CONNECT[cap]
 
     def weak_path(self) -> bool:
         """The peer's last burst (the caller's CONNECT_ACK, in a retry's
@@ -450,34 +464,39 @@ class GearShifter(L.Policy):
         # the floor there too (the last drop took it): my control-only bursts
         # as well, not only polls (MPP -8: the peer heard 4 of my 11
         # n4-ack-8f acks and 13 of 17 robust polls; its data waited on them)
+        ce = self.tx_const_env and PROFILE != "fm"
         robust_floor = st.esc_floor >= ROBUST_ESCALATION and not st.pending
         if escalation and self.heard in ROBUST_MODES:  # the peer's robust poll: answered in its mode
             return self.heard, 1
         if escalation >= ROBUST_ESCALATION or robust_floor:
             return self.robust_mode(), 1
         if escalation == 2:
-            return ALT_POLL, 2
+            return (self.robust_mode(), 1) if ce else (ALT_POLL, 2)
         if escalation:
             reply = decode(st.peer_reply_recommend) if st.peer_reply_recommend is not None else None
+            if ce:
+                return (reply if reply and MODES[reply] in allowed(cap) and is_cpm(MODES[reply])
+                        else self.robust_mode()), 1
             return (reply if reply and MODES[reply] in allowed(cap) else FALLBACK[cap]), 2
         if rec is None:
-            if st.esc_floor >= ROBUST_ESCALATION:
+            if st.esc_floor >= ROBUST_ESCALATION or ce:
                 # nothing recommended yet and my floor is the robust mode (a session
-                # that connected in it, session._robust_start): control only, in it
+                # that connected in it, session._robust_start), or TX is constant-envelope only
                 return self.robust_mode(), 1
             return FALLBACK[cap], 2
         mode = decode(rec)
-        if mode is None or MODES[mode] not in allowed(cap):
-            return FALLBACK[cap], 2
+        if mode is None or MODES[mode] not in allowed(cap) or (ce and not is_cpm(MODES[mode])):
+            return (self.robust_mode(), 1) if ce else (FALLBACK[cap], 2)
         return mode, slots_for(MODES[mode], SIZE_S[st.peer_size_hint], st.pending, st.peer_wants_dup, self.front)
 
     def next_capacity(self, station) -> int:
         """Payload bytes the next data burst will carry if it follows the
         peer's recommendation (no side effects: the host's BUFFER report)."""
         st = view(station)
+        ce = self.tx_const_env and PROFILE != "fm"
         mode = decode(st.peer_recommend) if st.peer_recommend is not None else None
-        if mode is None or MODES[mode] not in allowed(st.cap):
-            mode = FALLBACK[st.cap]
+        if mode is None or MODES[mode] not in allowed(st.cap) or (ce and not is_cpm(MODES[mode])):
+            mode = self.robust_mode() if ce else FALLBACK[st.cap]
         spec = MODES[mode]
         n = slots_for(spec, SIZE_S[st.peer_size_hint], front=self.front)
         return (n - ctl_slots(spec)) * codes.payload_bytes(spec)
@@ -490,9 +509,11 @@ class GearShifter(L.Policy):
         master missed reply headers and polled into the replies 2 s in
         (8 times in 717 s). A data reply (up to CPM_MAX_S) is not covered."""
         st = view(station)
-        modes = [self.log[-1][2] if self.log else FALLBACK[st.cap]]
+        pce = self.peer_const_env and PROFILE != "fm"
+        fb = self.robust_mode() if pce else FALLBACK[st.cap]
+        modes = [self.log[-1][2] if self.log else fb]
         if st.misses:
-            modes += [FALLBACK[st.cap], ALT_POLL]
+            modes += list(ROBUST_MODES) if pce else [FALLBACK[st.cap], ALT_POLL]
         if burst.submode in ROBUST_MODES or st.esc_floor >= ROBUST_ESCALATION:
             modes += ROBUST_MODES
         return max(burst_seconds(MODES[m], ctl_slots(MODES[m])) for m in modes) + REPLY_HOLD_MARGIN_S
@@ -664,12 +685,15 @@ class GearShifter(L.Policy):
         """-> (data mode, size hint, reply mode) for the peer's next burst:
         the mode it should use if it sends data, and if it sends none."""
         st = view(station)
+        pce = self.peer_const_env and PROFILE != "fm"
+        fb = self.robust_mode() if pce else FALLBACK[st.cap]
         self.link_now = self.link_features(st)
         if self.measured is None:
-            return encode(FALLBACK[st.cap]), 1, encode(FALLBACK[st.cap])
+            return encode(fb), 1, encode(fb)
         # only modes the outcome model has learned (a mode added since is
         # left out until a model trained with it ships)
-        cands = [s for s in allowed(st.cap) if P.outcome_knows(s.name) and (not is_cpm(s) or self.use_cpm)]
+        cands = [s for s in allowed(st.cap) if P.outcome_knows(s.name)
+                 and (is_cpm(s) if pce else (not is_cpm(s) or self.use_cpm))]
         m = dict(self.measured, link=self.link_now, energy=self.energy_features(), hist=self.hist_features())
         prev = None
         if self.prev is not None:
@@ -822,7 +846,7 @@ class GearShifter(L.Policy):
                 if chat:
                     break
         if best is None:
-            best = (FALLBACK[st.cap], 1)
+            best = (fb, 1)
         else:
             s = MODES[best[0]]
             nb = slots_for(s, SIZE_S[best[1]], front=self.rx_front)
@@ -833,7 +857,7 @@ class GearShifter(L.Policy):
             self.want_dup = self.predicted[s.name][0] < DUP_BELOW or self.start_bound
             if reply:
                 self.predicted[reply] = (q_burst(MODES[reply], 1), q_cw(MODES[reply], 1))
-        reply = reply or FALLBACK[st.cap]
+        reply = reply or fb
         self.log.append((best[0], best[1], reply))
         self.peer_had_data = st.last_rx_data
         return encode(best[0]), best[1], encode(reply)

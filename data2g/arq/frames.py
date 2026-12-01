@@ -71,7 +71,10 @@ CAP_NODS = 1 << 0   # this station listens for nods (docs/arq.md §3b; cleared b
 CAP_NOFRONT = 1 << 1
 CAP_EXT = 1 << 15   # escape hatch: extended capability/constraint TLV (T_CAPS) follows
 DEFAULT_CAPS = CAP_NODS
-SUPPORTED_REQ = 0   # mandatory peer-constraint bits this version knows how to honor
+# Mandatory peer-constraint bits (req, 8 bits): a receiver that does not support a bit replies NAK_CAPS.
+REQ_TX_CONST_ENV = 1 << 0  # sender can only transmit constant-envelope (CPM/FSK) modes (issue #211)
+# FM has no CPM modes, so it cannot honor REQ_TX_CONST_ENV.
+SUPPORTED_REQ = 0 if PROFILE == "fm" else REQ_TX_CONST_ENV
 
 
 def inline_check(mask_id: tuple, payload: bytes) -> bytes:

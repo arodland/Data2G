@@ -731,7 +731,7 @@ type-1 control codeword; CQ, ID and ping frames keep 6-bit callsign packing (8 B
 
 | frame | contents |
 |---|---|
-| CONNECT (20 B) | version (4 bits), caller (54 bits, base-40), callee (54 bits, base-40), nonce (16 bits), bandwidth cap (2 bits), `T_turn` (6 bits, tenths of a second), `caps` (16 bits, optional capabilities: bit 0 `CAP_NODS`, bit 15 `CAP_EXT`), `req` (8 bits, required-feature mask) |
+| CONNECT (20 B) | version (4 bits), caller (54 bits, base-40), callee (54 bits, base-40), nonce (16 bits), bandwidth cap (2 bits), `T_turn` (6 bits, tenths of a second), `caps` (16 bits, optional capabilities: bit 0 `CAP_NODS`, bit 1 `CAP_NOFRONT`, bit 15 `CAP_EXT`), `req` (8 bits, mandatory peer constraints: bit 0 `REQ_TX_CONST_ENV`) |
 | CONNECT_ACK (8 B) | subtype, nonce echo (2 B), accepted cap (1 B, minimum of both), `T_turn` (1 B), `caps` (2 B), `req` (1 B) |
 | CONNECT_NAK (5 B) | subtype, nonce echo (2 B), reason (1 B: 1 version, 2 not listening, 3 busy, 4 refused by the host, 5 caps), detail (1 B: `(MIN_VERSION << 4) | MAX_VERSION` for reason 1, unsupported `req` bitmask for reason 5, 0 otherwise) |
 | DISC / DISC_ACK (1 B) | graceful close; DISC is retried 3 times |
@@ -741,6 +741,13 @@ is rejected immediately by the callee with `CONNECT_NAK` reason 5 (`NAK_CAPS`, d
 and a caller that receives an unsupported `req` in `CONNECT_ACK` closes immediately (`refused: CAPS 0x<hex>`).
 A callee whose `[MIN_VERSION, MAX_VERSION]` excludes the caller's version replies with `CONNECT_NAK` reason 1
 (`NAK_VERSION`, detail = `(MIN_VERSION << 4) | MAX_VERSION`).
+
+`REQ_TX_CONST_ENV` (bit 0 of `req`, HF only; issue #211): set by a station whose transmitter only supports
+constant-envelope waveforms (e.g. a QDX or QMX in DIGI mode; `--tx-const-env`, `Engine.set_tx_const_env`).
+That station transmits only CPM/FSK modes (including `CONNECT`, cross-mode `CONNECT_ACK`/`CONNECT_NAK`,
+`DISC`/`DISC_ACK`, CQ and ID frames), while still receiving OFDM normally. Its peer constrains its gear-shifter
+recommendations (`policy.peer_const_env`) to CPM/FSK modes for that direction while continuing to send OFDM
+in the other direction. On FM (which has no CPM modes), `SUPPORTED_REQ` excludes `REQ_TX_CONST_ENV`.
 
 CONNECT retries: 6 tries, 3-5 s apart with jitter, then fail to the host.
 A CONNECT_NAK ends them at once: the caller closes with `refused: <reason>`.
