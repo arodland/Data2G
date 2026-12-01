@@ -469,8 +469,9 @@ def test_a_burst_joined_partway_reads_as_data2g_on_air(kind):
 @pytest.mark.python_only("watches Python's band detectors; native's skip is receiver.cpp sense_on_air's (the CM4 bench)")
 def test_sense_gate_reopening_skips_the_detectors_ahead():
     """Under the front, `sense` feeds the band detectors only while the energy gate is open. Reopened after a
-    long quiet stretch, they skip to the last PRESENCE_S (presence_window reads no further back) instead of
-    catching up on the whole buffer (2.7 s in one feed on a CM4), and still read the burst."""
+    long quiet stretch, they skip to the newest audio (REOPEN_BACK) and are fed in real time from there, no
+    feed past REOPEN_BACK and their own overlap (catching up on the last PRESENCE_S was 1.4-2.0 s in one feed on a
+    CM4, #384); the readings, from what has come in since, still read the burst."""
     from data2g.arq.policy import slots_for
 
     rng = np.random.default_rng(1)
@@ -492,15 +493,17 @@ def test_sense_gate_reopening_skips_the_detectors_ahead():
 
     for b, d in rx.detectors.items():
         watch(b, d)
-    bound = int(rx.PRESENCE_S * FS) + modem.COPY_PAIRS * modem.FRAME_SAMPLES + modem.M
-    on = False
+    bound = rx.REOPEN_BACK + 2 * max(d.span for d in rx.detectors.values())
+    on = []
     for i in range(0, len(y), FS // 10):
         rx.feed(y[i:i + FS // 10])
-        on = on or (i >= 31 * FS and rx.data2g_on_air)
+        on.append((i / FS, rx.data2g_on_air))
     assert longest  # the gate reopened and fed them
-    for b, d in rx.detectors.items():
-        assert longest.get(b, 0) <= bound + 2 * d.span + receiver.Receiver.HOP, (b, longest.get(b))
-    assert on
+    for b in rx.detectors:
+        assert longest.get(b, 0) <= bound, (b, longest.get(b))
+    # read within 2 s of the burst's start, and held to its end
+    first = next(t for t, a in on if t >= 30.0 and a)
+    assert first < 32.0 and all(a for t, a in on if first <= t < 36.0), first
 
 
 @pytest.mark.hf_only("CPM and HF interference presets")

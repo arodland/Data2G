@@ -147,6 +147,8 @@ public:
     // receiver.Receiver.SENSE_BLIND_S: audio after a reset before a presence reading can say "none"
     // (cpm::PRESENCE_MIN_S, the longest one needs); blind_ holds data2g_on_air until then.
     static constexpr double SENSE_BLIND_S = 1.0;
+    // receiver.Receiver.REOPEN_BACK: how far behind the newest audio sense_on_air's detectors may be before they skip
+    static constexpr std::int64_t REOPEN_BACK = 2 * HOP;
     // receiver.Receiver.RELEASE_S: a suspect OFDM lock (a header copy under COPY_COMMIT_SCORE) whose pilots have been measurably absent this long in
     // a row (pilot checks, one a HOP) is let go: reported lost, the search goes on past it.
     // 0: never. A member so a study can set it (scripts/false_lock_study.py).
