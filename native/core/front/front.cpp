@@ -13,6 +13,7 @@
 
 #include "config/config.hpp"
 #include "dsp/dsp.hpp"
+#include "util/pool.hpp"
 
 namespace data2g::front {
 
@@ -149,32 +150,42 @@ std::vector<Hit> scan(std::span<const double> x, std::int64_t lo, std::int64_t h
         const std::int64_t a = std::max<std::int64_t>(0, lo - T);
         const std::int64_t b = std::min(len, hi + (FRONT_LEN + 1) * static_cast<std::int64_t>(T));
         const auto seg = x.subspan(static_cast<std::size_t>(a), static_cast<std::size_t>(std::max<std::int64_t>(0, b - a)));
-        std::vector<std::pair<int, Mat<double>>> rows;  // per timing phase: its offset in seg, coarse_rows
-        for (int ph = 0; ph < 4; ++ph) {
-            const std::size_t off = static_cast<std::size_t>(ph * T / 4);
-            rows.emplace_back(static_cast<int>(off), off < seg.size() ? cpm::coarse_rows(*g, seg.subspan(off), extra)
-                                                                      : Mat<double>(0, 4 * nb));
-        }
+        std::vector<std::pair<int, Mat<double>>> rows(4);  // per timing phase: its offset in seg, coarse_rows
+        pool::parallel_for(4, [&](std::size_t ph) {
+            const std::size_t off = static_cast<std::size_t>(static_cast<int>(ph) * T / 4);
+            rows[ph] = {static_cast<int>(off), off < seg.size() ? cpm::coarse_rows(*g, seg.subspan(off), extra)
+                                                                : Mat<double>(0, 4 * nb)};
+        });
+        const int nd = 2 * extra + 1;
+        std::vector<double> acc(static_cast<std::size_t>(nd));
         for (const auto& t : tpl) {
             if (t.g != g) continue;
             const int n = static_cast<int>(t.pat.size());
+            const double inv_n = 1.0 / static_cast<double>(n);
             std::vector<std::tuple<double, std::int64_t, double>> cands;
             for (const auto& [off, E4] : rows) {
                 const int J = static_cast<int>(E4.rows) - n + 1;
-                for (int q = 0; q < 4; ++q)
+                for (int q = 0; q < 4; ++q) {
+                    const std::size_t qoff = static_cast<std::size_t>(q) * nb;
                     for (int j = 0; j < J; ++j) {
+                        // Accumulate across d contiguously per row r (exact same r = 0..n-1 order -> bit-exact).
+                        const double* r0 = E4[static_cast<std::size_t>(j)] + qoff + t.pat[0];
+                        for (int d = 0; d < nd; ++d) acc[static_cast<std::size_t>(d)] = r0[d];
+                        for (int r = 1; r < n; ++r) {
+                            const double* rp = E4[static_cast<std::size_t>(j + r)] + qoff + t.pat[r];
+                            for (int d = 0; d < nd; ++d) acc[static_cast<std::size_t>(d)] += rp[d];
+                        }
                         double best = -std::numeric_limits<double>::infinity();
                         int dk = 0;
-                        for (int d = 0; d <= 2 * extra; ++d) {
-                            double s = 0.0;  // numpy's axis-0 sum: row by row
-                            for (int r = 0; r < n; ++r) s += E4[j + r][q * nb + t.pat[r] + d];
-                            s /= n;
+                        for (int d = 0; d < nd; ++d) {
+                            const double s = acc[static_cast<std::size_t>(d)] * inv_n;
                             if (s > best) best = s, dk = d;
                         }
                         if (!(best > t.thr)) continue;
                         const std::int64_t s0 = a + off + static_cast<std::int64_t>(j) * T;
                         if (lo <= s0 && s0 < hi) cands.emplace_back(best, s0, (dk - extra + q / 4.0) * g->rate);
                     }
+                }
             }
             std::sort(cands.begin(), cands.end(), std::greater<>());
             std::vector<std::int64_t> taken;
@@ -232,22 +243,53 @@ HeaderRead read_floor_header(const Mat<double>& metric) {
     std::array<std::array<double, 16>, FLOOR_HDR_SYMS> gm{};
     for (int j = 0; j < FLOOR_HDR_SYMS; ++j)
         for (int v = 0; v < m; ++v) gm[j][v] = metric[j][gray(v)];
-    std::array<std::uint8_t, FLOOR_HDR_SYMS> v{};
-    const auto score = [&] {
-        double r[8];
-        for (int k = 0; k < 8; ++k) r[k] = gm[k][v[k]] + gm[k + 8][v[k + 8]] + gm[k + 16][v[k + 16]];
-        return ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+    // Split the 2^K Gray-code sweep into 8 contiguous chunks across the thread pool, reducing
+    // in chunk order so tie-breaking is bit-exact with the single-threaded walk.
+    constexpr int N_CHUNKS = 8;
+    constexpr int CHUNK_SIZE = (1 << K) / N_CHUNKS;
+    struct Best {
+        double s1, s2;
+        int w1;
     };
-    double s1 = score(), s2 = -std::numeric_limits<double>::infinity();
-    int w = 0, w1 = 0;
-    for (int t = 1; t < (1 << K); ++t) {
-        const int p = std::countr_zero(static_cast<unsigned>(t));
-        w ^= 1 << p;
-        const auto& row = GEN[K - 1 - p];
-        for (int j = 0; j < FLOOR_HDR_SYMS; ++j) v[j] ^= row[j];
-        const double s = score();
-        if (s > s1) s2 = s1, s1 = s, w1 = w;
-        else if (s > s2) s2 = s;
+    std::array<Best, N_CHUNKS> part{};
+    pool::parallel_for(N_CHUNKS, [&](std::size_t ci) {
+        const int t0 = static_cast<int>(ci) * CHUNK_SIZE;
+        const int t1 = t0 + CHUNK_SIZE;
+        int w = t0 ^ (t0 >> 1);
+        std::array<std::uint8_t, FLOOR_HDR_SYMS> v{};
+        for (int bit = 0; bit < K; ++bit)
+            if ((w >> bit) & 1) {
+                const auto& row = GEN[K - 1 - bit];
+                for (int j = 0; j < FLOOR_HDR_SYMS; ++j) v[j] ^= row[j];
+            }
+        const auto score = [&] {
+            double r[8];
+            for (int k = 0; k < 8; ++k) r[k] = gm[k][v[k]] + gm[k + 8][v[k + 8]] + gm[k + 16][v[k + 16]];
+            return ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+        };
+        double s1 = score(), s2 = -std::numeric_limits<double>::infinity();
+        int w1 = w;
+        for (int t = t0 + 1; t < t1; ++t) {
+            const int p = std::countr_zero(static_cast<unsigned>(t));
+            w ^= 1 << p;
+            const auto& row = GEN[K - 1 - p];
+            for (int j = 0; j < FLOOR_HDR_SYMS; ++j) v[j] ^= row[j];
+            const double s = score();
+            if (s > s1) s2 = s1, s1 = s, w1 = w;
+            else if (s > s2) s2 = s;
+        }
+        part[ci] = {s1, s2, w1};
+    });
+    double s1 = part[0].s1, s2 = part[0].s2;
+    int w1 = part[0].w1;
+    for (int ci = 1; ci < N_CHUNKS; ++ci) {
+        if (part[ci].s1 > s1) {
+            s2 = std::max(s1, part[ci].s2);
+            s1 = part[ci].s1;
+            w1 = part[ci].w1;
+        } else if (part[ci].s1 > s2) {
+            s2 = part[ci].s1;
+        }
     }
     const int info = w1 >> HDR_CRC;
     HeaderRead out{std::nullopt, s1 - s2};

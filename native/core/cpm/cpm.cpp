@@ -54,23 +54,24 @@ std::vector<cdouble> fft_rows(const std::vector<cdouble>& z, std::size_t rows, s
 }
 
 // `rows` symbols of T real samples from x, each zero-padded to 4T -> |rfft|^2 (numpy's rfft(n=4T),
-// re^2 + im^2): rows x (2T + 1), bins R / 4 apart (detect's coarse stage).
-Mat<double> padded_power(const double* x, std::size_t rows, std::size_t T) {
+// re^2 + im^2) for bins [bin0, bin0 + n_bins) only (detect's coarse stage).
+Mat<double> padded_power_slice(const double* x, std::size_t rows, std::size_t T, std::size_t bin0, std::size_t n_bins) {
     const std::size_t N = 4 * T, nf = 2 * T + 1;
-    Mat<double> P(rows, nf);
+    Mat<double> P(rows, n_bins);
     if (!rows) return P;
     std::vector<double> in(rows * N, 0.0);
-    for (std::size_t r = 0; r < rows; ++r) std::copy(x + r * T, x + (r + 1) * T, in.begin() + static_cast<std::ptrdiff_t>(r * N));
+    for (std::size_t r = 0; r < rows; ++r)
+        std::copy(x + r * T, x + (r + 1) * T, in.begin() + static_cast<std::ptrdiff_t>(r * N));
     std::vector<cdouble> out(rows * nf);
     pocketfft::r2c(pocketfft::shape_t{rows, N},
                    pocketfft::stride_t{static_cast<std::ptrdiff_t>(N * sizeof(double)), static_cast<std::ptrdiff_t>(sizeof(double))},
                    pocketfft::stride_t{static_cast<std::ptrdiff_t>(nf * sizeof(cdouble)), static_cast<std::ptrdiff_t>(sizeof(cdouble))},
                    pocketfft::shape_t{1}, true, in.data(), out.data(), 1.0);
-    for (std::size_t r = 0; r < rows; ++r)
-        for (std::size_t k = 0; k < nf; ++k) {
-            const cdouble z = out[r * nf + k];
-            P[r][k] = z.real() * z.real() + z.imag() * z.imag();
-        }
+    for (std::size_t r = 0; r < rows; ++r) {
+        const cdouble* src = out.data() + r * nf + bin0;
+        double* dst = P[r];
+        for (std::size_t k = 0; k < n_bins; ++k) dst[k] = src[k].real() * src[k].real() + src[k].imag() * src[k].imag();
+    }
     return P;
 }
 
@@ -527,13 +528,13 @@ std::pair<Mat<double>, Mat<double>> coarse_powers(const Grid& g, std::span<const
     if (raw4) *raw4 = Mat<double>(n, 4 * nb);
     if (!n) return {std::move(sh), std::move(raw)};
     const std::size_t L = static_cast<std::size_t>(g.L), ns = static_cast<std::size_t>(nsub(g));
-    const Mat<double> P = padded_power(x.data(), n * L, ns);  // a wide grid's every sub-window; the kept summed
     const std::int64_t bin0 = 4 * (static_cast<std::int64_t>(std::lround(g.f0 / g.rate)) - extra);
+    const Mat<double> P = padded_power_slice(x.data(), n * L, ns, static_cast<std::size_t>(bin0), 4 * nb);
     Mat<double> E(n, nb);
     for (int q = 0; q < 4; ++q) {
         for (std::size_t r = 0; r < n; ++r)
             for (std::size_t b = 0; b < nb; ++b) {
-                const std::size_t c = static_cast<std::size_t>(bin0 + q + 4 * static_cast<std::int64_t>(b));
+                const std::size_t c = static_cast<std::size_t>(q) + 4 * b;
                 double e = P[r * L + g.guard][c];
                 for (std::size_t l = g.guard + 1; l < L; ++l) e += P[r * L + l][c];
                 E[r][b] = e;
