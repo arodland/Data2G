@@ -195,15 +195,15 @@ def receive_accept(min_header_score: float = 0.0) -> modem.Accept:
 
 def _heard_span(h: dict, t: float, spec) -> tuple[float, float]:
     """(start s, seconds) of a heard header's transmission, `t` being now (its stream_end): from its head (a
-    universal front's lock: data2g.front) or else its lead-in, for burst_seconds. An OFDM burst heard without a
-    front under the switch (a CAP_NOFRONT peer's) is the front's length shorter."""
+    universal front's lock: data2g.front) or else its lead-in, for burst_seconds (a CPM burst's dup included). An
+    OFDM burst heard without a front under the switch (a CAP_NOFRONT peer's) is the front's length shorter."""
     if "head" in h:
         start = t - (h["stream_end"] - h["head"]) / FS
     else:
         start = t - (h["stream_end"] - h["start"] + LEADIN_SAMPLES) / FS
     if spec is None:
         return start, 0.0
-    secs = burst_seconds(spec, h["n_cw"])
+    secs = burst_seconds(spec, h["n_cw"], h.get("dup", False))
     if front.ENABLED and "head" not in h and not is_cpm(spec):
         secs -= front.ofdm_samples() / FS
     return start, secs
@@ -978,7 +978,7 @@ class Engine:
                 self._span = (start + lead, start + secs, spec.name) if spec else None
                 self._pending_resolve()  # a superseded header's
                 if self._pend is None and self.session.state == S.LISTEN and self._pending_match(ev):
-                    self._pend = [start + burst_seconds(spec, ev["n_cw"]) + PENDING_SLACK_S, False]
+                    self._pend = [start + secs + PENDING_SLACK_S, False]
                     self._events.append("PENDING")
                 continue
             if kind == "partial":

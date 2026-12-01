@@ -58,6 +58,7 @@ struct Pending {
     double score() const;
     double cfo() const;
     int n_cw() const;  // CPM: slots, control included
+    bool dup() const { return is_cpm() && cpm().dup; }  // a CPM burst's control twice
     bool copy() const { return !is_cpm() && ofdm().copy.has_value(); }
     std::optional<int> connect_hash() const { return is_cpm() ? cpm().connect_hash : ofdm().connect_hash; }
     // a universal front's lock: its transmission's first sample (front.hpp)

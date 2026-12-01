@@ -1232,3 +1232,22 @@ def test_kiss_waits_after_its_own_burst_for_one_begun_under_it():
             k.enqueue(b"second")  # queued as our burst ends: nothing deferred it
     assert keyed and ended is not None and ended < 7.0, (keyed[:1], ended)
     assert second is None or second >= 9.5, f"KISS keyed over the other burst at {second} s"
+
+
+@pytest.mark.skipif(PROFILE != "hf", reason="CPM is HF only")
+@pytest.mark.parametrize("dup", [False, True])
+def test_heard_span_covers_a_cpm_burst(dup):
+    """A CPM burst's heard span is its audio's length, a dup burst's second control included (Hand timing)."""
+    from data2g import codes, cpm
+    from data2g.arq.engine import _heard_span
+    from data2g.arq.modes import MODES
+
+    spec = cpm.SPECS["fsk16r25-r1/2"]
+    ctl = cpm.CTL[spec.grid]
+    rng = np.random.default_rng(7)
+    coded = [codes.encode(ctl, rng.bytes(codes.payload_bytes(ctl)))] * (1 + dup)
+    coded.append(codes.encode(spec, rng.bytes(codes.payload_bytes(spec))))
+    x = cpm.modulate(spec, coded, dup)
+    h = {"head": 0, "stream_end": len(x), "n_cw": len(coded), "dup": dup}
+    start, secs = _heard_span(h, len(x) / FS, MODES[spec.name])
+    assert abs(start) < 1e-9 and abs(secs - len(x) / FS) <= 2 * cpm.RAMP_S + 1e-9
