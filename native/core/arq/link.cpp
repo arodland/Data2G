@@ -501,6 +501,7 @@ TxBurstPtr Station::build(bool fresh, bool nod_ok) {
     sent_ctl_[bn] = {rx.cum, core.recommend, core.acted_on, new_end, kept(core, said, ext)};
     record(bn, burst, std::move(conveyed), resend, carried);
     if (burst->nod) {
+        nod_out_ = std::make_pair(bn, peer_burst.value_or(0));
         stats["tx_nod"] += 1;
         log_write(LOG, INFO, format("TX b%d nod %d: %s", static_cast<int>(pmod(bn, BURST_MOD)), burst->nod->first,
                                     nod::describe(burst->nod->first).c_str()));
@@ -742,7 +743,7 @@ std::optional<std::pair<int, nod::FamilyKey>> Station::nod_of(std::int64_t bn, c
                                                               const Core& core, int said, const Ext& ext) const {
     const Mode* md = arq::mode(submode);
     if (!(nod_default() && nod && nod_peer && md && md->is_cpm() && !core.reply_lost && core.k == 0 &&
-          core.recommend != REC_EXT && latest >= 0))
+          core.recommend != REC_EXT && latest >= 0 && bn >= nod_hold_))
         return std::nullopt;
     for (const auto& [t, v] : ext)
         if (t != T_REPLY && t != T_CHAT && t != T_DUPCTL) return std::nullopt;
@@ -760,6 +761,25 @@ std::optional<std::pair<int, nod::FamilyKey>> Station::nod_of(std::int64_t bn, c
         std::get<1>(r.kept) == REPLY_UNKNOWN || kept(core, said, ext) != r.kept)
         return std::nullopt;
     return std::make_pair(*idx, nod::FamilyKey{key, direction, static_cast<int>(pmod(bn, BURST_MOD)), core.acted_on});
+}
+
+void Station::nod_fate(int seq, std::int64_t acted) {
+    // heard if the peer acts on the nod, or (I am the master) the callee's seq skips one: it only sends in
+    // answer, so a skip is a burst I never decoded, which answered the nod. Lost otherwise (#403).
+    if (!nod_out_) return;
+    const auto [nb, answered] = *nod_out_;
+    nod_out_.reset();
+    if (acted == nb || (master && pmod(seq - answered, BURST_MOD) >= 2)) {
+        nod_lost_ = 0;
+        stats["nod_heard"] += 1;
+        return;
+    }
+    nod_lost_ += 1;
+    const std::int64_t hold = std::min<std::int64_t>(std::int64_t{1} << std::min(nod_lost_ - 1, 30), NOD_HOLD_MAX);
+    nod_hold_ = latest + 1 + hold;
+    stats["nod_lost"] += 1;
+    log_write(LOG, INFO, format("nod b%d lost (%d in a row): full replies for %d bursts",
+                                static_cast<int>(pmod(nb, BURST_MOD)), nod_lost_, static_cast<int>(hold)));
 }
 
 std::optional<nod::FamilyKey> Station::nod_family() const {
@@ -880,6 +900,7 @@ bool Station::handle_inner(RxBurst& rxb) {
         fail(std::string("protocol: ") + e.what());
         return true;
     }
+    nod_fate(core.burst_seq, acted);
     refine_measured(rxb);
     note_harq(rxb.submode(), !data.slots.empty() || ext.count(T_INLINE));
     if (log_enabled(LOG, INFO)) log_rx(rxb, core, dup, data, base0, next0, cum0, was, repeat, abandoned);

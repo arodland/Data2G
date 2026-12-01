@@ -138,13 +138,17 @@ def _ctl(burst):
     return F.Control.unpack([burst.slots[0].payload])
 
 
-def run(seed, a_nods=True, b_nods=True, max_turns=3000):
+def run(seed, a_nods=True, b_nods=True, max_turns=3000, truth=None, station=None, trace=None):
     """Lockstep, 15% of bursts lost: -> (a, b, nods expanded, nods taken).
-    Peer nod capability (nod_peer) comes from CAP_NODS in CONNECT/CONNECT_ACK."""
+    Peer nod capability (nod_peer) comes from CAP_NODS in CONNECT/CONNECT_ACK.
+    `truth`: filled with (sender, its bn) -> whether that nod was delivered.
+    `station`: the Station class (default link.Station). `trace`: filled
+    with (sender, its nod's meaning or None) per burst sent."""
+    station = station or L.Station
     rng = random.Random(seed)
     data_a, data_b = payload(rng, 1500, "mixed"), payload(rng, 100, "mixed")
-    a = L.Station(0, AskingPolicy(random.Random(seed + 1)), master=True, nod=a_nods, nod_peer=b_nods)
-    b = L.Station(1, AskingPolicy(random.Random(seed + 2)), nod=b_nods, nod_peer=a_nods)
+    a = station(0, AskingPolicy(random.Random(seed + 1)), master=True, nod=a_nods, nod_peer=b_nods)
+    b = station(1, AskingPolicy(random.Random(seed + 2)), nod=b_nods, nod_peer=a_nods)
     a.write(data_a)
     b.write(data_b)
     got_a, got_b, nods = bytearray(), bytearray(), [0, 0]
@@ -152,7 +156,12 @@ def run(seed, a_nods=True, b_nods=True, max_turns=3000):
     for _ in range(max_turns):
         receiver = b if sender is a else a
         ok = False
-        if rng.random() >= 0.15:
+        delivered = rng.random() >= 0.15
+        if trace is not None:
+            trace.append((sender.direction, None if burst.nod is None else burst.nod[0]))
+        if truth is not None and burst.nod is not None:
+            truth[(sender.direction, sender._latest)] = delivered
+        if delivered:
             if burst.nod is not None:
                 meaning, fam = burst.nod
                 assert fam == receiver.nod_family()
@@ -193,6 +202,52 @@ def test_nods_stand_for_their_controls(nodding, seed):
     a, b, nods = run(seed)
     assert nods[1] >= 3 and nods[1] == nods[0], nods
     assert a.nod_peer and b.nod_peer
+
+
+@pytest.mark.python_only("spies on link.Station._nod_fate")
+def test_a_nods_fate_is_settled_right(nodding, monkeypatch):
+    """#403: each nod's fate, settled on the peer's next decoded burst, is
+    the truth (15% of bursts lost: nods, the replies to them, repeats and
+    polls in every order), and a lost one holds the sender's nods."""
+    truth, verdicts, fate, n, n_lost = {}, [], L.Station._nod_fate, 0, 0
+
+    def spy(st, seq, acted):
+        out = st._nod_out
+        lost = st.stats["nod_lost"]
+        fate(st, seq, acted)
+        if out is not None:
+            verdicts.append(((st.direction, out[0]), st.stats["nod_lost"] == lost, st._nod_hold))
+            if st.stats["nod_lost"] > lost:
+                assert st._nod_hold == st._latest + 1 + min(2 ** (st._nod_lost - 1), L.NOD_HOLD_MAX)
+    monkeypatch.setattr(L.Station, "_nod_fate", spy)
+    for seed in range(12):
+        truth.clear()
+        verdicts.clear()
+        run(seed, truth=truth)
+        for k, heard, _ in verdicts:
+            assert truth[k] == heard, (seed, k, heard)
+        n_lost += sum(not heard for _, heard, _ in verdicts)
+        n += len(verdicts)
+    assert n > 100 and n_lost > 5, (n, n_lost)
+
+
+@pytest.mark.python_only("sets link.Station's nod state directly")
+def test_nods_held_after_a_lost_one(nodding):
+    """A lost nod holds my nods, longer for each lost in a row; a heard one
+    ends the run (the master: a skip in the callee's seq counts as heard)."""
+    st = L.Station(0, AskingPolicy(random.Random(1)), master=True, nod=True, nod_peer=True)
+    st._latest, st.peer_burst = 10, 3
+    st._nod_out = (10, 3)
+    st._nod_fate(3, 9)  # the peer repeats its burst 3, acting on my 9: lost
+    assert (st._nod_lost, st._nod_hold, st.stats["nod_lost"]) == (1, 12, 1)
+    st._nod_out = (12, 4)
+    st._latest = 12
+    st._nod_fate(5, 11)  # acts on my 11, its seq one on: lost again, a longer hold
+    assert (st._nod_lost, st._nod_hold) == (2, 15)
+    st._nod_out = (15, 5)
+    st._latest = 15
+    st._nod_fate(7, 16)  # the callee's seq skips one: it had answered the nod
+    assert (st._nod_lost, st.stats["nod_heard"]) == (0, 1)
 
 
 @pytest.mark.parametrize("seed", range(3))
@@ -275,6 +330,21 @@ def test_cross_band_nods_and_bounds(nodding):
         assert b.handle(FullRx(a.build(nod=True)))
         assert a.handle(FullRx(b.build(nod=True)))
     assert a.nod_payload(N.INDEX[("unchanged", 1, 0)]) is None
+
+
+def test_cpp_holds_nods_as_python(nodding, native, pure):
+    """#403: the C++ Station settles nods and holds them as Python's: the same
+    nod (or none) on every burst of a lossy exchange, the same fate counts."""
+    held = 0
+    for seed in range(8):
+        tp, tc = [], []
+        ap, bp, _ = run(seed, trace=tp)
+        ac, bc, _ = run(seed, station=native.arq.Station, trace=tc)
+        assert tp == tc, seed
+        for p, c in ((ap, ac), (bp, bc)):
+            assert (p.stats["nod_lost"], p.stats["nod_heard"]) == (c.stats["nod_lost"], c.stats["nod_heard"]), seed
+            held += p.stats["nod_lost"]
+    assert held > 5
 
 
 def test_cpp_detects_as_python(native, reference):

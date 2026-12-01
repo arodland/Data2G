@@ -31,7 +31,7 @@ data2g/arq/__init__.py lists the modules and how they layer. By section (Python 
 | §9 host interface | `data2g/host.py` (native: `native/core/host/`) |
 | §9a stream framing, compression | `frames.py` (`to_records`, `deflate`); `link.py` (`TxSide`, `RxSide`) |
 | §3a primed reception | `link.py` (`Station.expect`, `_primed`, `_implausible`, `expected_modes`), `phy.py` (`ModemRx.decode_known`), `session.py` (`_primed_frame`, `expecting`), `cpm.py` (`prime_lock`), `receiver.py` (`ReplySlot`, `Receiver.expect`), `engine.py` (`_expect_reply`) |
-| §3b nods | `nod.py` (`family`, `detect`, `CODEBOOK`, `NodRx`); `frames.py` (`CAP_NODS`); `link.py` (`Station._nod_of`, `nod_family`, `nod_payload`, `nod_peer`); `session.py` (`nods`, `local_caps`, direct replies `build(nod=True)`); `engine.py` (`_watch_nods`, `_nod_feed`) |
+| §3b nods | `nod.py` (`family`, `detect`, `CODEBOOK`, `NodRx`); `frames.py` (`CAP_NODS`); `link.py` (`Station._nod_of`, `_nod_fate`, `nod_family`, `nod_payload`, `nod_peer`); `session.py` (`nods`, `local_caps`, direct replies `build(nod=True)`); `engine.py` (`_watch_nods`, `_nod_feed`) |
 | §10 state agreement | `link.py` (`Station._check`, the watchdog) |
 
 ## 1. Terms
@@ -289,6 +289,13 @@ everywhere (Python too) for A/B runs.
   the width). A nod is
   never repeated on a timeout (its listener looks in its reply slot only): the master
   polls instead, in full.
+- **Lost nods** (`Station._nod_fate`, #403). A nod's fate is settled on the peer's next
+  decoded burst. Heard: it acts on the nod's burst. Lost: it acts on another of mine (a
+  repeat, or a poll). The master also counts a skip in the callee's burst seq as heard:
+  the callee only sends in answer, so a burst it sent that I never decoded answered the
+  nod. The callee can't use a skip: the master's polls take new seqs unanswered. After a
+  lost nod my next 2^(n-1) bursts go in full (n nods lost in a row, at most
+  `NOD_HOLD_MAX` 8); a heard one resets n. Stats `nod_heard`, `nod_lost`.
 - **Why not polls.** A poll restates a burst its peer may not have heard, and then the
   peer cannot expand it (nor looks for it): at mpg -12, 35 of 66 poll nods went where
   the callee had missed that burst (each a further timeout), 30 were heard, 1 scored
