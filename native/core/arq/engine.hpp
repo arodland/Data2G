@@ -415,7 +415,7 @@ private:
     Done process_safe(Block& b);  // process(); a throw drops the session and plays silence
     void hear(std::vector<receiver::Receiver::Item>& items, double t);
     std::vector<TxBurstPtr> kiss_burst(std::int64_t k, bool busy);
-    bool cq(ModemRx& rx, const receiver::BurstEvent* ev = nullptr, double t = 0.0);
+    bool cq(ModemRx& rx, const receiver::BurstEvent* ev = nullptr);
     TxBurstPtr ping_burst(const std::string& to, const std::optional<Bytes>& report) const;
     void on_ping(ByteView body, const receiver::BurstEvent* ev);
     void probe_check(double t);
