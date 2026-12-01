@@ -1092,7 +1092,7 @@ void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
             const double start =
                 head ? t - static_cast<double>(h->stream_end - *head) / config::FS
                      : t - static_cast<double>(h->stream_end - h->header.start() + config::LEADIN_SAMPLES) / config::FS;
-            double secs = m ? burst_seconds(*m, h->header.n_cw()) : 0.0;
+            double secs = m ? burst_seconds(*m, h->header.n_cw(), h->header.dup()) : 0.0;
             if (m && front::enabled() && !head && !m->is_cpm())
                 secs -= static_cast<double>(front::ofdm_samples()) / config::FS;
             noise_.mark(start, start + (m ? secs : MAX_BURST_S));
@@ -1121,7 +1121,7 @@ void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
                         for (const auto& a : aliases_) match = match || config::connect_hash(a, bits) == *ch;
                     }
                     if (match) {
-                        pend_ = Pend{start + burst_seconds(*m, h->header.n_cw()) + PENDING_SLACK_S, false};
+                        pend_ = Pend{start + secs + PENDING_SLACK_S, false};
                         events_.emplace_back("PENDING");
                     }
                 }
