@@ -26,16 +26,21 @@ L = 64  # tones
 M = 32  # sequences in a family; meanings past N_MEANINGS are reserved (never sent: a detection of one is none)
 N_MEANINGS = 20
 TOPK = 4  # the square law's best, rescored coherently
-# Acceptance (one slot, +-ReplySlot.TOL_S): the best meaning's coherent score
-# at least THR and the runner-up under it. THR: the exponential tail over the
-# 90% point of 100000 noise slots' best (runs/sig2/noise_*.npy, max 31.2),
-# at 1e-6 false accepts per slot: 36.85. A wider window (ReplySlot.nod_window)
-# searches more starts: thr() adds the tail's scale per e-fold of them over
-# THR_POS (+-0.15 s), holding 1e-6 per slot (+-0.6 s: 39.8; 10% points
-# +0.1 awgn, +0.25-0.5 dB fading, runs/sig2).
-THR = 37.0
+# Acceptance (one slot, +-ReplySlot.TOL_S), on either of two scores, each
+# with its own threshold and the runner-up under it: the coherent rescoring
+# (THR) or the square law alone (SQ_THR). The coherent score fails on fast
+# fading (hilat-d: the sent sequence ranked first by the square law in every
+# trial, yet 10-37% rejected, #400). Thresholds: the exponential tail over the
+# 90% point of 100000 noise slots' best (runs/sig2/noise_*.npy; max seen 31.2
+# coherent, 15.5 square law), each at 0.5e-6 false accepts per slot so the
+# pair holds 1e-6: coherent 38.29 (36.85 at 1e-6 before #400), square law
+# 21.96. A wider window (ReplySlot.nod_window) searches more starts: thr() and
+# sq_thr() add their tail's scale per e-fold of them over THR_POS (+-0.15 s).
+THR = 38.44  # 37.0 at 1e-6, + TAIL ln 2
 THR_POS = 8
-TAIL = 2.08  # the noise tail's scale (nats)
+TAIL = 2.08  # the coherent noise tail's scale (nats)
+SQ_THR = 21.96
+SQ_TAIL = 1.79  # the square law's noise tail's scale
 MASK64 = (1 << 64) - 1
 
 
@@ -75,14 +80,43 @@ def span() -> int:
 
 
 def thr(n_pos: int) -> float:
-    """The acceptance threshold for a search over n_pos starts (each at 4 phases)."""
+    """The coherent score's threshold for a search over n_pos starts (each at 4 phases)."""
     return THR + TAIL * np.log(max(1.0, n_pos / THR_POS))
+
+
+def sq_thr(n_pos: int) -> float:
+    """The square-law score's threshold for a search over n_pos starts."""
+    return SQ_THR + SQ_TAIL * np.log(max(1.0, n_pos / THR_POS))
+
+
+def _accept(score: np.ndarray, t: float) -> int | None:
+    """The one meaning over t with the runner-up under it, or None."""
+    order = np.argsort(score)[::-1]
+    if score[order[0]] < t or score[order[1]] >= t or order[0] >= N_MEANINGS:
+        return None
+    return int(order[0])
 
 
 def detect(x: np.ndarray, lo: int, hi: int, cfo: float, fam: np.ndarray) -> tuple[int, int, float] | None:
     """A nod of `fam` starting in [lo, hi] (x's samples; x must hold
-    hi + span()) at CFO cfo -> (meaning, start, score), or None: none over
-    thr(), a runner-up over it too, or a reserved meaning."""
+    hi + span()) at CFO cfo -> (meaning, start, score), or None. Accepted
+    on the coherent score (over thr()) or the square law's (over sq_thr()),
+    each with its runner-up under it and a used meaning; the score is the
+    coherent one if it accepted, else the square law's. None too when the
+    two accept different meanings."""
+    sq, coh, where, n_pos = _scores(x, lo, hi, cfo, fam)
+    c, q = _accept(coh, thr(n_pos)), _accept(sq, sq_thr(n_pos))
+    if c is not None and q is not None and c != q:
+        return None  # the two scores name different meanings
+    k = c if c is not None else q
+    if k is None:
+        return None
+    return k, int(where[k]), float(coh[k] if c is not None else sq[k])
+
+
+def _scores(x: np.ndarray, lo: int, hi: int, cfo: float, fam: np.ndarray) -> tuple:
+    """detect's search -> (square-law score (M,), coherent score (M,), -inf
+    past the square law's TOPK, each sequence's best start (M,), n_pos)."""
     phases = range(0, GRID.T, GRID.T // 4)
     n_pos = max(0, (hi - lo) // GRID.T) + 1
     best = np.full(M, -np.inf)
@@ -103,12 +137,7 @@ def detect(x: np.ndarray, lo: int, hi: int, cfo: float, fam: np.ndarray) -> tupl
     for k in np.argsort(best)[::-1][:TOPK]:
         Z = cpm.bins(GRID, x, int(where[k]), L, cfo)
         coh[k] = float(cpm._coh_run_llr(GRID, Z, fam[k], cpm._n0(np.abs(Z) ** 2)).sum())
-    order = np.argsort(coh)[::-1]
-    b, r = coh[order[0]], coh[order[1]]
-    t = thr(n_pos)
-    if b < t or r >= t or order[0] >= N_MEANINGS:
-        return None
-    return int(order[0]), int(where[order[0]]), float(b)
+    return best, coh, where, n_pos
 
 
 # --- the codebook (docs/arq.md §3b) ---------------------------------------------------------

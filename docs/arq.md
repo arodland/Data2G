@@ -296,11 +296,20 @@ everywhere (Python too) for A/B runs.
   (305 of 305, 8 cells). Their 6 meanings were dropped from the codebook.
 - **Detection** (`nod.detect`). The square-law tone metric over the window in T/4 steps
   at the slot's CFO, then the best 4 sequences rescored coherently
-  (`cpm._coh_run_llr`). Accepted: the best score at least `nod.thr` and the runner-up
-  under it. `THR` = 37.0 for the ±0.15 s slot (8 starts): the exponential tail fitted
-  over the 90% point of 100,000 noise slots' best (max seen 31.2, scale 2.08) at 1e-6
-  false accepts per slot, 36.85. A wider window adds 2.08 per e-fold of starts, holding
-  1e-6: 39.8 at ±0.6 s (31 starts), costing 0.1 dB awgn, 0.25-0.5 dB fading at 10%.
+  (`cpm._coh_run_llr`). Accepted on either score, each with its runner-up under its
+  threshold and a used meaning: the coherent score at least `nod.thr`, or the square
+  law's at least `nod.sq_thr` (#400). None if the two accept different meanings.
+  - Why both: on fast fading the coherent score fails for nods the square law ranks
+    first. hilat-d 0 dB: 0.72 detected on the coherent score alone, 1.00 with both.
+  - Thresholds: the exponential tail over the 90% point of 100,000 noise slots' best
+    (±0.15 s, 8 starts; `runs/sig2`), each at 0.5e-6 false accepts per slot so the pair
+    holds 1e-6. `THR` 38.44 (scale 2.08; 37.0 alone at 1e-6), `SQ_THR` 21.96 (scale 1.79).
+    A wider window adds each scale per e-fold of starts: at ±0.6 s (31 starts) 41.26 and
+    24.38. 20,000 noise slots at ±0.6 s fit 39.05 and 23.50 there, with no false accept.
+  - `scripts/nod_accept_study.py` (200 paired trials a cell, ±0.6 s), 10% points,
+    coherent alone -> either: awgn -19.1 -> -19.0, mpg -12.0 -> -11.8, mpp -15.8 ->
+    -15.9, mpd -15.4 -> -16.0, hilat-m -14.2 -> -16.0, hilat-d -10.0 -> -12.4 dB (mean
+    power in 2500 Hz). No wrong meaning in either arm.
 - **CPU** (`data2g-bench-rx --nod 50`: one search of the ±0.15 s slot, after each of my
   bursts, on the session stage): x86 desktop 4 ms (C++), 6-13 ms (Python); Raspberry
   Pi 4 10.6-11 ms (17.6 ms with the governor still ramping), whether a nod is there or

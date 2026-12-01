@@ -22,8 +22,9 @@ def test_codebook_and_family():
     assert a.shape == (N.M, N.L) and (a == N.family(1, 0, 2, 3)).all() and not (a == b).all()
     # splitmix64, as native nod::family (pinned: a change is a wire change)
     assert N.family(0x1234ABCD, 1, 5, 2)[0, :8].tolist() == FAMILY_PIN
-    # the threshold holds 1e-6 false accepts per slot over a wider window: THR at +-0.15 s, more beyond
-    assert N.thr(1) == N.thr(N.THR_POS) == N.THR and N.thr(31) == pytest.approx(39.82, abs=0.01)
+    # each score's threshold holds 0.5e-6 false accepts per slot over a wider window: at +-0.15 s, more beyond
+    assert N.thr(1) == N.thr(N.THR_POS) == N.THR and N.thr(31) == pytest.approx(41.26, abs=0.01)
+    assert N.sq_thr(1) == N.sq_thr(N.THR_POS) == N.SQ_THR and N.sq_thr(31) == pytest.approx(24.38, abs=0.01)
 
 
 FAMILY_PIN = [11, 12, 1, 8, 2, 11, 7, 3]
@@ -44,6 +45,23 @@ def test_detect():
     assert N.detect(x, 2700, 3300, 0.0, fam) is None
     for s in range(20):
         assert N.detect(np.random.default_rng(s).normal(size=12000), 2700, 3300, 0.0, fam) is None
+
+
+@pytest.mark.hf_only("seed-picked hilat-d draws at an HF-calibrated SNR")
+def test_detect_on_fast_fading():
+    """#400: on hilat-d at 0 dB the coherent score falls under its threshold
+    for nods the square law finds with a wide margin. They are accepted on
+    the square law's score."""
+    from data2g import hfchannel as H
+    fam = N.family(77, 1, 4, 6)
+    pad = np.zeros(6000)
+    for seed in (3, 7, 9):
+        x = np.concatenate([pad, N.waveform(fam[3]), pad])
+        y = H.apply_channel(x, 0.0, fading_preset=H.ITU_PRESETS["hilat-d"], seed=seed)
+        sq, coh, _, n_pos = N._scores(y, 5700, 6300, 0.0, fam)
+        assert N._accept(coh, N.thr(n_pos)) is None  # rejected on the coherent score alone
+        got = N.detect(y, 5700, 6300, 0.0, fam)
+        assert got is not None and got[0] == 3 and got[2] == pytest.approx(sq[3]), got
 
 
 class FullRx:
@@ -262,6 +280,7 @@ def test_cross_band_nods_and_bounds(nodding):
 def test_cpp_detects_as_python(native, reference):
     """The C++ family is the Python one, and its detector decides the same
     (meaning and start; the score to rounding) on clean, weak and absent nods."""
+    from data2g import hfchannel as H
     family, detect = reference(N, "family"), reference(N, "detect")
     for key in ((0x1234ABCD, 1, 5, 2), (7, 0, 0, 7)):
         assert (np.asarray(native.arq.nod_family(*key)) == family(*key)).all()
@@ -272,7 +291,10 @@ def test_cpp_detects_as_python(native, reference):
     for trial in range(24):
         m = trial % N.M  # reserved meanings too
         x = np.concatenate([pad, N.waveform(fam[m]) if trial % 6 else np.zeros(N.span()), pad])
-        x = x + rng.normal(0, [0.3, 1.5, 2.5][trial % 3], len(x))
+        if trial % 4 == 3:  # fast fading: accepted on the square law's score alone (#400)
+            x = H.apply_channel(x, 0.0, fading_preset=H.ITU_PRESETS["hilat-d"], seed=trial)
+        else:
+            x = x + rng.normal(0, [0.3, 1.5, 2.5][trial % 3], len(x))
         lo, hi = (5700, 6300) if trial % 2 else (1200, 10800)  # +-0.6 s: nod.thr raised
         want, got = detect(x, lo, hi, 1.5, fam), native.arq.nod_detect(x, lo, hi, 1.5, fam)
         assert (want is None) == (got is None), (trial, want, got)

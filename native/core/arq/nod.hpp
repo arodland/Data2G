@@ -19,9 +19,13 @@ inline constexpr int L = 64;           // tones
 inline constexpr int M = 32;           // sequences in a family; meanings past N_MEANINGS are reserved
 inline constexpr int N_MEANINGS = 20;  // CODEBOOK
 inline constexpr int TOPK = 4;         // the square law's best, rescored coherently
-inline constexpr double THR = 37.0;    // acceptance: the best at least thr(), the runner-up under it
-inline constexpr int THR_POS = 8;      // THR's starts (+-0.15 s); more raise it by TAIL per e-fold (nod.thr)
-inline constexpr double TAIL = 2.08;   // the noise tail's scale (nats)
+// Acceptance on either score (nod.py, #400): the coherent one over thr() or the square law's over
+// sq_thr(), each with its runner-up under it; each at 0.5e-6 false accepts per slot.
+inline constexpr double THR = 38.44;    // the coherent score's (37.0 at 1e-6, + TAIL ln 2)
+inline constexpr int THR_POS = 8;       // the thresholds' starts (+-0.15 s); more raise them per e-fold (nod.thr)
+inline constexpr double TAIL = 2.08;    // the coherent noise tail's scale (nats)
+inline constexpr double SQ_THR = 21.96; // the square law's
+inline constexpr double SQ_TAIL = 1.79; // the square law's noise tail's scale
 inline constexpr std::array<int, 5> REPLY_STEPS = {0, 1, -1, 2, -2};
 
 const cpm::Grid& grid();  // c16r25
@@ -41,10 +45,13 @@ struct Detection {
     std::int64_t start;
     double score;
 };
-// A nod of `fam` starting in [lo, hi] (x's samples; x holds hi + span()) at CFO cfo, or nullopt: none
-// over thr(), a runner-up over it too, or a reserved meaning.
-// The acceptance threshold for a search over n_pos starts (nod.thr): 1e-6 false accepts per slot.
+// A nod of `fam` starting in [lo, hi] (x's samples; x holds hi + span()) at CFO cfo, or nullopt
+// (nod.detect): accepted on the coherent score over thr() or the square law's over sq_thr(), each with
+// its runner-up under it and a used meaning; score is the coherent one if it accepted, else the square
+// law's. Nullopt too when the two accept different meanings.
+// The scores' thresholds for a search over n_pos starts (nod.thr, nod.sq_thr).
 double thr(std::int64_t n_pos);
+double sq_thr(std::int64_t n_pos);
 std::optional<Detection> detect(std::span<const double> x, std::int64_t lo, std::int64_t hi, double cfo,
                                 const Family& fam);
 
