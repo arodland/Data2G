@@ -39,6 +39,9 @@ the new values with the release.
    It finds the main checkout's `.venv` when the worktree has none. A point
    with a finished report is skipped, so a stopped sweep resumes. `NATIVE=0`
    runs the Python reference instead (much slower; not what is published).
+   Both stations drop the universal front in session (CAP_NOFRONT, the
+   host's default); `DROP_FRONTS=0` keeps every front (reports
+   `..._fronts.txt`), and `speedtest.py --no-drop-fronts` for one transfer.
 
 4. Compare with the published values; `--arrays` prints the new `data2g`
    lists for `make_charts.py`:

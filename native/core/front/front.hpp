@@ -1,0 +1,117 @@
+// data2g/front.py: the universal front (#375, docs/universal-front.md). A short
+// FSK pattern ahead of every HF burst that names its start, CFO and kind, so
+// idle listening scores a few templates instead of every band's preamble and
+// every CPM grid. Constants and patterns: generated/front.hpp.
+//
+// Here: detection (scan's two stages and refine), the floor header (CRC-8 and
+// its exhaustive ML read, the codewords built on the fly instead of Python's
+// 2^20-word book) and the primed floor score. The locks a hit leads to
+// (floor_lock, light_lock, prime_any) need the front layouts in cpm.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "cpm/cpm.hpp"
+#include "generated/front.hpp"
+
+namespace data2g::front {
+
+enum class Kind { ofdm, floor, mid };
+
+struct Hit {
+    Kind kind;
+    int index;           // FAMILY index (ofdm), else 0
+    std::int64_t start;  // the front's first sample
+    double cfo, score, lam;
+    // The OFDM sync band / LIGHT_GRIDS grid it names, empty if none.
+    std::string_view band() const;
+    std::string_view light() const;
+};
+// The sample after an OFDM front: where its burst (lead-in first) starts.
+std::int64_t ofdm_end(const Hit& h);
+
+// front.ENABLED: every HF burst has a front; FM's keep their own sync.
+bool enabled();
+bool is_light(std::string_view grid);  // a LIGHT_GRIDS grid
+
+const cpm::Grid& floor_grid();
+// (first row, rows) of a dup burst's second copy in the burst's own rows on `g` (after the head).
+std::pair<int, int> floor_copy_rows(const cpm::Grid& g);
+// FAMILY index of an OFDM sync band's front (n4 opens with n10's).
+int band_front(std::string_view sync_band);
+int ofdm_samples();
+// Constant-envelope tones (cpm::tones) scaled to `peak`: the burst's own peak, so the front is PEP-equal.
+std::vector<double> tones_audio(const cpm::Grid& g, std::span<const std::uint8_t> sym, double peak);
+std::span<const std::uint8_t> light_front(std::string_view grid);
+// front.tones_ahead: a front to go ahead of burst audio y, its envelope peak y's (|hilbert|, as phy::full_scale
+// measures it), so the burst goes out at its own level.
+std::vector<double> tones_ahead(const cpm::Grid& g, std::span<const std::uint8_t> sym, std::span<const double> y);
+int floor_head_samples();
+// A stream scans starts this far behind its newest sample.
+int front_tail();
+
+// The second stage: the pattern's tone LLRs summed over its rows at a placement.
+double lam(const cpm::Grid& g, std::span<const std::uint8_t> pat, std::span<const double> x, std::int64_t s0,
+           double cfo);
+// cpm.detect's fine stage for known tones `pat`: T / 32, R / 16.
+std::pair<std::int64_t, double> refine(const cpm::Grid& g, std::span<const std::uint8_t> pat,
+                                       std::span<const double> x, std::int64_t s0, double cfo);
+// Every front starting in [lo, hi) (hi < 0: len(x)) over both stages, refined; per template the best
+// within each front's length. x must hold each front whole.
+// tracks: optional per-grid CoarseTracks for {&OFDM_GRID, &floor_grid()} (x the stream from sample x0).
+std::vector<Hit> scan(std::span<const double> x, std::int64_t lo = 0, std::int64_t hi = -1,
+                      const std::array<const cpm::CoarseTrack*, 2>* tracks = nullptr, std::int64_t x0 = 0);
+
+struct FloorHeader {
+    int mode = 0;    // FLOOR_MODES index, or MODE_CONNECT
+    int n_data = 0;  // 0..15; the callee hash under MODE_CONNECT
+    bool dup = false;
+    int version = VERSION, reserved = 0;
+    int value() const;  // the 12 info bits, MSB first
+    static FloorHeader of(int v);
+    bool operator==(const FloorHeader&) const = default;
+};
+// CRC-8 (CRC8_POLY, CRC8_INIT) of `n` bits of v, MSB first.
+int crc8(int v, int n = HDR_K);
+// The header's FLOOR_HDR_SYMS tones on the floor grid.
+std::array<std::uint8_t, FLOOR_HDR_SYMS> floor_header_tones(const FloorHeader& h);
+struct HeaderRead {
+    std::optional<FloorHeader> header;  // nullopt: the ML word fails its CRC
+    double margin;                      // the ML word's score over the runner-up's
+};
+// (FLOOR_HDR_SYMS, 16) tone log-likelihoods (cpm::tone_metric; two copies' summed) -> exhaustive ML.
+HeaderRead read_floor_header(const Mat<double>& metric);
+// spec: a FLOOR_MODES name (or connect_hash's CONNECT_GRIDS grid's spec).
+FloorHeader floor_header_for(const cpm::Spec& spec, int n_data, bool dup, std::optional<int> connect_hash = {});
+// FLOOR then the header (the head); FLOOR_MID then the header (a dup burst's second copy).
+std::vector<std::uint8_t> floor_head_symbols(const FloorHeader& h);
+std::vector<std::uint8_t> floor_copy_symbols(const FloorHeader& h);
+
+// The best primed score for a floor head starting in [lo, hi] near `cfo` and its FLOOR hit;
+// (-inf, nullopt) if no candidate's header passes its CRC.
+std::pair<double, std::optional<Hit>> prime_score(std::span<const double> x, std::int64_t lo, std::int64_t hi,
+                                                  double cfo);
+
+// A FLOOR or FLOOR_MID hit -> the lock of the burst it heads (cpm::receive reads it), or nullopt (the header fails
+// its CRC, names a reserved mode or version, or a mid hit's burst is not dup). A FLOOR hit reads copy 1, else (x
+// holding copy 2) copies 1 and 2 combined; a mid hit both. Timing and CFO refined on the hit's 40 known symbols.
+std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit);
+// A LIGHT_GRIDS front's burst (it starts after the front): cpm's lock from its first header copy, or with
+// copies=2 (x holding the second) from both; nullopt if the header doesn't read.
+std::optional<cpm::Lock> light_lock(std::span<const double> x, const Hit& hit, int copies = 1);
+// floor_lock's lock for a floor burst whose head starts in [lo, hi] near `cfo`, or nullopt (under PRIME_THR).
+std::optional<cpm::Lock> prime_lock(std::span<const double> x, std::int64_t lo, std::int64_t hi, double cfo);
+// Samples past an expected window's last start that prime_any reads.
+std::int64_t prime_need(std::span<const std::string_view> grids);
+// The expected reply's primed lock over [lo, hi] (transmission starts) in any of `grids`: the floor head
+// (prime_lock) for the floor grids, cpm::prime_lock over a LIGHT_GRIDS grid's own copies after its front.
+std::optional<cpm::Lock> prime_any(std::span<const double> x, std::int64_t lo, std::int64_t hi, double cfo,
+                                   std::span<const std::string_view> grids);
+
+}  // namespace data2g::front

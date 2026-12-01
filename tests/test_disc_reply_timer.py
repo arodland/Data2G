@@ -25,6 +25,11 @@ def session_type(request, pure):
     return S.Session if request.param == "python" else request.getfixturevalue("native").arq.Session
 
 
+def air(burst):
+    """A burst's seconds on air as sent: the universal front on it or not (a CAP_NOFRONT peer's link bursts)."""
+    return G.burst_seconds(G.MODES[burst.submode], len(burst.slots), front=burst.front)
+
+
 def heard(burst):
     return FakeRx(burst, random.Random(7), 0.0, {}, {"mismatch": 0})
 
@@ -57,7 +62,7 @@ def pair(session_type, mode):
             burst = src.poll(now)
             if burst is None:
                 continue
-            end = now + src.policy.airtime(burst.submode, len(burst.slots))
+            end = now + air(burst)
             src.on_tx_end(burst, end)
             dst.on_header(burst.submode, len(burst.slots), now)
             dst.on_rx(heard(burst), end)
@@ -83,22 +88,22 @@ def lost_ack(session_type, mode, by, ack_delay=0.0):
     src, dst, now = sessions[by], sessions[1 - by], sessions[2]
     src.disconnect()
     start, disc = ready(src, now)
-    end = start + src.policy.airtime(disc.submode, len(disc.slots))
+    end = start + air(disc)
     src.on_tx_end(disc, end)
     dst.on_rx(heard(disc), end)
     ack_start, ack = ready(dst, end + src.t_turn + ack_delay)
-    ack_end = ack_start + dst.policy.airtime(ack.submode, len(ack.slots))
+    ack_end = ack_start + air(ack)
     dst.on_tx_end(ack, ack_end)
     # Erase this ACK completely at src: neither on_header nor on_rx runs.
     assert src.poll(ack_end - .001) is None
     assert src.state == S.DISCONNECTING
     retry_start, retry = ready(src, ack_end)
-    assert ack_end <= retry_start <= end + src.t_turn + S.REPLY_START_S + src.policy.airtime(disc.submode, len(disc.slots)) + .001
-    retry_end = retry_start + src.policy.airtime(retry.submode, len(retry.slots))
+    assert ack_end <= retry_start <= end + src.t_turn + S.REPLY_START_S + air(disc) + .001
+    retry_end = retry_start + air(retry)
     src.on_tx_end(retry, retry_end)
     dst.on_rx(heard(retry), retry_end)  # the closed peer re-ACKs the same key
     ack_start, ack = ready(dst, retry_end + src.t_turn)
-    ack_end = ack_start + dst.policy.airtime(ack.submode, len(ack.slots))
+    ack_end = ack_start + air(ack)
     dst.on_tx_end(ack, ack_end)
     src.on_header(ack.submode, len(ack.slots), ack_start)
     src.on_rx(heard(ack), ack_end)
@@ -127,10 +132,10 @@ def absent_replies(src, now):
     first, tries = start, 0
     while burst is not None:
         tries += 1
-        end = start + src.policy.airtime(burst.submode, len(burst.slots))
+        end = start + air(burst)
         src.on_tx_end(burst, end)
         deadline = src.next_event()
-        hold = src.policy.airtime(burst.submode, len(burst.slots))
+        hold = air(burst)
         assert end < deadline <= end + src.t_turn + S.REPLY_START_S + hold + .001
         burst = src.poll(deadline)
         if burst is not None:
@@ -164,22 +169,30 @@ def test_absent_disc_replies_close_within_the_budget(session_type, mode, by):
 def test_absent_disc_tries_per_mode(session_type, mode, by):
     """At t_turn 1 s, a DISC whose every try is in ROBUST_CONNECT (4.98 s)
     gets two (a third would end at 35.4 s); in ROBUST_FAST (3.62 s) or
-    qpsk-r1/5 all three."""
+    qpsk-r1/5 all three. Behind the universal front (data2g.front) ROBUST_FAST
+    is 4.02 s and gets two too: DISC_BUDGET_S stays under BPQ32's 30 s ABORT
+    (the user, 2026-11-29)."""
+    from data2g import front
+
     sessions = pair(session_type, mode)
     tries = absent_replies(sessions[by], sessions[2])[2]
-    assert tries == (2 if mode == G.ROBUST_CONNECT else S.DISC_TRIES)
+    two = (G.ROBUST_CONNECT, G.ROBUST_FAST) if front.ENABLED else (G.ROBUST_CONNECT,)
+    assert tries == (2 if mode in two else S.DISC_TRIES)
 
 
 @pytest.mark.parametrize("by", (0, 1))
 def test_the_default_disc_ladder_keeps_three_tries_within_the_budget(session_type, by):
     """GearShifter's ladder (the cap's connect mode, then ROBUST_CONNECT):
     all DISC_TRIES tries, the ACK waited out before each retry, inside the
-    budget (28.7 s at t_turn 1 s)."""
+    budget (28.7 s at t_turn 1 s). Behind the universal front two (its longer
+    bursts; DISC_BUDGET_S stays under BPQ32's 30 s ABORT)."""
+    from data2g import front
+
     sessions = pair(session_type, "qpsk-r1/5")
     src = sessions[by]
     src.policy.connect_mode = lambda cap, tries=0, last=False: G.GearShifter.connect_mode(src.policy, cap, tries, last)
     first, closed, tries, *_ = absent_replies(src, sessions[2])
-    assert tries == S.DISC_TRIES and closed - first <= S.DISC_BUDGET_S
+    assert tries == (2 if front.ENABLED else S.DISC_TRIES) and closed - first <= S.DISC_BUDGET_S
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -187,11 +200,11 @@ def test_heard_disc_ack_closes_at_once(session_type, mode):
     a, b, now = pair(session_type, mode)
     a.disconnect()
     start, disc = ready(a, now)
-    end = start + a.policy.airtime(disc.submode, len(disc.slots))
+    end = start + air(disc)
     a.on_tx_end(disc, end)
     b.on_rx(heard(disc), end)
     start, ack = ready(b, end + a.t_turn)
-    ack_end = start + b.policy.airtime(ack.submode, len(ack.slots))
+    ack_end = start + air(ack)
     a.on_header(ack.submode, len(ack.slots), start)
     assert a.poll(ack_end - .001) is None
     a.on_rx(heard(ack), ack_end)

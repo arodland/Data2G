@@ -126,12 +126,28 @@ if(NOT DATA2G_ATOMIC64_BUILTIN)
   target_link_libraries(data2g_core PUBLIC atomic)
 endif()
 set_target_properties(data2g_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
-# GCC's -O2 cost model leaves polar's f/g loops scalar (1.7x on a decode)
-# and the outcome model's layer loops too (2x on a Pi 4 shifter decision),
-# and the GF(M) decoder's per-symbol loops (1.3-1.8x on x86, a codeword);
+# GCC's -O2 cost model (-fvect-cost-model=very-cheap) leaves hot inner loops
+# scalar across FEC, DSP, equalization, acquisition and the outcome model;
 # Clang and MSVC vectorize them at -O2. Optimization never reassociates
 # without fast-math, so the results are the same bits.
-set_source_files_properties(core/polar/polar.cpp core/arq/predictor.cpp core/gfldpc/gfldpc.cpp PROPERTIES
+set_source_files_properties(
+  core/polar/polar.cpp
+  core/arq/predictor.cpp
+  core/arq/phy.cpp
+  core/gfldpc/gfldpc.cpp
+  core/ldpc/ldpc.cpp
+  core/constellation/constellation.cpp
+  core/cpm/cpm.cpp
+  core/front/front.cpp
+  core/modem/modem.cpp
+  core/modem/scattered.cpp
+  core/equalizer/equalizer.cpp
+  core/waveform/sync.cpp
+  core/waveform/ofdm.cpp
+  core/waveform/dsp.cpp
+  core/dsp/dsp.cpp
+  core/util/linalg.cpp
+  PROPERTIES
   COMPILE_OPTIONS "$<$<AND:$<CXX_COMPILER_ID:GNU>,$<NOT:$<CONFIG:Debug>>>:-O3>")
 
 # --- device backends -----------------------------------------------------------

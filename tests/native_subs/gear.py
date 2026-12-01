@@ -25,6 +25,8 @@ def substitutions(native):
     from data2g.arq import policy as G
     from data2g.arq import predictor as P
 
+    from . import sc_same
+
     T, A = native.timing, native.arq
     py = {k: getattr(modem, k) for k in ("_hosts", "header_layout", "header_samples", "copy_frame", "frames_on_air",
                                          "burst_end", "head_samples", "receive_head", "burst_seconds")}
@@ -32,15 +34,16 @@ def substitutions(native):
     py.update({f"G.{k}": getattr(G, k) for k in ("width_hz", "ctl_slots", "slots_for")})
     py["predict_outcome"] = P.predict_outcome
 
+    # (sc_same: a patched scattered-pilot layout changes the header, so the burst's timing: Python's)
     def own(spec):
-        return config.SUBMODES.get(spec.name) == spec
+        return config.SUBMODES.get(spec.name) == spec and sc_same()
 
     def own_mode(spec):
-        return modes.MODES.get(spec.name) == spec
+        return modes.MODES.get(spec.name) == spec and sc_same()
 
     def by_band(name):
         native_fn, py_fn = getattr(T, name.lstrip("_")), py[name]
-        return lambda band, *a: native_fn(band, *a) if band in config.BANDS else py_fn(band, *a)
+        return lambda band, *a: native_fn(band, *a) if band in config.BANDS and sc_same() else py_fn(band, *a)
 
     def by_spec(native_fn, py_fn, test=own_mode):
         return lambda spec, *a: native_fn(spec.name, *a) if test(spec) else py_fn(spec, *a)
@@ -48,9 +51,9 @@ def substitutions(native):
     def burst_end(p0, spec, n_cw):
         return T.burst_end(int(p0), spec.name, n_cw) if own(spec) else py["burst_end"](p0, spec, n_cw)
 
-    def burst_seconds(spec, n_cw, dup=False):
-        return A.burst_seconds(spec.name, int(n_cw), bool(dup)) if own_mode(spec) else \
-            py["modes.burst_seconds"](spec, n_cw, dup)
+    def burst_seconds(spec, n_cw, dup=False, front=True):
+        return A.burst_seconds(spec.name, int(n_cw), bool(dup), bool(front)) if own_mode(spec) else \
+            py["modes.burst_seconds"](spec, n_cw, dup, front)
 
     ctl_payload_bytes = by_spec(A.ctl_payload_bytes, py["modes.ctl_payload_bytes"])
     max_ctl = by_spec(A.max_ctl, py["modes.max_ctl"])
@@ -149,7 +152,7 @@ def substitutions(native):
             return self._n.reply_hold(station, burst.submode)
 
         def airtime(self, m, n_cw, dup=False):
-            return A.burst_seconds(m, int(n_cw), bool(dup))
+            return A.burst_seconds(m, int(n_cw), bool(dup), bool(self.front))
 
         def mode_name(self, rec):
             return A.decode(int(rec)) or f"?{rec}"
@@ -176,9 +179,9 @@ def substitutions(native):
         (G, "encode"): A.encode,
         (G, "decode"): decode,
         (G, "ctl_slots"): by_spec(A.ctl_slots, py["G.ctl_slots"]),
-        (G, "slots_for"): lambda spec, seconds, data=True, dup=False: (
-            A.slots_for(spec.name, float(seconds), bool(data), bool(dup)) if own_mode(spec)
-            else py["G.slots_for"](spec, seconds, data, dup)),
+        (G, "slots_for"): lambda spec, seconds, data=True, dup=False, front=True: (
+            A.slots_for(spec.name, float(seconds), bool(data), bool(dup), bool(front)) if own_mode(spec)
+            else py["G.slots_for"](spec, seconds, data, dup, front)),
         (G, "GearShifter"): GearShifter,
         (engine, "GearShifter"): GearShifter,
     }

@@ -69,6 +69,16 @@ def pytest_collection_modifyitems(config, items):
         for it in items:
             if m := it.get_closest_marker("python_only"):
                 it.add_marker(pytest.mark.skip(reason=f"not in native yet: {m.args[0] if m.args else ''}"))
+    # @pytest.mark.own_sync("what"): the CPM receiver on a burst's own front, header copies and mid block
+    # (cpm.find, find_mid, late_lock, confirm, detect, prime_lock): under the universal front (data2g.front,
+    # HF) a floor burst has none of them, so the test runs on FM's profile only (#388)
+    from data2g import front as data2g_front
+
+    if data2g_front.ENABLED:
+        for it in items:
+            if m := it.get_closest_marker("own_sync"):
+                it.add_marker(pytest.mark.skip(reason=f"own-sync CPM receiver, not under the front: "
+                                                      f"{m.args[0] if m.args else ''}"))
 
 
 def pytest_addoption(parser):
@@ -107,6 +117,17 @@ def reference():
     return native_subs.reference
 
 
+def cpm_rx(y, grid: str):
+    """The CPM receive result of the one burst of `grid` in y, locked as a receiver locks it: cpm.find on its own
+    front, or under the universal front (data2g.front) its head (receiver.receive_any). None if it doesn't lock."""
+    from data2g import cpm, front, receiver
+
+    if front.ENABLED:
+        return receiver.receive_any(y, lead=len(y), cpm_grids=(grid,))
+    lock = cpm.find(cpm.GRIDS[grid], y)
+    return None if lock is None else cpm.receive(y, lock)
+
+
 def _clear_caches():
     """Every functools cache in data2g's loaded modules: they hold objects of
     whichever implementation built them (a Python QCLDPC handed to the C++
@@ -141,12 +162,16 @@ def protocol(monkeypatch):
     --native's and the Python ones behind them; put back after the test."""
     from data2g import cpm, modem
 
-    names = ((modem, "_valid_words"), (modem, "_valid_signs"), (cpm, "valid_words"), (cpm, "header_rows"),
-             (cpm, "mid_rows"))
+    names = ((modem, "_valid_words"), (modem, "_valid_signs"), (cpm, "valid_words"), (cpm, "_all_words"),
+             (cpm, "header_rows"), (cpm, "mid_rows"))
     caches = {f for m, n in names for f in (getattr(m, n), native_subs.reference(m, n)) if hasattr(f, "cache_clear")}
 
     def use(v):
         monkeypatch.setattr(modem, "PROTOCOL_VERSION", v)
+        if v < 16:  # HF scattered pilots started at protocol 16
+            from data2g import config
+            monkeypatch.setattr(config, "SC_BANDS", ())
+            monkeypatch.setattr(modem, "SC_BANDS", ())
         for c in caches:
             c.cache_clear()
 

@@ -537,7 +537,7 @@ The same settings appear in the GUI's settings dialog (tabs **Station** and **Ri
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
-Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, output volume, PTT delays, decoder effort, noise rule, nods, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
+Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, output volume, PTT delays, decoder effort, noise rule, nods, dropping fronts, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
 
 The web UI's Settings tab has the same fields on one page:
 
@@ -556,6 +556,7 @@ The web UI's Settings tab has the same fields on one page:
 
 - **Noise rule**: how cautious the gear shifter is about using parts of the passband where your receiver has recently heard interference. At 1.00, the default, a mode whose band has been noisy is treated as if the signal were weaker there. Slide it to 0 to turn the rule off. Most stations should leave it alone.
 - **Nods**: on the slowest modes, lets a station answer with a nod, a very short reply, in place of a full acknowledgment burst (section 6). Leave it on. Turn it off if the log shows nods repeatedly going unheard, which unsteady audio timing at either station can cause. Turning it off at either station stops nods in both directions. A change takes effect at the next session.
+- **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send its OFDM bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
 
 ### Ports
 

@@ -1,0 +1,217 @@
+"""The universal front (data2g.front, #375): every HF burst's."""
+
+import numpy as np
+import pytest
+
+from data2g import codes, cpm, front, hfchannel, modem, receiver
+from data2g.config import FS, PROFILE, SUBMODES
+
+pytestmark = pytest.mark.skipif(PROFILE != "hf", reason="FM omits the universal front (data2g.front)")
+
+LEAD = 4000
+
+
+def _air(x, snr, cfo, seed):
+    return hfchannel.apply_channel(np.concatenate([np.zeros(LEAD), x, np.zeros(FS // 2)]), snr_db=snr,
+                                   freq_offset_hz=cfo, seed=seed)
+
+
+def test_floor_header_bits_round_trip():
+    for h in (front.FloorHeader(0, 0, False), front.FloorHeader(8, 8, True), front.FloorHeader(15, 0b1011, False)):
+        assert front.FloorHeader.from_bits(h.bits()) == h
+
+
+def test_floor_header_reads_clean_and_rejects_noise():
+    g = front.FLOOR_GRID
+    h = front.FloorHeader(3, 5, True)
+    E = np.full((front.FLOOR_HDR_SYMS, g.m), 0.01)
+    E[np.arange(front.FLOOR_HDR_SYMS), front.floor_header_tones(h)] = 1.0
+    assert front.read_floor_header(np.log(E))[0] == h
+    rng = np.random.default_rng(1)
+    passed = sum(front.read_floor_header(rng.exponential(size=E.shape))[0] is not None for _ in range(64))
+    assert passed <= 3  # CRC-8: 1 in 256
+
+
+def test_floor_copy_rows_fit_every_grid():
+    for grid in cpm.GRIDS:
+        first, k = front.floor_copy_rows(grid)
+        g = cpm.GRIDS[grid]
+        assert front.floor_head_samples() + first * g.T == front.FLOOR_MID_AT
+        assert k * g.T == front.floor_head_samples()
+
+
+@pytest.mark.parametrize("i", range(len(front.FAMILY)))
+def test_scan_finds_and_names_each_family_front(i):
+    y = _air(front.tones_audio(front.OFDM_GRID, front.FAMILY[i], 1.0), 0.0, 37.0, i)
+    hits = [h for h in front.scan(y) if h.kind == "ofdm"]
+    best = max(hits, key=lambda h: h.score)
+    assert best.index == i and abs(best.start - LEAD) <= front.OFDM_GRID.T // 4 and abs(best.cfo - 37.0) < 10
+
+
+def test_scan_on_noise_is_quiet():
+    hits = front.scan(np.random.default_rng(2).normal(size=120 * FS))
+    assert len(hits) <= 4  # 10 templates at 0.002-0.003 reads/s each: ~3 expected in 120 s
+
+
+@pytest.mark.parametrize("mode", ["ack-1f", "n10-ack-4f", "n4-ack-2f", "qpsk-r1/2"])
+def test_ofdm_burst_round_trips_behind_its_front(mode):
+    spec = SUBMODES[mode]
+    rng = np.random.default_rng(3)
+    pl = [rng.bytes(codes.payload_bytes(spec))]
+    x = modem.modulate(pl, spec)
+    assert len(x) == round(modem.burst_seconds(spec, 1) * FS)
+    b = modem.decode_received(receiver.receive_any(_air(x, 5.0, 31.0, 4), lead=FS))
+    assert b.submode == spec and b.crc_ok == [True] and b.payloads == pl
+
+
+@pytest.mark.parametrize("mode", ["fsk16r25-r1/2", "fsk8r50-r1/3", "fsk32r62-r1/2", "fsk8w50-r1/2"])
+@pytest.mark.parametrize("dup", [False, True])
+def test_floor_burst_round_trips_behind_the_head(mode, dup):
+    spec = cpm.SPECS[mode]
+    ctl = cpm.CTL[spec.grid]
+    pl = np.random.default_rng(5).bytes(codes.payload_bytes(ctl))
+    x = cpm.modulate(spec, [codes.encode(ctl, pl)] * (1 + dup), dup)
+    assert abs(len(x) / FS - cpm.burst_seconds(spec, 1 + dup, dup)) <= 2 * cpm.RAMP_S + 1e-9
+    r = receiver.receive_any(_air(x, 0.0, -27.0, 6), lead=FS)
+    assert r is not None and r["spec"] == spec and r["dup"] == dup
+    assert codes.decode(ctl, r["soft"][0]) == (pl, True)
+
+
+def test_dup_burst_locks_from_its_mid_front_when_the_head_is_lost():
+    spec = cpm.SPECS["fsk16r25-r1/2"]
+    ctl = cpm.CTL[spec.grid]
+    pl = np.random.default_rng(7).bytes(codes.payload_bytes(ctl))
+    x = cpm.modulate(spec, [codes.encode(ctl, pl)] * 2, True)
+    x[:front.floor_head_samples()] = 0.0  # the head faded out
+    y = _air(x, 5.0, 12.0, 8)
+    hits = front.scan(y)
+    assert not any(h.kind == "floor" for h in hits)
+    mid = next(h for h in hits if h.kind == "mid")
+    lock = front.floor_lock(y, mid)
+    assert lock is not None and lock["dup"] and abs(lock["start"] - LEAD - front.floor_head_samples()) <= 16
+
+
+def test_dup_burst_whose_first_header_copy_is_lost_reads_both():
+    """A FLOOR hit whose copy-1 header fails its CRC reads copies 1 and 2 combined: the lock says so (copies 2,
+    header_end after copy 2), as a mid hit's does."""
+    spec = cpm.SPECS["fsk16r25-r1/2"]
+    ctl = cpm.CTL[spec.grid]
+    pl = np.random.default_rng(7).bytes(codes.payload_bytes(ctl))
+    x = cpm.modulate(spec, [codes.encode(ctl, pl)] * 2, True)
+    T = front.FLOOR_GRID.T
+    hdr = len(front.FLOOR) * T  # copy 1's header after the head's front: faded out
+    x[hdr:hdr + front.FLOOR_HDR_SYMS * T] = 0.0
+    y = _air(x, 5.0, 12.0, 8)
+    hit = next(h for h in front.scan(y) if h.kind == "floor")
+    lock = front.floor_lock(y, hit)
+    c2_end = hit.start + front.FLOOR_MID_AT + (len(front.FLOOR) + front.FLOOR_HDR_SYMS) * T
+    assert lock is not None and lock["dup"] and lock["copies"] == 2
+    assert abs(lock["header_end"] - c2_end) <= T and lock["header_end"] > lock["start"]
+
+
+def test_connect_header_carries_grid_and_hash():
+    for grid, name in cpm.CONNECT_HEADER.items():
+        spec = cpm.SPECS[name]
+        h = front.floor_header_for(spec, 0, False, connect_hash=5)
+        g = front.FLOOR_GRID
+        y = _air(front.tones_audio(g, front.floor_head_symbols(h), 1.0), 10.0, 0.0, 9)
+        lock = front.floor_lock(y, next(k for k in front.scan(y) if k.kind == "floor"))
+        assert lock["spec"] == spec and lock["connect_hash"] == 5 and lock["n_data"] == 0
+
+
+def test_reserved_front_reads_no_burst():
+    y = _air(front.tones_audio(front.OFDM_GRID, front.FAMILY[5], 1.0), 10.0, 0.0, 10)
+    hits = front.scan(y)
+    assert any(h.index == 5 and h.band is None for h in hits)
+    assert receiver.receive_any(y, lead=FS) is None
+
+
+def test_streaming_receiver_hears_every_kind_of_burst():
+    rng = np.random.default_rng(11)
+    parts, sent = [np.zeros(FS)], []
+    for mode in ("ack-1f", "n4-ack-2f"):
+        spec = SUBMODES[mode]
+        parts += [modem.modulate([rng.bytes(codes.payload_bytes(spec))], spec), np.zeros(FS)]
+        sent.append(mode)
+    for mode, dup in (("fsk16r25-r1/2", False), ("fsk8w50-r1/2", True)):
+        spec = cpm.SPECS[mode]
+        ctl = cpm.CTL[spec.grid]
+        coded = codes.encode(ctl, rng.bytes(codes.payload_bytes(ctl)))
+        parts += [cpm.modulate(spec, [coded] * (1 + dup), dup), np.zeros(FS)]
+        sent.append(mode)
+    y = hfchannel.apply_channel(np.concatenate(parts), snr_db=0.0, freq_offset_hz=17.0, seed=12)
+    rx = receiver.Receiver(modem.Accept.of(), cpm_grids=tuple(cpm.GRIDS))
+    got = [d for i in range(0, len(y), 160) for k, d in rx.feed(y[i:i + 160]) if k == "burst"]
+    assert [d["header"]["spec"].name for d in got] == sent and all(d["rx"] is not None for d in got)
+
+
+def test_prime_lock_reads_a_head_in_its_window_and_not_noise():
+    spec = cpm.SPECS["fsk8w50-r1/2"]
+    ctl = cpm.CTL[spec.grid]
+    x = cpm.modulate(spec, [codes.encode(ctl, bytes(codes.payload_bytes(ctl)))], False)
+    y = _air(x, 0.0, 9.0, 13)
+    lock = front.prime_lock(y, LEAD - 400, LEAD + 400, 8.0)
+    assert lock is not None and lock["primed"] and lock["spec"] == spec and abs(lock["head"] - LEAD) <= 16
+    noise = np.random.default_rng(14).normal(size=4 * FS)
+    assert front.prime_lock(noise, LEAD - 1200, LEAD + 1200, 0.0) is None
+
+
+def test_floor_lock_of_a_head_starting_before_the_buffer_is_none():
+    h = front.FloorHeader(1, 0, False)
+    x = front.tones_audio(front.FLOOR_GRID, front.floor_head_symbols(h), 1.0)[40:]
+    hit = front.Hit("floor", 0, -40, 0.0, 0.5, 30.0)
+    assert front.floor_lock(x, hit) is None
+
+
+def test_nofront_cap_and_frontless_tx():
+    import random
+
+    from data2g.arq import frames as F
+    from data2g.arq import phy as PHY
+    from data2g.arq import session as S
+    from data2g.arq.burst import Slot, TxBurst, ctl_mask
+    from data2g.arq.policy import GearShifter
+
+    s = S.Session("W1AW", GearShifter(), rng=random.Random(1))
+    assert s.local_caps() & F.CAP_NOFRONT
+    s.nofront = False  # a CPU-constrained station: the front's detector only
+    assert not s.local_caps() & F.CAP_NOFRONT
+    pl = bytes(codes.payload_bytes(SUBMODES["ack-1f"]))
+    with_f = PHY.tx_audio(TxBurst("ack-1f", [Slot(ctl_mask(0, 0, 5), 0, pl)], 0, 2))
+    bare = PHY.tx_audio(TxBurst("ack-1f", [Slot(ctl_mask(0, 0, 5), 0, pl)], 0, 2, front=False))
+    assert len(with_f) - len(bare) == front.ofdm_samples()
+
+
+def test_band_search_finds_a_frontless_ofdm_burst():
+    spec = SUBMODES["n10-ack-4f"]
+    pl = [np.random.default_rng(15).bytes(codes.payload_bytes(spec))]
+    bare = modem.modulate_bits(codes.spread(np.stack([codes.encode(spec, pl[0], index=0)]), spec.bits_per_cu), spec)
+    y = _air(bare, 5.0, 11.0, 16)
+    assert receiver.receive_any(y, lead=FS) is None
+    b = modem.decode_received(receiver.receive_any(y, lead=FS, band_search=True))
+    assert b.crc_ok == [True] and b.payloads == pl
+
+
+def test_c32r62_opens_with_its_light_front_and_keeps_its_own_copies():
+    spec = cpm.SPECS["fsk32r62-r1/2"]
+    ctl = cpm.CTL[spec.grid]
+    pl = np.random.default_rng(17).bytes(codes.payload_bytes(ctl))
+    x = cpm.modulate(spec, [codes.encode(ctl, pl)], False)
+    lay = cpm.layout(spec.grid, cpm.stream_symbols(spec.grid, 0, False))
+    assert lay.front == 0 and len(lay.hdr_rows[0]) and len(lay.sync_rows)  # its own copies and mid block stay
+    hit = next(h for h in front.scan(_air(x, 0.0, 5.0, 18)) if h.kind == "ofdm")
+    assert hit.light == "c32r62" and abs(hit.start - LEAD) <= front.OFDM_GRID.T // 4
+
+
+def test_a_nofront_link_times_its_ofdm_bursts_without_the_front():
+    """GearShifter.front (off once the peer advertised CAP_NOFRONT): my OFDM bursts' airtime and SIZE_S fit
+    lose the front's 0.32 s; a CPM burst keeps its head either way."""
+    from data2g.arq.policy import SIZE_S, GearShifter, slots_for
+    from data2g.arq.modes import MODES
+
+    g = GearShifter()
+    with_f = g.airtime("qpsk-r1/3", 10), g.airtime("fsk16r25-r1/2", 3)
+    g.front = False
+    assert with_f[0] - g.airtime("qpsk-r1/3", 10) == pytest.approx(front.ofdm_samples() / FS)
+    assert g.airtime("fsk16r25-r1/2", 3) == with_f[1]
+    assert slots_for(MODES["qpsk-r1/3"], SIZE_S[3], front=False) == slots_for(MODES["qpsk-r1/3"], SIZE_S[3]) + 1

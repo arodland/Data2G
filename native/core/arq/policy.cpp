@@ -1,12 +1,13 @@
 #include "arq/policy.hpp"
 
 #include <algorithm>
-#include <tuple>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <set>
 #include <stdexcept>
+#include <tuple>
 
 #include "cpm/cpm.hpp"
 #include "dsp/dsp.hpp"
@@ -51,20 +52,45 @@ std::string_view fallback(int cap) {
     return cap == 0 ? "n10-ack-4f" : "ack-4f";
 }
 
+const Robust& robust() {
+    static const Robust r = [] {
+        Robust out{
+            ROBUST_CONNECT,
+            ROBUST_FAST,
+            {ROBUST_CONNECT, ROBUST_CONNECT, ROBUST_CONNECT, ROBUST_WIDE, ROBUST_WIDE},
+            {},
+        };
+        for (auto m : {ROBUST_CONNECT, ROBUST_FAST, ROBUST_WIDE})
+            if (std::find(out.modes.begin(), out.modes.end(), m) == out.modes.end()) out.modes.push_back(m);
+        return out;
+    }();
+    return r;
+}
+
+bool is_robust(std::string_view submode) {
+    const auto& m = robust().modes;
+    return std::find(m.begin(), m.end(), submode) != m.end();
+}
+
 std::string_view connect_mode(int cap, int tries, bool last) {
     cap_hz(cap);
-    // policy.py connect_mode: `last`, the host's last try, in ROBUST_FAST once a ROBUST_CONNECT retry went ahead
-    if (tries) return tries > ROBUST_CONNECT_TRIES || (last && tries >= 2) ? ROBUST_FAST : ROBUST_CONNECT;
+    // policy.py connect_mode: the retries in CONNECT_SEQ's modes in turn, its last past its end; `last`, the
+    // host's last try, in its last letter's once one retry went ahead (master's: ROBUST_FAST)
+    if (tries) {
+        const auto& c = robust().connects;
+        if (last && tries >= 2) return c.back();
+        return c[static_cast<std::size_t>(std::min<int>(tries, static_cast<int>(c.size())) - 1)];
+    }
     return cap == 0 ? "n10-qpsk-r1/3" : "qpsk-r1/5";
 }
 
 int ctl_slots(const Mode& m) { return std::min(max_ctl(m), cdiv(CTL_BYTES, ctl_payload_bytes(m))); }
 
-int slots_for(const Mode& m, double seconds, bool data, bool dup) {
+int slots_for(const Mode& m, double seconds, bool data, bool dup, bool front) {
     if (m.is_cpm()) seconds = std::min(seconds * CPM_SIZE_SCALE, CPM_MAX_S);
     const int lim = m.is_cpm() ? 64 : config::max_codewords(m.ofdm->sync_band);
     int n = 1;
-    while (n < lim && burst_seconds(m, n + 1) <= seconds) ++n;
+    while (n < lim && burst_seconds(m, n + 1, false, front) <= seconds) ++n;
     n = std::max({n, min_cw(m, data), ctl_slots(m) + data});
     if (m.is_cpm()) n = std::min(n + (dup && data), 1 + dup + tables::CPM.max_data);
     return n;
@@ -77,10 +103,9 @@ std::pair<std::string_view, int> GearShifter::choose(const StationView& st, int 
     // the peer's robust poll, or my floor there with no data: control only in
     // ROBUST_CONNECT (policy.py)
     const bool robust_floor = st.esc_floor >= ROBUST_ESCALATION && !st.pending;
-    if (escalation && (heard == ROBUST_CONNECT || heard == ROBUST_FAST))  // the peer's robust poll: in its mode
-        return {heard == ROBUST_FAST ? ROBUST_FAST : ROBUST_CONNECT, 1};
-    if (escalation >= ROBUST_ESCALATION || robust_floor)
-        return {last_spread && *last_spread >= ROBUST_FAST_SPREAD_HZ ? ROBUST_FAST : ROBUST_CONNECT, 1};
+    if (escalation && heard && is_robust(*heard))  // the peer's robust poll: answered in its mode
+        return {mode_at(*heard).name, 1};
+    if (escalation >= ROBUST_ESCALATION || robust_floor) return {robust_mode(), 1};
     if (escalation == 2) return {ALT_POLL, 2};
     if (escalation) {
         const Mode* r = st.peer_reply_recommend ? decode(*st.peer_reply_recommend) : nullptr;
@@ -88,20 +113,19 @@ std::pair<std::string_view, int> GearShifter::choose(const StationView& st, int 
     }
     if (!rec) {
         // nothing recommended yet and my floor is the robust mode (session._robust_start): control only, in it
-        if (st.esc_floor >= ROBUST_ESCALATION)
-            return {last_spread && *last_spread >= ROBUST_FAST_SPREAD_HZ ? ROBUST_FAST : ROBUST_CONNECT, 1};
+        if (st.esc_floor >= ROBUST_ESCALATION) return {robust_mode(), 1};
         return {fallback(st.cap), 2};
     }
     const Mode* m = decode(*rec);
     if (!m || std::find(ok.begin(), ok.end(), m) == ok.end()) return {fallback(st.cap), 2};
-    return {m->name, slots_for(*m, SIZE_S.at(st.peer_size_hint), st.pending, st.peer_wants_dup)};
+    return {m->name, slots_for(*m, SIZE_S.at(st.peer_size_hint), st.pending, st.peer_wants_dup, front)};
 }
 
 int GearShifter::next_capacity(const StationView& st) const {
     const Mode* m = st.peer_recommend ? decode(*st.peer_recommend) : nullptr;
     const auto ok = allowed(st.cap);
     if (!m || std::find(ok.begin(), ok.end(), m) == ok.end()) m = &mode_at(fallback(st.cap));
-    const int n = slots_for(*m, SIZE_S.at(st.peer_size_hint));
+    const int n = slots_for(*m, SIZE_S.at(st.peer_size_hint), true, false, front);
     return (n - ctl_slots(*m)) * payload_bytes(*m);
 }
 
@@ -201,10 +225,8 @@ int GearShifter::gate() const {
 double GearShifter::reply_hold(const StationView& st, std::string_view submode) const {
     std::vector<std::string_view> ms = {log.empty() ? fallback(st.cap) : std::string_view(log.back().reply)};
     if (st.misses) ms.insert(ms.end(), {fallback(st.cap), ALT_POLL});
-    if (submode == ROBUST_CONNECT || submode == ROBUST_FAST || st.esc_floor >= ROBUST_ESCALATION) {
-        ms.push_back(ROBUST_CONNECT);
-        if (ROBUST_FAST != ROBUST_CONNECT) ms.push_back(ROBUST_FAST);  // the same mode on FM (policy.py ROBUST_MODES)
-    }
+    if (is_robust(submode) || st.esc_floor >= ROBUST_ESCALATION)
+        for (auto m : arq::robust().modes) ms.push_back(m);  // one on FM (policy.py ROBUST_MODES)
     double t = 0.0;
     for (auto m : ms) {
         const Mode& md = mode_at(m);
@@ -278,7 +300,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         const auto sh = shift.find(s.band);
         const double sh0 = sh == shift.end() ? 0.0 : sh->second;
         const double qb = quantize_boost(boost);
-        return std::tuple<double, double, int>{round2(burst_seconds(s, n_cw)), qb > 0.0 ? sh0 - qb : sh0, i};
+        return std::tuple<double, double, int>{round2(burst_seconds(s, n_cw, false, rx_front)), qb > 0.0 ? sh0 - qb : sh0, i};
     };
     auto predicted_at = [&](const Mode& s, int n_cw, double boost = 0.0) -> const Outcome& {
         const auto key = key_of(s, n_cw, boost);
@@ -352,7 +374,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         const auto sh_it = shift.find(cur->band);
         const double cur_mi = shifted(me, sh_it == shift.end() ? 0.0 : sh_it->second).mi[ci];
         int max_data = 0;
-        for (const double sz : SIZE_S) max_data = std::max(max_data, slots_for(*cur, sz) - ctl_slots(*cur));
+        for (const double sz : SIZE_S) max_data = std::max(max_data, slots_for(*cur, sz, true, false, rx_front) - ctl_slots(*cur));
         const std::size_t lim = std::min<std::size_t>(st.harq.size(), static_cast<std::size_t>(max_data));
         std::map<std::vector<std::pair<int, double>>, double> bmemo;
         cur_boosts.reserve(lim);
@@ -368,17 +390,18 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     {  // every prediction the loops below ask for, in one batch (the weights read once);
        // predicted_at computes any other lazily (the chat size cut, the final pick)
         std::vector<std::tuple<double, double, int>> keys;
+        std::set<std::tuple<double, double, int>> seen;
         auto want = [&](const Mode& s, int n_cw, double boost = 0.0) {
             const auto key = key_of(s, n_cw, boost);
-            if (!memo.count(key) && std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+            if (!memo.count(key) && seen.insert(key).second) keys.push_back(key);
         };
         for (const Mode* s : cands) want(*s, 1);
         for (const Mode* s : data_cands)
-            for (const double sz : SIZE_S) want(*s, slots_for(*s, sz));
+            for (const double sz : SIZE_S) want(*s, slots_for(*s, sz, true, false, rx_front));
         if (!cur_boosts.empty()) {
             const int c_cur = ctl_slots(*cur);
             for (const double sz : SIZE_S) {
-                const int n = slots_for(*cur, sz);
+                const int n = slots_for(*cur, sz, true, false, rx_front);
                 const std::size_t lim = std::min<std::size_t>(cur_boosts.size(), static_cast<std::size_t>(std::max(0, n - c_cur)));
                 for (std::size_t j = 0; j < lim; ++j)
                     if (cur_boosts[j] > 0.0) want(*cur, n, cur_boosts[j]);
@@ -386,10 +409,24 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         }
         std::map<double, std::vector<std::size_t>> by_shift;  // one batch per noise-rule / HARQ-boost shift
         for (std::size_t k = 0; k < keys.size(); ++k) by_shift[std::get<1>(keys[k])].push_back(k);
+        std::vector<Measured> ms;
+        std::vector<std::vector<ModeQuery>> qss;
+        std::vector<const std::vector<std::size_t>*> kss;
+        ms.reserve(by_shift.size());
+        qss.reserve(by_shift.size());
+        kss.reserve(by_shift.size());
         for (const auto& [sh, ks] : by_shift) {
+            ms.push_back(shifted(me, sh));
             std::vector<ModeQuery> qs;
+            qs.reserve(ks.size());
             for (const std::size_t k : ks) qs.push_back({std::get<0>(keys[k]), std::get<2>(keys[k])});
-            const auto got = predict_queries(shifted(me, sh), measured_band, gp, pv ? &*pv : nullptr, gated, qs);
+            qss.push_back(std::move(qs));
+            kss.push_back(&ks);
+        }
+        const auto got_all = predict_queries_batch(ms, measured_band, gp, pv ? &*pv : nullptr, gated, qss);
+        for (std::size_t b = 0; b < kss.size(); ++b) {
+            const auto& ks = *kss[b];
+            const auto& got = got_all[b];
             for (std::size_t j = 0; j < ks.size(); ++j) memo.emplace(keys[ks[j]], got[j]);
         }
     }
@@ -398,7 +435,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     const Mode* reply = nullptr;
     double reply_c = std::numeric_limits<double>::infinity(), reply_p = 0.0;
     for (const Mode* s : cands) {
-        const double t = burst_seconds(*s, 1);
+        const double t = burst_seconds(*s, 1, false, front);
         const double ok = q_burst(*s, 1);
         const double c = t + (1 - ok) * (TIMEOUT_S + t) / std::max(ok, 1e-3);
         if (c < reply_c) reply = s, reply_c = c, reply_p = ok;
@@ -411,7 +448,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     for (const Mode* s : data_cands) {
         const int pb = payload_bytes(*s), c = ctl_slots(*s);
         for (int hint = 0; hint < static_cast<int>(SIZE_S.size()); ++hint) {
-            int n = slots_for(*s, SIZE_S[hint]);
+            int n = slots_for(*s, SIZE_S[hint], true, false, rx_front);
             int k = 0;
             if (chat) {
                 k = cdiv(queued, pb);
@@ -428,7 +465,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
             }
             if (ok_ctl * (pn + bonus / std::max(n - c, 1)) < min_success) continue;
             const bool dup = s->is_cpm() && ok_ctl < DUP_BELOW;
-            const double tb = burst_seconds(*s, n + dup, dup);
+            const double tb = burst_seconds(*s, n + dup, dup, rx_front);
             double t = tb + 2 * TURN_S + reply_c + (1 - ok_ctl) * TIMEOUT_S;
             // lost, the burst leaves (LINK_LOST_S - tb) to recover in: each
             // try a poll and its reply, both at about my reply's P
@@ -453,7 +490,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         best_name = fallback(st.cap), best_hint = 1;
     } else {
         best_name = best->name;
-        const int nb = slots_for(*best, SIZE_S[best_hint]);
+        const int nb = slots_for(*best, SIZE_S[best_hint], true, false, rx_front);
         predicted = {{std::string(best->name), {q_burst(*best, nb), q_cw(*best, nb)}}};
         want_dup = predicted.begin()->second.first < DUP_BELOW || start_bound;
         if (reply) predicted[std::string(reply->name)] = {q_burst(*reply, 1), q_cw(*reply, 1)};
@@ -530,7 +567,9 @@ std::string GearPolicy::measured_extra() {
     }
     return out;
 }
-double GearPolicy::airtime(const std::string& m, int n_cw, bool dup) { return burst_seconds(mode_at(m), n_cw, dup); }
+double GearPolicy::airtime(const std::string& m, int n_cw, bool dup) {
+    return burst_seconds(mode_at(m), n_cw, dup, shifter.front);
+}
 std::string GearPolicy::connect_mode(int cap, int tries, bool last) { return std::string(arq::connect_mode(cap, tries, last)); }
 
 }  // namespace data2g::arq

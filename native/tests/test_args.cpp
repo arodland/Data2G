@@ -223,6 +223,13 @@ void test_nods() {
                    "default on, --no-nods, the last wins");
 }
 
+void test_drop_fronts() {
+    check::current_step = "drop fronts";
+    check::is_true(parse({}).drop_fronts && !parse({"--no-drop-fronts"}).drop_fronts &&
+                       parse({"--no-drop-fronts", "--drop-fronts"}).drop_fronts,
+                   "default on, --no-drop-fronts, the last wins");
+}
+
 void test_busy_sense() {
     check::current_step = "busy_sense";
     check::is_true(parse({}).busy_sense == (config::PROFILE != "fm") && !parse({"--no-busy-sense"}).busy_sense &&
@@ -249,6 +256,7 @@ int main() {
     test_dd_budget();
     test_cw_id();
     test_nods();
+    test_drop_fronts();
     test_busy_sense();
     test_realtime_switch();
     return check::report("args");

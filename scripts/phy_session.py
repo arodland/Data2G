@@ -331,7 +331,11 @@ class RealPhy:
         self.last_y = y = self.ch.apply(x, t0, rx)
         self.last_rx = rx
         try:
-            r = receive_any(y, lead=int(PAD_S * FS) + FS // 2)
+            from data2g import front
+
+            s = self.sessions.get(rx) if rx is not None and front.ENABLED else None
+            kw = dict(band_search=s.band_search()) if s is not None else {}
+            r = receive_any(y, lead=int(PAD_S * FS) + FS // 2, **kw)
         except modem.SyncError:  # ponytail: an OFDM header read past the audio
             r = None
         if r is None and rx is not None:
@@ -357,6 +361,11 @@ class RealPhy:
             return None
         grids = dict.fromkeys(MODES[m].grid for m in s.expecting() if m in MODES and is_cpm(MODES[m]))
         lo, hi = (max(0, int(round((t - t0) * FS)) + int(PAD_S * FS)) for t in w)
+        from data2g import front
+
+        if front.ENABLED:  # the floor head for the floor grids, a light grid's own copies (front.prime_any)
+            lock = front.prime_any(y, lo, hi, self.slots[rx].cfo, tuple(grids)) if grids else None
+            return cpm.receive(y, lock) if lock is not None else None
         for g in grids:
             lock = cpm.prime_lock(cpm.GRIDS[g], y, lo, hi, self.slots[rx].cfo)
             if lock is not None:

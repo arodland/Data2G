@@ -10,6 +10,7 @@
 
 #include "arq/phy.hpp"
 #include "check.hpp"
+#include "front/front.hpp"
 #include "receiver/receiver.hpp"
 
 using namespace data2g;
@@ -112,8 +113,8 @@ int main() {
         Bytes known(p.size(), 0xFF);
         known[1] &= 0xC0;  // the cumulative ACK, core bits 21..15
         known[2] &= 0x7F;
-        const auto soft = erased(codes::encode(ctl, p, 0, mask_value(mid), 0), 30, 11);
-        check::is_true(!cpm_rx(soft).decode(0, mid, 0, nullptr), "premise: no blind decode (30% kept)");
+        const auto soft = erased(codes::encode(ctl, p, 0, mask_value(mid), 0), 20, 11);
+        check::is_true(!cpm_rx(soft).decode(0, mid, 0, nullptr), "premise: no blind decode (20% kept)");
         check::is_true(cpm_rx(soft).decode_known(0, mid, p, known, false) == p, "primed: the control");
         Bytes wrong = p;
         wrong[6] ^= 1;  // another T_REPLY value, pinned
@@ -164,11 +165,19 @@ int main() {
         const std::size_t P = config::FS * 3 / 10, W = config::FS * 3 / 20;
         std::vector<double> y(P + burst.size() + 2 * config::FS);
         for (std::size_t i = 0; i < y.size(); ++i) y[i] = sigma * gauss(rng) + (i >= P && i < P + burst.size() ? burst[i - P] : 0.0);
-        const auto lock = cpm::prime_lock(g, y, static_cast<std::int64_t>(P - W), static_cast<std::int64_t>(P + W), 0.0);
-        check::is_true(lock && lock->start == static_cast<std::int64_t>(P) && lock->spec == &sp && lock->n_data == 0 && !lock->dup, "prime_lock: the burst");
+        // FM: the burst's own header copies (cpm::prime_lock). HF: its universal front's floor head (front::prime_lock),
+        // the lock at the burst's own rows after the head, on the front's refine grid (T / 32).
+        const auto prime = [&](std::span<const double> x, std::int64_t lo, std::int64_t hi) {
+            return front::enabled() ? front::prime_lock(x, lo, hi, 0.0) : cpm::prime_lock(g, x, lo, hi, 0.0);
+        };
+        const auto lock = prime(y, static_cast<std::int64_t>(P - W), static_cast<std::int64_t>(P + W));
+        const std::int64_t at = static_cast<std::int64_t>(P) + (front::enabled() ? front::floor_head_samples() : 0);
+        const std::int64_t tol = front::enabled() ? g.T / 32 : 0;
+        check::is_true(lock && std::abs(lock->start - at) <= tol && lock->spec == &sp && lock->n_data == 0 && !lock->dup,
+                       "prime_lock: the burst");
         std::vector<double> z(y.size());
         for (double& v : z) v = gauss(rng);
-        check::is_true(!cpm::prime_lock(g, z, static_cast<std::int64_t>(W), static_cast<std::int64_t>(3 * W), 0.0), "prime_lock: noise");
+        check::is_true(!prime(z, static_cast<std::int64_t>(W), static_cast<std::int64_t>(3 * W)), "prime_lock: noise");
     }
 
     check::current_step = "ReplySlot";

@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import codes, cpm, cwid, hand, modem
+from .. import codes, config, cpm, cwid, front, hand, modem
 from ..config import FS, LEADIN_SAMPLES, PROFILE, SPREAD_WINDOW, max_codewords
 from ..receiver import NoiseProfile, Receiver, ReplySlot
 from . import burst as B
@@ -39,7 +39,7 @@ from . import phy as PHY
 from . import ping as PG
 from . import probe as PR
 from . import session as S
-from .modes import MODES, burst_seconds, max_ctl
+from .modes import MODES, burst_seconds, is_cpm, max_ctl
 from .policy import CONNECT, ROBUST_CONNECT, ROBUST_MODES, GearShifter
 
 log = logging.getLogger("data2g.engine")
@@ -75,24 +75,16 @@ ENERGY_FLOOR_DB = 3.0
 # the session is over: after its last burst (a DISC_ACK), else ID_GUARD_S
 # after it closed, when the peer's own ID (after its DISC_ACK) has been heard
 ID_INTERVAL_S = 600.0
-# PENDING / CANCELPENDING (host --pending): a header that may be a
-# CONNECT (one codeword in a connect mode) while listening raises PENDING,
-# before the body, and so the callee, is known. Its burst then not
+# PENDING / CANCELPENDING (host --pending, docs/pending-header.md): a CONNECT
+# header whose callee hash matches any registered call (self.call or aliases)
+# while listening raises PENDING, before the body is read. Its burst then not
 # connecting, or PENDING_SLACK_S past its end with no result, cancels it.
-# Scanners hold a frequency on PENDING. The header carries no frame type,
-# so ID, CQ and other stations' connects in those modes raise it too
-# (docs/pending-header.md: a protocol change that would not).
+# Scanners hold a frequency on PENDING. ID, CQ, control bursts and non-matching
+# CONNECTs do not raise it, so the default is "all".
 # `fsk`: both robust modes, as connect_mode sends a retry in either.
 PENDING_MODES = {"off": frozenset(), "fsk": frozenset(ROBUST_MODES), "ofdm": frozenset(CONNECT.values()),
                  "all": frozenset({*ROBUST_MODES, *CONNECT.values()})}
 PENDING_SLACK_S = 3.0
-
-
-def _connect_cw(submode: str) -> int:
-    """Codewords a CONNECT burst in `submode` carries: one, but a robust
-    retry its control's copies (FM's ROBUST_CONNECT is OFDM, control twice;
-    HF's robust modes are CPM, once)."""
-    return max_ctl(MODES[submode]) if submode in ROBUST_MODES else 1
 ID_GUARD_S = S.REPLY_START_S
 # CW ID (docs/arq.md §7b), Engine.cw_id: "off", ID frames only; "add", a CW
 # ID with each (ahead of a turn: CW, ID frame, burst; after a session: ID
@@ -195,10 +187,26 @@ def receive_accept(min_header_score: float = 0.0) -> modem.Accept:
     for n, cw in a.max_cw:
         s = modem.SUBMODES[n]
         if "ack" not in n:
-            need = 2 * F.MAX_CTL + -(-(1 + framed_len(KISS_FRAME_BYTES)) // codes.payload_bytes(s))
+            need = 2 * F.MAX_CTL + -(-(1 + framed_len(KISS_FRAME_BYTES, 1)) // codes.payload_bytes(s))
             cw = max(cw, min(need, max_codewords(s.sync_band)))
         out.append((n, cw))
     return modem.Accept(tuple(out), a.min_score)
+
+
+def _heard_span(h: dict, t: float, spec) -> tuple[float, float]:
+    """(start s, seconds) of a heard header's transmission, `t` being now (its stream_end): from its head (a
+    universal front's lock: data2g.front) or else its lead-in, for burst_seconds. An OFDM burst heard without a
+    front under the switch (a CAP_NOFRONT peer's) is the front's length shorter."""
+    if "head" in h:
+        start = t - (h["stream_end"] - h["head"]) / FS
+    else:
+        start = t - (h["stream_end"] - h["start"] + LEADIN_SAMPLES) / FS
+    if spec is None:
+        return start, 0.0
+    secs = burst_seconds(spec, h["n_cw"])
+    if front.ENABLED and "head" not in h and not is_cpm(spec):
+        secs -= front.ofdm_samples() / FS
+    return start, secs
 
 
 class Engine:
@@ -230,6 +238,7 @@ class Engine:
         self._inc_rx = None  # (header start, its ModemRx): the burst being decoded as it arrives
         self.chat = False
         self._idle_close_s = None  # set_idle_close
+        self.nofront = True  # set_nofront: Session.nofront (CAP_NOFRONT) for the next session
         self._extra: list = []  # bursts outside any session (CQ frames), sent when the channel is free
         self._ping_replied: dict = {}  # caller -> time of our last ping reply (PG.REPLY_HOLDOFF_S)
         self._ping_sent: set = set()  # stations we pinged, until their reply
@@ -239,7 +248,7 @@ class Engine:
         self.kiss = kiss
         self.receiver.sense = True  # data2g_on_air: BUSY (channel_busy) and the KISS hold (_kiss_burst)
         self.stats_interval_s = stats_interval_s
-        self.kiss_rx: list[tuple[int, bytes]] = []  # (port, frame) heard for KISS clients
+        self.kiss_rx: list[tuple[int, bytes, int]] = []  # (port, frame, cmd) heard for KISS clients
         self._tx_kiss = False  # the burst on air is a KISS one
         self._carrier_for = None  # the burst end (_tx_end) a carrier hold was logged for
         self._kiss_busy = 0  # samples of unbroken BUSY a queued KISS burst has waited
@@ -251,7 +260,7 @@ class Engine:
         self._id_pending: list | None = None  # [session, earliest time]: its last ID, after it closed
         self._hold = 0.0  # nothing new goes before this (the peer's last ID may follow its DISC_ACK)
         self.cw_id = "off"  # CW_ID_MODES
-        self.pending = "fsk"  # PENDING_MODES' key
+        self.pending = "all"  # PENDING_MODES' key
         self._pend: list | None = None  # PENDING raised: [deadline, its burst heard]
         self.cw_wpm = cwid.WPM
         self._hand_round = "full"  # hand_round's
@@ -308,8 +317,8 @@ class Engine:
         """The submode of the burst on air (the session's, when an ID rides with it), None if none."""
         return self.tx[0].submode if self.tx else None
 
-    def take_kiss_rx(self) -> list[tuple[int, bytes]]:
-        """(port, frame)s heard for KISS clients since the last call."""
+    def take_kiss_rx(self) -> list[tuple[int, bytes, int]]:
+        """(port, frame, cmd)s heard for KISS clients since the last call."""
         out, self.kiss_rx = self.kiss_rx, []
         return out
 
@@ -329,6 +338,7 @@ class Engine:
                                  accept_connect=self.accept_connect)
         self.session.set_chat(self.chat)
         self.session.idle_close_s = self._idle_close_s
+        self.session.nofront = self.nofront
         self.store = {}
         self.session_snr = None  # the last of its peer's bursts claimed: snr_est (host SN)
 
@@ -374,6 +384,13 @@ class Engine:
     def set_chat(self, on: bool):
         self.chat = on
         self.session.set_chat(on)
+
+    def set_nofront(self, on: bool):
+        """CAP_NOFRONT (Session.nofront: the peer may drop its in-session OFDM fronts, this station band-searches)
+        from the next session; the idle one too (the host's "Drop fronts in sessions")."""
+        self.nofront = on
+        if self.session.station is None:
+            self.session.nofront = on
 
     def set_idle_close(self, s: float | None):
         """A connected session with no data this long, seconds, disconnects;
@@ -552,6 +569,20 @@ class Engine:
                 log.exception("hand decode failed")
         for line in lines + ([short] if short is not None else []) + ["HAND END"]:
             self._hand_event(line)
+
+    def _pending_match(self, ev: dict) -> bool:
+        """Whether header event `ev` is a CONNECT addressed to one of our registered calls (docs/pending-header.md)."""
+        ch = ev.get("connect_hash")
+        if ch is None:
+            return False
+        name = ev["spec"].name
+        if name not in PENDING_MODES[self.pending]:
+            return False
+        info = cpm.connect_header_for(name) if ev.get("family") == "cpm" else modem.connect_header_for(name)
+        if info is None:
+            return False
+        bits = info[2]
+        return any(config.connect_hash(c, bits) == ch for c in (self.call, *self.aliases))
 
     def _pending_resolve(self):
         """A PENDING whose burst has been read, or is overdue: CANCELPENDING
@@ -919,18 +950,21 @@ class Engine:
     def _hear(self, x: np.ndarray, t: float):
         if self._nod is not None:
             self._nod_feed(x, t)
+        if front.ENABLED:  # (CAP_NOFRONT: the peer may drop its fronts)
+            self.receiver.band_search = self.session.band_search()
         for kind, ev in self.receiver.feed(x):
             if kind == "header":
                 self.session.on_header(ev["spec"].name, ev["n_cw"], t)
                 # the burst's span: its lead-in (the header's start, stream_end
                 # samples ago being now, t) to its end
                 spec = MODES.get(ev["spec"].name)
-                start = t - (ev["stream_end"] - ev["start"] + LEADIN_SAMPLES) / FS
-                self.noise.mark(start, start + (burst_seconds(spec, ev["n_cw"]) if spec else MAX_BURST_S))
-                self._span = (start, start + burst_seconds(spec, ev["n_cw"]), spec.name) if spec else None
+                start, secs = _heard_span(ev, t, spec)
+                self.noise.mark(start, start + (secs if spec else MAX_BURST_S))
+                # the energy span from the burst behind an OFDM front (phy.peak_db's burst), to its end
+                lead = front.ofdm_samples() / FS if "head" in ev and spec and not is_cpm(spec) else 0.0
+                self._span = (start + lead, start + secs, spec.name) if spec else None
                 self._pending_resolve()  # a superseded header's
-                if (self._pend is None and ev["n_cw"] <= _connect_cw(ev["spec"].name) and self.session.state == S.LISTEN
-                        and ev["spec"].name in PENDING_MODES[self.pending]):
+                if self._pend is None and self.session.state == S.LISTEN and self._pending_match(ev):
                     self._pend = [start + burst_seconds(spec, ev["n_cw"]) + PENDING_SLACK_S, False]
                     self._events.append("PENDING")
                 continue
@@ -987,13 +1021,13 @@ class Engine:
                 self.session_snr = meas["snr_est"]
                 # its start from my burst's end (the receiver was reset there): the expected slot learns
                 if r.get("family") == "cpm":
-                    self.slot.heard(h["start"] / FS, r["cfo"])
+                    self.slot.heard(h.get("head", h["start"]) / FS, r["cfo"])  # (head: a front's, data2g.front)
             if self.kiss is not None and not ours:
                 frames = self.kiss.on_burst(r, rx)
                 if frames is not None:  # a broadcast burst: not the session's
                     self.kiss_rx += frames
                     continue
-            if self._cq(rx, ev, t):
+            if self._cq(rx, ev):
                 continue
             if not ours and rx.converged(0) and self.session.foreign(rx):
                 # a whole codeword under another key: its measurements and
@@ -1116,7 +1150,7 @@ class Engine:
             return [b] if b is not None else None
         return link.next_bursts()
 
-    def _cq(self, rx, ev: dict | None = None, t: float = 0.0) -> bool:
+    def _cq(self, rx, ev: dict | None = None) -> bool:
         """A CQ frame (notified: CQFRAME call cap), an ID frame (ID call key)
         or, on FM, a ping (_ping)? Then nothing else to do."""
         first = rx.decode(0, B.ctl_mask(0, 0, 0), 0, None)

@@ -1,11 +1,16 @@
 // data2g-bench-rx: a received burst's decode latency by stage, as a session decodes it, for timing on a slow
 // machine with no Python. Each file is one burst (made by a script of numpy's channel simulator):
 //
-//   data2g-bench-rx [--threads N] [--reps R] [--dd-budget S] BURST.d2gb ...
+//   data2g-bench-rx [--threads N] [--reps R] [--dd-budget S] [--cold] BURST.d2gb ...
+//                   (--cold: scattered pilots' joint-estimate weights cleared before every run, after one warm-up run
+//                    that measures the submode's pilot calibration: a session's burst, whose noise ratio rarely
+//                    repeats the last one's)
 //   data2g-bench-rx --listen SECONDS [--cpm-only]   (the streaming Receiver on noise, per 20 ms feed)
 //   data2g-bench-rx --listen S --engine             (... listening as the ARQ engine does: its accept list and
 //                                                    CPM grids; FM's, its own bands and no CPM)
 //   data2g-bench-rx --shifter N                     (GearShifter::recommend on random observations)
+//   data2g-bench-rx --listen S --qrm DB             (... with a 1500 Hz carrier at DB in 2500 Hz, 10 s on and 10 s off:
+//                                                    another station's signal holding --sense's gate open)
 //   data2g-bench-rx --listen S --expect             (... an expected slot 1 s ahead every 8 s, all CPM grids: #135)
 //   data2g-bench-rx --primed BURST.d2gb ...         (+ cpm::prime_lock on the true start's window and PRIME_TRIES
 //                                                    decode_known on slot 0, the last one right: #135)
@@ -32,6 +37,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <numbers>
 #include <optional>
 #include <cmath>
 #include <string>
@@ -41,10 +47,12 @@
 
 #include <cmath>
 #include <random>
+#include <set>
 
 #include "arq/phy.hpp"
 #include "arq/policy.hpp"
 #include "cpm/cpm.hpp"
+#include "front/front.hpp"
 #include "arq/nod.hpp"
 #include "receiver/receiver.hpp"
 #include "modem/modem.hpp"
@@ -129,17 +137,66 @@ struct Run {
     double acq = 0, refine = 0;  // CPM: the lock search on the head (live, during the burst), refine (in receive)
     double plock = 0, primed = 0;  // --primed: prime_lock on the window, PRIME_TRIES decode_known
     bool genie = false, plocked = false, pok = false;
+    bool lost = false;  // no burst received (its header not read, or read as another length): 0 decoded
     int ok = 0, refines = 0;
     double total() const { return receive + soft + prepare + decode + mer; }
 };
 
 bool primed_on = false;
+// --t-turn S: DD's budget as in a session (arq::Engine::dd_budget): no further than S past the burst's end, less
+// the default PTT delay (EngineConfig::ptt_delay_s), Receiver::MARGIN (the decode starts that far past the end)
+// and the receive and soft bits already spent
+std::optional<double> t_turn_s;
 
 Run run(const Burst& b, std::optional<double> dd_budget) {
     Run out;
     arq::Heard h;
     int n_cw = 0;
-    if (const cpm::Grid* g = cpm::grid(b.band)) {
+    if (front::enabled()) {  // the universal front (#375): acq = the front scan and the lock (a streaming
+        // receiver does both while the burst arrives), receive = what is left at its end (receiver::receive_any)
+        const cpm::Grid* g = cpm::grid(b.band);
+        std::vector<std::string_view> grids;
+        if (g) grids.push_back(g->name);
+        const std::string_view bands[1] = {b.band};
+        // the file's head is the transmission's latest start plus search_span (scripts/pi_genburst.py)
+        const auto span = g ? receiver::search_span({}, grids) : receiver::search_span(bands, {});
+        const std::int64_t lead = std::max<std::int64_t>(0, b.head - span), len = static_cast<std::int64_t>(b.audio.size());
+        const std::span<const double> x(b.audio);
+        double t = now();
+        std::optional<cpm::Lock> cl;
+        std::optional<modem::Lock> ol;
+        for (const auto& hit : front::scan(x, 0, std::min<std::int64_t>(len, lead + front::FLOOR_MID_AT + 1))) {
+            if (g && !hit.light().empty() && hit.start <= lead) {
+                cl = front::light_lock(x, hit, 1);
+                if (!cl) cl = front::light_lock(x, hit, 2);
+            } else if (!g && hit.band() == config::band(b.band).sync_band && hit.start <= lead) {
+                try {
+                    ol = modem::find_front(x, front::ofdm_end(hit), hit.cfo, hit.band());
+                } catch (const modem::SyncError&) {
+                }
+            } else if (g && ((hit.kind == front::Kind::floor && hit.start <= lead) || hit.kind == front::Kind::mid)) {
+                cl = front::floor_lock(x, hit);
+            }
+            if (cl && cl->spec->grid != b.band) cl.reset();
+            if (cl || ol) break;
+        }
+        out.acq = now() - t;
+        if (!cl && !ol) {  // (no rescues here: the bench times the paths a burst usually takes)
+            out.lost = true;
+            return out;
+        }
+        t = now();
+        if (cl) {
+            auto r = cpm::receive(x, *cl);
+            n_cw = r.n_cw;
+            h.cpm = std::make_shared<const cpm::Received>(std::move(r));
+        } else {
+            auto r = modem::receive_known(x, ol->start, ol->cfo, *ol->spec, ol->n_cw);
+            n_cw = r.n_cw;
+            h.ofdm = std::make_shared<const modem::Received>(std::move(r));
+        }
+        out.receive = now() - t;
+    } else if (const cpm::Grid* g = cpm::grid(b.band)) {
         const std::span<const double> x(b.audio);
         double t = now();
         auto lock = cpm::find(*g, x.first(static_cast<std::size_t>(std::min<std::int64_t>(b.head, x.size()))),
@@ -177,20 +234,30 @@ Run run(const Burst& b, std::optional<double> dd_budget) {
     } else {
         const std::string_view bands[1] = {b.band};
         double t = now();
-        auto r = modem::receive(b.audio, bands, nullptr, b.head);
+        try {  // as receiver::Receiver: a burst whose header can't be read is lost, not the run
+            auto r = modem::receive(b.audio, bands, nullptr, b.head);
+            n_cw = r.n_cw;
+            h.ofdm = std::make_shared<const modem::Received>(std::move(r));
+        } catch (const modem::SyncError&) {
+            out.receive = now() - t;
+            out.lost = true;
+            return out;
+        }
         out.receive = now() - t;
-        n_cw = r.n_cw;
-        h.ofdm = std::make_shared<const modem::Received>(std::move(r));
     }
-    if (n_cw != static_cast<int>(b.payloads.size())) {
-        std::fprintf(stderr, "%s: heard %d codewords, sent %zu\n", b.name.c_str(), n_cw, b.payloads.size());
-        std::exit(1);
+    if (n_cw != static_cast<int>(b.payloads.size())) {  // a wrong header: the burst sent is lost
+        out.lost = true;
+        return out;
     }
     double t;
     t = now();
     auto soft = arq::soft_bits(h);
     out.soft = now() - t;
     arq::SoftStore store;
+    if (t_turn_s && dd_budget)
+        dd_budget = std::max(0.0, std::min(*dd_budget, *t_turn_s - arq::EngineConfig{}.ptt_delay_s -
+                                                           static_cast<double>(receiver::Receiver::MARGIN) / config::FS -
+                                                           out.receive - out.soft));
     arq::ModemRx rx(h, &store, dd_budget, soft);
     std::vector<arq::DecodeRequest> reqs;
     const bool dup = h.cpm && b.n_ctl == 2;
@@ -381,9 +448,11 @@ StreamRun run_stream(const Burst& b, bool early, std::optional<double> dd_budget
                  "  --cpm         a synthetic CPM burst, batch vs streamed end-of-burst latency (repeatable)\n"
                  "  --stream      OFDM files through the streaming Receiver, decoded as the engine does: end latency\n"
                  "  --no-early    with --stream: no decoding while the burst arrives\n"
+                 "  --t-turn S    DD within a session's turn of S s past the burst's end (Engine::dd_budget)\n"
                  "  --threads     the decode pool's size (default 4)\n"
                  "  --reps        runs per burst, the fastest reported (default 3)\n"
-                 "  --dd-budget   seconds of DD per burst (default 1; 0: none; inf: no limit)\n");
+                 "  --dd-budget   seconds of DD per burst (default 1; 0: none; inf: no limit)\n"
+                 "  --cold        scattered pilots' weights cleared before every run (one warm-up run first)\n");
     std::exit(code);
 }
 
@@ -392,11 +461,15 @@ bool engine_rx = false;  // --engine: arq::receive_accept() and arq::all_grids()
 bool sense_on = false;   // --sense: rx.sense = true (data2g_on_air)
 bool cwsense_on = BENCH_CWID;  // --no-cwsense: #134's tree without its detector (#135's listening load alone)
 
+std::optional<double> qrm_db;  // --qrm DB: listen()'s intermittent carrier (QRM_PERIOD_S on, then off)
+constexpr double QRM_PERIOD_S = 10.0;
 std::string listen_bands;  // --bands w,w48: only these OFDM sync bands' modes (the CPM grids as ever)
+
+constexpr double LISTEN_WARMUP_S = 5.0;  // listen()'s first 250 feeds, left out of its statistics
 
 void listen(double seconds, bool cpm_only, int expect) {
     std::vector<std::string_view> grids;
-    for (const auto& g : tables::CPM_GRIDS) grids.push_back(g.name);
+    for (const auto* g : cpm::grids()) grids.push_back(g->name);  // DATA2G_CPM_ONAIR's too
     if (engine_rx) grids = arq::all_grids();
     std::vector<std::string_view> names;
     for (const auto& m : config::SUBMODES)
@@ -416,6 +489,11 @@ void listen(double seconds, bool cpm_only, int expect) {
     const int feeds = static_cast<int>(seconds * 50);
     for (int k = 0; k < feeds; ++k) {
         for (auto& v : x) v = nd(rng);
+        if (qrm_db && static_cast<int>(k / (QRM_PERIOD_S * 50)) % 2 == 1) {  // the noise's power in 2500 Hz, scaled
+            const double a = std::sqrt(2 * 0.01 * 2500.0 / (config::FS / 2.0) * std::pow(10.0, *qrm_db / 10));
+            for (int i = 0; i < n; ++i)
+                x[static_cast<std::size_t>(i)] += a * std::sin(2 * std::numbers::pi * 1500.0 * static_cast<double>(fed + i) / config::FS);
+        }
 #if BENCH_PRIMED
         if (expect && k % 400 == 100) {  // every 8 s (prime_lock waits ~3.9 s for both header copies), a reply
             // expected 1 s on (Engine::expect_reply), in the first `expect` grids
@@ -436,14 +514,16 @@ void listen(double seconds, bool cpm_only, int expect) {
     // the feeds where an expected slot's prime_lock runs (~5.1 s after it is set: hi + both header copies), and
     // the rest (the same feeds without --expect: the baseline)
     double win_max = 0, rest_max = 0;
-    for (std::size_t k = 250; k < ts.size(); ++k)
+    const auto warm = static_cast<std::size_t>(LISTEN_WARMUP_S * 50);
+    for (std::size_t k = warm; k < ts.size(); ++k)
         (k % 400 >= 330 && k % 400 <= 390 ? win_max : rest_max) = std::max(k % 400 >= 330 && k % 400 <= 390 ? win_max : rest_max, ts[k]);
     std::printf("  max feed: in the window feeds %.0f us, elsewhere %.0f us\n", 1e6 * win_max, 1e6 * rest_max);
-    ts.erase(ts.begin(), ts.begin() + std::min<std::size_t>(ts.size(), 250));  // the first 5 s
+    ts.erase(ts.begin(), ts.begin() + std::min(ts.size(), warm));  // the first 5 s
     double sum = 0;
     for (double v : ts) sum += v;
     std::sort(ts.begin(), ts.end());
     const auto q = [&](double p) { return 1e6 * ts[static_cast<std::size_t>(p * (ts.size() - 1))]; };
+    if (qrm_db) std::printf("  qrm: a 1500 Hz carrier at %+.0f dB, %.0f s on / %.0f s off\n", *qrm_db, QRM_PERIOD_S, QRM_PERIOD_S);
     std::printf("listen %s%s%s%d: %.0f us per 20 ms feed (%.2f%% of a core), p50 %.0f p99 %.0f p99.9 %.0f max %.0f us over "
                 "%zu feeds, %d windows\n",
                 cpm_only ? "cpm only" : engine_rx ? "engine bands" : listen_bands.empty() ? "all bands" : listen_bands.c_str(), cwsense_on ? " +cwsense" : "", expect ? " +expect " : "", expect,
@@ -582,7 +662,7 @@ int main(int argc, char** argv) {
     double listen_s = 0;
     bool cpm_only = false, cw = false;
     int expect = 0, nod_n = 0;
-    bool stream = false, early = true;
+    bool stream = false, early = true, cold = false;
     std::optional<double> dd_budget = arq::DD_BUDGET_S;
     std::vector<const char*> files;
     std::vector<std::tuple<std::string, int, double>> cpms;
@@ -599,12 +679,15 @@ int main(int argc, char** argv) {
         else if (a == "--listen" && more) listen_s = std::atof(argv[++i]);
         else if (a == "--engine") engine_rx = true;
         else if (a == "--sense") sense_on = true;
+        else if (a == "--qrm" && more) qrm_db = std::atof(argv[++i]);
         else if (a == "--cpm-only") cpm_only = true;
         else if (a == "--bands" && more) listen_bands = argv[++i];
         else if (a == "--expect" && more) expect = std::atoi(argv[++i]);
         else if (a == "--primed") primed_on = true;
         else if (a == "--cwid") cw = true;
         else if (a == "--stream") stream = true;
+        else if (a == "--t-turn" && more) t_turn_s = std::atof(argv[++i]);
+        else if (a == "--cold") cold = true;
         else if (a == "--no-early") early = false;
         else if (a == "--nod" && more) nod_n = std::max(1, std::atoi(argv[++i]));
         else if (a == "--no-cwsense") cwsense_on = false;
@@ -621,6 +704,11 @@ int main(int argc, char** argv) {
 #endif
     if (nod_n > 0) nod_bench(nod_n);
     if ((cw || nod_n > 0) && listen_s <= 0 && shifter_n <= 0 && files.empty() && cpms.empty()) return 0;
+    // the first 5 s of feeds are left out as warm-up: a shorter run would leave nothing to report
+    if (listen_s > 0 && listen_s <= LISTEN_WARMUP_S) {
+        std::fprintf(stderr, "--listen needs more than %.0f s (the first %.0f s are warm-up)\n", LISTEN_WARMUP_S, LISTEN_WARMUP_S);
+        return 2;
+    }
     if (listen_s > 0) listen(listen_s, cpm_only, expect);
     if (shifter_n > 0) shifter(shifter_n);
     if (listen_s > 0 || shifter_n > 0) return 0;
@@ -657,17 +745,23 @@ int main(int argc, char** argv) {
     }
     std::printf("%-44s %5s %7s %7s %8s %6s %8s %8s %6s %8s %4s %7s %7s\n", "burst", "ok", "acq", "refine", "receive",
                 "soft", "prepare", "decode", "mer", "total", "dd", "plock", "primed");
+    std::set<std::string> calibrated;
     for (const char* path : files) {
         const Burst b = load(path);
         Run best;
+        // the pilot calibration, once a process per submode (its band and payload size): was once a file
+        if (cold && calibrated.insert(b.band + "/" + std::to_string(b.payloads.empty() ? 0 : b.payloads.back().size())).second)
+            run(b, dd_budget);
         for (int k = 0; k < reps; ++k) {
+            if (cold) modem::sc_clear_weights();
             const Run r = run(b, dd_budget);
             if (k == 0 || r.total() < best.total()) best = r;
         }
-        std::printf("%-44s %2d/%-2zu %7.1f %7.1f %8.1f %6.1f %8.1f %8.1f %6.2f %8.1f %4d %7.1f %7.1f%s%s%s\n",
+        std::printf("%-44s %2d/%-2zu %7.1f %7.1f %8.1f %6.1f %8.1f %8.1f %6.2f %8.1f %4d %7.1f %7.1f%s%s%s%s\n",
                     b.name.c_str(), best.ok, b.payloads.size(), 1e3 * best.acq, 1e3 * best.refine,
                     1e3 * best.receive, 1e3 * best.soft, 1e3 * best.prepare, 1e3 * best.decode, 1e3 * best.mer,
                     1e3 * best.total(), best.refines, 1e3 * best.plock, 1e3 * best.primed,
-                    best.genie ? " genie" : "", best.plocked ? " plock" : "", best.pok ? " pok" : "");
+                    best.genie ? " genie" : "", best.plocked ? " plock" : "", best.pok ? " pok" : "",
+                    best.lost ? " lost" : "");
     }
 }

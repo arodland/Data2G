@@ -9,6 +9,7 @@
 
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <vector>
 
@@ -44,5 +45,16 @@ std::size_t next_fast_len(std::size_t n);
 // scipy.signal.fftconvolve(a, v, mode="valid") for complex a, v with
 // len(a) >= len(v): FFT-based like scipy, so the two round alike.
 std::vector<cdouble> fftconvolve_valid(std::span<const cdouble> a, std::span<const cdouble> v);
+
+// Mix n_sym contiguous symbols of T real samples each from x[start + r*T ..) down by freq_hz into
+// zero-initialized dst, re-anchoring the complex oscillator every 64 samples within each symbol
+// (within ~1e-14 of per-sample cos/sin, and bit-identical whether symbols are mixed one-by-one or together).
+void mix_symbols(std::span<const double> x, std::int64_t start, int n_sym, std::size_t T, double freq_hz, double fs,
+                 cdouble* dst);
+
+// Mix real samples x[start .. start + N) down by freq_hz into zero-initialized dst[0..N),
+// re-anchoring the complex oscillator every 64 samples.
+void mix_reanchored(std::span<const double> x, std::int64_t start, std::size_t N, double freq_hz, double fs,
+                    cdouble* dst);
 
 }  // namespace data2g::dsp

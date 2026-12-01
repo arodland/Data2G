@@ -8,6 +8,7 @@
 
 #include "check.hpp"
 #include "codes/codes.hpp"
+#include "front/front.hpp"
 #include "receiver/receiver.hpp"
 
 using namespace data2g;
@@ -62,7 +63,8 @@ int main() {
         check::is_true(!rx.busy(), "idle after" + c);
     }
     check::is_true(starts.size() == 2 && starts[0] == starts[1] &&
-                       std::abs(starts[0] - static_cast<std::int64_t>(at + config::LEADIN_SAMPLES)) < 40,
+                       std::abs(starts[0] - static_cast<std::int64_t>(at + (front::enabled() ? front::ofdm_samples() : 0) +
+                                                                 config::LEADIN_SAMPLES)) < 40,  // (after HF's front)
                    "burst start, chunking independent");
 
     check::current_step = "silence";

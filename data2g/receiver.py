@@ -11,7 +11,9 @@ cpm.receive once it has ended. Its input is impulse-blanked (audio.Blanker).
 
 Here:
 - search_span, receive_any: the same search offline, over a whole
-  recording (replay, studies).
+  recording (replay, studies). Under the universal front
+  (data2g.front, every HF burst's; native too) receive_any and Receiver
+  scan the fronts instead (Receiver._find_front).
 - NoiseProfile: the passband's noise between bursts (the engine records it
   with each burst heard; the outcome model's noise inputs).
 - Receiver: the streaming receiver.
@@ -37,6 +39,7 @@ from . import threads
 # real time (a 32 s burst in ~4 s). An explicit setting still wins.
 threads.cap_env(1)
 
+import os
 import logging  # noqa: E402
 from collections import deque  # noqa: E402
 
@@ -50,11 +53,14 @@ log = logging.getLogger("data2g.receiver")
 
 
 def _shift(lock: dict, k: int) -> dict:
-    """`lock` with every sample position moved by k: start, end, and p0 and
-    copy's pc where it has them (native Pending::shift)."""
+    """`lock` with every sample position moved by k: start, end, and p0,
+    copy's pc and head where it has them (native Pending::shift; head:
+    a universal front's lock, data2g.front)."""
     q = dict(lock, start=lock["start"] + k, end=lock["end"] + k)
     if "p0" in q:
         q["p0"] += k
+    if "head" in q:  # a universal front's floor lock (data2g.front)
+        q["head"] += k
     if "copy" in q:
         q["copy"] = dict(q["copy"], pc=q["copy"]["pc"] + k)
     return q
@@ -65,22 +71,29 @@ SILENCE_RMS = 1e-4  # below this (-80 dBFS) the receiver's input is taken as sil
 
 def search_span(bands, cpm_grids=()) -> int:
     """Samples holding a whole preamble and header (every copy) of any of these."""
-    from . import cpm
+    from . import cpm, front
 
     n = max((modem.head_samples(b) for b in bands), default=0)
+    if front.ENABLED:  # a front and what reads it: the band's head, or the floor head
+        return max(n + front.ofdm_samples() + modem.LEADIN_SAMPLES,
+                   front.floor_head_samples() + front.FRONT_TAIL if cpm_grids else 0)
     for g in cpm_grids:
         lay = cpm.layout(g, cpm.stream_symbols(g, 0, False))
         n = max(n, (lay.hdr_rows[0][-1] + 2) * cpm.GRIDS[g].T)
     return n
 
 
-def receive_any(y: np.ndarray, lead: int = 0, cpm_grids=None) -> dict | None:
+def receive_any(y: np.ndarray, lead: int = 0, cpm_grids=None, band_search: bool = False) -> dict | None:
     """One burst starting within `lead` samples of y's start, whichever
     family (OFDM first, as Receiver tries them) -> modem.receive's or
     cpm.receive's dict, or None. Offline use (sessions through the real
     modem); searches only the head, as the streaming receiver does."""
-    from . import cpm
+    from . import cpm, front
 
+    if front.ENABLED:
+        r = _receive_any_front(y, lead, cpm_grids)
+        # band_search: a CAP_NOFRONT session's OFDM burst without its front, as below
+        return r if r is not None or not band_search else _ofdm_search(y, lead)
     grids = tuple(cpm.GRIDS) if cpm_grids is None else tuple(cpm_grids)
     head = lead + search_span(tuple(BANDS), grids)
     try:
@@ -110,6 +123,60 @@ def receive_any(y: np.ndarray, lead: int = 0, cpm_grids=None) -> dict | None:
             except modem.SyncError:
                 pass
     return r
+
+
+def _ofdm_search(y: np.ndarray, lead: int, bands=None) -> dict | None:
+    """receive_any's OFDM paths alone: the preamble and header search over the head (alternatives included),
+    then the header copy (modem.find_copy) on the copy bands; `bands` (default all) and starts within `lead`.
+    Under the universal front: a CAP_NOFRONT session's bursts, and a front hit whose own header read failed
+    (on hilat-m +4 dB they took w48-qpsk-r1/2 from 72.5% to 84.5% received, ack-1f 77.5 to 81%, 2026-11-29)."""
+    bands = tuple(dict.fromkeys(BANDS[b].sync_band for b in (BANDS if bands is None else bands)))  # (n4: n10's)
+    try:
+        r = modem.receive(y, bands, head=min(lead + max(modem.head_samples(b) for b in bands), len(y)))
+        if r["score"] >= Receiver.SUSPECT_SCORE:
+            return r
+    except modem.SyncError:
+        r = None
+    if r is None:  # (a suspect header stands, as receive_any's: its decode decides; frontless w48 on hilat-m
+        # +4 dB: 77.7% received without it, 88.0% with, today's 88.0%)
+        locks = [c for c in (modem.find_copy(y, b) for b in bands if b in modem.HEADER_COPY_BANDS) if c is not None]
+        locks = [c for c in locks if c["start"] <= lead and c["end"] <= len(y)]
+        if locks:
+            try:
+                return modem.receive(y, copy=max(locks, key=lambda c: c["score"]))
+            except modem.SyncError:
+                pass
+    return r
+
+
+def _receive_any_front(y: np.ndarray, lead: int, cpm_grids) -> dict | None:
+    """receive_any under the universal front (data2g.front): the fronts starting within `lead` samples (a mid
+    front within lead + front.FLOOR_MID_AT), earliest first; the first whose burst reads wins."""
+    from . import cpm, front
+
+    grids = tuple(cpm.GRIDS) if cpm_grids is None else tuple(cpm_grids)
+    for hit in front.scan(y, 0, min(len(y), lead + front.FLOOR_MID_AT + 1)):
+        try:
+            if hit.light is not None and hit.start <= lead:
+                lock = front.light_lock(y, hit, 1) or front.light_lock(y, hit, 2)
+                if lock is not None and lock["band"] in grids:
+                    return cpm.receive(y, lock)
+                continue
+            if hit.band is not None and hit.start <= lead:
+                try:
+                    return modem.receive_front(y, front.ofdm_end(hit), hit.cfo, hit.band)
+                except modem.SyncError:  # its own header read failed: the band's search and copy, near it
+                    r = _ofdm_search(y, front.ofdm_end(hit) + modem.LEADIN_SAMPLES + 2 * modem.NSYM, [hit.band])
+                    if r is not None:
+                        return r
+                    continue
+            if hit.kind == "floor" and hit.start <= lead or hit.kind == "mid":
+                lock = front.floor_lock(y, hit)
+                if lock is not None and lock["band"] in grids and lock["start"] <= lead + front.floor_head_samples():
+                    return cpm.receive(y, lock)
+        except modem.SyncError:
+            continue
+    return None
 
 
 class ReplySlot:
@@ -357,17 +424,41 @@ class Receiver:
         # what a trim keeps (so one still arriving survives it)
         self.min_search = search_span(self.bands, cpm_grids)
         self.keep = self.min_search + FS
+        from . import front
+
+        # the least audio a search hop starts on: under the universal front a front scan's tail (each hit
+        # waits for its own header); else min_search. With min_search the front's first hop after a reset came
+        # at 2.3 s and held data2g_on_air that long (test_sense_holds_after_a_reset_until_a_full_reading)
+        self.min_scan = front.FRONT_TAIL if front.ENABLED else self.min_search
         # what a trim with nothing found holds: a CPM burst's start until its
         # mid block and second header copy are in (find_mid)
-        self.hold = max([self.keep] + [cpm.hdr_span(g, 2) + FS for g in cpm_grids])
+
+        if front.ENABLED:  # a dup floor burst's head until its second copy is in (front.floor_lock's mid path)
+            self.hold = max(self.keep, front.FLOOR_MID_AT + front.floor_head_samples() + FS)
+        else:
+            self.hold = max([self.keep] + [cpm.hdr_span(g, 2) + FS for g in cpm_grids])
         from .waveform import ofdm, sync
 
         # each band's detection statistic, computed once per sample (not per search)
         self.detectors = {b: sync.StreamDetector(ofdm.band(b)) for b in self.bands}
         # per band, find_copy's fold and data2g_on_air's, kept running (modem.FoldTrack)
         self.folds = {b: (modem.FoldTrack(), modem.FoldTrack()) for b in self.bands}
+        # scattered-pilot copy bands (w, w48): find_copy's comb outputs kept for the stream (modem.CombStream),
+        # reused by data2g_on_air; non-copy scattered bands (n10, n4) keep sense-only CombStreams fed only when sense=True.
+        self.combs = {b: modem.CombStream(b) for b in self.bands
+                      if b in modem.SC_BANDS and b in modem.HEADER_COPY_BANDS}
+        self.comb_folds = {b: (modem.FoldTrack(), modem.FoldTrack()) for b in self.combs}
+        sense_sc = [b for b in self.bands if b in modem.SC_BANDS and b not in self.combs]
+        if "n10" in self.bands and "n4" in BANDS and "n4" in modem.SC_BANDS and "n4" not in self.combs:
+            sense_sc.append("n4")
+        self.sense_combs = {b: (modem.CombStream(b), modem.FoldTrack()) for b in sense_sc}
         self.blanker = audio.Blanker() if blank else None
+        self.band_search = False  # under the front: the band searches too (a CAP_NOFRONT session; the engine sets it)
         self.sense = False  # read data2g_on_air (arq.engine turns it on; offline searches leave it off)
+        # the block powers the sense gate reads (_sense_gate): kept across resets, so the floor after our own
+        # burst is the one before it (we are not fed our own audio), not a burst begun under ours
+        self._gate_powers = deque(maxlen=self.FLOOR_BLOCKS)
+        self._gate_core = deque(maxlen=self.FLOOR_BLOCKS)  # ... and their GATE_CORE_HZ band's
         self.reset()
 
     # new audio between preamble searches (one is ~40 ms of CPU at +-150 Hz):
@@ -390,6 +481,7 @@ class Receiver:
         self._looked = False  # the pending CPM lock's second look is done (_unconfirmed)
         self.powers = deque(maxlen=self.FLOOR_BLOCKS)  # in-band power of 0.1 s blocks (on_air)
         self._ps, self._pn = 0.0, 0  # the block being summed
+        self._blk = []  # the block being summed's audio (its core power: _gate_core)
         # samples fed since the last preamble search (search at once), less
         # whole hops only: searches stay on the stream's HOP grid. Reset to 0
         # (at the first search, once min_search was in, or as a burst
@@ -401,10 +493,18 @@ class Receiver:
         # searched with all the audio their header needs (not searched again)
         self.decided: dict = {}
         from . import cpm
-        self.coarse = {g.name: cpm.CoarseTrack(g) for g in self.grids}  # each grid's search rows (_find_cpm)
+        self.coarse = {}  # each grid's search rows (_find_cpm); a wide grid's from the on-air grid of its tones
+        for g in self.grids:
+            src = next((t for t in self.coarse.values()  # (a Python track: a compiled one keeps its rows to itself)
+                        if hasattr(t, "_sourced") and cpm.shares_rows(g, t.g)), None)
+            self.coarse[g.name] = cpm.CoarseTrack(g, source=src)
         # CPM fronts whose first header copy fell short (cpm.find's candidates,
         # stream indices): read again with both copies once the second is in
         self.cpm_wait: list = []
+        # the universal front (data2g.front): starts before this stream index have been scanned, and the hits
+        # waiting for their header (front.Hit, stream indices)
+        self.front_lo = 0
+        self.front_wait: list = []
         self.expected = None  # expect()'s window, until it is looked at
         self._present = False  # data2g_on_air's latest reading with nothing locked
         # after a reset (our own transmission, unheard), data2g_on_air holds
@@ -418,6 +518,14 @@ class Receiver:
         for pair in getattr(self, "folds", {}).values():
             for f in pair:
                 f.reset()
+        for c in getattr(self, "combs", {}).values():
+            c.reset()
+        for pair in getattr(self, "comb_folds", {}).values():
+            for f in pair:
+                f.reset()
+        for c, f in getattr(self, "sense_combs", {}).values():
+            c.reset()
+            f.reset()
 
     def expect(self, grids, lo: int, hi: int, cfo: float):
         """The expected slot (docs/arq.md §3a): a burst of one of these CPM
@@ -438,10 +546,21 @@ class Receiver:
     def _primed(self) -> dict | None:
         """expect()'s lock in its next grid, buffer indices, once the window
         is complete for it."""
-        from . import cpm
+        from . import cpm, front
 
         grids, lo, hi, cfo = self.expected
         g = cpm.GRIDS[grids[0]]
+        if front.ENABLED:  # every grid opens with the same head: one primed read for all of them
+            if self.off + len(self.buf) < hi + front.prime_need(grids):
+                return None
+            self.expected = None
+            lock = None if hi < self.off else front.prime_any(self.buf, max(0, lo - self.off), hi - self.off, cfo,
+                                                               tuple(grids))
+            if lock is None:
+                return None
+            log.info("expected slot: %s locked (front, score %.1f) where no blind path did", lock["spec"].name,
+                     lock["header_score"])
+            return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"])
         if self.off + len(self.buf) < hi + cpm.hdr_span(g.name, 2) + g.T:
             return None
         self.expected = (grids[1:], lo, hi, cfo) if len(grids) > 1 else None
@@ -487,9 +606,64 @@ class Receiver:
     ON_AIR_DB = 3.0
     FLOOR_BLOCKS = 1200  # 0.1 s blocks: two minutes
 
+    FLOOR_MIN_BLOCKS = 50  # 5 s of block powers before on_air reads a floor
+    # Under the universal front (data2g.front) _sense's readings feed the band detectors and CPM tracks, which
+    # nothing else does there: it reads them only while the block power's mean over PRESENCE_S stands
+    # SENSE_GATE_DB over the floor, the 5th percentile of those window means (on Gaussian noise the window's mean
+    # has ~0.065 dB SD, the floor ~0.11 dB under the mean: the gate ~4 SD over it). A burst at -10 dB SNR (2500 Hz)
+    # raises it ~0.4 dB. (A floor of single blocks, ~0.45 dB under, left the gates ~1 SD over the mean: open
+    # ~12% of the time on white noise, data2g-bench-rx --listen --sense.)
+    SENSE_GATE_DB = 0.4
+    # ... or its GATE_CORE_HZ band's (the fronts', the floor grids', n10's) CORE_GATE_DB over its own floor: a
+    # c16r25 burst at -12 dB moved the whole band too little (front_sense_study: awgn -12 held 0.94 today, 0.33
+    # gated on the whole band); it raises the core ~1.2 dB. 51 bins of 10 Hz: the window's mean ~0.15 dB SD, its
+    # floor ~0.25 dB under the mean
+    GATE_CORE_HZ = (1250.0, 1750.0)
+    CORE_GATE_DB = 0.85
+
+    _core_bins = np.arange(int(np.ceil(GATE_CORE_HZ[0] / 10)), int(GATE_CORE_HZ[1] / 10) + 1)  # 10 Hz bins (0.1 s)
+
+    def _sense_gate(self) -> bool:
+        """_sense reads presence: always but under the front; there, while energy stands over the floor
+        (_gate_powers', across resets; open until it has FLOOR_MIN_BLOCKS)."""
+        from . import front
+
+        if not front.ENABLED:
+            return True
+        p, c = self._gate_powers, self._gate_core
+        if len(p) < self.FLOOR_MIN_BLOCKS or len(c) < self.FLOOR_MIN_BLOCKS:
+            return True
+        n = int(self.PRESENCE_S * 10)
+
+        def over(q, db):  # the newest window's mean against the 5th percentile of every window's
+            c = np.cumsum(np.concatenate([[0.0], np.asarray(q)]))  # (a prefix sum: native's, term for term)
+            w = (c[n:] - c[:-n]) / n
+            return float(w[-1]) > float(np.percentile(w, 5)) * 10 ** (db / 10)
+
+        return over(p, self.SENSE_GATE_DB) or over(c, self.CORE_GATE_DB)
+
+    def _feed_detectors(self):
+        """The band detectors and their combs fed the new audio (the statistic left to _stats)."""
+        for b, d in self.detectors.items():
+            if d.fed < self.off:  # its audio was trimmed away: start over
+                d.restart_at(self.off)
+            d.feed(dsp.to_baseband(self.buf[d.fed - self.off:], d.fed))
+            # no search looks further back than `keep` (the statistic grew
+            # with a long burst in the buffer, and was copied every hop)
+            d.trim(self.off + len(self.buf) - self.keep - d.span)
+            if b in self.combs:
+                c = self.combs[b]
+                if c.fed < self.off:
+                    c.restart_at(self.off)
+                c.feed(dsp.to_baseband(self.buf[c.fed - self.off:], c.fed))
+                d.trim_outputs(c.fed - len(c.tail))
+                c.trim(self.off + len(self.buf) - self.keep - d.span)
+            elif b in modem.SC_BANDS:
+                d.trim_outputs(d.fed)
+
     @property
     def on_air(self) -> bool:
-        if len(self.powers) < 50:
+        if len(self.powers) < self.FLOOR_MIN_BLOCKS:
             return False
         floor = np.percentile(self.powers, 5)
         return float(np.mean(list(self.powers)[-3:])) > floor * 10 ** (self.ON_AIR_DB / 10)
@@ -522,7 +696,25 @@ class Receiver:
         end = self.off + len(self.buf)
         if end >= self.SENSE_BLIND_S * FS:  # (stream indices count from the reset)
             self._blind = False
+        from . import front
+
+        if not self._present and not self._sense_gate():  # (open while a burst reads present: a floor learned
+            return  # under one that began under ours, the engine just started, would close it on the burst)
+        # Under the front the gate may have been shut since the last feed: the presence folds read only the newest
+        # PRESENCE_S of products (presence_window), so the detectors and combs skip to that far back, their level
+        # history kept, rather than catch up on all of `keep` (2.7 s in one 20 ms feed on a CM4)
+        back = end - int(self.PRESENCE_S * FS) - modem.COPY_PAIRS * modem.FRAME_SAMPLES - modem.M
+        if front.ENABLED and not self.band_search:  # (else the band search fed them this hop)
+            for b, d in self.detectors.items():
+                to = max(self.off, back - 2 * d.span)  # (not before the buffer: restart_at would drop the levels)
+                if d.fed < to:
+                    d.skip_to(to)
+                if b in self.combs and self.combs[b].fed < to:
+                    self.combs[b].skip_to(to)
+            self._feed_detectors()
         for band, d in self.detectors.items():
+            if band in modem.SC_BANDS:
+                continue
             level = d.level()
             if level is None:
                 continue
@@ -534,8 +726,40 @@ class Receiver:
             d0, kept = d.kept_products(modem.FRAME_SAMPLES, modem.COPY_PAIRS)
             lo_f = a + t0
             fold = self.folds[band][1].fold(kept, d0, lo_f, lo_f + m * modem.FRAME_SAMPLES)
-            if (modem.presence_verdict(*modem.fold_presence(fold, level, m), m)
-                    and modem.fold_verify(self.buf[lo_f - self.off:], band, fold, lo_f % modem.FRAME_SAMPLES)):
+            if (modem.presence_verdict(*modem.fold_presence(fold, level, m), m, band)
+                    and modem.fold_verify(self.buf[lo_f - self.off:], band, fold, lo_f)):
+                log.debug("data2g on air: %s pilots", band)
+                self._present = True
+                return
+        for band, (c, pfold) in ([(b, (self.combs[b], self.comb_folds[b][1])) for b in self.combs]
+                                 + list(self.sense_combs.items())):
+            if band in self.sense_combs:
+                if c.fed < self.off:
+                    c.restart_at(self.off)
+                if front.ENABLED and c.fed < max(self.off, back - c.lag - c.decim):
+                    c.skip_to(max(self.off, back - c.lag - c.decim))  # (as the detectors above)
+                if c.fed < end:
+                    c.feed(dsp.to_baseband(self.buf[c.fed - self.off:], c.fed))
+                c.trim(end - int(self.PRESENCE_S * FS) - c.lag - modem.M - c.decim)
+            level = c.level()
+            if level is None:
+                continue
+            decim = c.decim
+            FR_d = modem.FRAME_SAMPLES // decim
+            pad_fr = (modem.COPY_PAIRS - 1) if c.intra is not None else modem.COPY_PAIRS
+            a, D = c.products_from(start)
+            D = D[:, :max(0, (end - a - modem.M + 1 - c.lag - pad_fr * modem.FRAME_SAMPLES) // decim)]
+            t0_d, m = modem.presence_window(D.shape[1], int(self.PRESENCE_S * FS), decim, pad_fr)
+            if m < modem.PRESENCE_MIN_M:
+                continue
+            d0, kept = c.kept_products()
+            lo_d = a // decim + t0_d
+            lo_f = lo_d * decim
+            fold = pfold.fold(kept, d0 // decim, lo_d, lo_d + m * FR_d, period=FR_d)
+            fold = fold - fold.mean(axis=1, keepdims=True)
+            row_w = modem._copy_row_weights(c.row_levels(), c.intra[2]) if c.intra is not None else None
+            if (modem.presence_verdict(*modem.fold_presence(fold, level, m, row_w), m, band)
+                    and modem.fold_verify(self.buf[lo_f - self.off:], band, fold, lo_f, decim, row_w)):
                 log.debug("data2g on air: %s pilots", band)
                 self._present = True
                 return
@@ -603,18 +827,17 @@ class Receiver:
             self.buf = self.buf[len(self.buf) - n:]  # not [-n:], which for n = 0 is everything
         for d in self.detectors.values():
             d.trim(self.off)
+        for c in self.combs.values():
+            c.trim(self.off)
+        for c, _ in self.sense_combs.values():
+            c.trim(self.off)
 
     def _stats(self, w0: int = 0) -> dict:
         """Per band, the detection statistic for buf[w0:]'s starts (new audio
         fed first), starts already decided masked out (-1)."""
         out = {}
+        self._feed_detectors()
         for b, d in self.detectors.items():
-            if d.fed < self.off:  # its audio was trimmed away: start over
-                d.restart_at(self.off)
-            d.feed(dsp.to_baseband(self.buf[d.fed - self.off:], d.fed))
-            # no search looks further back than `keep` (the statistic grew
-            # with a long burst in the buffer, and was copied every hop)
-            d.trim(self.off + len(self.buf) - self.keep - d.span)
             n = len(self.buf) - w0 - d.span + 1
             if n <= 0:
                 continue
@@ -680,8 +903,10 @@ class Receiver:
         read from both copies already has had its look."""
         from . import cpm
 
+        from . import front
+
         p = self.pending
-        if p.get("family") != "cpm" or self._looked or cpm.CONFIRM_LLR is None:
+        if p.get("family") != "cpm" or self._looked or cpm.CONFIRM_LLR is None or front.ENABLED:
             return False
         if p.get("copies", cpm.HDR_COPIES) >= cpm.HDR_COPIES:  # (a late, mid or primed lock)
             self._looked = True
@@ -710,12 +935,27 @@ class Receiver:
         n4 header claiming 52 s hid three FSK bursts (recordings/20261024-190009,
         19:27:36). `whole`: search everything after the pending header (as it
         completes), not just the newest audio."""
+        from . import front
+
         self.fresh %= self.HOP
         p = self.pending
         if p.get("family") == "cpm":
             return False  # scores aren't comparable across families; CPM bursts are long and certain
         q = None
-        if "copy" not in p and p["score"] < self.SUSPECT_SCORE:
+        suspect = "copy" in p or p["score"] < self.SUSPECT_SCORE
+        if front.ENABLED:
+            # under the universal front: a front's lock past the pending one's start (a burst's own data raises
+            # no front) replaces it if it is CPM or the pending one suspect, or scores SUPERSEDE_MARGIN better;
+            # else, in a CAP_NOFRONT session, the band search below as today
+            q = self._find_front(before=p["end"])
+            if q is not None:
+                q = _shift(q, self.off)
+                if q["start"] <= p["start"] or not (q.get("family") == "cpm" or suspect
+                                                    or q["score"] >= p["score"] + self.SUPERSEDE_MARGIN):
+                    q = None
+            if q is None and not self.band_search:
+                return False
+        if q is None and not front.ENABLED and "copy" not in p and p["score"] < self.SUSPECT_SCORE:
             q = self._find_cpm()
             if q is not None:  # (else the OFDM search below marks both searched)
                 self._searched()
@@ -762,6 +1002,27 @@ class Receiver:
         lock, as find_burst's dict (buffer indices), or None."""
         best = None
         for band in modem.HEADER_COPY_BANDS:
+            if band in self.combs:  # the coherent combs' outputs, kept for the stream (modem.CombStream)
+                c = self.combs[band]
+                level = c.level()
+                if level is None:
+                    continue
+                D_dec = c.decim
+                FR_d = modem.FRAME_SAMPLES // D_dec
+                a, D = c.products_from(self.off)
+                x = self.buf[a - self.off:]
+                D = D[:, :max(0, (len(x) - modem.M + 1 - c.lag - modem.COPY_PAIRS * modem.FRAME_SAMPLES) // D_dec)]
+                m = D.shape[1] // FR_d
+                fold = None
+                if m >= 1:
+                    d0, kept = c.kept_products()
+                    R = self.comb_folds[band][0].fold(kept, d0 // D_dec, a // D_dec, a // D_dec + m * FR_d, period=FR_d)
+                    fold = np.roll(R, -((a // D_dec) % FR_d), axis=1)
+                lock = modem.find_copy(x, band, self.accept, level=level, D=D, fold=fold, comb=True, decim=D_dec,
+                                       row_level=c.row_levels())
+                if lock is not None and (best is None or lock["score"] > best[0]["score"]):
+                    best = (lock, a - self.off)
+                continue
             d = self.detectors.get(band)
             level = d.level() if d is not None else None
             if level is None:
@@ -783,6 +1044,75 @@ class Receiver:
             return None
         lock, k = best
         return _shift(lock, k)
+
+    def _find_front(self, before: int | None = None) -> dict | None:
+        """Under the universal front (data2g.front): scan the starts not yet scanned, and return the first waiting
+        hit whose header reads, as find_burst's / cpm's lock dict (buffer indices), or None. An OFDM hit waits for
+        its band's header; a FLOOR hit for its own, and then (failing) for a dup burst's second copy; a mid hit for
+        the second copy. A reserved pattern is logged and dropped. `before` (stream index): only hits starting
+        before it are read (_supersede: a later burst's stays waiting)."""
+        from . import cpm, front
+
+        end = self.off + len(self.buf)
+        lo, hi = max(self.front_lo, self.off), end - front.FRONT_TAIL
+        if hi > lo:
+            for h in front.scan(self.buf, lo - self.off, hi - self.off):
+                self.front_wait.append(front.shifted(h, self.off))
+            self.front_lo = hi
+        self.front_wait = [h for h in self.front_wait if h.start >= self.off]
+        for h in sorted(self.front_wait, key=lambda h: h.start):
+            if before is not None and h.start >= before:
+                continue  # (supersede's: a burst after the pending one's span keeps its hit)
+            loc = front.shifted(h, -self.off)
+            if h.kind == "ofdm" and h.light is not None:  # a LIGHT_GRIDS burst: its own header copies
+                g = cpm.GRIDS[h.light]
+                if end < front.ofdm_end(h) + cpm.hdr_span(g.name, 1):
+                    continue
+                lock = front.light_lock(self.buf, loc, 1)
+                if lock is None and end < front.ofdm_end(h) + cpm.hdr_span(g.name, 2):
+                    continue  # its second copy still arriving
+                if lock is None:
+                    lock = front.light_lock(self.buf, loc, 2)
+                self.front_wait.remove(h)
+                if lock is not None and lock["band"] in {gg.name for gg in self.grids}:
+                    return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"])
+                continue
+            if h.kind == "ofdm":
+                if h.band is None:
+                    log.info("front: reserved pattern %d at %.2f s (unknown waveform)", h.index, h.start / FS)
+                    self.front_wait.remove(h)
+                    continue
+                need = front.ofdm_end(h) + modem.LEADIN_SAMPLES + modem.head_samples(h.band) + modem.NSYM
+                if end < need:
+                    continue
+                self.front_wait.remove(h)
+                try:
+                    return dict(modem.find_front(self.buf, front.ofdm_end(loc), h.cfo, h.band, self.accept),
+                                head=loc.start)  # (its transmission's start: the engine's span)
+                except modem.SyncError:
+                    pass
+                # its own header read failed: the band's search and copy in its window (_ofdm_search's rescue)
+                w0 = max(0, front.ofdm_end(loc) - self.MARGIN)
+                win = self.buf[w0:front.ofdm_end(loc) + modem.LEADIN_SAMPLES + modem.head_samples(h.band) + 4 * modem.M]
+                try:  # (a suspect header stands: the front says a burst is there, and pilots / release judge it)
+                    return dict(_shift(modem.find_burst(win, [h.band], self.accept), w0), head=loc.start)
+                except modem.SyncError:
+                    pass
+                if h.band in modem.HEADER_COPY_BANDS:
+                    c = modem.find_copy(self.buf[w0:], h.band, self.accept)
+                    if c is not None and c["start"] < front.ofdm_end(loc) - w0 + 2 * modem.NSYM + modem.LEADIN_SAMPLES:
+                        return dict(_shift(c, w0), head=loc.start)
+                continue
+            if end < h.start + front.floor_head_samples():  # its header (a mid hit's: the second copy's)
+                continue
+            last = (h.start if h.kind == "mid" else h.start + front.FLOOR_MID_AT) + front.floor_head_samples()
+            lock = front.floor_lock(self.buf, loc)
+            if lock is None and end < last:
+                continue  # (a FLOOR hit's dup copy, or a mid hit's, still arriving)
+            self.front_wait.remove(h)
+            if lock is not None and lock["band"] in {g.name for g in self.grids}:
+                return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"])
+        return None
 
     def _find_cpm(self) -> dict | None:
         """A lock on any listened-for CPM grid, as find_burst's dict: a
@@ -829,13 +1159,23 @@ class Receiver:
         if self.blanker is not None:
             x = self.blanker(x)
         # 0.1 s block powers for the noise floor (feeds may be any size)
-        sq = np.asarray(x, dtype=np.float64) ** 2
+        from . import front
+
+        xs = np.asarray(x, dtype=np.float64)
+        sq = xs ** 2
         while len(sq):
             take = min(len(sq), FS // 10 - self._pn)
-            self._ps, self._pn, sq = self._ps + float(np.sum(sq[:take])), self._pn + take, sq[take:]
+            if front.ENABLED:  # the block's audio, for its GATE_CORE_HZ power (_sense_gate)
+                self._blk.append(xs[:take])
+            self._ps, self._pn, sq, xs = self._ps + float(np.sum(sq[:take])), self._pn + take, sq[take:], xs[take:]
             if self._pn == FS // 10:
                 self.powers.append(self._ps / self._pn)
+                self._gate_powers.append(self.powers[-1])
                 self._ps = self._pn = 0
+                if front.ENABLED:
+                    Z = np.fft.fft(np.concatenate(self._blk))
+                    self._gate_core.append(float(np.sum(Z.real[self._core_bins] ** 2 + Z.imag[self._core_bins] ** 2)))
+                    self._blk = []
         self.buf = np.concatenate([self.buf, x])
         self.fresh += len(x)
         out = []
@@ -843,32 +1183,48 @@ class Receiver:
             if self.pending is None:
                 # a burst's end is checked on every call (the reply waits on
                 # it); new preambles only every HOP samples
-                if len(self.buf) < self.min_search or self.fresh < self.HOP:
+                if len(self.buf) < self.min_scan or self.fresh < self.HOP:
                     break
                 self.fresh %= self.HOP
                 # digital silence (a muted or looped-back input) has no noise
                 # to normalize by, and filter ringing then reads as preambles
                 # (a burst's own tail read as a header at 1e-6 noise). A
                 # radio's noise at the sound card is far above -80 dBFS.
-                if np.sqrt(np.mean(self.buf[-self.min_search :] ** 2)) < SILENCE_RMS:
+                if np.sqrt(np.mean(self.buf[-self.min_scan :] ** 2)) < SILENCE_RMS:
                     self._present = self._blind = False
                     self._trim(self.keep)
                     for d in self.detectors.values():  # no noise level in silence: skip it
                         d.restart_at(self.off + len(self.buf))
                     break
-                try:
+                from . import front
+
+                if front.ENABLED:
+                    p = self._find_front()
+                    if p is None and self.band_search:  # a session peer's OFDM bursts without their fronts
+                        try:
+                            p = modem.find_burst(self.buf, self.bands, self.accept, stats=self._stats())
+                        except modem.SyncError:
+                            p = None
+                        finally:
+                            self._searched()
+                        if p is None:
+                            p = self._find_copy()  # the preamble faded: the frame pilots and header copy
+                    if p is None and self.expected is not None:
+                        p = self._primed()
+                else:
                     try:
-                        p = modem.find_burst(self.buf, self.bands, self.accept, stats=self._stats())
-                        if p["score"] < self.SUSPECT_SCORE:
-                            p = self._find_cpm() or p  # a strong CPM burst read as a weak OFDM header
-                    except modem.SyncError:
-                        p = self._find_cpm()
-                finally:
-                    self._searched()
-                if p is None:
-                    p = self._find_copy()  # the preamble faded: the frame pilots and header copy
-                if p is None and self.expected is not None:
-                    p = self._primed()
+                        try:
+                            p = modem.find_burst(self.buf, self.bands, self.accept, stats=self._stats())
+                            if p["score"] < self.SUSPECT_SCORE:
+                                p = self._find_cpm() or p  # a strong CPM burst read as a weak OFDM header
+                        except modem.SyncError:
+                            p = self._find_cpm()
+                    finally:
+                        self._searched()
+                    if p is None:
+                        p = self._find_copy()  # the preamble faded: the frame pilots and header copy
+                    if p is None and self.expected is not None:
+                        p = self._primed()
                 if p is None:
                     if self.sense:
                         self._sense()

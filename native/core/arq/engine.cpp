@@ -15,6 +15,7 @@
 
 #include "arq/ping.hpp"
 #include "codes/codes.hpp"
+#include "front/front.hpp"
 #include "hand/hand.hpp"
 
 namespace data2g::arq {
@@ -45,7 +46,7 @@ Heard heard_of(receiver::Rx&& rx) {
 std::vector<std::string_view> all_grids() {
     std::vector<std::string_view> out;
     if (config::PROFILE == "fm") return out;  // FM has no CPM modes (plan Q2): no CPM lock search either
-    for (const auto& g : tables::CPM_GRIDS) out.push_back(g.name);
+    for (const auto* g : cpm::grids()) out.push_back(g->name);  // DATA2G_CPM_ONAIR's wide grids too
     return out;
 }
 
@@ -330,9 +331,10 @@ modem::Accept receive_accept(double min_header_score) {
     auto a = modem::Accept::of(names, MAX_BURST_S, min_header_score);
     for (auto& [s, cw] : a.max_cw) {
         if (s->name.find("ack") != std::string_view::npos) continue;
-        // a full control, each codeword twice (DUP), and the frame framed as a burst's first (a zero before it)
+        // a full control, each codeword twice (DUP), and the frame framed as a burst's first (a zero before it),
+        // with room for a non-zero KISS command nibble tag
         const int pb = codes::payload_bytes(*s);
-        const int need = 2 * MAX_CTL + static_cast<int>((1 + kisslink::framed_len(KISS_FRAME_BYTES) + pb - 1) / pb);
+        const int need = 2 * MAX_CTL + static_cast<int>((1 + kisslink::framed_len(KISS_FRAME_BYTES, 1) + pb - 1) / pb);
         cw = std::max(cw, std::min(need, config::max_codewords(s->sync_band)));
     }
     return a;
@@ -398,6 +400,7 @@ void Engine::new_session() {
                                                           cfg_.stats_interval_s);
     session_->set_chat(chat_);
     session_->nods = nods_;
+    session_->nofront = nofront_;
     if (idle_close_) session_->tune.idle_close_s = *idle_close_;
     session_->accept_connect = accept_connect;
     store_.clear();
@@ -407,6 +410,11 @@ void Engine::new_session() {
 void Engine::set_nods(bool on) {
     nods_ = on;
     if (!session_->station) session_->nods = on;  // no station yet: this session's too
+}
+
+void Engine::set_nofront(bool on) {
+    nofront_ = on;
+    if (!session_->station) session_->nofront = on;  // no station yet: this session's too
 }
 
 void Engine::listen(bool on) {
@@ -734,6 +742,7 @@ Engine::Out Engine::step(std::span<const double> x) {
         receiver_.sense = want_sense;
         if (!want_sense) receiver_.clear_presence();
     }
+    receiver_.band_search = band_search_.load(std::memory_order_relaxed);  // (CAP_NOFRONT: the peer may drop fronts)
     Block b;
     b.arrived = std::chrono::steady_clock::now();
     if (gap_) {
@@ -1015,7 +1024,7 @@ void Engine::preview() {
             if (x.empty()) continue;
             std::vector<modem::cd> y;
             try {
-                y = modem::preview_frame(x, l.cfo, *l.spec, n_f);
+                y = modem::preview_frame(x, l.cfo, *l.spec, n_f, preview_.done);
             } catch (const modem::SyncError&) {  // a frame the preview cannot read: skipped, never the engine thread
                 continue;
             }
@@ -1048,6 +1057,7 @@ void Engine::preview() {
 }
 
 void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
+    band_search_.store(front::enabled() && session_->band_search(), std::memory_order_relaxed);
     for (auto& it : items) {
         if (auto* f = std::get_if<receiver::StreamFeed>(&it)) {  // a CPM burst's decode work, while it arrives
             receiver::run(*f);
@@ -1066,21 +1076,44 @@ void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
             // the burst's span: its lead-in (the header's start, stream_end
             // samples ago being now, t) to its end (engine.py)
             const Mode* m = mode(spec_name(h->header));
+            // from its head (a universal front's lock) or else its lead-in; an OFDM burst heard without a front
+            // under the switch (a CAP_NOFRONT peer's) is the front's length shorter (engine.py's _heard_span)
+            const auto head = h->header.head();
             const double start =
-                t - static_cast<double>(h->stream_end - h->header.start() + config::LEADIN_SAMPLES) / config::FS;
-            noise_.mark(start, start + (m ? burst_seconds(*m, h->header.n_cw()) : MAX_BURST_S));
-            span_ = m ? std::optional(Span{start, start + burst_seconds(*m, h->header.n_cw()), std::string(m->name)})
-                      : std::nullopt;
+                head ? t - static_cast<double>(h->stream_end - *head) / config::FS
+                     : t - static_cast<double>(h->stream_end - h->header.start() + config::LEADIN_SAMPLES) / config::FS;
+            double secs = m ? burst_seconds(*m, h->header.n_cw()) : 0.0;
+            if (m && front::enabled() && !head && !m->is_cpm())
+                secs -= static_cast<double>(front::ofdm_samples()) / config::FS;
+            noise_.mark(start, start + (m ? secs : MAX_BURST_S));
+            // the energy span from the burst behind an OFDM front (phy peak_db's burst), to its end (engine.py)
+            const double lead = head && m && !m->is_cpm() ? static_cast<double>(front::ofdm_samples()) / config::FS : 0.0;
+            span_ = m ? std::optional(Span{start + lead, start + secs, std::string(m->name)}) : std::nullopt;
             pending_resolve();  // a superseded header's
-            // a connect retry goes in either robust mode (connect_mode): engine.py PENDING_MODES
-            const bool robust = m && (m->name == ROBUST_CONNECT || m->name == ROBUST_FAST);
-            if (m && !pend_ && h->header.n_cw() <= (robust ? max_ctl(*m) : 1) && session_->state == SessionState::LISTEN && pending != "off") {
-                const std::string_view n = m->name;
-                bool hit = pending != "ofdm" && robust;
-                for (int cap = 0; cap <= 2; ++cap) hit = hit || (pending != "fsk" && n == connect_mode(cap));
-                if (hit) {
-                    pend_ = Pend{start + burst_seconds(*m, h->header.n_cw()) + PENDING_SLACK_S, false};
-                    events_.emplace_back("PENDING");
+            // PENDING on a CONNECT header whose callee hash matches a registered call (docs/pending-header.md)
+            if (m && !pend_ && session_->state == SessionState::LISTEN && pending != "off") {
+                if (const auto ch = h->header.connect_hash()) {
+                    const std::string_view n = m->name;
+                    const bool robust = is_robust(n);
+                    bool hit = pending != "ofdm" && robust;
+                    for (int cap = 0; cap <= 2; ++cap) hit = hit || (pending != "fsk" && n == connect_mode(cap));
+                    int bits = 0;
+                    if (hit) {
+                        if (h->header.is_cpm()) {
+                            if (const auto info = cpm::connect_header_for(n)) bits = info->bits;
+                        } else {
+                            if (const auto info = modem::connect_header_for(n)) bits = info->bits;
+                        }
+                    }
+                    bool match = false;
+                    if (bits > 0) {
+                        match = config::connect_hash(call_, bits) == *ch;
+                        for (const auto& a : aliases_) match = match || config::connect_hash(a, bits) == *ch;
+                    }
+                    if (match) {
+                        pend_ = Pend{start + burst_seconds(*m, h->header.n_cw()) + PENDING_SLACK_S, false};
+                        events_.emplace_back("PENDING");
+                    }
                 }
             }
             continue;
@@ -1093,6 +1126,8 @@ void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
                                  : std::move(std::get<receiver::BurstEvent>(it));
         hear_burst(ev, t);
     }
+    // again after them: a CONNECT / CONNECT_ACK heard here connects the session (no 20 ms lag)
+    band_search_.store(front::enabled() && session_->band_search(), std::memory_order_relaxed);
 }
 
 void Engine::energy(double start, double end, const std::string& mode, double t, std::optional<double> min_db,
@@ -1531,7 +1566,11 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     if (ours) {
         session_snr_ = meas->snr_est;
         // its start from my burst's end (the receiver was reset there): the expected slot learns
-        if (r->cpm) slot_.heard(static_cast<double>(ev.header.start()) / config::FS, r->cpm->cfo);
+        // (a front's lock: its transmission's start, the head or family front before the burst)
+        if (r->cpm)
+            slot_.heard(static_cast<double>(ev.header.is_cpm() ? ev.header.cpm().head.value_or(ev.header.start())
+                                                               : ev.header.start()) / config::FS,
+                        r->cpm->cfo);
     }
     if (cfg_.kiss && !ours) {
         if (auto frames = cfg_.kiss->on_burst(*r, rx)) {  // a broadcast burst: not the session's
@@ -1539,7 +1578,7 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
             return;
         }
     }
-    if (cq(rx, &ev, t)) return;
+    if (cq(rx, &ev)) return;
     // a whole codeword under another key: its measurements and its loss are not my peer's
     if (!ours && rx.converged(0, false) && session_->foreign(rx)) {
         log_write(LOG, INFO, format("RX %s x%d: another station's", rx.submode().c_str(), rx.n_cw()));
@@ -1592,7 +1631,7 @@ std::vector<TxBurstPtr> Engine::kiss_burst(std::int64_t k, bool busy) {
 // A CQ frame (notified: CQFRAME call cap) or an ID frame (ID call key)? Then
 // nothing else to do. A malformed one (docs/arq.md §4) is dropped as if it
 // had not decoded.
-bool Engine::cq(ModemRx& rx, const receiver::BurstEvent* ev, double t) {
+bool Engine::cq(ModemRx& rx, const receiver::BurstEvent* ev) {
     const auto first = rx.decode(0, ctl_mask(0, 0, 0), 0, nullptr);
     if (!first) return false;
     const Core core = Core::unpack(*first);

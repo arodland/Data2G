@@ -209,9 +209,15 @@ float numpy_sum(const float* a, int d, int n, bool pairwise) {
         for (int i = 0; i < d; ++i) res += a[i];
         return res;
     }
+    if (d <= 8) {
+        // ph[e] >= 0.0f always, so trailing zero padding is an exact identity in pairwise order.
+        float r[8] = {};
+        for (int j = 0; j < d; ++j) r[j] = a[j];
+        return ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+    }
     auto val = [&](int i) { return i < d ? a[i] : 0.0f; };
     float r[8];
-    for (int j = 0; j < 8; ++j) r[j] = val(j);
+    for (int j = 0; j < 8; ++j) r[j] = a[j];
     int i = 8;
     for (; i < n - n % 8; i += 8)
         for (int j = 0; j < 8; ++j) r[j] += val(i + j);
@@ -236,14 +242,9 @@ DATA2G_SIMD_CLONES void phi_all(float* __restrict v, std::size_t n) {
     for (std::size_t i = 0; i < n; ++i) {
         // np.clip(x, 1e-7, 30), NaN passing through. Selects are bitwise
         // throughout: GCC turns ?: into branches here and stops vectorizing.
-        auto pick = [](bool c, auto a, auto b) {
-            using U = std::conditional_t<sizeof(a) == 8, std::uint64_t, std::uint32_t>;
-            const U mask = -static_cast<U>(c);
-            return std::bit_cast<decltype(a)>((std::bit_cast<U>(a) & mask) | (std::bit_cast<U>(b) & ~mask));
-        };
         float x = v[i];
-        x = pick(x < 1e-7f, 1e-7f, x);
-        x = pick(x > 30.0f, 30.0f, x);
+        x = simd::pick(x < 1e-7f, 1e-7f, x);
+        x = simd::pick(x > 30.0f, 30.0f, x);
         const double h = x * 0.5f;
         // tanh(h) = (1 - e) / (1 + e), e = exp(-2h) = 2^-k exp(-r)
         const double xd = 2.0 * h;
@@ -259,7 +260,7 @@ DATA2G_SIMD_CLONES void phi_all(float* __restrict v, std::size_t n) {
         // Small h, where 1 - e cancels: the series to h^9 (error < h^11 / 100).
         const double h2 = h * h;
         const double t_ser = h * (1.0 + h2 * (-1.0 / 3 + h2 * (2.0 / 15 + h2 * (-17.0 / 315 + h2 * (62.0 / 2835)))));
-        const float t = static_cast<float>(pick(h < 0.0625, t_ser, t_exp));
+        const float t = static_cast<float>(simd::pick(h < 0.0625, t_ser, t_exp));
         // log(t) = k ln2 + log(mant), mant in [sqrt(1/2), sqrt(2)): 2 atanh(s),
         // series to s^13 (relative error < 2e-12).
         const std::uint32_t bits = std::bit_cast<std::uint32_t>(t) - 0x3f3504f3u;
@@ -281,14 +282,9 @@ DATA2G_SIMD_CLONES void phi_all_fast(float* __restrict v, std::size_t n) {
     constexpr float LOG2E = 1.442695041f, LN2_HI_F = 0.693145752f, LN2_LO_F = 1.42860677e-6f, SHIFT_F = 12582912.0f;
     constexpr float LN2_F = 0.693147182f;
     for (std::size_t i = 0; i < n; ++i) {
-        auto pick = [](bool c, auto a, auto b) {
-            using U = std::conditional_t<sizeof(a) == 8, std::uint64_t, std::uint32_t>;
-            const U mask = -static_cast<U>(c);
-            return std::bit_cast<decltype(a)>((std::bit_cast<U>(a) & mask) | (std::bit_cast<U>(b) & ~mask));
-        };
         float x = v[i];
-        x = pick(x < 1e-7f, 1e-7f, x);
-        x = pick(x > 30.0f, 30.0f, x);
+        x = simd::pick(x < 1e-7f, 1e-7f, x);
+        x = simd::pick(x > 30.0f, 30.0f, x);
         const float h = x * 0.5f;
         // e = exp(-x) = 2^-k exp(-r), r = x - k ln2, |r| <= ln2 / 2
         const float m = x * LOG2E + SHIFT_F;
@@ -300,7 +296,7 @@ DATA2G_SIMD_CLONES void phi_all_fast(float* __restrict v, std::size_t n) {
         const float t_exp = (1.0f - e) / (1.0f + e);
         const float h2 = h * h;
         const float t_ser = h * (1.0f + h2 * (-1.0f / 3 + h2 * (2.0f / 15 + h2 * (-17.0f / 315))));
-        const float t = pick(h < 0.125f, t_ser, t_exp);
+        const float t = simd::pick(h < 0.125f, t_ser, t_exp);
         // log(t) = k ln2 + 2 atanh(s), mant in [sqrt(1/2), sqrt(2))
         const std::uint32_t bits = std::bit_cast<std::uint32_t>(t) - 0x3f3504f3u;
         const int kk = static_cast<std::int32_t>(bits) >> 23;
@@ -406,12 +402,12 @@ Decoded Decoder::decode(const Mat<float>& llr, int iters, std::span<const float>
                 // once) from the totals less their old messages, then the totals take the new ones at once
                 for (int l = 0; l < layers_; ++l) {
                     const int lo = chk_ptr_[l * z], hi = chk_ptr_[(l + 1) * z], n = hi - lo;
-                    for (int e = lo; e < hi; ++e) w.m[e] = t[var_[e]] - c[e];
                     for (int e = lo; e < hi; ++e) {
-                        neg[e] = w.m[e] < 0;
-                        mag[e] = std::fabs(w.m[e]);
+                        const float mv = t[var_[e]] - c[e];
+                        w.m[e] = mv;
+                        neg[e] = mv < 0;
+                        ph[e] = std::fabs(mv);
                     }
-                    std::copy(mag.begin() + lo, mag.begin() + hi, ph.begin() + lo);
                     phi_fn(ph.data() + lo, static_cast<std::size_t>(n));
                     for (int q = l * z; q < (l + 1) * z; ++q) {
                         const int e0 = chk_ptr_[q], d = chk_ptr_[q + 1] - e0;

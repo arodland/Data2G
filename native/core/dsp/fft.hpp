@@ -39,7 +39,17 @@
 #define POCKETFFT_CACHE_SIZE 16
 #endif
 
+// GCC's -Wmaybe-uninitialized fires inside pocketfft's vectorised multi_iter
+// (p_o is filled only for the lanes in use) once r2c is inlined into
+// cpm.cpp. A middle-end warning, so the SYSTEM include doesn't hide it.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
 #include "pocketfft_hdronly.h"
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 namespace data2g::dsp {
 
