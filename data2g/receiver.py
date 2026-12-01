@@ -688,6 +688,9 @@ class Receiver:
     # cpm.PRESENCE_MIN_S, the longest one needs (OFDM: PRESENCE_MIN_M +
     # COPY_PAIRS frames, 0.72 s)
     SENSE_BLIND_S = 1.0
+    # how far behind the newest audio _sense's detectors and combs may be before they skip: past what an open gate's
+    # read leaves them (a hop and a feed), so only a reopening skips
+    REOPEN_BACK = 2 * HOP
 
     def _sense(self):
         """data2g_on_air's reading, of audio past the last burst handled (a
@@ -700,10 +703,11 @@ class Receiver:
 
         if not self._present and not self._sense_gate():  # (open while a burst reads present: a floor learned
             return  # under one that began under ours, the engine just started, would close it on the burst)
-        # Under the front the gate may have been shut since the last feed: the presence folds read only the newest
-        # PRESENCE_S of products (presence_window), so the detectors and combs skip to that far back, their level
-        # history kept, rather than catch up on all of `keep` (2.7 s in one 20 ms feed on a CM4)
-        back = end - int(self.PRESENCE_S * FS) - modem.COPY_PAIRS * modem.FRAME_SAMPLES - modem.M
+        # Under the front the gate may have been shut since the last feed. Reopened, the detectors and combs skip to
+        # the newest audio (REOPEN_BACK), their noise levels kept, and are fed in real time from there: the readings
+        # fold what has come in since (presence_window), from PRESENCE_MIN_M frames up to PRESENCE_S. Catching up
+        # on the last PRESENCE_S cost a 1.4-2.0 s feed on a CM4 (#384)
+        back = end - self.REOPEN_BACK
         if front.ENABLED and not self.band_search:  # (else the band search fed them this hop)
             for b, d in self.detectors.items():
                 to = max(self.off, back - 2 * d.span)  # (not before the buffer: restart_at would drop the levels)

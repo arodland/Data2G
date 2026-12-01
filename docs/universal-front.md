@@ -335,8 +335,10 @@ lost. Keep or drop by its own measurement.
     `PRESENCE_S` stands over its floor, the 5th percentile of those window
     means (`Receiver.SENSE_GATE_DB` 0.4 dB full band, `CORE_GATE_DB` 0.85 dB
     in 1250-1750 Hz, about 4 SD of the window mean on noise; floor after
-    `FLOOR_MIN_BLOCKS` 50). When the gate opens, native skips the detectors to
-    the last `PRESENCE_S` instead of catching up. Streamed
+    `FLOOR_MIN_BLOCKS` 50). When the gate opens, the detectors and combs skip
+    to the newest audio (`Receiver.REOPEN_BACK`, their noise levels kept) and
+    are fed in real time; the readings fold what has come in since, from
+    `PRESENCE_MIN_M` frames up to `PRESENCE_S` (#384). Streamed
     `scripts/front_sense_study.py` (10 seeds from 375, bursts joined 3 s in):
     OFDM data2g_on_air unchanged within noise; c16r25 matches today (awgn
     -12: 0.94 / 0.94); noise alone 0.002 / 0.002.
@@ -352,7 +354,11 @@ lost. Keep or drop by its own measurement.
     10 s off, 4 rounds, today / front): -10 dB 63-64% / 39-40% of a core;
     0 dB 76-77% / 44%; +10 dB 82-85% / 44-45%. p99 feed 171-262 ms / 145-162
     ms; but the worst feed 0.26-1.0 s / 1.38-1.42 s, once per reopening (1.75 s
-    of statistics rebuilt in one feed): #384.
+    of statistics rebuilt in one feed): #384. Skipping to the newest audio
+    instead (#384; b5d0fd4 + the change, front only): 33-40% of a core, p99
+    147-181 ms, worst feed 0.33-0.46 s (master b5d0fd4: 1.41-1.97 s).
+    front_sense_study against b5d0fd4 (10 seeds from 375): every cell within
+    0.03, noise alone 0.001 / 0.001.
   - Lengths: `modes.burst_seconds(..., front=True)`, `slots_for` and the
     session's airtime count the front, unless the peer sent CAP_NOFRONT.
   - DISC: `DISC_BUDGET_S` stays 29 s (BPQ32's 30 s ABORT, #215), so two

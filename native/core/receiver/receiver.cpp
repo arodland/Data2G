@@ -449,11 +449,9 @@ void Receiver::sense_on_air() {
     // (receiver.py); the band detectors fed here then, the band search not having fed them
     if (!present_ && !sense_gate()) return;
     // ponytail: fed through stats(), its statistic built and dropped; a feed-only split if the gate's open time costs
-    // Under the front the gate may have been shut since the last feed. The presence folds read only the
-    // newest PRESENCE_S of products (presence_window), so the detectors and combs skip to that far back, their
-    // level history kept, rather than catch up on all of keep_ (2.7 s in one 20 ms feed on a CM4), as Python's.
-    const int64_t back = end - static_cast<int64_t>(PRESENCE_S * config::FS) -
-                         static_cast<int64_t>(modem::COPY_PAIRS) * config::FRAME_SAMPLES - config::M;
+    // Under the front the gate may have been shut since the last feed. Reopened, the detectors and combs skip to
+    // the newest audio (REOPEN_BACK), their noise levels kept, and are fed in real time from there, as Python's (#384)
+    const int64_t back = end - REOPEN_BACK;
     if (front::enabled() && !band_search) {
         for (auto& det : detectors_) {
             const int64_t to = std::max(off_, back - 2 * det.d.span);  // (not before the buffer: restart_at drops the levels)
