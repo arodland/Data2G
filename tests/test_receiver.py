@@ -163,6 +163,36 @@ def test_a_half_arrived_header_is_waited_for_not_misread():
             seed, [(h["spec"].name, round(h["score"], 2)) for h in heads])
 
 
+@pytest.mark.hf_only("MPD narrow-band streaming regression (issue #383): HF submodes and 8 kHz channel")
+def test_later_data_peaks_do_not_starve_a_valid_narrow_header():
+    """Issue #383: on MPD, a valid n10/n4 header scoring under STREAM_COMMIT_SCORE
+    must not be held back as 'still arriving' by later peaks on its own data
+    symbols until Receiver._searched() masks its preamble out."""
+    from data2g import front
+    from data2g.arq.engine import receive_accept
+    from data2g.arq.policy import slots_for
+
+    blk = FS // 50
+    for name, snr, seed in (("n10-ack-4f", 0, 375004), ("n4-ack-2f", 2, 375007)):
+        spec = SUBMODES[name]
+        rng = np.random.default_rng(seed)
+        pls = [rng.bytes(codes.payload_bytes(spec)) for _ in range(min(4, slots_for(spec, 6.0)))]
+        x = modem.modulate(pls, spec)[front.ofdm_samples():]
+        lead = FS + int(rng.integers(0, FS // 2))
+        y = np.concatenate([np.zeros(lead), x, np.zeros(2 * FS)])
+        y = hfchannel.freq_shift(hfchannel.sample_clock_offset(y, 10), float(rng.uniform(-40, 40)))
+        y = hfchannel.fading(y, "mpd", seed=seed)
+        y = hfchannel.awgn(y, snr, seed=seed + 1, s_power=hfchannel.active_power(x))
+
+        rx = receiver.Receiver(receive_accept(), (), True)
+        rx.band_search = True
+        bursts = [d for i in range(0, len(y) - blk + 1, blk) for k, d in rx.feed(y[i:i + blk]) if k == "burst"]
+        good = [b for b in bursts if b["rx"] is not None and b["header"]["spec"].name == name]
+        assert good, (name, seed, [(b["header"]["spec"].name, round(b["header"]["score"], 3)) for b in bursts])
+        dec = modem.decode_received(good[0]["rx"])
+        assert dec.crc_ok[0] and dec.payloads[0] == pls[0]
+
+
 @pytest.mark.hf_only("its false headers are a seed-picked chance under HF's CRC seed and 8 kHz samples; "
                      "FM's seed meets none, so the run-on it guards never starts")
 def test_busy_ends_with_the_signal_not_a_false_headers_claim(monkeypatch):

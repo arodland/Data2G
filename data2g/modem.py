@@ -1038,7 +1038,8 @@ def _best_header(z0: np.ndarray, bands=None, complete: bool = True, accept: Acce
     repeats, ~8% of mpd detections locked one repeat off and read the
     header from the wrong symbols. The header settles that too: it is
     read at the acquired start and at +-1, +-2 repeats."""
-    good, detected, waiting = [], 0, False
+    good, detected = [], 0
+    wait_at: int | None = None
     for name in bands or (accept.bands if accept else SYNC_BANDS):
         try:
             acq_b = _sync.acquire(z0, band=ofdm.band(name), S=stats.get(name) if stats else None)
@@ -1056,7 +1057,8 @@ def _best_header(z0: np.ndarray, bands=None, complete: bool = True, accept: Acce
             # read garbage off a real burst's half-arrived header, which
             # passed the w floor and hid the real header (audio loopback).
             if not complete and start + 2 * M > len(z0) - hdr_end:
-                waiting |= not final
+                if not final:
+                    wait_at = start if wait_at is None else min(wait_at, start)
                 continue
             zb = dsp.freq_correct(z0, f)
             for k in (0, -1, 1, -2, 2):
@@ -1064,7 +1066,8 @@ def _best_header(z0: np.ndarray, bands=None, complete: bool = True, accept: Acce
                     continue
                 r = _read_header(zb, start + k * M, name, accept)
                 if not complete and not final and r["pending_copy"] and r["score"] < COPY_COMMIT_SCORE:
-                    waiting = True  # a weak first copy waits for the second
+                    s = start + k * M
+                    wait_at = s if wait_at is None else min(wait_at, s)  # a weak first copy waits for the second
                     continue
                 # a header claiming more than the buffer holds is not this burst's
                 if r["hdr"] is not None and (not complete or burst_end(r["p0"], *r["hdr"]) <= len(z0)):
@@ -1072,12 +1075,16 @@ def _best_header(z0: np.ndarray, bands=None, complete: bool = True, accept: Acce
                     good.append((rank, r, replace(acq_b, preamble_start=start, freq_offset=f), zb))
     if not good:
         raise SyncError("header decode failed" if detected else "no preamble found")
-    # streaming: while some band's header is still arriving, a weak one
-    # from another band doesn't commit (the w detector fires on a narrow
-    # preamble too, and its shorter header read garbage off an n10 CQ frame)
-    if waiting and max(g[0] for g in good) < STREAM_COMMIT_SCORE:
+    best_rank, hd, acq, z = max(good, key=lambda g: g[0])
+    # streaming: while some band's header at the same preamble (or earlier) is
+    # still arriving, a weak one from another band doesn't commit (the w detector
+    # fires on a narrow preamble too, and its shorter header read garbage off an
+    # n10 CQ frame). Later hypotheses (the burst's own data symbols) must not
+    # hold back an earlier valid header, or Receiver._searched() masks it out
+    # while waiting (issue #383).
+    if (wait_at is not None and best_rank < STREAM_COMMIT_SCORE
+            and wait_at <= hd["start"] + BANDS[hd["band"]].preamble_samples):
         raise SyncError("a header is still arriving")
-    _, hd, acq, z = max(good, key=lambda g: g[0])
     return hd, acq, z
 
 
