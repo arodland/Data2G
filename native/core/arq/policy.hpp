@@ -77,7 +77,7 @@ inline constexpr double ROBUST_START_DATA_MARGIN_DB = 2.0;
 inline constexpr double HARQ_BOOST_STEP_DB = 0.25;
 
 std::string_view fallback(int cap);
-std::string_view connect_mode(int cap, int tries = 0, bool last = false);
+std::string_view connect_mode(int cap, int tries = 0, bool last = false, bool const_env = false);
 int ctl_slots(const Mode& m);
 int slots_for(const Mode& m, double seconds, bool data = true, bool dup = false, bool front = true);
 
@@ -121,6 +121,10 @@ public:
     std::optional<double> noise_rule = NOISE_RULE;  // nullopt: off (DATA2G_NOISE_RULE=off)
     double gap_s = 2.5;  // the gap input without a clock (StationView::tx_end nullopt: KISS, tests)
     bool use_cpm = true;
+    // this station can only transmit constant-envelope (CPM/FSK) modes (issue #211, HF only)
+    bool tx_const_env = false;
+    // the connected peer advertised REQ_TX_CONST_ENV: recommend only CPM/FSK modes to it (HF only)
+    bool peer_const_env = false;
     // my link's OFDM bursts carry the universal front (front.hpp): false once my peer advertised CAP_NOFRONT
     // (the session sets it, Policy::set_front)
     bool front = true;
@@ -218,7 +222,10 @@ public:
     void set_front(bool on) override { shifter.front = on; }
     void set_rx_front(bool on) override { shifter.rx_front = on; }
     std::optional<bool> front() const override { return shifter.front; }
+    void set_tx_const_env(bool on) override { shifter.tx_const_env = on; }
+    void set_peer_const_env(bool on) override { shifter.peer_const_env = on; }
     std::string connect_mode(int cap, int tries, bool last) override;
+    std::string peer_connect_mode(int cap) override;
     bool weak_path() override { return shifter.weak_path(); }
     void robust_started() override { shifter.start_bound = true; }
     bool robust(const std::string& submode) override { return is_robust(submode); }

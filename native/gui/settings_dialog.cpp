@@ -234,12 +234,17 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     drop_fronts_->setObjectName(QStringLiteral("drop_fronts"));
     drop_fronts_->setChecked(a.drop_fronts);
     drop_fronts_->setToolTip(tr("Lets the station you are connected to send its OFDM bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session."));
+    tx_const_env_ = new QCheckBox(tr("Constant-envelope TX only (QDX / QMX DIGI)"));
+    tx_const_env_->setObjectName(QStringLiteral("tx_const_env"));
+    tx_const_env_->setChecked(a.tx_const_env);
+    tx_const_env_->setToolTip(tr("Transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis radios such as the QDX or QMX in DIGI mode. Still receives OFDM from the other station and asks it to recommend only constant-envelope modes. HF only. Takes effect at the next session."));
     auto* noise_row = new QHBoxLayout;
     noise_row->addWidget(noise_rule_, 1);
     noise_row->addWidget(noise_label);
     link->addRow(tr("Noise rule"), noise_row);
     link->addRow(nods_);
     link->addRow(drop_fronts_);
+    link->addRow(tx_const_env_);
 
     auto* net = group(tr("Ports"));
     listen_ = new QLineEdit(qs(a.listen));
@@ -634,6 +639,7 @@ void SettingsDialog::apply_to(app::Args& a) const {
     a.busy_sense = busy_sense_->isChecked();
     a.nods = nods_->isChecked();
     a.drop_fronts = drop_fronts_->isChecked();
+    a.tx_const_env = tx_const_env_->isChecked();
     // left where it opened: the cap it came with (a command line's need not be on a step)
     const int effort_shown = std::clamp(static_cast<int>(std::lround(base_.decoder_effort / 5.0)), EFFORT_MIN / 5, EFFORT_MAX / 5);
     a.decoder_effort = effort_->value() == effort_shown ? base_.decoder_effort : 5 * effort_->value();

@@ -319,6 +319,24 @@ void nofront_setting() {
     check::is_true(e.nofront() && !e.session().nofront, "on mid-session: from the next one");
 }
 
+// The host's tx-const-env setting (--tx-const-env, Session::tx_const_env: REQ_TX_CONST_ENV, #211):
+// default off, updates the idle session at once, mid-session change takes effect on the next session.
+void tx_const_env_setting() {
+    check::current_step = "tx_const_env setting";
+    Engine e("W1AW"), b("K2XYZ");
+    check::is_true(!e.tx_const_env() && !e.session().tx_const_env, "default off");
+    e.set_tx_const_env(true);
+    check::is_true(e.tx_const_env() && e.session().tx_const_env, "on: the idle session too");
+    b.listen();
+    e.connect("K2XYZ", 2);
+    check::is_true(link(e, b, 12, 60, [&] { return both(e, b, SessionState::CONNECTED); }, 0), "connected");
+    if (config::PROFILE != "fm") {
+        check::is_true((b.session().peer_req & REQ_TX_CONST_ENV) != 0, "peer sees REQ_TX_CONST_ENV");
+    }
+    e.set_tx_const_env(false);
+    check::is_true(!e.tx_const_env() && e.session().tx_const_env, "off mid-session: from the next one");
+}
+
 // Mid-burst BUSY sensing (--busy-sense / --no-busy-sense): default on, live toggle clears BUSY on the next block.
 void busy_sense_setting() {
     check::current_step = "busy_sense setting";
@@ -688,6 +706,7 @@ int main() {
     noise_rule_config();
     nods_setting();
     nofront_setting();
+    tx_const_env_setting();
     busy_sense_setting();
     turnaround_budget();
     sync_session(dir);

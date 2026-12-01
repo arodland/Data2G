@@ -146,7 +146,10 @@ def substitutions(native):
             return A.rv_cycle(m)
 
         def connect_mode(self, cap, tries=0, last=False):
-            return A.connect_mode(cap, tries, last)
+            return A.connect_mode(cap, tries, last, self._n.tx_const_env)
+
+        def peer_connect_mode(self, cap):
+            return A.connect_mode(cap, 0, False, self._n.peer_const_env)
 
         def reply_hold(self, station, burst):
             return self._n.reply_hold(station, burst.submode)

@@ -652,6 +652,7 @@ def serve(a, pa, stop: threading.Event | None = None):
     engine.hand_round = getattr(a, "hand_decoder", "full")
     engine.pending = getattr(a, "pending", "all")
     engine.sense = getattr(a, "busy_sense", BUSY_SENSE_DEFAULT)
+    engine.set_tx_const_env(getattr(a, "tx_const_env", False))
     host = Host(engine, None if a.buffer_credit < 0 else a.buffer_credit)
     inbox: queue.Queue = queue.Queue()
     cmd = _Port((a.host, a.command_port), lambda line, cid: inbox.put(("cmd", (line, cid))), lines=True,
@@ -813,6 +814,10 @@ def main():
     ap.add_argument("--busy-sense", action=argparse.BooleanOptionalAction, default=BUSY_SENSE_DEFAULT,
                     help="detect ongoing Data2G transmissions whose start was missed: light BUSY and hold KISS"
                          " broadcasts (default: on; off on FM, its thresholds unmeasured there)")
+    ap.add_argument("--tx-const-env", action=argparse.BooleanOptionalAction, default=False,
+                    help="transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis radios"
+                         " such as the QDX or QMX in DIGI mode (still receives OFDM; negotiates"
+                         " REQ_TX_CONST_ENV in CONNECT). HF only. (default: off)")
     a = ap.parse_args()
     if a.list_modes:
         print("\n".join(mode_lines(KISS_BW_CAP[a.kiss_bw])))
