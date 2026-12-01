@@ -45,6 +45,20 @@ std::vector<double> waveform(std::span<const int, L> seq, int cap) {
 }
 
 double thr(std::int64_t n_pos) { return THR + TAIL * std::log(std::max(1.0, static_cast<double>(n_pos) / THR_POS)); }
+double sq_thr(std::int64_t n_pos) {
+    return SQ_THR + SQ_TAIL * std::log(std::max(1.0, static_cast<double>(n_pos) / THR_POS));
+}
+
+namespace {
+// The one meaning over t with the runner-up under it, or nullopt (nod._accept).
+std::optional<int> accept(const std::array<double, M>& score, double t) {
+    std::array<int, M> order;
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return score[a] > score[b]; });
+    if (score[order[0]] < t || score[order[1]] >= t || order[0] >= N_MEANINGS) return std::nullopt;
+    return order[0];
+}
+}  // namespace
 
 std::optional<Detection> detect(std::span<const double> x, std::int64_t lo, std::int64_t hi, double cfo,
                                 const Family& fam) {
@@ -136,12 +150,11 @@ std::optional<Detection> detect(std::span<const double> x, std::int64_t lo, std:
         const auto ll = cpm::coh_run_llr(g, Z, fam[k], cpm::noise_n0(E));
         coh[k] = std::accumulate(ll.begin(), ll.end(), 0.0);
     }
-    std::iota(order.begin(), order.end(), 0);
-    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return coh[a] > coh[b]; });
-    const double b = coh[order[0]], r = coh[order[1]];
-    const double t = thr(n_pos);
-    if (b < t || r >= t || order[0] >= N_MEANINGS) return std::nullopt;
-    return Detection{order[0], where[order[0]], b};
+    const auto c = accept(coh, thr(n_pos)), q = accept(best, sq_thr(n_pos));
+    if (c && q && *c != *q) return std::nullopt;  // the two scores name different meanings
+    if (!c && !q) return std::nullopt;
+    const int k = c ? *c : *q;
+    return Detection{k, where[k], c ? coh[k] : best[k]};
 }
 
 Meaning meaning(int i) { return {i < 10, REPLY_STEPS[static_cast<std::size_t>((i % 10) / 2)], (i % 2) != 0}; }
