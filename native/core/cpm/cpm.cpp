@@ -42,15 +42,45 @@ double logaddexp(double x, double y) {
     return d;
 }
 
+// Mix real samples x[start .. start + N) down by freq_hz into zero-initialized dst[0..N),
+// re-anchoring the complex oscillator every 64 samples (within ~1e-14 of per-sample cos/sin).
+void mix_reanchored(std::span<const double> x, std::int64_t start, std::size_t N, double freq_hz, cdouble* dst) {
+    const double w = (-2.0 * PI) * freq_hz;
+    const double dw = w / FS;
+    const double dr = std::cos(dw), di = std::sin(dw);
+    const std::int64_t len = static_cast<std::int64_t>(x.size());
+    const std::int64_t s_begin = std::max<std::int64_t>(0, start);
+    const std::int64_t s_end = std::min<std::int64_t>(len, start + static_cast<std::int64_t>(N));
+    double cr = 1.0, ci = 0.0;
+    for (std::int64_t s = s_begin; s < s_end; ++s) {
+        if (((s - s_begin) & 63) == 0) {
+            const double arg = w * (static_cast<double>(s) / FS);
+            cr = std::cos(arg);
+            ci = std::sin(arg);
+        } else {
+            const double nr = cr * dr - ci * di;
+            const double ni = cr * di + ci * dr;
+            cr = nr;
+            ci = ni;
+        }
+        const double v = x[static_cast<std::size_t>(s)];
+        dst[static_cast<std::size_t>(s - start)] = {v * cr, v * ci};
+    }
+}
+
 // rows x T complex, contiguous -> each row's forward FFT (numpy's fft, axis=1).
-std::vector<cdouble> fft_rows(const std::vector<cdouble>& z, std::size_t rows, std::size_t T) {
-    std::vector<cdouble> out(z.size());
-    if (z.empty()) return out;
+std::vector<cdouble> fft_rows(const cdouble* z, std::size_t rows, std::size_t T) {
+    std::vector<cdouble> out(rows * T);
+    if (!rows) return out;
     const pocketfft::shape_t shape{rows, T};
     const pocketfft::stride_t stride{static_cast<std::ptrdiff_t>(T * sizeof(cdouble)),
                                      static_cast<std::ptrdiff_t>(sizeof(cdouble))};
-    pocketfft::c2c(shape, stride, stride, pocketfft::shape_t{1}, true, z.data(), out.data(), 1.0);
+    pocketfft::c2c(shape, stride, stride, pocketfft::shape_t{1}, true, z, out.data(), 1.0);
     return out;
+}
+
+std::vector<cdouble> fft_rows(const std::vector<cdouble>& z, std::size_t rows, std::size_t T) {
+    return fft_rows(z.data(), rows, T);
 }
 
 // `rows` symbols of T real samples from x, each zero-padded to 4T -> |rfft|^2 (numpy's rfft(n=4T),
@@ -88,7 +118,7 @@ Mat<double> power(const std::vector<cdouble>& Z, std::size_t rows, std::size_t T
 
 // cpm._tone_energy: n_sym symbols of mixed samples z (bin 0 at DC) -> (n_sym, nb) energies: one FFT a symbol,
 // or (a wide grid) one per sub-window, the kept sub-windows' energies summed in turn. Bins `rate` apart either way.
-Mat<double> tone_energy(const Grid& g, const std::vector<cdouble>& z, std::size_t n_sym, std::size_t nb) {
+Mat<double> tone_energy(const Grid& g, const cdouble* z, std::size_t n_sym, std::size_t nb) {
     if (g.L == 1) return power(fft_rows(z, n_sym, g.T), n_sym, g.T, nb);
     const std::size_t L = g.L, ns = nsub(g);
     const auto F = fft_rows(z, n_sym * L, ns);
@@ -101,6 +131,10 @@ Mat<double> tone_energy(const Grid& g, const std::vector<cdouble>& z, std::size_
                 E[r][k] = l == static_cast<std::size_t>(g.guard) ? e : E[r][k] + e;
             }
     return E;
+}
+
+Mat<double> tone_energy(const Grid& g, const std::vector<cdouble>& z, std::size_t n_sym, std::size_t nb) {
+    return tone_energy(g, z.data(), n_sym, nb);
 }
 
 // Python's round() for the half-way cases (banker's), as the layout uses it.
@@ -118,11 +152,14 @@ std::vector<int> gray(int m) {
 double median_rest(const Mat<double>& E) {
     std::vector<double> v;
     v.reserve(E.rows * (E.cols - 1));
-    std::vector<double> row(E.cols);
     for (std::size_t r = 0; r < E.rows; ++r) {
-        std::copy(E[r], E[r] + E.cols, row.begin());
-        std::sort(row.begin(), row.end());
-        v.insert(v.end(), row.begin(), row.end() - 1);
+        const double* row = E[r];
+        std::size_t mi = 0;
+        double mv = row[0];
+        for (std::size_t k = 1; k < E.cols; ++k)
+            if (row[k] > mv) mv = row[k], mi = k;
+        for (std::size_t k = 0; k < E.cols; ++k)
+            if (k != mi) v.push_back(row[k]);
     }
     const std::size_t n = v.size(), h = n / 2;
     std::nth_element(v.begin(), v.begin() + h, v.end());
@@ -498,15 +535,8 @@ std::vector<double> modulate(const Spec& s, const std::vector<std::vector<std::u
 
 Mat<double> energies(const Grid& g, std::span<const double> x, std::int64_t start, int n_sym, double cfo, int extra) {
     const std::size_t T = g.T, N = static_cast<std::size_t>(n_sym) * T;
-    const double w = (-2 * PI) * (g.f0 - extra * g.rate + cfo);
     std::vector<cdouble> z(N);
-    const std::int64_t len = static_cast<std::int64_t>(x.size());
-    for (std::size_t i = 0; i < N; ++i) {
-        const std::int64_t s = start + static_cast<std::int64_t>(i);
-        if (s < 0 || s >= len) continue;
-        const double arg = w * (static_cast<double>(s) / FS);
-        z[i] = {x[s] * std::cos(arg), x[s] * std::sin(arg)};
-    }
+    mix_reanchored(x, start, N, g.f0 - extra * g.rate + cfo, z.data());
     return tone_energy(g, z, n_sym, g.m + 2 * extra);
 }
 
@@ -1261,10 +1291,10 @@ Header read_header(const Grid& g, std::span<const double> x, std::int64_t s0, do
     return best;
 }
 
-Soft soft(const Grid& g, std::span<const double> x, std::int64_t s0, double cfo, int n_data, bool dup) {
-    const Layout L = layout(g, stream_symbols(g, n_data, dup));
+namespace {
+Soft soft_from_energies(const Grid& g, const Mat<double>& E_all, const Layout& L, int n_data, bool dup) {
     Soft out;
-    out.E = take_rows(energies(g, x, s0, L.n, cfo), L.data_rows);
+    out.E = take_rows(E_all, L.data_rows);
     std::size_t i = 0;
     for (int k = 0; k < 1 + dup + n_data; ++k) {
         const std::size_t n = k < 1 + dup ? ctl(g).n_sym : tables::CPM.data_n / g.bits;
@@ -1274,6 +1304,12 @@ Soft soft(const Grid& g, std::span<const double> x, std::int64_t s0, double cfo,
         i += n;
     }
     return out;
+}
+}  // namespace
+
+Soft soft(const Grid& g, std::span<const double> x, std::int64_t s0, double cfo, int n_data, bool dup) {
+    const Layout L = layout(g, stream_symbols(g, n_data, dup));
+    return soft_from_energies(g, energies(g, x, s0, L.n, cfo), L, n_data, dup);
 }
 
 namespace {
@@ -1612,18 +1648,19 @@ std::pair<std::int64_t, double> refine(const Grid& g, std::span<const double> x,
         }
     }
     const auto sc = [&](double e, int k) { return tg.flat() ? e * w : e * tg.gain[k] - tg.off[k]; };
-    const std::int64_t len = static_cast<std::int64_t>(x.size()), T = g.T, N = static_cast<std::int64_t>(n) * T;
+    const std::int64_t T = g.T, N = static_cast<std::int64_t>(n) * T;
     // the likelihood of mixed samples z (n symbols); the log-sum over tones max-shifted (numpy's
     // logaddexp.reduce rounds otherwise, within 1e-15: no tie it could break was seen)
     const auto ll = [&](const cdouble* z) {
-        const std::vector<cdouble> seg(z, z + N);
-        const Mat<double> E = tone_energy(g, seg, n, g.m);
+        const Mat<double> E = tone_energy(g, z, n, g.m);
         std::vector<double> vk(kr.size()), vu(ur.size());
         for (std::size_t i = 0; i < kr.size(); ++i) vk[i] = sc(E[kr[i]][known[kr[i]]], known[kr[i]]);
         for (std::size_t i = 0; i < ur.size(); ++i) {
             const double* e = E[ur[i]];
-            double mx = *std::max_element(e, e + g.m) * w;
-            if (!tg.flat()) {
+            double mx;
+            if (tg.flat()) {
+                mx = *std::max_element(e, e + g.m) * w;
+            } else {
                 mx = sc(e[0], 0);
                 for (int k = 1; k < g.m; ++k) mx = std::max(mx, sc(e[k], k));
             }
@@ -1646,13 +1683,7 @@ std::pair<std::int64_t, double> refine(const Grid& g, std::span<const double> x,
         // whose phase repeats every FS / sf samples: one sincos per table entry, not per sample per CFO.
         std::vector<cdouble> z[5];
         z[2].assign(M, 0.0);
-        const double w0 = (-2 * PI) * (g.f0 + f);
-        for (std::int64_t q = 0; q < M; ++q) {
-            const std::int64_t t = a0 + q;
-            if (t < 0 || t >= len) continue;
-            const double arg = w0 * (static_cast<double>(t) / FS);
-            z[2][q] = {x[t] * std::cos(arg), x[t] * std::sin(arg)};
-        }
+        mix_reanchored(x, a0, static_cast<std::size_t>(M), g.f0 + f, z[2].data());
         const double P = FS / sf;
         const std::int64_t Lt = (P == std::floor(P) && P <= static_cast<double>(M)) ? static_cast<std::int64_t>(P) : M;
         std::vector<cdouble> tab(Lt);
@@ -1663,8 +1694,10 @@ std::pair<std::int64_t, double> refine(const Grid& g, std::span<const double> x,
         const double cyc = (-2 * PI) * std::fmod(sf * static_cast<double>(a0) / FS, 1.0);
         const cdouble c0{std::cos(cyc), std::sin(cyc)};
         for (int j : {-2, -1, 1, 2}) z[j + 2].resize(M);
+        std::int64_t ti = 0;
         for (std::int64_t q = 0; q < M; ++q) {
-            const cdouble r1 = c0 * tab[q % Lt], r2 = r1 * r1, b = z[2][q];
+            const cdouble r1 = c0 * tab[ti], r2 = r1 * r1, b = z[2][q];
+            if (++ti == Lt) ti = 0;
             z[0][q] = b * std::conj(r2);
             z[1][q] = b * std::conj(r1);
             z[3][q] = b * r1;
@@ -1698,12 +1731,30 @@ Received receive(std::span<const double> x, const Lock& lock) {
 Received receive_refined(std::span<const double> x, const Lock& lock, std::pair<std::int64_t, double> at) {
     const Grid& g = grid_of(*lock.spec);
     const auto [s0, cfo] = at;
-    Soft s = soft(g, x, s0, cfo, lock.n_data, lock.dup);
+    if (!coherent(g)) {
+        Soft s = soft(g, x, s0, cfo, lock.n_data, lock.dup);
+        const int n = static_cast<int>(s.slots.size());
+        return Received{lock.spec, n, 1 + lock.dup, lock.dup, std::move(s.slots), std::move(s.E), lock.cfo, lock.start,
+                        lock.header_end, {}, {}, lock.connect_hash};
+    }
+    const Layout L = layout(g, stream_symbols(g, lock.n_data, lock.dup));
+    Mat<cdouble> Z = bins(g, x, s0, L.n, cfo);
+    Mat<double> E_all(static_cast<std::size_t>(L.n), static_cast<std::size_t>(g.m));
+    const std::size_t gl = static_cast<std::size_t>(g.L), gm = static_cast<std::size_t>(g.m);
+    for (std::size_t r = 0; r < static_cast<std::size_t>(L.n); ++r) {
+        for (std::size_t l = static_cast<std::size_t>(g.guard); l < gl; ++l) {
+            const cdouble* zr = Z[r * gl + l];
+            double* er = E_all[r];
+            for (std::size_t k = 0; k < gm; ++k) {
+                const double e = zr[k].real() * zr[k].real() + zr[k].imag() * zr[k].imag();
+                er[k] = l == static_cast<std::size_t>(g.guard) ? e : er[k] + e;
+            }
+        }
+    }
+    Soft s = soft_from_energies(g, E_all, L, lock.n_data, lock.dup);
     const int n = static_cast<int>(s.slots.size());
     Received r{lock.spec, n, 1 + lock.dup, lock.dup, std::move(s.slots), std::move(s.E), lock.cfo, lock.start,
-               lock.header_end, {}, {}, lock.connect_hash};
-    if (!coherent(g)) return r;  // the square law alone (no Z: arq::phy's DD stays off)
-    r.Z = bins(g, x, s0, layout(g, stream_symbols(g, lock.n_data, lock.dup)).n, cfo);
+               lock.header_end, std::move(Z), {}, lock.connect_hash};
     if (coh_ctl())  // the control slots on the coherent metric (sync and header rows known, the rest square-law decided)
         for (int k = 0; k < r.n_ctl_slots; ++k)
             if (!ctl_square(g, r.E, k)) r.soft[k] = dd_soft(r, dd_metric(r, {}, k), k);
@@ -1855,15 +1906,8 @@ bool coh2d() {
 
 Mat<cdouble> bins(const Grid& g, std::span<const double> x, std::int64_t start, int n_sym, double cfo) {
     const std::size_t T = g.T, N = static_cast<std::size_t>(n_sym) * T;
-    const double w = (-2 * PI) * (g.f0 + cfo);
     std::vector<cdouble> z(N);
-    const std::int64_t len = static_cast<std::int64_t>(x.size());
-    for (std::size_t i = 0; i < N; ++i) {
-        const std::int64_t s = start + static_cast<std::int64_t>(i);
-        if (s < 0 || s >= len) continue;
-        const double arg = (w * static_cast<double>(s)) / FS;  // cpm.bins: (-2 pi i (f0 + cfo) idx) / FS
-        z[i] = {x[s] * std::cos(arg), x[s] * std::sin(arg)};
-    }
+    mix_reanchored(x, start, N, g.f0 + cfo, z.data());
     const std::size_t rows = static_cast<std::size_t>(n_sym) * g.L, ns = nsub(g);  // a wide grid: its sub-windows
     const auto F = fft_rows(z, rows, ns);
     Mat<cdouble> out(rows, g.m);
@@ -1944,27 +1988,33 @@ Mat<double> slepian_basis(std::size_t m, std::size_t d_dim, double bw) {
 // cpm._loo_slepian: leave-one-symbol-out (L rows: a wide grid's sub-windows) ridge on the Slepian basis Phi.
 Mat<cdouble> loo_slepian(const Mat<cdouble>& Z, const Mat<double>& Pw, int W, double tau, const Mat<double>& Phi,
                          double lam, std::size_t Ls) {
-    const std::size_t n = Z.rows, m = Z.cols, D = Phi.cols;
+    const std::size_t n = Z.rows, m = Z.cols, D = Phi.cols, tri = D * (D + 1) / 2;
     std::vector<double> kern(W + 1, 0.0);
     for (int l = 1; l <= W; ++l) kern[l] = std::exp(-static_cast<double>(l) / tau);
-    Mat<cdouble> b_row(n, D, 0.0);
-    Mat<double> G_row(n, D * D, 0.0);
+    Mat<double> br_re(n, D, 0.0), br_im(n, D, 0.0);
+    Mat<double> G_tri(n, tri, 0.0);
     for (std::size_t r = 0; r < n; ++r) {
+        double* bre = br_re[r];
+        double* bim = br_im[r];
+        double* gr = G_tri[r];
         for (std::size_t k = 0; k < m; ++k) {
             const double pw = Pw[r][k];
-            const cdouble pwz = pw * Z[r][k];
+            const double zr = pw * Z[r][k].real(), zi = pw * Z[r][k].imag();
             const double* ph = Phi[k];
+            std::size_t idx = 0;
             for (std::size_t a = 0; a < D; ++a) {
-                b_row[r][a] += pwz * ph[a];
-                const double pwa = pw * ph[a];
-                for (std::size_t b = a; b < D; ++b) G_row[r][a * D + b] += pwa * ph[b];
+                const double pha = ph[a];
+                bre[a] += zr * pha;
+                bim[a] += zi * pha;
+                const double pwa = pw * pha;
+                for (std::size_t b = 0; b <= a; ++b) gr[idx++] += pwa * ph[b];
             }
         }
     }
     Mat<cdouble> H(n, m, 0.0);
-    std::vector<double> L(D * D), rhs_re(D), rhs_im(D), c_re(D), c_im(D);
+    std::vector<double> L(D * D), Ltri(tri), rhs_re(D), rhs_im(D), c_re(D), c_im(D);
     for (std::size_t i = 0; i < n; ++i) {
-        std::fill(L.begin(), L.end(), 0.0);
+        std::fill(Ltri.begin(), Ltri.end(), 0.0);
         std::fill(rhs_re.begin(), rhs_re.end(), 0.0);
         std::fill(rhs_im.begin(), rhs_im.end(), 0.0);
         const std::size_t lo = i >= static_cast<std::size_t>(W) ? i - W : 0;
@@ -1972,15 +2022,19 @@ Mat<cdouble> loo_slepian(const Mat<cdouble>& Z, const Mat<double>& Pw, int W, do
         for (std::size_t j = lo; j < hi; ++j) {
             if (j / Ls == i / Ls) continue;
             const double w = kern[j > i ? j - i : i - j];
+            const double* bre = br_re[j];
+            const double* bim = br_im[j];
             for (std::size_t a = 0; a < D; ++a) {
-                rhs_re[a] += w * b_row[j][a].real();
-                rhs_im[a] += w * b_row[j][a].imag();
-                for (std::size_t b = a; b < D; ++b) L[a * D + b] += w * G_row[j][a * D + b];
+                rhs_re[a] += w * bre[a];
+                rhs_im[a] += w * bim[a];
             }
+            const double* gr = G_tri[j];
+            for (std::size_t u = 0; u < tri; ++u) Ltri[u] += w * gr[u];
         }
+        std::size_t idx = 0;
         for (std::size_t a = 0; a < D; ++a) {
+            for (std::size_t b = 0; b <= a; ++b) L[a * D + b] = Ltri[idx++];
             L[a * D + a] += lam;
-            for (std::size_t b = a + 1; b < D; ++b) L[b * D + a] = L[a * D + b];
         }
         // Cholesky LL^T on D x D real SPD matrix L
         for (std::size_t a = 0; a < D; ++a) {
@@ -2064,16 +2118,24 @@ Mat<double> coh_metric_impl(const Mat<cdouble>& Z0, const Mat<double>& P1, int W
     static const Trig400 trig;
     int best_k = 200;
     double best2 = -1.0;
+    std::vector<int> idxs(q.size());
+    for (std::size_t i = 0; i < q.size(); ++i) {
+        int idx = (-200 * dv[i]) % 400;
+        if (idx < 0) idx += 400;
+        idxs[i] = idx;
+    }
     for (int k = 0; k < 401; ++k) {
-        const int kk = k - 200;
         double sr = 0.0, si = 0.0;
         for (std::size_t i = 0; i < q.size(); ++i) {
-            int idx = (kk * dv[i]) % 400;
-            if (idx < 0) idx += 400;
+            const int idx = idxs[i];
             const double cr = trig.c[idx], ci = trig.s[idx];
             const double qr = q[i].real(), qi = q[i].imag();
             sr += cr * qr - ci * qi;
             si += cr * qi + ci * qr;
+            int nxt = idx + dv[i];
+            if (nxt >= 400) nxt -= 400;
+            else if (nxt < 0) nxt += 400;
+            idxs[i] = nxt;
         }
         const double v2 = sr * sr + si * si;
         if (v2 > best2) best2 = v2, best_k = k;
@@ -2166,6 +2228,8 @@ Mat<double> coh_metric_impl(const Mat<cdouble>& Z0, const Mat<double>& P1, int W
         std::vector<double> pw_sum(n, 0.0);
         for (std::size_t r = 0; r < n; ++r)
             for (std::size_t k = 0; k < m; ++k) pwz_sum[r] += Pw[r][k] * Z[r][k], pw_sum[r] += Pw[r][k];
+        std::vector<double> kern_fast(static_cast<std::size_t>(wf) + 1, 0.0);
+        for (int l = 1; l <= wf; ++l) kern_fast[static_cast<std::size_t>(l)] = std::exp(-static_cast<double>(l) / COH2D_FAST_TAU);
         Mat<cdouble> H1(n, m);
         for (std::size_t i = 0; i < n; ++i) {
             cdouble num_v = 0.0;
@@ -2174,7 +2238,7 @@ Mat<double> coh_metric_impl(const Mat<cdouble>& Z0, const Mat<double>& P1, int W
             const std::size_t hi = std::min(n, i + static_cast<std::size_t>(wf) + 1);
             for (std::size_t j = lo; j < hi; ++j) {
                 if (j / L == i / L) continue;
-                const double kw = std::exp(-static_cast<double>(j > i ? j - i : i - j) / COH2D_FAST_TAU);
+                const double kw = kern_fast[j > i ? j - i : i - j];
                 num_v += kw * pwz_sum[j];
                 den_v += kw * pw_sum[j];
             }
