@@ -310,6 +310,12 @@ everywhere (Python too) for A/B runs.
     coherent alone -> either: awgn -19.1 -> -19.0, mpg -12.0 -> -11.8, mpp -15.8 ->
     -15.9, mpd -15.4 -> -16.0, hilat-m -14.2 -> -16.0, hilat-d -10.0 -> -12.4 dB (mean
     power in 2500 Hz). No wrong meaning in either arm.
+  - Sessions (`loss_study`, PEP 5, shift+cpm, seeds 400-415 x 600 s, Python, paired
+    against the coherent score alone; caller sends / callee sends `--callee-sends`):
+    hilat-d -4 +5.8% / +13.9%, +4 +24.4% / +73.5%, +12 +29.9% / +84.3%. Nods heard on
+    hilat-d +12: 82/248 -> 323/324 (callee sends 136/394 -> 329/329). awgn -16/-18,
+    mpp -14/-16, mpg -12, mpd -13, hilat-m -8/0, lowlat-d -4/0: identical sessions, every
+    nod decided the same.
 - **CPU** (`data2g-bench-rx --nod 50`: one search of the ±0.15 s slot, after each of my
   bursts, on the session stage): x86 desktop 4 ms (C++), 6-13 ms (Python); Raspberry
   Pi 4 10.6-11 ms (17.6 ms with the governor still ramping), whether a nod is there or
