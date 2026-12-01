@@ -508,10 +508,10 @@ void bind_modem(py::module_& m) {
         if (known) {
             const auto start = (*known)["start"].cast<std::int64_t>();
             const auto cfo = (*known)["cfo"].cast<double>();
-            const auto& sp = spec_of((*known)["spec"]);
+            const auto* sp = &spec_of((*known)["spec"]);
             const int n_cw = (*known)["n_cw"].cast<int>();
             py::gil_scoped_release nogil;
-            r = mo::receive_known(view(x), start, cfo, sp, n_cw);
+            r = mo::receive_known(view(x), start, cfo, *sp, n_cw);
         } else {
             py::gil_scoped_release nogil;
             r = mo::receive(view(x), bs, a ? &*a : nullptr, head, c ? &*c : nullptr, partial);

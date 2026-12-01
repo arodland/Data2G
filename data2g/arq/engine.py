@@ -1027,7 +1027,7 @@ class Engine:
                 if frames is not None:  # a broadcast burst: not the session's
                     self.kiss_rx += frames
                     continue
-            if self._cq(rx, ev, t):
+            if self._cq(rx, ev):
                 continue
             if not ours and rx.converged(0) and self.session.foreign(rx):
                 # a whole codeword under another key: its measurements and
@@ -1150,7 +1150,7 @@ class Engine:
             return [b] if b is not None else None
         return link.next_bursts()
 
-    def _cq(self, rx, ev: dict | None = None, t: float = 0.0) -> bool:
+    def _cq(self, rx, ev: dict | None = None) -> bool:
         """A CQ frame (notified: CQFRAME call cap), an ID frame (ID call key)
         or, on FM, a ping (_ping)? Then nothing else to do."""
         first = rx.decode(0, B.ctl_mask(0, 0, 0), 0, None)

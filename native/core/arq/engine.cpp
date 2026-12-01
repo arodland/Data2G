@@ -1578,7 +1578,7 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
             return;
         }
     }
-    if (cq(rx, &ev, t)) return;
+    if (cq(rx, &ev)) return;
     // a whole codeword under another key: its measurements and its loss are not my peer's
     if (!ours && rx.converged(0, false) && session_->foreign(rx)) {
         log_write(LOG, INFO, format("RX %s x%d: another station's", rx.submode().c_str(), rx.n_cw()));
@@ -1631,7 +1631,7 @@ std::vector<TxBurstPtr> Engine::kiss_burst(std::int64_t k, bool busy) {
 // A CQ frame (notified: CQFRAME call cap) or an ID frame (ID call key)? Then
 // nothing else to do. A malformed one (docs/arq.md §4) is dropped as if it
 // had not decoded.
-bool Engine::cq(ModemRx& rx, const receiver::BurstEvent* ev, double t) {
+bool Engine::cq(ModemRx& rx, const receiver::BurstEvent* ev) {
     const auto first = rx.decode(0, ctl_mask(0, 0, 0), 0, nullptr);
     if (!first) return false;
     const Core core = Core::unpack(*first);
