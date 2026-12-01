@@ -1,12 +1,13 @@
 #include "arq/policy.hpp"
 
 #include <algorithm>
-#include <tuple>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <set>
 #include <stdexcept>
+#include <tuple>
 
 #include "cpm/cpm.hpp"
 #include "dsp/dsp.hpp"
@@ -389,9 +390,10 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     {  // every prediction the loops below ask for, in one batch (the weights read once);
        // predicted_at computes any other lazily (the chat size cut, the final pick)
         std::vector<std::tuple<double, double, int>> keys;
+        std::set<std::tuple<double, double, int>> seen;
         auto want = [&](const Mode& s, int n_cw, double boost = 0.0) {
             const auto key = key_of(s, n_cw, boost);
-            if (!memo.count(key) && std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+            if (!memo.count(key) && seen.insert(key).second) keys.push_back(key);
         };
         for (const Mode* s : cands) want(*s, 1);
         for (const Mode* s : data_cands)
@@ -407,10 +409,24 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         }
         std::map<double, std::vector<std::size_t>> by_shift;  // one batch per noise-rule / HARQ-boost shift
         for (std::size_t k = 0; k < keys.size(); ++k) by_shift[std::get<1>(keys[k])].push_back(k);
+        std::vector<Measured> ms;
+        std::vector<std::vector<ModeQuery>> qss;
+        std::vector<const std::vector<std::size_t>*> kss;
+        ms.reserve(by_shift.size());
+        qss.reserve(by_shift.size());
+        kss.reserve(by_shift.size());
         for (const auto& [sh, ks] : by_shift) {
+            ms.push_back(shifted(me, sh));
             std::vector<ModeQuery> qs;
+            qs.reserve(ks.size());
             for (const std::size_t k : ks) qs.push_back({std::get<0>(keys[k]), std::get<2>(keys[k])});
-            const auto got = predict_queries(shifted(me, sh), measured_band, gp, pv ? &*pv : nullptr, gated, qs);
+            qss.push_back(std::move(qs));
+            kss.push_back(&ks);
+        }
+        const auto got_all = predict_queries_batch(ms, measured_band, gp, pv ? &*pv : nullptr, gated, qss);
+        for (std::size_t b = 0; b < kss.size(); ++b) {
+            const auto& ks = *kss[b];
+            const auto& got = got_all[b];
             for (std::size_t j = 0; j < ks.size(); ++j) memo.emplace(keys[ks[j]], got[j]);
         }
     }
