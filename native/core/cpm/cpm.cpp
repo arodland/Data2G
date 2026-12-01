@@ -773,7 +773,8 @@ void CoarseTrack::feed(std::span<const double> buf, std::int64_t off) {
     std::erase_if(header_memo, [&](const HeaderMemo& m) { return m.s < off; });
     const std::size_t nb = static_cast<std::size_t>(g_->m + 2 * extra);
     const std::size_t w = 4 * nb, wr = 2 * nb;
-    for (int ph = 0; ph < 4; ++ph) {
+    pool::parallel_for(4, [&](std::size_t ph_u) {
+        const int ph = static_cast<int>(ph_u);
         auto& s = s_[ph];
         auto& E = E_[ph];
         auto& R = R_[ph];
@@ -792,25 +793,25 @@ void CoarseTrack::feed(std::span<const double> buf, std::int64_t off) {
             s = first;
         }
         const std::int64_t nxt = *s + static_cast<std::int64_t>(E.size() / w) * T;
-        if (end - nxt < T) continue;
+        if (end - nxt < T) return;
         if (keep_raw_) {
             Mat<double> raw4;
             auto [e_new, r_new] = coarse_powers(*g_, buf.subspan(static_cast<std::size_t>(nxt - off)), extra, &raw4);
             P_[ph].insert(P_[ph].end(), raw4.data.begin(), raw4.data.end());
             E.insert(E.end(), e_new.data.begin(), e_new.data.end());
             R.insert(R.end(), r_new.data.begin(), r_new.data.end());
-            continue;
+            return;
         }
         std::vector<double> got_e, got_r;
         if (source_ && sourced(nxt, (end - nxt) / T, got_e, got_r)) {
             E.insert(E.end(), got_e.begin(), got_e.end());
             R.insert(R.end(), got_r.begin(), got_r.end());
-            continue;
+            return;
         }
         auto [e_new, r_new] = coarse_powers(*g_, buf.subspan(static_cast<std::size_t>(nxt - off)), extra);
         E.insert(E.end(), e_new.data.begin(), e_new.data.end());
         R.insert(R.end(), r_new.data.begin(), r_new.data.end());
-    }
+    });
 }
 
 std::vector<std::pair<std::int64_t, Mat<double>>> CoarseTrack::rows(std::int64_t a, std::int64_t b) const {

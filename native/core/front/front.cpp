@@ -139,23 +139,32 @@ std::pair<std::int64_t, double> refine(const cpm::Grid& g, std::span<const std::
     return {std::get<1>(best), std::get<2>(best)};
 }
 
-std::vector<Hit> scan(std::span<const double> x, std::int64_t lo, std::int64_t hi) {
+std::vector<Hit> scan(std::span<const double> x, std::int64_t lo, std::int64_t hi,
+                      const std::array<const cpm::CoarseTrack*, 2>* tracks, std::int64_t x0) {
     const std::int64_t len = static_cast<std::int64_t>(x.size());
     if (hi < 0) hi = len;
     std::vector<Hit> out;
     const auto tpl = templates();
-    for (const cpm::Grid* g : {&OFDM_GRID, &floor_grid()}) {
+    const cpm::Grid* const grids[2] = {&OFDM_GRID, &floor_grid()};
+    for (int gi = 0; gi < 2; ++gi) {
+        const cpm::Grid* g = grids[gi];
         const int extra = static_cast<int>(std::ceil(REACH_HZ / g->rate)), T = g->T;
         const std::size_t nb = static_cast<std::size_t>(g->m + 2 * extra);
         const std::int64_t a = std::max<std::int64_t>(0, lo - T);
         const std::int64_t b = std::min(len, hi + (FRONT_LEN + 1) * static_cast<std::int64_t>(T));
-        const auto seg = x.subspan(static_cast<std::size_t>(a), static_cast<std::size_t>(std::max<std::int64_t>(0, b - a)));
-        std::vector<std::pair<int, Mat<double>>> rows(4);  // per timing phase: its offset in seg, coarse_rows
-        pool::parallel_for(4, [&](std::size_t ph) {
-            const std::size_t off = static_cast<std::size_t>(static_cast<int>(ph) * T / 4);
-            rows[ph] = {static_cast<int>(off), off < seg.size() ? cpm::coarse_rows(*g, seg.subspan(off), extra)
-                                                                : Mat<double>(0, 4 * nb)};
-        });
+        std::vector<std::pair<std::int64_t, Mat<double>>> rows;  // per timing phase: its offset in seg, coarse_rows
+        if (tracks && (*tracks)[static_cast<std::size_t>(gi)] && ((x0 + a) % (T / 4)) == 0) {
+            rows = (*tracks)[static_cast<std::size_t>(gi)]->rows(x0 + a, x0 + b);
+        } else {
+            const auto seg =
+                x.subspan(static_cast<std::size_t>(a), static_cast<std::size_t>(std::max<std::int64_t>(0, b - a)));
+            rows.resize(4);
+            pool::parallel_for(4, [&](std::size_t ph) {
+                const std::size_t off = static_cast<std::size_t>(static_cast<int>(ph) * T / 4);
+                rows[ph] = {static_cast<std::int64_t>(off),
+                            off < seg.size() ? cpm::coarse_rows(*g, seg.subspan(off), extra) : Mat<double>(0, 4 * nb)};
+            });
+        }
         const int nd = 2 * extra + 1;
         std::vector<double> acc(static_cast<std::size_t>(nd));
         for (const auto& t : tpl) {
