@@ -243,6 +243,7 @@ jobs:
         with:
           key: ccache-asan
           max-size: 500M
+          save: ${{ github.ref == 'refs/heads/master' }}
       # C++ only: no module (ASan inside CPython reports CPython), no
       # Hamlib (prebuilt, uninstrumented), no Qt (not installed here, so
       # the host and Qt audio are skipped by AUTO; their logic lives in the
@@ -274,6 +275,7 @@ jobs:
         with:
           key: ccache-tsan
           max-size: 500M
+          save: ${{ github.ref == 'refs/heads/master' }}
       # The runner kernel's 32-bit mmap randomization puts mappings where
       # TSan's shadow memory must go ("unexpected memory mapping").
       - name: Make room for TSan's shadow memory

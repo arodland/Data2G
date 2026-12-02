@@ -58,8 +58,8 @@ jobs:
         with:
           path: native/.deps
           key: deps-linux-armhf-${{ hashFiles('native/cmake/*.cmake', 'tools/make_installer.sh') }}
-      - name: Cache ccache
-        uses: actions/cache@v6
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
         with:
           path: ~/.ccache
           key: ccache-linux-armhf-${{ github.run_id }}
@@ -117,6 +117,12 @@ jobs:
               file -L "$f" | tee /dev/stderr | grep -q "ELF 32-bit LSB.*ARM"
             done
           '
+      - name: Save ccache
+        if: github.ref == 'refs/heads/master'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.ccache
+          key: ccache-linux-armhf-${{ github.run_id }}
       - uses: actions/upload-artifact@v7
         with:
           path: ${{ env.pkg }}.tar.gz
@@ -266,6 +272,7 @@ jobs:
         with:
           key: ccache-${{ matrix.label }}
           max-size: 500M
+          save: ${{ github.ref == 'refs/heads/master' }}
       # MSVC on PATH before CMake looks for a compiler. Otherwise Ninja finds
       # the runner's MinGW and builds a .pyd CPython cannot load ("DLL load
       # failed", nothing else).
