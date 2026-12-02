@@ -29,6 +29,9 @@ from scipy.signal import firwin
 
 from . import config, constellation, equalizer, hfchannel, modem
 from .config import (
+    ANALYTIC_MARGIN,
+    ANALYTIC_MIN,
+    ANALYTIC_SEG,
     DATA_SYMS_PER_FRAME,
     DEMOD_BACKOFF,
     FCENTER,
@@ -68,6 +71,18 @@ def _analytic(x: torch.Tensor) -> torch.Tensor:
     return torch.fft.ifft(torch.fft.fft(x) * h)
 
 
+def _analytic_tx(x: torch.Tensor) -> torch.Tensor:
+    """waveform.dsp.analytic along the last axis: whole-signal below ANALYTIC_MIN, else its blocks."""
+    n = x.shape[-1]
+    if n < ANALYTIC_MIN:
+        return _analytic(x)
+    m, keep = ANALYTIC_MARGIN, ANALYTIC_SEG - 2 * ANALYTIC_MARGIN
+    nb = -(-n // keep)
+    p = torch.nn.functional.pad(x, (m, nb * keep + m - n))
+    z = _analytic(p.unfold(-1, ANALYTIC_SEG, keep))[..., m:m + keep]
+    return z.reshape(*x.shape[:-1], nb * keep)[..., :n]
+
+
 class BurstChannel:
     def __init__(self, spec: SubmodeSpec, n_frames: int, device="cpu", dtype=torch.float32,
                  clip_setting: tuple | None = None, clip_consts: tuple | None = None):
@@ -81,7 +96,12 @@ class BurstChannel:
         cs = clip_setting or (spec.headroom, b.spec.clip_overshoot, spec.ace)
         self.headroom, self.overshoot, self.ace = cs[0], cs[1], tuple(cs[2]) if len(cs) > 2 else ()
         self.clip_consts = clip_consts or spec.clip
+        self.ace_gain = None
         if self.ace:
+            # config.ace_gain's measured gains where this clip setting has them (modem.ace_projector's)
+            table = config.ace_gain(spec.name, self.headroom, self.overshoot, self.ace)
+            if table is not None:
+                self.ace_gain = torch.tensor(table, dtype=dtype, device=device)
             win, full = modem.ace_cells(spec, n_frames)
             self.ace_win, self.ace_full = torch.tensor(win, device=device), torch.tensor(full, device=device)
             pts = constellation.load(spec.constellation)
@@ -120,11 +140,14 @@ class BurstChannel:
                                         for s in self.sent.split(32)])
         return self.tx_condition(x)
 
-    def _ace(self, x: torch.Tensor) -> torch.Tensor:
-        """modem.ace_projector, batched."""
+    def _ace(self, x: torch.Tensor, i: int) -> torch.Tensor:
+        """modem.ace_projector, batched; `i` the projection pass."""
         X = self.sent
         got = (2.0 / M) * torch.einsum("bjm,mc->bjc", x[:, self.ace_win].to(self.cdtype), self.mod[NCP:].conj())
-        g = (torch.sum(X.conj() * got, dim=1).real / torch.sum(X.abs() ** 2, dim=1))[:, None, :]
+        if self.ace_gain is not None and i < len(self.ace_gain):
+            g = self.ace_gain[i][None, None, :]
+        else:
+            g = (torch.sum(X.conj() * got, dim=1).real / torch.sum(X.abs() ** 2, dim=1))[:, None, :]
         new = constellation.ace_project(got, g * X, self.sent_dirs)
         x = x.clone()
         x[:, self.ace_full] += torch.einsum("bjc,nc->bjn", new - got, self.mod).real
@@ -144,15 +167,16 @@ class BurstChannel:
         power = x[:, act].pow(2).mean(dim=1, keepdim=True)
         thresh = torch.sqrt(2 * power) * 10 ** (self.headroom / 20)
         for i, k in enumerate(list(self.overshoot) + list(self.ace)):
-            z = _analytic(x)
+            z = _analytic_tx(x)
             scale = torch.clamp(thresh / z.abs().clamp_min(1e-12), max=1.0)
             if k != 1.0:
                 scale = scale**k
             x = (z * scale).real
             x = self._filter(x)
             if self.ace and i < len(self.overshoot):
-                x = self._ace(x)
-        return x / x[:, act].pow(2).mean(dim=1, keepdim=True).sqrt()
+                x = self._ace(x, i)
+        # HF: by the input's power (dsp.tx_condition by_input, as modem.modulate_bits), FM: the output's
+        return x / (power if config.PROFILE != "fm" else x[:, act].pow(2).mean(dim=1, keepdim=True)).sqrt()
 
     # --- channel --------------------------------------------------------
     def _taps(self, b: int, n: int, spread: float, g: torch.Generator) -> torch.Tensor:

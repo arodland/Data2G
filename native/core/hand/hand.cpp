@@ -15,6 +15,7 @@
 #include "cpm/cpm.hpp"
 #include "dsp/dsp.hpp"
 #include "dsp/fft.hpp"
+#include "waveform/dsp.hpp"
 #include "polar/polar.hpp"
 #include "tables/hand.hpp"
 
@@ -342,8 +343,7 @@ std::vector<double> tx_audio(int tag, std::uint64_t payload, int channel, double
             x[n] = (z[n] * std::exp(dsp::cdouble(0.0, 2 * std::numbers::pi * (c - std::floor(c))))).real();
         }
     }
-    double peak = 0.0;
-    for (const auto& z : dsp::hilbert(x)) peak = std::max(peak, std::abs(z));
+    const double peak = waveform::envelope_peak(x);
     for (double& v : x) v /= peak;
     return x;
 }

@@ -69,6 +69,10 @@ def test_tx_audio(native, pure):
             continue
         b, _ = ofdm_burst(name, n, rv=1)
         close(native.phy.tx_audio(b), PHY.tx_audio(b))
+        x = PHY.tx_audio(b)  # the sound card's: the mode's fixed level, then the limiter (#412)
+        close(native.phy.full_scale(x, b), PHY.full_scale(x, b))
+        close(native.phy.full_scale(x), PHY.full_scale(x))
+        close(native.phy.full_scale(x * 1.5, b), PHY.full_scale(x * 1.5, b))  # the limiter at work
     for name in ("fsk8r50-r1/2", "fsk32r62-r1/3"):
         spec = cpm.SPECS[name]
         ctl = bytes(codes.payload_bytes(cpm.CTL[spec.grid]))
@@ -77,10 +81,38 @@ def test_tx_audio(native, pure):
             slots += [Slot(data_mask(0, i, 3), 0, bytes([i]) * codes.payload_bytes(spec)) for i in range(2)]
             b = TxBurst(spec.name, slots, 0, cap)
             close(native.phy.tx_audio(b), PHY.tx_audio(b))
+            x = PHY.tx_audio(b)
+            close(native.phy.full_scale(x, b), PHY.full_scale(x, b))
     PHY._peak_db.cache_clear()  # tests that patch tx_audio (test_engine) may have filled it
     for name in PHY.MODES:
         for cap in range(3):
             assert native.arq.peak_db(name, cap) == PHY.peak_db(name, cap)
+
+
+@pytest.mark.hf_only("FM builds every burst whole (one fixed scale over its output RMS)")
+def test_tx_stream_is_full_scale_of_tx_audio(native, pure):
+    """Streaming TX (#412): the sound card's audio built a chunk at a time equals full_scale(tx_audio), and a
+    long burst's first second is ready before the rest is built."""
+    for name, n in (("qpsk-r1/2", 13), ("n10-16qam-r3/4", 8), ("w48-256l-r5/8", 30), ("qpsk-r1/2", 1)):
+        b, _ = ofdm_burst(name, n)
+        got, readies = native.phy.tx_stream(b, 8000)
+        close(got, PHY.full_scale(PHY.tx_audio(b), b))
+        assert readies[0] < len(got) and readies[-1] == len(got)
+    for name, cap in (("fsk32r62-r1/2", 0), ("fsk16r25-r1/2", 1)):
+        spec = cpm.SPECS[name]
+        ctl = bytes(codes.payload_bytes(cpm.CTL[spec.grid]))
+        slots = [Slot(ctl_mask(0, 0, 3), 0, ctl), Slot(ctl_mask(0, 0, 3), 1, ctl)]
+        slots += [Slot(data_mask(0, i, 3), 0, bytes([i]) * codes.payload_bytes(spec)) for i in range(4)]
+        b = TxBurst(spec.name, slots, 0, cap)
+        got, readies = native.phy.tx_stream(b, 8000)
+        close(got, PHY.full_scale(PHY.tx_audio(b), b))
+        assert readies[0] < len(got)
+    for name, n in (("w48-16qam-r1/2", 5), ("w48-16qam-r3/4", 26)):  # ACE: its measured gains (config.ace_gain)
+        b, _ = ofdm_burst(name, n)
+        got, readies = native.phy.tx_stream(b, 8000)
+        close(got, PHY.full_scale(PHY.tx_audio(b), b))
+        assert readies[0] < len(got)
+
 
 
 def test_soft_bits_and_measure(native, pure):

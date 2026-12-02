@@ -39,7 +39,7 @@ The operator transmits; the tool never keys anything.
 
 1. Make the WAV at the sound card's rate (`--rate 48000` for most cards).
 2. Set the TX audio level as for Data2G itself: the file's bursts peak at
-   full scale (envelope peak 1.0, as `engine.Engine._start_tx` sends them),
+   full scale (envelope peak 1.0; `engine.Engine._start_tx` sends a session's at most ~0.7 dB under),
    so set the level where ALC just stops acting, at the rig's data
    power. Each burst is constant peak power, like a live session.
 3. Key the rig and play the file. Either hold PTT for the whole file

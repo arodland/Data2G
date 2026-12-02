@@ -346,7 +346,8 @@ Engine::Engine(std::string call, EngineConfig cfg, EngineHooks hooks)
                       : std::make_shared<DefaultRng>(cfg_.seed ? *cfg_.seed : std::random_device{}())),
       accept_(receive_accept(cfg_.min_header_score)),
       receiver_(accept_, all_grids()),
-      ptt_delay_(static_cast<std::int64_t>(cfg_.ptt_delay_s * config::FS)) {
+      ptt_delay_(static_cast<std::int64_t>(cfg_.ptt_delay_s * config::FS)),
+      tx_prebuffer_(cfg_.tx_prebuffer_s) {
     if (!cfg_.record_dir.empty()) rec_.emplace(cfg_.record_dir, call_, cfg_.record_async);
     receiver_.sense = true;  // data2g_on_air: BUSY (channel_busy) and the KISS hold (kiss_burst)
     hand::slot_ms();  // a bad DATA2G_HAND_SLOT_MS throws here, not in a round
@@ -921,7 +922,7 @@ Engine::Done Engine::process(Block& b) {
                 static const TxBurstPtr marker = std::make_shared<const TxBurst>(TxBurst{.submode = "hand"});
                 log_write(LOG, INFO, format("TX hand %d", ht.channel));
                 const std::size_t len = ht.audio.size();
-                tx_ = Tx{marker, std::move(ht.audio), 0};
+                tx_ = Tx{marker, std::make_shared<TxBuffer>(std::move(ht.audio)), 0};
                 tx_kiss_ = true;  // nobody's session: no reply timer
                 cw_plan({marker}, {len - static_cast<std::size_t>(ptt_delay_)}, t);  // a Hand is covered by CW planning like any other transmission; start_tx's length convention: the PTT delay prefix apart
                 hand_event("HAND SENT " + std::to_string(ht.channel));
@@ -934,12 +935,20 @@ Engine::Done Engine::process(Block& b) {
         }
     }
     if (tx_) {
-        if (tx_->pos == 0) d.out.tx_burst = std::make_shared<const std::vector<double>>(tx_->audio);
-        const auto n = std::min<std::size_t>(static_cast<std::size_t>(k), tx_->audio.size() - tx_->pos);
-        std::copy_n(tx_->audio.begin() + static_cast<std::ptrdiff_t>(tx_->pos), n, d.out.audio.begin());
+        const TxBuffer& a = *tx_->audio;
+        if (tx_->pos == 0) d.out.tx_burst = tx_->audio;
+        const auto n = std::min<std::size_t>(static_cast<std::size_t>(k), a.size() - tx_->pos);
+        if (a.ready() < tx_->pos + n) {  // the build fell behind the air: wait for it (the burst's own audio)
+            ++tx_build_waits_;
+            log_write(LOG, WARNING, format("tx build behind playback at %.2f s of %.2f s", static_cast<double>(tx_->pos) / config::FS,
+                                           static_cast<double>(a.size()) / config::FS));
+            while (!a.wait(tx_->pos + n, std::chrono::seconds(1)))  // it always ends: the builder publishes all
+                log_write(LOG, WARNING, "tx build still behind playback");
+        }
+        std::copy_n(a.view().begin() + static_cast<std::ptrdiff_t>(tx_->pos), n, d.out.audio.begin());
         tx_->pos += n;
         d.sound = true;
-        if (tx_->pos >= tx_->audio.size()) {
+        if (tx_->pos >= a.size()) {
             const TxBurstPtr sent = tx_->burst;
             tx_.reset();
             noise_.mark(now(), now() + static_cast<double>(n) / config::FS + receiver::NoiseProfile::RECOVER_S);
@@ -1252,7 +1261,7 @@ void Engine::hand_ref_set(int id, double end_s, double cfo, double snr) { hand_r
 void Engine::test_tx(const std::string& submode, std::vector<double> audio) {
     auto b = std::make_shared<TxBurst>();
     b->submode = submode;
-    tx_ = Tx{std::move(b), std::move(audio), 0};
+    tx_ = Tx{std::move(b), std::make_shared<TxBuffer>(std::move(audio)), 0};
 }
 
 std::optional<std::pair<std::int64_t, int>> Engine::hand_tx() const {
@@ -1627,20 +1636,71 @@ bool Engine::cq(ModemRx& rx, const receiver::BurstEvent* ev, double t) {
 }
 
 void Engine::start_tx(const std::vector<TxBurstPtr>& bursts, double t, const TxBurstPtr& main) {
-    Tx tx{main, std::vector<double>(static_cast<std::size_t>(ptt_delay_), 0.0), 0};
+    // The PTT delay and the bursts ahead of the first that streams are built now; that one and all after it
+    // on the TxBuffer's thread, from the first's start (streaming TX, #412: the engine keys once enough is).
+    struct Part {
+        std::unique_ptr<waveform::TxStream> stream;
+        std::vector<double> whole;
+    };
+    auto parts = std::make_shared<std::vector<Part>>();
+    std::vector<double> head(static_cast<std::size_t>(ptt_delay_), 0.0);
+    std::size_t total = head.size();
     std::vector<std::size_t> lens;
+    const bool stream = tx_prebuffer_.load() > 0;
+    const auto add = [&](std::vector<double> x) {
+        lens.push_back(x.size());
+        total += x.size();
+        if (parts->empty()) head.insert(head.end(), x.begin(), x.end());
+        else parts->push_back({nullptr, std::move(x)});
+    };
     for (const auto& b : bursts) {
         if (b->submode == "cw") {  // built at the bursts' peak; not the tx_audio seam's (a Python phy.tx_audio)
-            const auto x = tone_scale(cwid::audio(b->cw_text, b->cw_wpm));
-            tx.audio.insert(tx.audio.end(), x.begin(), x.end());
-            lens.push_back(x.size());
+            add(tone_scale(cwid::audio(b->cw_text, b->cw_wpm)));
             continue;
         }
-        const auto x = full_scale(tx_audio(*b));  // phy.py full_scale: HF envelope peak, FM one fixed scale
-        tx.audio.insert(tx.audio.end(), x.begin(), x.end());
-        lens.push_back(x.size());
+        if (auto s = stream ? tx_stream(*b) : nullptr) {
+            lens.push_back(s->size());
+            total += s->size();
+            parts->push_back({std::move(s), {}});
+        } else {
+            add(full_scale(tx_audio(*b), b.get()));  // phy.py full_scale: HF the mode's level, FM one fixed scale
+        }
         if (on_send_) on_send_(b);
     }
+    Tx tx{main, nullptr, 0};
+    if (parts->empty()) {
+        tx.audio = std::make_shared<TxBuffer>(std::move(head));
+    } else {
+        const std::size_t start = head.size();
+        tx.audio = std::make_shared<TxBuffer>(std::move(head), total, [parts, start](TxBuffer& buf) {
+            constexpr std::size_t CHUNK = config::FS / 4;  // published a quarter second at a time
+            const auto out = buf.fill();
+            std::size_t at = start;
+            for (auto& p : *parts) {
+                if (buf.cancelled()) return;
+                if (!p.stream) {
+                    std::copy(p.whole.begin(), p.whole.end(), out.begin() + static_cast<std::ptrdiff_t>(at));
+                    buf.publish(at += p.whole.size());
+                    continue;
+                }
+                auto& s = *p.stream;
+                for (std::size_t done = 0; done < s.size() && !buf.cancelled();) {
+                    const std::size_t r = s.produce(done + CHUNK);
+                    std::copy(s.output().begin() + static_cast<std::ptrdiff_t>(done), s.output().begin() + static_cast<std::ptrdiff_t>(r),
+                              out.begin() + static_cast<std::ptrdiff_t>(at + done));
+                    done = r;
+                    buf.publish(at + done);
+                }
+                at += s.size();
+            }
+        });
+    }
+    // Keyed once the PTT delay and tx_prebuffer_s are built (streaming TX, #412): waited for here, as a whole
+    // burst's build always was, so PTT, the CW plan and the recorder's times all start on this block.
+    const std::size_t need = std::min(total, static_cast<std::size_t>(ptt_delay_) +
+                                                 static_cast<std::size_t>(tx_prebuffer_.load() * config::FS));
+    while (!tx.audio->wait(need, std::chrono::seconds(1)))  // it always ends: the builder publishes all
+        log_write(LOG, WARNING, "tx build: waiting for the prebuffer");
     cw_plan(bursts, lens, t);
     if (rec_) {
         // one event per burst, at its own start: the first's seconds include

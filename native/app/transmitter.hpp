@@ -22,6 +22,7 @@
 #include <thread>
 #include <vector>
 
+#include "arq/tx_buffer.hpp"
 #include "rig/keyer.hpp"
 
 namespace data2g::audio {
@@ -45,7 +46,8 @@ public:
 
     // Queued behind what is playing. `behind_s`: how far the engine's clock (its burst's first sample) is
     // behind real time now.
-    void submit(std::shared_ptr<const std::vector<double>> burst, double behind_s = 0.0);
+    // `burst` may still be building (streaming TX, #412): fed as its samples come ready.
+    void submit(std::shared_ptr<const arq::TxBuffer> burst, double behind_s = 0.0);
     // ABORT, or the engine dying: what is playing stops (the FIFO is flushed, PTT drops) and what is queued is dropped.
     void abort();
     // The thread joined; PTT is off when it returns. Idempotent.
@@ -65,7 +67,7 @@ private:
     void run();
 
     struct Job {
-        std::shared_ptr<const std::vector<double>> audio;
+        std::shared_ptr<const arq::TxBuffer> audio;
         unsigned generation;  // an abort moves the generation on: older jobs are dropped, a playing one stops
         std::chrono::steady_clock::time_point engine_t;  // real time of the burst's first sample by the engine's clock
     };

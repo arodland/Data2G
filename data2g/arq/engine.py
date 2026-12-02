@@ -1151,7 +1151,7 @@ class Engine:
     def _start_tx(self, bursts: list, t: float, main: B.TxBurst):
         """Bursts back to back on one PTT (an ID frame with a session's
         burst). `main`: the one the session is told has gone, when all have."""
-        # envelope peak at full scale: the modem's unit-RMS audio peaks at 2-3,
+        # envelope peak at full scale (PHY.full_scale: HF, the mode's level): the modem's audio peaks at 2-3,
         # and a sound card clips at 1 (the audio loopback found 64-QAM bursts
         # wrecked). The envelope, not the samples: w48's crests fall up to
         # 1.8 dB between 8 kHz samples, which went out over full scale (clipped
@@ -1159,7 +1159,7 @@ class Engine:
         # A CW ID is built at that peak.
         xs = [cwid.audio(b.text, b.wpm) if isinstance(b, cwid.CwBurst) else PHY.tx_audio(b) for b in bursts]
         audio = np.concatenate([np.zeros(self.ptt_delay)] + [
-            PHY.tone_scale(x) if isinstance(b, cwid.CwBurst) else PHY.full_scale(x) for b, x in zip(bursts, xs)])
+            PHY.tone_scale(x) if isinstance(b, cwid.CwBurst) else PHY.full_scale(x, b) for b, x in zip(bursts, xs)])
         self._cw_plan(bursts, [len(x) for x in xs], t)
         self.tx = [main, audio, 0]
         if self.rec:

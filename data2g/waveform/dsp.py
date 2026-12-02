@@ -5,9 +5,11 @@
 - freq_correct: remove a CFO from baseband.
 - tx_condition: envelope clip and filter, the last TX step (modem's OFDM
   bursts, cpm.bandpass).
+- analytic: the TX side's analytic signal, in overlap-save blocks.
 - papr_db: envelope peak-to-average, for tests and studies.
-- envelope, active_power: Python only, for the channel simulator
-  (hfchannel's SNRs) and arq/phy.peak_db (frozen into generated tables).
+- envelope (TX: analytic's), active_power (exact): Python only, for the
+  channel simulator (hfchannel's SNRs) and arq/phy.peak_db (frozen into
+  generated tables).
 """
 
 from math import gcd
@@ -16,7 +18,7 @@ from typing import Sequence
 import numpy as np
 from scipy import signal
 
-from ..config import CLIP_OVERSHOOT, FS, FCENTER, TX_BANDPASS, TX_FILTER_TAPS
+from ..config import ANALYTIC_MARGIN, ANALYTIC_MIN, ANALYTIC_SEG, CLIP_OVERSHOOT, FS, FCENTER, TX_BANDPASS, TX_FILTER_TAPS
 
 # The heterodyne is exactly periodic: FCENTER/FS reduces to 3/16, so
 # there are only 16 distinct phasors, and `n` never has to reach exp()
@@ -79,6 +81,7 @@ def tx_condition(
     bandpass: tuple[float, float] = TX_BANDPASS,
     project=None,
     closing: Sequence[float] = (),
+    by_input: bool = False,
 ) -> np.ndarray:
     """Envelope clip-and-filter for PAPR (PEP) control.
 
@@ -99,6 +102,12 @@ def tx_condition(
     each pass, the data cells go back into their allowed regions; then the
     `closing` passes (overshoot per pass) clip and filter again, so the
     peak holds.
+
+    Returns unit RMS (over `active`); with `by_input`, scaled by the input's
+    RMS instead, so the clip threshold lands at sqrt(2) * 10^(headroom/20)
+    whatever the burst (clip_level): HF's full_scale sets its gain from that
+    before the burst is built (streaming TX, #412). The output then sits
+    under unit RMS by what the clipper and filter remove (16qam-r1/2: 2.5 dB).
     """
     # Data2G: power (and the final level) over `active` only, so the
     # lead-in/out silence does not pull the threshold down. SSTVAE uses
@@ -111,7 +120,7 @@ def tx_condition(
     thresh = np.sqrt(2 * power) * 10 ** (clip_headroom_db / 20)
     taps = signal.firwin(TX_FILTER_TAPS, bandpass, fs=FS, pass_zero=False)
     for i, k in enumerate(list(overshoot) + list(closing) if project else overshoot):
-        z = signal.hilbert(x)
+        z = analytic(x)
         mag = np.abs(z)
         scale = np.minimum(1.0, thresh / np.maximum(mag, 1e-12))
         if k != 1.0:
@@ -120,18 +129,38 @@ def tx_condition(
         x = np.convolve(x, taps, mode="same")
         if project and i < len(overshoot):
             x = project(x)
-    return x / np.sqrt(np.mean(x[active] ** 2))
+    return x / np.sqrt(power if by_input else np.mean(x[active] ** 2))
+
+
+def clip_level(clip_headroom_db: float) -> float:
+    """tx_condition(by_input=True)'s clip threshold: an envelope level, in its output's units."""
+    return float(np.sqrt(2) * 10 ** (clip_headroom_db / 20))
+
+
+def analytic(x: np.ndarray) -> np.ndarray:
+    """Real audio's analytic signal for the TX chain: scipy.signal.hilbert
+    below ANALYTIC_MIN samples, else in overlap-save blocks (ANALYTIC_SEG)."""
+    n = len(x)
+    if n < ANALYTIC_MIN:
+        return signal.hilbert(x)
+    keep = ANALYTIC_SEG - 2 * ANALYTIC_MARGIN
+    nb = -(-n // keep)
+    p = np.zeros(nb * keep + 2 * ANALYTIC_MARGIN)
+    p[ANALYTIC_MARGIN:ANALYTIC_MARGIN + n] = x
+    idx = np.arange(nb)[:, None] * keep + np.arange(ANALYTIC_SEG)
+    z = signal.hilbert(p[idx], axis=1)[:, ANALYTIC_MARGIN:ANALYTIC_MARGIN + keep]
+    return z.reshape(-1)[:n]
 
 
 def envelope(x: np.ndarray) -> np.ndarray:
-    """Real passband audio's envelope, |analytic signal|."""
-    return np.abs(signal.hilbert(x))
+    """Real passband audio's envelope as the TX chain sees it, |analytic(x)|."""
+    return np.abs(analytic(x))
 
 
 def active_power(x: np.ndarray) -> float:
     """Mean power over the active portion (envelope above 10% of the
     overall RMS), so lead-in/out silence doesn't skew it."""
-    env = envelope(x)
+    env = np.abs(signal.hilbert(x))  # exact: the channel simulator's SNRs
     active = env > 0.1 * np.sqrt(np.mean(x**2))
     return float(np.mean(x[active] ** 2) if active.any() else np.mean(x**2))
 

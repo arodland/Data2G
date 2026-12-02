@@ -22,7 +22,9 @@
 #include "generated/config.hpp"
 #include "generated/modem.hpp"
 #include "modem/timing.hpp"
+#include "tables/predictor.hpp"
 #include "util/mat.hpp"
+#include "waveform/tx_stream.hpp"
 #include "waveform/sync.hpp"
 
 namespace data2g::modem {
@@ -87,6 +89,16 @@ void set_tx_path(std::string_view path);  // throws std::invalid_argument unless
 // config::FM_MIC_GAIN). rvs empty: all 0.
 std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads, const Spec& spec,
                              std::span<const int> rvs = {}, std::string_view tx_path = {});
+// modem.full_level: HF, the envelope level of a burst's audio (modulate_bits) sent at full scale
+// (arq::full_scale): its clip threshold plus the mode's TX regrowth.
+double full_level(const Spec& spec);
+// config.ace_gain: the mode's measured ACE clip gains at its clip setting, nullptr if none (the projector then
+// estimates them from the burst, which can't stream).
+const tables::AceGain* ace_gain(const Spec& spec);
+// The sound card's audio of modulate_bits (HF, mic path), scaled by `gain` (arq::full_scale's) and built a
+// piece at a time (waveform::TxStream, streaming TX #412); nullptr where it can't stream (FM, ACE without a
+// measured gain (ace_gain), a short burst): build it whole.
+std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits, const Spec& spec, double gain);
 // Coded bits in burst order (codes::spread) -> unit-RMS audio.
 std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec& spec,
                                   std::string_view tx_path = {});
