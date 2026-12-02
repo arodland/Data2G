@@ -158,15 +158,27 @@ std::vector<double> tone_scale(std::vector<double> x) {
     return x;
 }
 
-std::vector<double> full_scale(std::vector<double> x) {
+std::vector<double> full_scale(std::vector<double> x, const TxBurst* burst) {
     if constexpr (config::PROFILE == "fm") {
         for (double& v : x) v = std::clamp(v / config::FM_TX_PEAK, -1.0, 1.0);
         return x;
     }
-    // the envelope, not the samples: w48's crests fall up to 1.8 dB between samples
-    const double peak = waveform::envelope_peak(x);
-    for (double& v : x) v /= peak;
+    if (!burst || burst->nod || !waveform::tx_regrowth_db(burst->submode, burst->cap)) {
+        // the envelope, not the samples: w48's crests fall up to 1.8 dB between samples
+        const double peak = waveform::envelope_peak(x);
+        for (double& v : x) v /= peak;
+        return x;
+    }
+    const double g = 1.0 / full_level(*burst);
+    for (double& v : x) v *= g;
+    const auto z = waveform::analytic(x);  // the limiter: an envelope past full scale back to it
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] *= std::min(1.0, 1.0 / std::max(std::abs(z[i]), 1e-12));
     return x;
+}
+
+double full_level(const TxBurst& burst) {
+    const Mode& md = mode_at(burst.submode);
+    return md.is_cpm() ? cpm::full_level(*md.cpm, burst.cap) : modem::full_level(*md.ofdm);
 }
 
 std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std::optional<double> level) {

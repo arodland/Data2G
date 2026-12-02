@@ -5,6 +5,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
+#include <string_view>
 #include <limits>
 #include <span>
 #include <utility>
@@ -38,13 +40,27 @@ double envelope_peak(std::span<const double> x);
 // per `overshoot` factor, each a clip of the analytic signal's magnitude
 // (scale ** k) and the firwin(TX_FILTER_TAPS, bandpass) filter; with `project`, it
 // runs after each of those passes, then the `closing` passes. Power, and
-// the final unit-RMS level, over x[active_lo, active_hi) only.
+// the final unit-RMS level, over x[active_lo, active_hi) only; with
+// `by_input`, scaled by the input's RMS instead, the clip threshold then at
+// clip_level(clip_headroom_db) whatever the burst (HF, streaming TX #412).
 std::vector<double> tx_condition(std::span<const double> x, double clip_headroom_db,
                                  std::span<const double> overshoot = config::CLIP_OVERSHOOT,
                                  std::size_t active_lo = 0,
                                  std::size_t active_hi = std::numeric_limits<std::size_t>::max(),
                                  std::pair<double, double> bandpass = {config::TX_BANDPASS[0], config::TX_BANDPASS[1]},
-                                 const Projector& project = {}, std::span<const double> closing = {});
+                                 const Projector& project = {}, std::span<const double> closing = {},
+                                 bool by_input = false);
+
+// dsp.clip_level: tx_condition(by_input)'s clip threshold, an envelope level in its output's units.
+double clip_level(double clip_headroom_db);
+
+// config.tx_regrowth_db: the mode's TX envelope regrowth past its clip threshold at this bandwidth
+// cap (codes_data/tx_regrowth.json); nullopt for a mode not measured. tx_regrowth_db_of: required.
+std::optional<double> tx_regrowth_db(std::string_view mode, int cap = 0);
+double tx_regrowth_db_of(std::string_view mode, int cap = 0);
+// config.tx_front_db: a front's envelope peak over its burst's clip threshold, the median regrowth
+// (a typical burst's peak); throws for a mode not measured.
+double tx_front_db(std::string_view mode, int cap = 0);
 
 // Envelope (PEP) peak-to-average power ratio, dB.
 double papr_db(std::span<const double> x);

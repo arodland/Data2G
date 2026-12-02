@@ -124,13 +124,28 @@ def _peak_db(submode: str, cap: int) -> float:
     return round(float(10 * np.log10(np.max(dsp.envelope(x) ** 2) / 2 / dsp.active_power(x))), 3)
 
 
-def full_scale(x: np.ndarray) -> np.ndarray:
-    """A burst's unit-RMS audio for the sound card. HF: its envelope peak at
-    full scale (PEP limited; arq.engine._start_tx's reasons). FM: one fixed
-    scale for every burst, so modes keep their levels (config.FM_TX_PEAK)."""
+def full_scale(x: np.ndarray, burst=None) -> np.ndarray:
+    """A burst's audio (tx_audio) for the sound card. FM: one fixed scale for
+    every burst, so modes keep their levels (config.FM_TX_PEAK). HF (PEP
+    limited; arq.engine._start_tx's reasons): a data burst's full_level at
+    full scale, a gain known before the burst is built (streaming TX, #412),
+    then an envelope limiter at full scale for a peak past the mode's
+    measured regrowth; without `burst`, a nod, or a mode not measured
+    (config.tx_regrowth_db), its own envelope peak."""
     if PROFILE == "fm":
         return np.clip(x / FM_TX_PEAK, -1.0, 1.0)
-    return x / np.max(dsp.envelope(x))
+    if burst is None or getattr(burst, "nod", None) is not None or \
+            config.tx_regrowth_db(burst.submode, burst.cap) is None:
+        return x / np.max(dsp.envelope(x))
+    y = x / full_level(burst)
+    return y * np.minimum(1.0, 1.0 / np.maximum(dsp.envelope(y), 1e-12))
+
+
+def full_level(burst) -> float:
+    """HF: the envelope level of tx_audio(burst) that full_scale sends at full scale (modem.full_level,
+    cpm.full_level: its clip threshold plus the mode's TX regrowth)."""
+    spec = MODES[burst.submode]
+    return cpm.full_level(spec, burst.cap) if is_cpm(spec) else modem.full_level(spec)
 
 
 def tone_scale(x: np.ndarray) -> np.ndarray:

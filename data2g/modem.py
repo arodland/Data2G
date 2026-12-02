@@ -631,20 +631,32 @@ def modulate(payloads: list[bytes], submode: str | SubmodeSpec, rvs=None, tx_pat
 
 def with_front(y: np.ndarray, spec: SubmodeSpec) -> np.ndarray:
     """A burst's audio as sent: under the universal front (data2g.front, HF), its sync band's front ahead of the
-    lead-in, PEP-equal (the burst's envelope peak: front.tones_ahead). modulate_bits stays front-free for the measurements that read its
+    lead-in at a typical burst's peak (front_level: front.tones_ahead). modulate_bits stays front-free for the measurements that read its
     output at fixed offsets (_sc_cal)."""
     from . import front
 
     if not front.ENABLED or config.PROFILE != "hf":
         return y
     pat = front.FAMILY[front.band_front(spec.sync_band)]
-    return np.concatenate([front.tones_ahead(front.OFDM_GRID, pat, y), y])
+    return np.concatenate([front.tones_ahead(front.OFDM_GRID, pat, front_level(spec)), y])
+
+
+def full_level(spec: SubmodeSpec) -> float:
+    """HF: the envelope level of a burst's audio (modulate_bits, unit input RMS) that goes out at full
+    scale (arq.phy.full_scale): its clip threshold plus the mode's TX regrowth (config.tx_regrowth_db)."""
+    return dsp.clip_level(spec.headroom) * 10 ** (config.tx_regrowth_db(spec.name) / 20)
+
+
+def front_level(spec: SubmodeSpec) -> float:
+    """HF: a front's envelope peak in the same units: a typical burst's peak (config.tx_front_db)."""
+    return dsp.clip_level(spec.headroom) * 10 ** (config.tx_front_db(spec.name) / 20)
 
 
 def modulate_bits(bits: np.ndarray, spec: SubmodeSpec, tx_path: str | None = None,
                   connect_hash: int | None = None) -> np.ndarray:
     """Coded bits in burst order (whole codewords, after `codes.spread`)
-    -> unit-RMS audio. The codec-free half of `modulate`, for
+    -> audio: HF at unit RMS before the clipper (~2.5 dB under after it and the TX filter;
+    its clip level fixed: full_level), FM unit RMS. The codec-free half of `modulate`, for
     measurements that send raw bits."""
     b = ofdm.band(spec.band)
     pts = constellation.load(spec.constellation)
@@ -667,7 +679,7 @@ def modulate_bits(bits: np.ndarray, spec: SubmodeSpec, tx_path: str | None = Non
     y = dsp.tx_condition(
         x, headroom, b.spec.clip_overshoot,
         active=slice(LEADIN_SAMPLES, len(x) - LEADOUT_SAMPLES), bandpass=BANDS[spec.sync_band].tx_bandpass,
-        project=project, closing=closing,
+        project=project, closing=closing, by_input=not fm,  # HF: the clip level fixed (full_level)
     )
     if not fm:
         return y

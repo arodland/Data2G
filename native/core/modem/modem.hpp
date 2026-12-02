@@ -103,8 +103,13 @@ std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads
                              std::span<const int> rvs = {}, std::string_view tx_path = {},
                              std::optional<int> connect_hash = std::nullopt);
 // modem.with_front: under the universal front (front::enabled(), HF) the sync band's front ahead of the lead-in,
-// PEP-equal (y's peak). modulate adds it; modulate_bits stays front-free (_sc_cal reads it at fixed offsets).
+// at a typical burst's peak (front_level). modulate adds it; modulate_bits stays front-free (_sc_cal reads it at fixed offsets).
 std::vector<double> with_front(std::vector<double> y, const Spec& spec);
+// modem.full_level: HF, the envelope level of a burst's audio (modulate_bits) sent at full scale
+// (arq::full_scale): its clip threshold plus the mode's TX regrowth.
+double full_level(const Spec& spec);
+// modem.front_level: a front's envelope peak in the same units, a typical burst's peak.
+double front_level(const Spec& spec);
 // Coded bits in burst order (codes::spread) -> unit-RMS audio.
 std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec& spec,
                                   std::string_view tx_path = {}, std::optional<int> connect_hash = std::nullopt);

@@ -17,6 +17,7 @@ def substitutions(native):
 
     P, K = native.phy, native.kisslink
     py_rx, py_tx, py_soft, py_measure, py_data_mer = PHY.ModemRx, PHY.tx_audio, PHY.soft_bits, PHY.measure, PHY.data_mer
+    py_full = PHY.full_scale
     watched = ("decode_raw", "decode_buffer", "decode_buffer_raw", "decode_posterior", "decode_llrs", "payloads", "check", "combine", "flip",
                "encode", "encode_info", "descramble")
 
@@ -81,6 +82,9 @@ def substitutions(native):
         return (P.tx_audio(burst, tx_path or modem.TX_PATH, level) if burst.submode in modes.MODES
                 else py_tx(burst, tx_path=tx_path, level=level))
 
+    def full_scale(x, burst=None):
+        return P.full_scale(x, burst) if burst is None or burst.submode in modes.MODES else py_full(x, burst)
+
     def soft_bits(r):
         return P.soft_bits(r) if own(r["spec"]) else py_soft(r)
 
@@ -100,6 +104,7 @@ def substitutions(native):
     return {
         (PHY, "mask_value"): P.mask_value,
         (PHY, "tx_audio"): tx_audio,
+        (PHY, "full_scale"): full_scale,
         (PHY, "soft_bits"): soft_bits,
         (PHY, "measure"): measure,
         (PHY, "data_mer"): lambda r, coded_bits, measured: P.data_mer(r, coded_bits, measured) if own(r["spec"]) else py_data_mer(r, coded_bits, measured),

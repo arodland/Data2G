@@ -83,19 +83,19 @@ def band_front(sync_band: str) -> int:
 
 
 def tones_audio(g: cpm.Grid, sym, peak: float) -> np.ndarray:
-    """Constant-envelope tones (cpm.tones) scaled to `peak` (tones_ahead sets it from a burst's envelope)."""
+    """Constant-envelope tones (cpm.tones) scaled to `peak` (tones_ahead sets it to a typical burst's peak)."""
     x = cpm.tones(g, np.asarray(sym))
     return x * (peak / np.sqrt(2))
 
 
-def tones_ahead(g: cpm.Grid, sym, y: np.ndarray) -> np.ndarray:
-    """A front's audio (tones_audio) to go ahead of burst audio `y`, its envelope peak y's (dsp.envelope, as
-    arq.phy.full_scale measures it): the burst then goes out at its own level. A front set at y's sample peak
-    rippled past y's envelope at its tone changes (n10-256l-r3/4: 0.7%, the whole burst 0.06 dB down)."""
+def tones_ahead(g: cpm.Grid, sym, peak: float) -> np.ndarray:
+    """A front's audio (tones_audio) to go ahead of a burst, its envelope peak `peak`: a typical burst's peak
+    (modem.front_level, cpm.front_level), known before the burst is built (streaming TX, #412). Set by the envelope, not the sample peak: a front set at the sample
+    peak rippled past it at its tone changes (n10-256l-r3/4: 0.7%)."""
     from .waveform import dsp
 
     a = tones_audio(g, sym, 1.0)
-    return a * (float(np.max(dsp.envelope(y))) / float(np.max(dsp.envelope(a))))
+    return a * (peak / float(np.max(dsp.envelope(a))))
 
 
 def ofdm_samples() -> int:

@@ -591,7 +591,8 @@ std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec
     // FM flat path: sent unclipped from 16-QAM up (a headroom no burst reaches)
     const double headroom = fm && path == "flat" && pts.m >= config::FM_FLAT_NOCLIP_BITS ? 40.0 : spec.headroom;
     auto y = waveform::tx_condition(x, headroom, b.spec->clip_overshoot, LEADIN_SAMPLES, x.size() - LEADOUT_SAMPLES,
-                                    waveform::band(spec.sync_band).tx_bandpass(), project, spec.ace);
+                                    waveform::band(spec.sync_band).tx_bandpass(), project, spec.ace,
+                                    !fm);  // HF: the clip level fixed (full_level)
     if (!fm) return y;
     if (path == "mic") {
         const double g = config::FM_MIC_GAIN[static_cast<size_t>(pts.m)];
@@ -639,9 +640,18 @@ std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads
 
 std::vector<double> with_front(std::vector<double> y, const Spec& spec) {
     if (!front::enabled() || config::PROFILE != "hf") return y;
-    const auto f = front::tones_ahead(front::OFDM_GRID, front::FAMILY[front::band_front(spec.sync_band)], y);
+    const auto f = front::tones_ahead(front::OFDM_GRID, front::FAMILY[front::band_front(spec.sync_band)],
+                                      front_level(spec));
     y.insert(y.begin(), f.begin(), f.end());
     return y;
+}
+
+double full_level(const Spec& spec) {
+    return waveform::clip_level(spec.headroom) * std::pow(10.0, waveform::tx_regrowth_db_of(spec.name) / 20);
+}
+
+double front_level(const Spec& spec) {
+    return waveform::clip_level(spec.headroom) * std::pow(10.0, waveform::tx_front_db(spec.name) / 20);
 }
 
 // --- receive ------------------------------------------------------------------

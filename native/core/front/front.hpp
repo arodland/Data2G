@@ -49,9 +49,9 @@ int ofdm_samples();
 // Constant-envelope tones (cpm::tones) scaled to `peak`: the burst's own peak, so the front is PEP-equal.
 std::vector<double> tones_audio(const cpm::Grid& g, std::span<const std::uint8_t> sym, double peak);
 std::span<const std::uint8_t> light_front(std::string_view grid);
-// front.tones_ahead: a front to go ahead of burst audio y, its envelope peak y's (|hilbert|, as phy::full_scale
-// measures it), so the burst goes out at its own level.
-std::vector<double> tones_ahead(const cpm::Grid& g, std::span<const std::uint8_t> sym, std::span<const double> y);
+// front.tones_ahead: a front to go ahead of a burst, its envelope peak `peak`: a typical burst's peak
+// (modem::front_level, cpm::front_level), known before the burst is built (streaming TX, #412).
+std::vector<double> tones_ahead(const cpm::Grid& g, std::span<const std::uint8_t> sym, double peak);
 int floor_head_samples();
 // A stream scans starts this far behind its newest sample.
 int front_tail();

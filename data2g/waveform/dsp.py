@@ -81,6 +81,7 @@ def tx_condition(
     bandpass: tuple[float, float] = TX_BANDPASS,
     project=None,
     closing: Sequence[float] = (),
+    by_input: bool = False,
 ) -> np.ndarray:
     """Envelope clip-and-filter for PAPR (PEP) control.
 
@@ -101,6 +102,12 @@ def tx_condition(
     each pass, the data cells go back into their allowed regions; then the
     `closing` passes (overshoot per pass) clip and filter again, so the
     peak holds.
+
+    Returns unit RMS (over `active`); with `by_input`, scaled by the input's
+    RMS instead, so the clip threshold lands at sqrt(2) * 10^(headroom/20)
+    whatever the burst (clip_level): HF's full_scale sets its gain from that
+    before the burst is built (streaming TX, #412). The output then sits
+    under unit RMS by what the clipper and filter remove (16qam-r1/2: 2.5 dB).
     """
     # Data2G: power (and the final level) over `active` only, so the
     # lead-in/out silence does not pull the threshold down. SSTVAE uses
@@ -122,7 +129,12 @@ def tx_condition(
         x = np.convolve(x, taps, mode="same")
         if project and i < len(overshoot):
             x = project(x)
-    return x / np.sqrt(np.mean(x[active] ** 2))
+    return x / np.sqrt(power if by_input else np.mean(x[active] ** 2))
+
+
+def clip_level(clip_headroom_db: float) -> float:
+    """tx_condition(by_input=True)'s clip threshold: an envelope level, in its output's units."""
+    return float(np.sqrt(2) * 10 ** (clip_headroom_db / 20))
 
 
 def analytic(x: np.ndarray) -> np.ndarray:

@@ -54,6 +54,7 @@ from itertools import permutations
 
 import numpy as np
 
+from . import config
 from .config import CLIP_OVERSHOOT, FS
 
 PREAMBLE_S = 0.45  # the front sync block
@@ -565,25 +566,45 @@ def tones(g: Grid, sym: np.ndarray, glide: float = 0.0) -> np.ndarray:
     return x
 
 
-def bandpass(g: Grid, x: np.ndarray, cap: int = 0) -> np.ndarray:
-    """The OFDM bands' TX filter over the tones +- the cap's margin, clip and filter (TX_FILTERS)."""
+def bandpass(g: Grid, x: np.ndarray, cap: int = 0, by_input: bool = False) -> np.ndarray:
+    """The OFDM bands' TX filter over the tones +- the cap's margin, clip and filter (TX_FILTERS).
+    `by_input`: dsp.tx_condition's, the clip level fixed (full_level)."""
     from .waveform.dsp import tx_condition
 
     f = tx_filter(g.name, cap)
-    return tx_condition(x, g.clip_db, f.overshoot, bandpass=(g.f0 - f.bp, g.f0 + (g.m - 1) * g.rate + f.bp))
+    return tx_condition(x, g.clip_db, f.overshoot, bandpass=(g.f0 - f.bp, g.f0 + (g.m - 1) * g.rate + f.bp),
+                        by_input=by_input)
+
+
+def full_level(spec: CpmSpec, cap: int = 0) -> float:
+    """HF: the envelope level of modulate's audio that goes out at full scale (arq.phy.full_scale): the
+    grid's clip threshold plus the mode's TX regrowth at this cap (config.tx_regrowth_db)."""
+    from .waveform.dsp import clip_level
+
+    return clip_level(GRIDS[spec.grid].clip_db) * 10 ** (config.tx_regrowth_db(spec.name, cap) / 20)
+
+
+def front_level(spec: CpmSpec, cap: int = 0) -> float:
+    """HF: a LIGHT_GRIDS front's envelope peak in the same units: a typical burst's peak (config.tx_front_db)."""
+    from .waveform.dsp import clip_level
+
+    return clip_level(GRIDS[spec.grid].clip_db) * 10 ** (config.tx_front_db(spec.name, cap) / 20)
 
 
 def modulate(spec: CpmSpec, coded: list, dup: bool, cap: int = 0, connect_hash: int | None = None) -> np.ndarray:
     """Every slot's coded bits (data2g.codes.encode's, mapping order; the
     control codeword first, twice if dup) -> audio, filtered for the
-    bandwidth cap `cap` (TX_FILTERS)."""
+    bandwidth cap `cap` (TX_FILTERS). HF: unit RMS before the clipper, its
+    clip level fixed (full_level); FM: unit RMS."""
     from . import front
 
     g = GRIDS[spec.grid]
+    hf = config.PROFILE != "fm"
     n_data = len(coded) - 1 - dup
     stream = np.concatenate([to_tones(g, c) for c in coded])
     if front.ENABLED and spec.grid not in front.LIGHT_GRIDS:
-        return bandpass(g, _front_audio(spec, stream, n_data, dup, connect_hash, tx_filter(g.name, cap).glide), cap)
+        return bandpass(g, _front_audio(spec, stream, n_data, dup, connect_hash, tx_filter(g.name, cap).glide), cap,
+                        by_input=hf)
     lay = layout(spec.grid, len(stream))
     sym = np.empty(lay.n, int)
     sym[lay.sync_rows] = lay.sync_tones
@@ -591,9 +612,9 @@ def modulate(spec: CpmSpec, coded: list, dup: bool, cap: int = 0, connect_hash: 
     for rows in lay.hdr_rows:
         sym[rows] = h
     sym[lay.data_rows] = stream
-    x = bandpass(g, tones(g, sym, tx_filter(g.name, cap).glide), cap)
-    if front.ENABLED:  # a LIGHT_GRIDS burst: its family front first, at the burst's envelope peak
-        x = np.concatenate([front.tones_ahead(front.OFDM_GRID, front.light_front(spec.grid), x), x])
+    x = bandpass(g, tones(g, sym, tx_filter(g.name, cap).glide), cap, by_input=hf)
+    if front.ENABLED:  # a LIGHT_GRIDS burst: its family front first, at a typical burst's peak (front_level)
+        x = np.concatenate([front.tones_ahead(front.OFDM_GRID, front.light_front(spec.grid), front_level(spec, cap)), x])
     return x
 
 

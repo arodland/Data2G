@@ -93,9 +93,9 @@ std::vector<double> tones_audio(const cpm::Grid& g, std::span<const std::uint8_t
     return x;
 }
 
-std::vector<double> tones_ahead(const cpm::Grid& g, std::span<const std::uint8_t> sym, std::span<const double> y) {
+std::vector<double> tones_ahead(const cpm::Grid& g, std::span<const std::uint8_t> sym, double peak) {
     auto a = tones_audio(g, sym, 1.0);
-    const double k = waveform::envelope_peak(y) / waveform::envelope_peak(a);
+    const double k = peak / waveform::envelope_peak(a);
     for (auto& v : a) v *= k;
     return a;
 }

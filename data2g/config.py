@@ -446,6 +446,44 @@ def _load_clip_table():
 CLIP_OVERSHOOT_TABLE, _CLIP_ENTRIES = _load_clip_table()
 
 
+# HF TX gain (arq.phy.full_scale, streaming TX #412): a burst goes out with its clip threshold
+# (waveform.dsp.clip_level) TX_REGROWTH_DB below full scale, fixed before the burst is built, not
+# from its own envelope peak. Per mode and bandwidth cap (a CPM grid's TX filter is the cap's), the
+# most the TX filter regrows the envelope past the threshold over many bursts:
+# codes_data/tx_regrowth.json, scripts/tx_regrowth.py --write. An envelope limiter takes the rest.
+# A front (data2g.front) goes at the median regrowth (TX_FRONT_DB): a typical burst's own peak, so
+# front and burst keep the levels they had when the front was set from the burst (seed 6 of
+# test_a_separable_spread_is_reported_as_the_joint_search_read_it read a different spread with the
+# front 0.8 dB over the burst's peak).
+def _load_tx_regrowth() -> tuple[dict, dict]:
+    import json
+
+    p = data_path("tx_regrowth.json")
+    if PROFILE != "hf" or not p.exists():  # FM sends one fixed scale (arq.phy.full_scale): none there
+        return {}, {}
+    d = json.loads(p.read_text())
+    return d["regrowth_db"], d["front_db"]
+
+
+_TX_REGROWTH, _TX_FRONT = _load_tx_regrowth()
+
+
+def tx_regrowth_db(mode: str, cap: int = 0) -> float | None:
+    """TX_REGROWTH_DB for a mode (OFDM submode or CPM mode name) and bandwidth cap; None for a mode not
+    measured (the wide-bin toolbox grids': full_scale then uses the burst's own envelope peak)."""
+    r = _TX_REGROWTH.get(mode)
+    return None if r is None else float(r[cap])
+
+
+def tx_front_db(mode: str, cap: int = 0) -> float:
+    """TX_FRONT_DB: a front's envelope peak over its burst's clip threshold, required (KeyError for a
+    mode not measured)."""
+    r = _TX_FRONT.get(mode)
+    if r is None:
+        raise KeyError(f"no TX front level for {mode!r}: run scripts/tx_regrowth.py --write")
+    return float(r[cap])
+
+
 def clip_key(band: str, headroom: float, ace: tuple = (), const: str = "") -> str:
     """codes_data/clip_constants.json's key. Plain clipping looks the same to
     every constellation; ACE depends on the constellation's regions."""

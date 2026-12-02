@@ -198,7 +198,8 @@ class BurstChannel:
             x = self._filter(x)
             if self.ace and i < len(self.overshoot):
                 x = self._ace(x)
-        return x / x[:, act].pow(2).mean(dim=1, keepdim=True).sqrt()
+        # HF: by the input's power (dsp.tx_condition by_input, as modem.modulate_bits), FM: the output's
+        return x / (power if config.PROFILE != "fm" else x[:, act].pow(2).mean(dim=1, keepdim=True)).sqrt()
 
     # --- channel --------------------------------------------------------
     def _taps(self, b: int, n: int, spread: float, g: torch.Generator) -> torch.Tensor:

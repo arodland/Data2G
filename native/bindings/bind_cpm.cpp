@@ -130,9 +130,9 @@ void bind_cpm(py::module_& m) {
         return np(cpm::tx_audio(cspec(s), v, dup, cap, connect_hash));
     }, "cpm.modulate's audio (bandpass included)", py::arg("spec"), py::arg("coded"), py::arg("dup"),
        py::arg("cap") = 0, py::arg("connect_hash") = py::none());
-    c.def("bandpass", [](const std::string& g, const In<double>& x, int cap) {
-        return np(cpm::bandpass(grid(g), view(x), cap));
-    }, py::arg("g"), py::arg("x"), py::arg("cap") = 0);
+    c.def("bandpass", [](const std::string& g, const In<double>& x, int cap, bool by_input) {
+        return np(cpm::bandpass(grid(g), view(x), cap, by_input));
+    }, py::arg("g"), py::arg("x"), py::arg("cap") = 0, py::arg("by_input") = false);
     c.def("energies", [](const std::string& g, const In<double>& x, long start, int n_sym, double cfo, int extra) {
         return np(cpm::energies(grid(g), view(x), start, n_sym, cfo, extra));
     }, py::arg("grid"), py::arg("x"), py::arg("start"), py::arg("n_sym"), py::arg("cfo"), py::arg("extra") = 0);

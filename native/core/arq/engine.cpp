@@ -1685,7 +1685,7 @@ void Engine::start_tx(const std::vector<TxBurstPtr>& bursts, double t, const TxB
             lens.push_back(x.size());
             continue;
         }
-        const auto x = full_scale(tx_audio(*b));  // phy.py full_scale: HF envelope peak, FM one fixed scale
+        const auto x = full_scale(tx_audio(*b), b.get());  // phy.py full_scale: HF the mode's level, FM one fixed scale
         tx.audio.insert(tx.audio.end(), x.begin(), x.end());
         lens.push_back(x.size());
         if (on_send_) on_send_(b);

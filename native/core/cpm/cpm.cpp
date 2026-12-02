@@ -442,10 +442,18 @@ std::vector<double> overshoot(const tables::CpmTxFilter& f) {
     return o;
 }
 
-std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap) {
+std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap, bool by_input) {
     const auto& f = tx_filter(g, cap);
     return waveform::tx_condition(x, g.clip_db, overshoot(f), 0, std::numeric_limits<std::size_t>::max(),
-                                  {g.f0 - f.bp, g.f0 + (g.m - 1) * g.rate + f.bp});
+                                  {g.f0 - f.bp, g.f0 + (g.m - 1) * g.rate + f.bp}, {}, {}, by_input);
+}
+
+double full_level(const Spec& s, int cap) {
+    return waveform::clip_level(grid_of(s).clip_db) * std::pow(10.0, waveform::tx_regrowth_db_of(s.name, cap) / 20);
+}
+
+double front_level(const Spec& s, int cap) {
+    return waveform::clip_level(grid_of(s).clip_db) * std::pow(10.0, waveform::tx_front_db(s.name, cap) / 20);
 }
 
 namespace {
@@ -505,9 +513,9 @@ std::vector<double> front_audio(const Spec& s, const std::vector<int>& stream, i
 std::vector<double> tx_audio(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded, bool dup, int cap,
                              std::optional<int> connect_hash) {
     const Grid& g = grid_of(s);
-    auto x = bandpass(g, modulate(s, coded, dup, cap, connect_hash), cap);
+    auto x = bandpass(g, modulate(s, coded, dup, cap, connect_hash), cap, config::PROFILE != "fm");
     if (!front::enabled() || !front::is_light(g.name)) return x;
-    const auto f = front::tones_ahead(front::OFDM_GRID, front::light_front(g.name), x);
+    const auto f = front::tones_ahead(front::OFDM_GRID, front::light_front(g.name), front_level(s, cap));
     x.insert(x.begin(), f.begin(), f.end());
     return x;
 }
