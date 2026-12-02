@@ -267,6 +267,18 @@ double full_level(const Spec& s, int cap) {
     return waveform::clip_level(grid_of(s).clip_db) * std::pow(10.0, waveform::tx_regrowth_db_of(s.name, cap) / 20);
 }
 
+std::unique_ptr<waveform::TxStream> tx_stream(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded,
+                                              bool dup, int cap, double gain) {
+    if (config::PROFILE != "hf") return nullptr;
+    const Grid& g = grid_of(s);
+    auto x = modulate(s, coded, dup, cap);
+    if (!waveform::TxStream::fits(x.size())) return nullptr;
+    const auto& tf = tx_filter(g, cap);
+    return std::make_unique<waveform::TxStream>(std::move(x), g.clip_db, overshoot(tf), 0, std::numeric_limits<std::size_t>::max(),
+                                                std::make_pair(g.f0 - tf.bp, g.f0 + (g.m - 1) * g.rate + tf.bp),
+                                                std::vector<double>{}, gain);
+}
+
 std::vector<double> modulate(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded, bool dup, int cap) {
     const Grid& g = grid_of(s);
     const int n_data = static_cast<int>(coded.size()) - 1 - dup;

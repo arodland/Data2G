@@ -521,6 +521,23 @@ double full_level(const Spec& spec) {
     return waveform::clip_level(spec.headroom) * std::pow(10.0, waveform::tx_regrowth_db_of(spec.name) / 20);
 }
 
+std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits, const Spec& spec, double gain) {
+    if (config::PROFILE != "hf" || !spec.ace.empty()) return nullptr;  // FM's output RMS, ACE's projector: whole
+    const auto& b = waveform::band(spec.band);
+    const auto sym = constellation::modulate(bits, points_of(spec));
+    const size_t nc = static_cast<size_t>(b.nc());
+    if (sym.size() % (DATA_SYMS_PER_FRAME * nc)) throw std::invalid_argument("tx_stream: not whole frames");
+    Mat<cd> data(sym.size() / nc, nc);
+    data.data = sym;
+    auto x = burst_waveform(data, spec);
+    if (!waveform::TxStream::fits(x.size())) return nullptr;
+    const auto o = b.spec->clip_overshoot;
+    const std::size_t hi = x.size() - LEADOUT_SAMPLES;
+    return std::make_unique<waveform::TxStream>(std::move(x), spec.headroom, std::vector<double>(o.begin(), o.end()),
+                                                LEADIN_SAMPLES, hi, waveform::band(spec.sync_band).tx_bandpass(),
+                                                std::vector<double>{}, gain);
+}
+
 // --- receive ------------------------------------------------------------------
 
 double bin_phase_step(std::span<const cd> h) {

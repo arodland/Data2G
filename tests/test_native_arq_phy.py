@@ -88,6 +88,29 @@ def test_tx_audio(native, pure):
             assert native.arq.peak_db(name, cap) == PHY.peak_db(name, cap)
 
 
+@pytest.mark.hf_only("FM builds every burst whole (one fixed scale over its output RMS)")
+def test_tx_stream_is_full_scale_of_tx_audio(native, pure):
+    """Streaming TX (#412): the sound card's audio built a chunk at a time equals full_scale(tx_audio), and a
+    long burst's first second is ready before the rest is built."""
+    for name, n in (("qpsk-r1/2", 13), ("n10-16qam-r3/4", 8), ("w48-256l-r5/8", 30), ("qpsk-r1/2", 1)):
+        b, _ = ofdm_burst(name, n)
+        got, readies = native.phy.tx_stream(b, 8000)
+        close(got, PHY.full_scale(PHY.tx_audio(b), b))
+        assert readies[0] < len(got) and readies[-1] == len(got)
+    for name, cap in (("fsk32r62-r1/2", 0), ("fsk16r25-r1/2", 1)):
+        spec = cpm.SPECS[name]
+        ctl = bytes(codes.payload_bytes(cpm.CTL[spec.grid]))
+        slots = [Slot(ctl_mask(0, 0, 3), 0, ctl), Slot(ctl_mask(0, 0, 3), 1, ctl)]
+        slots += [Slot(data_mask(0, i, 3), 0, bytes([i]) * codes.payload_bytes(spec)) for i in range(4)]
+        b = TxBurst(spec.name, slots, 0, cap)
+        got, readies = native.phy.tx_stream(b, 8000)
+        close(got, PHY.full_scale(PHY.tx_audio(b), b))
+        assert readies[0] < len(got)
+    b, _ = ofdm_burst("w48-16qam-r1/2", 5)  # ACE: its projector reads the whole burst
+    assert native.phy.tx_stream(b, 8000) is None
+
+
+
 def test_soft_bits_and_measure(native, pure):
     b, _ = ofdm_burst("w48-qpsk-r1/2", 6)
     r = hear(b, snr=4.0, seed=2, fading=FadingPreset("mpd", 2.0, 4.0))

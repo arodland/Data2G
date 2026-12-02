@@ -23,6 +23,7 @@
 #include "generated/modem.hpp"
 #include "modem/timing.hpp"
 #include "util/mat.hpp"
+#include "waveform/tx_stream.hpp"
 #include "waveform/sync.hpp"
 
 namespace data2g::modem {
@@ -90,6 +91,10 @@ std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads
 // modem.full_level: HF, the envelope level of a burst's audio (modulate_bits) sent at full scale
 // (arq::full_scale): its clip threshold plus the mode's TX regrowth.
 double full_level(const Spec& spec);
+// The sound card's audio of modulate_bits (HF, mic path), scaled by `gain` (arq::full_scale's) and built a
+// piece at a time (waveform::TxStream, streaming TX #412); nullptr where it can't stream (FM, ACE, a short
+// burst): build it whole.
+std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits, const Spec& spec, double gain);
 // Coded bits in burst order (codes::spread) -> unit-RMS audio.
 std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec& spec,
                                   std::string_view tx_path = {});
