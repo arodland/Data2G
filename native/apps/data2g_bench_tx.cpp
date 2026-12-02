@@ -1,6 +1,6 @@
 // data2g-bench-tx: time to build a burst's audio (arq::tx_audio: encode, modulate, clip, filter, front) for the
-// longest burst a receiver accepts in each selectable mode: OFDM at receive_accept's codewords (one control, the
-// rest data), CPM a dup control and tables::CPM.max_data data codewords. Two arms: every data codeword at RV 0, and
+// longest burst a receiver accepts in each selectable mode, up to MAX_AIR_S on air: OFDM at receive_accept's codewords
+// (one control, the rest data), CPM a dup control and tables::CPM.max_data data codewords. Two arms: every data codeword at RV 0, and
 // every second one at RV 1 (modes whose rv_cycle > 1). "enc" is codes::encode of the slots alone. Median of --reps.
 //
 //   data2g-bench-tx [--reps N] [--threads N] [--mode NAME]...
@@ -22,6 +22,8 @@
 using namespace data2g;
 using namespace data2g::arq;
 using Steady = std::chrono::steady_clock;
+
+constexpr double MAX_AIR_S = 20.0;  // benchmark cap: longer bursts are not worth timing (the shifter plans up to 12 s)
 
 namespace {
 
@@ -67,6 +69,7 @@ int main(int argc, char** argv) {
             if (it == accept.max_cw.end()) continue;
             n_data = it->second - 1;
         }
+        while (n_data > 0 && burst_seconds(m, n_ctl + n_data, n_ctl == 2) > MAX_AIR_S) --n_data;
         TxBurst b{std::string(m.name)};
         const auto pay = [&](int n) {
             Bytes p(static_cast<std::size_t>(n));

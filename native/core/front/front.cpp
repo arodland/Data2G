@@ -13,6 +13,7 @@
 
 #include "config/config.hpp"
 #include "dsp/dsp.hpp"
+#include "waveform/dsp.hpp"
 #include "util/pool.hpp"
 
 namespace data2g::front {
@@ -92,17 +93,9 @@ std::vector<double> tones_audio(const cpm::Grid& g, std::span<const std::uint8_t
     return x;
 }
 
-namespace {
-double envelope_peak(std::span<const double> x) {
-    double m = 0.0;
-    for (const auto& z : dsp::hilbert(x)) m = std::max(m, std::abs(z));
-    return m;
-}
-}  // namespace
-
 std::vector<double> tones_ahead(const cpm::Grid& g, std::span<const std::uint8_t> sym, std::span<const double> y) {
     auto a = tones_audio(g, sym, 1.0);
-    const double k = envelope_peak(y) / envelope_peak(a);
+    const double k = waveform::envelope_peak(y) / waveform::envelope_peak(a);
     for (auto& v : a) v *= k;
     return a;
 }

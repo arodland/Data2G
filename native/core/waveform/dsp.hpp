@@ -26,6 +26,14 @@ std::vector<cdouble> freq_correct(std::span<const cdouble> z, double f_hz);
 // modem.ace_projector's hook: the data cells back into their regions.
 using Projector = std::function<std::vector<double>(std::span<const double>)>;
 
+// The TX side's analytic signal (dsp.analytic): scipy's whole-signal hilbert below
+// config::ANALYTIC_MIN samples, else overlap-save blocks of ANALYTIC_SEG on a grid from
+// sample 0, each keeping its middle ANALYTIC_SEG - 2 * ANALYTIC_MARGIN.
+std::vector<std::complex<double>> analytic(std::span<const double> x);
+
+// Its envelope's peak, max |analytic(x)| (a burst's PEP level: arq::full_scale, front).
+double envelope_peak(std::span<const double> x);
+
 // Envelope clip-and-filter for PEP control (dsp.tx_condition): one pass
 // per `overshoot` factor, each a clip of the analytic signal's magnitude
 // (scale ** k) and the firwin(TX_FILTER_TAPS, bandpass) filter; with `project`, it

@@ -27,7 +27,7 @@ constexpr CpmSpec ctl_w[] = {
     {"fsk16w125-ctl", "c16w125", "polar", -1, 184, 360, 90, perm_w_2, {}},
 };
 constexpr ModePeak peaks_w[] = {
-    {"fsk16w125-r1/3", {0.465, 0.465, 0.465}},
+    {"fsk16w125-r1/3", {0.466, 0.466, 0.466}},
     {"fsk16w125-r1/2", {0.468, 0.468, 0.468}}};
 
 }  // namespace

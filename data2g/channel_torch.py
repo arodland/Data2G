@@ -29,6 +29,9 @@ from scipy.signal import firwin
 
 from . import config, constellation, equalizer, hfchannel, modem
 from .config import (
+    ANALYTIC_MARGIN,
+    ANALYTIC_MIN,
+    ANALYTIC_SEG,
     DATA_SYMS_PER_FRAME,
     DEMOD_BACKOFF,
     FCENTER,
@@ -66,6 +69,18 @@ def _analytic(x: torch.Tensor) -> torch.Tensor:
     if n % 2 == 0:
         h[n // 2] = 1
     return torch.fft.ifft(torch.fft.fft(x) * h)
+
+
+def _analytic_tx(x: torch.Tensor) -> torch.Tensor:
+    """waveform.dsp.analytic along the last axis: whole-signal below ANALYTIC_MIN, else its blocks."""
+    n = x.shape[-1]
+    if n < ANALYTIC_MIN:
+        return _analytic(x)
+    m, keep = ANALYTIC_MARGIN, ANALYTIC_SEG - 2 * ANALYTIC_MARGIN
+    nb = -(-n // keep)
+    p = torch.nn.functional.pad(x, (m, nb * keep + m - n))
+    z = _analytic(p.unfold(-1, ANALYTIC_SEG, keep))[..., m:m + keep]
+    return z.reshape(*x.shape[:-1], nb * keep)[..., :n]
 
 
 class BurstChannel:
@@ -175,7 +190,7 @@ class BurstChannel:
         power = x[:, act].pow(2).mean(dim=1, keepdim=True)
         thresh = torch.sqrt(2 * power) * 10 ** (self.headroom / 20)
         for i, k in enumerate(list(self.overshoot) + list(self.ace)):
-            z = _analytic(x)
+            z = _analytic_tx(x)
             scale = torch.clamp(thresh / z.abs().clamp_min(1e-12), max=1.0)
             if k != 1.0:
                 scale = scale**k
