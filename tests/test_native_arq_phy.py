@@ -69,6 +69,9 @@ def test_tx_audio(native, pure):
             continue
         b, _ = ofdm_burst(name, n, rv=1)
         close(native.phy.tx_audio(b), PHY.tx_audio(b))
+        x = PHY.tx_audio(b)  # the sound card's: the mode's fixed level, then the limiter (#412)
+        close(native.phy.full_scale(x, b), PHY.full_scale(x, b))
+        close(native.phy.full_scale(x), PHY.full_scale(x))
     for name in ("fsk8r50-r1/2", "fsk32r62-r1/3"):
         spec = cpm.SPECS[name]
         ctl = bytes(codes.payload_bytes(cpm.CTL[spec.grid]))
@@ -77,6 +80,8 @@ def test_tx_audio(native, pure):
             slots += [Slot(data_mask(0, i, 3), 0, bytes([i]) * codes.payload_bytes(spec)) for i in range(2)]
             b = TxBurst(spec.name, slots, 0, cap)
             close(native.phy.tx_audio(b), PHY.tx_audio(b))
+            x = PHY.tx_audio(b)
+            close(native.phy.full_scale(x, b), PHY.full_scale(x, b))
     PHY._peak_db.cache_clear()  # tests that patch tx_audio (test_engine) may have filled it
     for name in PHY.MODES:
         for cap in range(3):

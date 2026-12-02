@@ -439,6 +439,31 @@ def _load_clip_table():
 CLIP_OVERSHOOT_TABLE, _CLIP_ENTRIES = _load_clip_table()
 
 
+# HF TX gain (arq.phy.full_scale, streaming TX #412): a burst goes out with its clip threshold
+# (waveform.dsp.clip_level) TX_REGROWTH_DB below full scale, fixed before the burst is built, not
+# from its own envelope peak. Per mode and bandwidth cap (a CPM grid's TX filter is the cap's), the
+# most the TX filter regrows the envelope past the threshold over many bursts:
+# codes_data/tx_regrowth.json, scripts/tx_regrowth.py --write. An envelope limiter takes the rest.
+def _load_tx_regrowth() -> dict:
+    import json
+
+    p = data_path("tx_regrowth.json")
+    if PROFILE != "hf" or not p.exists():  # FM sends one fixed scale (arq.phy.full_scale): none there
+        return {}
+    return json.loads(p.read_text())["regrowth_db"]
+
+
+_TX_REGROWTH = _load_tx_regrowth()
+
+
+def tx_regrowth_db(mode: str, cap: int = 0) -> float | None:
+    """TX_REGROWTH_DB for a mode (OFDM submode or CPM mode name) and bandwidth cap; None for a mode not
+    measured (full_scale then uses the burst's own envelope peak)."""
+    r = _TX_REGROWTH.get(mode)
+    return None if r is None else float(r[cap])
+
+
+
 def clip_key(band: str, headroom: float, ace: tuple = (), const: str = "") -> str:
     """codes_data/clip_constants.json's key. Plain clipping looks the same to
     every constellation; ACE depends on the constellation's regions."""

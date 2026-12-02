@@ -470,7 +470,8 @@ std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec
     // FM flat path: sent unclipped from 16-QAM up (a headroom no burst reaches)
     const double headroom = fm && path == "flat" && pts.m >= config::FM_FLAT_NOCLIP_BITS ? 40.0 : spec.headroom;
     auto y = waveform::tx_condition(x, headroom, b.spec->clip_overshoot, LEADIN_SAMPLES, x.size() - LEADOUT_SAMPLES,
-                                    waveform::band(spec.sync_band).tx_bandpass(), project, spec.ace);
+                                    waveform::band(spec.sync_band).tx_bandpass(), project, spec.ace,
+                                    !fm);  // HF: the clip level fixed (full_level)
     if (!fm) return y;
     if (path == "mic") {
         const double g = config::FM_MIC_GAIN[static_cast<size_t>(pts.m)];
@@ -514,6 +515,10 @@ std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads
     const auto bits = codes::spread<std::uint8_t>(coded, static_cast<int>(payloads.size()), spec.bits_per_cu,
                                                   spread_group(spec));
     return modulate_bits(bits, spec, tx_path);
+}
+
+double full_level(const Spec& spec) {
+    return waveform::clip_level(spec.headroom) * std::pow(10.0, waveform::tx_regrowth_db_of(spec.name) / 20);
 }
 
 // --- receive ------------------------------------------------------------------

@@ -87,6 +87,9 @@ void set_tx_path(std::string_view path);  // throws std::invalid_argument unless
 // config::FM_MIC_GAIN). rvs empty: all 0.
 std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads, const Spec& spec,
                              std::span<const int> rvs = {}, std::string_view tx_path = {});
+// modem.full_level: HF, the envelope level of a burst's audio (modulate_bits) sent at full scale
+// (arq::full_scale): its clip threshold plus the mode's TX regrowth.
+double full_level(const Spec& spec);
 // Coded bits in burst order (codes::spread) -> unit-RMS audio.
 std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec& spec,
                                   std::string_view tx_path = {});

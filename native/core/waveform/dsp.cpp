@@ -6,8 +6,10 @@
 #include <numbers>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 
 #include "dsp/dsp.hpp"
+#include "tables/predictor.hpp"
 
 namespace data2g::waveform {
 namespace {
@@ -81,7 +83,7 @@ double envelope_peak(std::span<const double> x) {
 
 std::vector<double> tx_condition(std::span<const double> x, double clip_headroom_db, std::span<const double> overshoot,
                                  std::size_t active_lo, std::size_t active_hi, std::pair<double, double> bandpass,
-                                 const Projector& project, std::span<const double> closing) {
+                                 const Projector& project, std::span<const double> closing, bool by_input) {
     active_hi = std::min(active_hi, x.size());
     active_lo = std::min(active_lo, active_hi);
     const auto active = [&](std::span<const double> v) { return v.subspan(active_lo, active_hi - active_lo); };
@@ -113,9 +115,23 @@ std::vector<double> tx_condition(std::span<const double> x, double clip_headroom
         out = dsp::convolve_same(out, taps);
         if (project && i < overshoot.size()) out = project(out);
     }
-    const double rms = std::sqrt(mean_square(active(out)));
+    const double rms = std::sqrt(by_input ? power : mean_square(active(out)));
     for (double& v : out) v /= rms;
     return out;
+}
+
+double clip_level(double clip_headroom_db) { return std::sqrt(2.0) * std::pow(10.0, clip_headroom_db / 20); }
+
+std::optional<double> tx_regrowth_db(std::string_view mode, int cap) {
+    if (cap < 0 || cap > 2) throw std::out_of_range("no bandwidth cap " + std::to_string(cap));
+    for (const auto& r : tables::TX_REGROWTH_DB)
+        if (r.mode == mode) return r.db[cap];
+    return std::nullopt;
+}
+
+double tx_regrowth_db_of(std::string_view mode, int cap) {
+    if (const auto r = tx_regrowth_db(mode, cap)) return *r;
+    throw std::out_of_range("no TX regrowth for " + std::string(mode) + ": run scripts/tx_regrowth.py --write");
 }
 
 double papr_db(std::span<const double> x) {

@@ -4,7 +4,7 @@
 import numpy as np
 import pytest
 
-from data2g import codes, cpm
+from data2g import codes, config, cpm
 from data2g.config import FS
 from data2g.modem import crc6
 
@@ -94,7 +94,9 @@ def test_modulate(native, reference):
                                        atol=1e-12)
             want = ref(reference, "modulate")(spec, coded, dup)
             x = native.cpm.modulate(spec.name, coded, dup)
-            np.testing.assert_allclose(native.cpm.bandpass(g.name, x), want, rtol=0, atol=1e-9)
+            # modulate's audio: HF scaled by the input's power, the clip level fixed (cpm.full_level)
+            np.testing.assert_allclose(native.cpm.bandpass(g.name, x, 0, config.PROFILE != "fm"), want, rtol=0,
+                                       atol=1e-9)
             for cap in (1, 2):  # ARQ phy's TX filter at each bandwidth cap
                 np.testing.assert_allclose(native.cpm.bandpass(g.name, x, cap), ref(reference, "bandpass")(g, x, cap),
                                            rtol=0, atol=1e-9)

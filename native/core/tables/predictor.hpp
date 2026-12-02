@@ -54,6 +54,8 @@ struct ModePeak {
     double db[3];
 };
 extern const std::span<const ModePeak> MODE_PEAK_DB;
+// config.tx_regrowth_db by bandwidth cap, dB (generated/mode_peaks.cpp; empty on FM)
+extern const std::span<const ModePeak> TX_REGROWTH_DB;
 extern const std::span<const std::string_view> OUTCOME_MODES, OUTCOME_BANDS;
 // The data ladder's robustness order (data2g/arq/policy.py MODE_THRESHOLDS):
 // per mode, its 10% codeword failure SNR (dB) on awgn, mpg, mpp, mpd.

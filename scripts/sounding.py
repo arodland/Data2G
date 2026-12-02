@@ -126,7 +126,7 @@ def sequence(call: str, seed: int = 0, reps: int = 2, modes=None) -> tuple[np.nd
                                # where the receiver puts the burst's start: OFDM's preamble, past its lead-in
                                sync_s=(start + (0 if is_cpm(spec) else LEADIN_SAMPLES)) / FS,
                                tx=b, audio=x))
-            parts += [np.zeros(lead), PHY.full_scale(x), np.zeros(int(GAP_S * FS))]  # as the engine sends it
+            parts += [np.zeros(lead), PHY.full_scale(x), np.zeros(int(GAP_S * FS))]  # at its own peak (the engine: up to ~0.7 dB under, #412)
             t += lead + len(x) + int(GAP_S * FS)
     parts.append(cwid.audio(cwid.id_text(call) + " SK"))
     return np.concatenate(parts), bursts

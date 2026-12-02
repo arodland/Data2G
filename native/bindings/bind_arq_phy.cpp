@@ -356,6 +356,11 @@ void bind_arq_phy(py::module_& m) {
         }
         return np(x);
     }, py::arg("burst"), py::arg("tx_path") = py::none(), py::arg("level") = py::none());
+    p.def("full_scale", [](const In<double>& x, const py::object& burst) {
+        const auto b = burst.is_none() ? nullptr : burst_cpp(burst);
+        return np(full_scale(vec(x), b.get()));
+    }, py::arg("x"), py::arg("burst") = py::none());
+    p.def("full_level", [](const py::handle& burst) { return full_level(*burst_cpp(burst)); });
     p.def("soft_bits", [](const py::dict& r) {
         const auto h = heard_of(r);
         return soft_py(h, *soft_bits(h));

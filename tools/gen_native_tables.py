@@ -448,9 +448,18 @@ def mode_peaks_cpp() -> str:
     from data2g.arq.modes import MODES as ALL_MODES
 
     peaks = ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(PHY.peak_db(m, c)) for c in range(3))}}}}}" for m in ALL_MODES)
-    return (HEADER.format(src="data2g/arq/phy.py") + '#include "tables/predictor.hpp"\n\nnamespace data2g::tables {\n\n'
-            f"namespace {{\nconstexpr ModePeak peaks[] = {{\n{peaks}}};\n}}  // namespace\n\n"
-            "const std::span<const ModePeak> MODE_PEAK_DB = peaks;\n\n}  // namespace data2g::tables\n")
+    # config.tx_regrowth_db (codes_data/tx_regrowth.json; FM has none: one fixed TX scale)
+    from data2g import config
+
+    reg = ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(float(v)) for v in ks)}}}}}"
+                      for m, ks in config._TX_REGROWTH.items())
+    regrowth = f"constexpr ModePeak regrowth[] = {{\n{reg}}};\n" if reg else ""
+    return (HEADER.format(src="data2g/arq/phy.py, data2g/codes_data/tx_regrowth.json") +
+            '#include "tables/predictor.hpp"\n\nnamespace data2g::tables {\n\n'
+            f"namespace {{\nconstexpr ModePeak peaks[] = {{\n{peaks}}};\n{regrowth}}}  // namespace\n\n"
+            "const std::span<const ModePeak> MODE_PEAK_DB = peaks;\n"
+            f"const std::span<const ModePeak> TX_REGROWTH_DB{' = regrowth' if reg else ''};\n\n"
+            "}  // namespace data2g::tables\n")
 
 
 FILES["mode_peaks.cpp"] = mode_peaks_cpp

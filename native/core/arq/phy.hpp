@@ -73,9 +73,13 @@ std::uint32_t mask_value(const MaskId& m);
 // times burst.level (or `level`), then the sounding probe if burst.probe (arq/probe); tx_path: FM's
 // (modem::modulate's; default modem's)
 std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path = {}, std::optional<double> level = {});
-// A burst's unit-RMS audio for the sound card (phy.py full_scale): HF, its envelope peak at
-// full scale (PEP limited); FM, one fixed scale (config::FM_TX_PEAK) so modes keep their levels.
-std::vector<double> full_scale(std::vector<double> x);
+// A burst's audio (tx_audio) for the sound card (phy.py full_scale). FM: one fixed scale
+// (config::FM_TX_PEAK) so modes keep their levels. HF (PEP limited): a data burst's full_level at
+// full scale, a gain known before the burst is built (streaming TX, #412), then an envelope
+// limiter at full scale; without `burst`, a nod, or a mode not measured, its own envelope peak.
+std::vector<double> full_scale(std::vector<double> x, const TxBurst* burst = nullptr);
+// phy.py full_level: HF, the envelope level of tx_audio(burst) that full_scale sends at full scale.
+double full_level(const TxBurst& burst);
 // A constant-envelope signal built at peak 1.0 (a CW ID, a Hand) for the sound card
 // (phy.py tone_scale): HF as built; FM, a burst's RMS.
 std::vector<double> tone_scale(std::vector<double> x);
