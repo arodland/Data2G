@@ -177,6 +177,47 @@ void recorder_async(const std::filesystem::path& base) {
     check::is_true(std::equal(a.begin(), a.end(), b.begin()), "async: events in order");
 }
 
+// Streaming TX (#412): with tx_prebuffer_s, PTT rises once that much is built; the blocks are the burst's
+// audio as it is built, the same as a whole-first engine's burst.
+void streamed_tx() {
+    check::current_step = "streamed tx";
+    const std::vector<double> silence(BLOCK, 0.0);
+    const auto send = [&](double prebuffer) {
+        EngineConfig c;
+        c.seed = 3;
+        c.tx_prebuffer_s = prebuffer;
+        Engine e("W1AW", c);
+        e.send_cq("W1AW", 2);
+        std::vector<double> got;
+        std::shared_ptr<const TxBuffer> whole;
+        bool started = false, streams = false;
+        for (int i = 0; i < 400 && !(started && !e.tx()); ++i) {
+            if (!started && e.tx()) streams = arq::tx_stream(*e.tx()->burst) != nullptr;  // this burst's path
+            const auto o = e.step(silence);
+            if (o.tx_burst) {
+                whole = o.tx_burst;
+                started = true;
+                check::is_true(o.ptt, "PTT up with the burst's first block");
+            }
+            if (started) got.insert(got.end(), o.audio.begin(), o.audio.end());  // the last block's step drops PTT
+        }
+        check::is_true(whole != nullptr, "a transmission");
+        check::is_true(whole->wait(whole->size(), std::chrono::seconds(10)), "built");
+        got.resize(std::min(got.size(), whole->size()));
+        check::is_true(got.size() == whole->size() && std::equal(got.begin(), got.end(), whole->view().begin()),
+                       "the blocks are the burst's audio");
+        return std::make_pair(std::vector<double>(whole->view().begin(), whole->view().end()), streams);
+    };
+    const auto [batch, ignored] = send(0.0);
+    const auto [stream, streams] = send(0.2);
+    if (check::hf_only("FM builds every burst whole (one fixed scale over its output RMS)"))
+        check::is_true(streams, "the CQ burst takes the streaming path");
+    check::equal(stream.size(), batch.size(), "the same length");
+    double worst = 0.0;
+    for (std::size_t i = 0; i < std::min(stream.size(), batch.size()); ++i) worst = std::max(worst, std::abs(stream[i] - batch[i]));
+    check::is_true(worst < 1e-9, "the same audio as built whole (" + std::to_string(worst) + ")");
+}
+
 // The engine hands a front end the whole burst when a transmission starts, once, and says when an abort cut it.
 void tx_burst_and_abort() {
     check::current_step = "tx burst and abort";
@@ -671,6 +712,7 @@ int main() {
     units();
     recorder_async(dir / "rec");
     tx_burst_and_abort();
+    streamed_tx();
     noise_rule_config();
     nods_setting();
     busy_sense_setting();

@@ -110,6 +110,7 @@ QVariantMap settings_map(const Args& a) {
     m["output_volume"] = a.output_volume;
     m["ptt_on_delay_ms"] = a.ptt_on_delay_ms;
     m["ptt_off_delay_ms"] = a.ptt_off_delay_ms;
+    m["tx_prebuffer_ms"] = a.tx_prebuffer_ms;
     m["rig"] = a.rig;
     m["rig_model"] = a.rig_model;
     m["rig_baud"] = a.rig_baud;
@@ -148,6 +149,7 @@ Args from_settings(const QVariantMap& m, Args a) {
     a.output_volume = std::min(m.value("output_volume", a.output_volume).toDouble(), 0.0);  // above 0 dB only clips (an older save)
     a.ptt_on_delay_ms = m.value("ptt_on_delay_ms", a.ptt_on_delay_ms).toInt();
     a.ptt_off_delay_ms = m.value("ptt_off_delay_ms", a.ptt_off_delay_ms).toInt();
+    a.tx_prebuffer_ms = std::max(m.value("tx_prebuffer_ms", a.tx_prebuffer_ms).toInt(), 0);
     a.rig = m.value("rig", a.rig).toBool();
     a.rig_model = m.value("rig_model", a.rig_model).toInt();
     a.rig_baud = m.value("rig_baud", a.rig_baud).toInt();
@@ -190,7 +192,8 @@ Args load_settings(QSettings& s, Args base) {
 
 const QStringList LIVE_SETTINGS = {"mycall",          "output_volume",  "ptt_on_delay_ms", "ptt_off_delay_ms", "live_constellation",
                                    "busy_sense",      "noise_rule",     "decoder_effort",  "cw_id",            "cw_wpm",
-                                   "record",          "record_dir",     "nods",            "tx_path"};
+                                   "record",          "record_dir",     "nods",            "tx_path",
+                                   "tx_prebuffer_ms"};
 
 bool needs_restart(const Args& from, const Args& to) {
     QVariantMap live = settings_map(from);

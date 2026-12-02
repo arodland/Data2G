@@ -250,6 +250,7 @@ data2g-host --mycall W1AW --input-device "USB Audio" --output-device "USB Audio"
 
 - **Mode on connect**: Data2G can put the radio in USB or its data mode (USB-D, DIGU, PKT) when it starts. "None" leaves the radio as you set it.
 - **PTT delays**: how long to wait after keying before sending audio (**On**, 100 ms by default) and how long to hold the key after the audio ends (**Off**, 50 ms). Raise the On delay if your radio or amplifier is slow to switch and the start of each transmission is cut off.
+- **Build ahead**: how much of a long transmission Data2G prepares before keying (1000 ms by default; `--tx-prebuffer-ms` on the command line). The rest is prepared while it plays, so a long burst goes on the air sooner on a slow computer such as a Raspberry Pi. Raise it if the log reports "build behind the air"; 0 prepares every transmission completely before keying.
 
 ### TCI
 
@@ -537,7 +538,7 @@ The same settings appear in the GUI's settings dialog (tabs **Station** and **Ri
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
-Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, output volume, PTT delays, decoder effort, noise rule, nods, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
+Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, output volume, PTT delays, build ahead, decoder effort, noise rule, nods, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
 
 The web UI's Settings tab has the same fields on one page:
 

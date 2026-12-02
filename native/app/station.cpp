@@ -324,6 +324,7 @@ bool Station::update(const Args& b) {
         auto& e = *engine_;
         host_->output_volume = b.output_volume;
         e.set_ptt_delay(b.ptt_on_delay_ms / 1000.0);
+        e.set_tx_prebuffer(b.tx_prebuffer_ms / 1000.0);
         e.set_noise_rule(b.noise_rule);
         e.cw_id = b.cw_id;
         e.cw_wpm = b.cw_wpm;
@@ -471,6 +472,7 @@ void Station::start() {
         monitor_ = std::make_unique<MonitorThread>();
         arq::EngineConfig cfg;
         cfg.ptt_delay_s = a_.ptt_on_delay_ms / 1000.0;
+        cfg.tx_prebuffer_s = a_.tx_prebuffer_ms / 1000.0;
         cfg.record_dir = record_path(a_);
         cfg.record_async = true;  // a slow disk must not delay a decode or an ACK
         cfg.min_header_score = a_.min_header_score;

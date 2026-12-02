@@ -4,7 +4,7 @@
 // on the air, and whether A spoke again first (a poll or timeout). For turnaround timing on a slow machine.
 //
 //   data2g-bench-turn [--seconds S] [--hi DB] [--lo DB] [--hi-s S] [--lo-s S] [--threads N] [--seed N]
-//                     [--b-tturn S]
+//                     [--b-tturn S] [--tx-prebuffer S]
 
 #include <algorithm>
 #include <atomic>
@@ -36,7 +36,7 @@ double pct(std::vector<double> v, double p) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    double seconds = 300, hi = 18, lo = 6, hi_s = 40, lo_s = 20, b_tturn = 1.0;
+    double seconds = 300, hi = 18, lo = 6, hi_s = 40, lo_s = 20, b_tturn = 1.0, prebuffer = 0.0;
     int threads = 4;
     unsigned seed = 1;
     for (int i = 1; i < argc; ++i) {
@@ -56,10 +56,11 @@ int main(int argc, char** argv) {
         else if (a == "--threads") threads = static_cast<int>(val());
         else if (a == "--seed") seed = static_cast<unsigned>(val());
         else if (a == "--b-tturn") b_tturn = val();
+        else if (a == "--tx-prebuffer") prebuffer = val();  // streaming TX (#412), both stations; 0: whole first
         else {
             std::fprintf(stderr,
                          "usage: data2g-bench-turn [--seconds S] [--hi DB] [--lo DB] [--hi-s S] [--lo-s S] [--threads N]"
-                         " [--seed N] [--b-tturn S]\n");
+                         " [--seed N] [--b-tturn S] [--tx-prebuffer S]\n");
             return 2;
         }
     }
@@ -68,6 +69,7 @@ int main(int argc, char** argv) {
     ca.seed = seed;
     cb.seed = seed + 1;
     ca.worker = cb.worker = true;
+    ca.tx_prebuffer_s = cb.tx_prebuffer_s = prebuffer;
     Engine a("W1AW", ca), b("K2XYZ", cb);
     // the sessions are the workers': driven by post(), watched from after_block (engine.hpp)
     std::atomic<int> decoded{0}, failed{0};
@@ -98,9 +100,10 @@ int main(int argc, char** argv) {
     std::vector<double> ao(BLOCK, 0.0), bo(BLOCK, 0.0), x(BLOCK);
     std::int64_t n = 0;                      // samples so far
     std::int64_t a_end = -1, a_last = -1;    // A's latest burst's last sample; A's last audible sample
-    std::int64_t b_last = -1;                // B's last audible sample
-    bool a_on = false, b_on = false, waiting = false;
+    std::int64_t b_last = -1, b_end = -1;    // B's last audible sample; its latest burst's last
+    bool a_on = false, b_on = false, waiting = false, a_waiting = false;
     std::vector<double> turn;                // A burst end -> B reply start, s
+    std::vector<double> a_turn;              // B reply end -> A's next burst start, s (A's build: data bursts)
     int a_bursts = 0, a_again = 0, b_bursts = 0;
     const auto t0 = std::chrono::steady_clock::now();
     const int blocks = static_cast<int>(seconds * 10);
@@ -117,6 +120,8 @@ int main(int argc, char** argv) {
             if (ax) {
                 if (!a_on && (a_last < 0 || n - a_last > config::FS / 5)) {
                     ++a_bursts;
+                    if (a_waiting && b_end >= 0) a_turn.push_back(static_cast<double>(n - b_end) / config::FS);
+                    a_waiting = false;
                     if (waiting) ++a_again;  // A spoke again before B answered its last burst
                 }
                 a_on = true;
@@ -136,6 +141,8 @@ int main(int argc, char** argv) {
                 b_last = n;
             } else if (b_on && n - b_last > config::FS / 5) {
                 b_on = false;
+                b_end = b_last;
+                a_waiting = true;
             }
         }
         std::this_thread::sleep_until(t0 + std::chrono::milliseconds(100 * (i + 1)));
@@ -149,9 +156,11 @@ int main(int argc, char** argv) {
         if (v < 3.0) direct.push_back(v);
     std::printf("turn: %.0f s, SNR %g/%g dB (%g s/%g s), B t_turn %.1f s, pool %d: %zu bytes to B (%.0f bps); "
                 "A bursts %d, A again before B's reply %d, B bursts %d; B codewords decoded %d failed %d; "
-                "B direct replies %zu: p50 %.2f p90 %.2f p99 %.2f max %.2f s; later %zu\n",
+                "B direct replies %zu: p50 %.2f p90 %.2f p99 %.2f max %.2f s; later %zu; "
+                "A after B %zu: p50 %.2f p90 %.2f max %.2f s\n",
                 seconds, hi, lo, hi_s, lo_s, b_tturn, threads, got.load(), 8.0 * static_cast<double>(got) / seconds,
                 a_bursts, a_again, b_bursts, decoded.load(), failed.load(), direct.size(), pct(direct, 0.5),
-                pct(direct, 0.9), pct(direct, 0.99), pct(direct, 1.0), turn.size() - direct.size());
+                pct(direct, 0.9), pct(direct, 0.99), pct(direct, 1.0), turn.size() - direct.size(), a_turn.size(),
+                pct(a_turn, 0.5), pct(a_turn, 0.9), pct(a_turn, 1.0));
     return 0;
 }
