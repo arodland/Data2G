@@ -180,8 +180,13 @@ std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
         !waveform::tx_regrowth_db(burst.submode, burst.cap))
         return nullptr;
     const Mode& md = mode_at(burst.submode);
-    const double gain = 1.0 / full_level(burst);
     const std::size_t n = burst.slots.size();
+    // before any encoding: what modem/cpm::tx_stream would turn away (ACE; a burst too short to stream, by its
+    // length without the front, which is never more than its audio's) is built whole by the caller anyway
+    if ((!md.is_cpm() && !md.ofdm->ace.empty()) ||
+        !waveform::TxStream::fits(static_cast<std::size_t>(burst_seconds(md, static_cast<int>(n), false, false) * config::FS)))
+        return nullptr;
+    const double gain = 1.0 / full_level(burst);
     if (md.is_cpm()) {  // as tx_audio
         const auto n_ctl = std::count_if(burst.slots.begin(), burst.slots.end(),
                                          [](const Slot& s) { return s.mask_id.seq >= SEQ_MOD; });
