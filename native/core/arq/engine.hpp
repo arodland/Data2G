@@ -229,7 +229,6 @@ public:
         TxBurstPtr burst;
         std::shared_ptr<TxBuffer> audio;
         std::size_t pos = 0;
-        bool keyed = false;  // PTT up: the PTT delay and tx_prebuffer_s of it were ready
     };
 
     explicit Engine(std::string call, EngineConfig cfg = {}, EngineHooks hooks = {});
@@ -344,6 +343,8 @@ public:
     void set_ptt_delay(double s) { ptt_delay_ = static_cast<std::int64_t>(s * config::FS); }
     // Any thread, from the next transmission: EngineConfig's tx_prebuffer_s.
     void set_tx_prebuffer(double s) { tx_prebuffer_ = s; }
+    // Blocks whose audio was not yet built when it was due (streaming TX: each waited; 0 on a sound host).
+    int tx_build_waits() const { return tx_build_waits_; }
     // Seconds from this engine's sample clock to RF for my own audio: keying, the TX lead, the card's
     // output latency, capture backlog. Any thread (the station's transmit thread measures it per
     // burst); Hand timing allows for it on both ends (engine.py's tx_latency_s, issue #200).
@@ -462,6 +463,7 @@ private:
     receiver::NoiseProfile noise_;  // the passband's noise between bursts (recorded with each burst heard)
     std::atomic<std::int64_t> ptt_delay_;  // set_ptt_delay on the session stage; read on both
     std::atomic<double> tx_prebuffer_;
+    std::atomic<int> tx_build_waits_{0};
     std::atomic<double> tx_latency_{0.0};
     std::chrono::steady_clock::time_point arrived_{};  // the block being processed: Block::arrived
     std::optional<Recorder> rec_;
