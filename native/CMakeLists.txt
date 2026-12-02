@@ -228,6 +228,10 @@ target_link_libraries(data2g-bench-turn PRIVATE data2g_core)
 add_executable(data2g-bench-rx apps/data2g_bench_rx.cpp)
 target_link_libraries(data2g-bench-rx PRIVATE data2g_core)
 
+# data2g-bench-tx: time to build the longest accepted burst's audio, per mode, RV 0 and half RV 1.
+add_executable(data2g-bench-tx apps/data2g_bench_tx.cpp)
+target_link_libraries(data2g-bench-tx PRIVATE data2g_core)
+
 # data2g_station: the runtime both apps share (app/station.*, with its
 # options, TCP servers and plot conversion beside it). Qt Core + Network,
 # never Widgets.
