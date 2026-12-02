@@ -805,9 +805,10 @@ def main():
     ap.add_argument("--cw-id", choices=("off", "add", "only"), default="off",
                     help="CW ID (docs/arq.md §7b): off (ID frames only), add (with them), only (in their place)")
     ap.add_argument("--cw-wpm", type=float, default=20.0, help="CW ID speed, 15-40 wpm")
-    ap.add_argument("--tx-path", choices=modem.TX_PATHS, default="mic",
-                    help="FM profile: the radio's TX audio path, mic (pre-emphasis and limiter; the default) or flat"
-                         " (a 9600 data port): sets the TX tilt, clipping and top-mode levels (config.FM_*)")
+    if PROFILE == "fm":  # HF ignores it
+        ap.add_argument("--tx-path", choices=modem.TX_PATHS, default="mic",
+                        help="the radio's TX audio path, mic (pre-emphasis and limiter; the default) or flat"
+                             " (a 9600 data port): sets the TX tilt, clipping and top-mode levels (config.FM_*)")
     ap.add_argument("--hand-decoder", choices=("full", "cheap"), default="full",
                     help="net control's Hand round: cheap, one fewer candidate and coarser grids, half the CPU"
                          " of a 40-channel round for 0.2-0.4 dB (docs/hand-burst.md)")

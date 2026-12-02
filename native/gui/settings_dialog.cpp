@@ -196,6 +196,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     tx_path_->setCurrentIndex(std::max(0, tx_path_->findData(qs(a.tx_path))));
     tx_path_->setToolTip(tr("The radio's TX audio path, on the FM profile. Mic: the mic input (pre-emphasis and the radio's limiter); the top modes go out quieter. Flat: a 9600 data port; a fixed tilt and no clipping. Mic is safe on either; flat on a mic input overdrives the limiter."));
     station->addRow(tr("TX audio path"), tx_path_);
+    set_row_visible(station, tx_path_, config::PROFILE == "fm");  // HF ignores it
 
     // The noise rule's weight, 0.00-1.50 in 0.01 steps: a detent at the
     // default (1.00) while dragging; 0 is off.

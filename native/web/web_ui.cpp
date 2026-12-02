@@ -333,6 +333,7 @@ QJsonObject WebUi::settings() const {
     QJsonObject o{{"values", QJsonObject::fromVariantMap(app::settings_map(station_->args()))},
                   {"defaults", QJsonObject::fromVariantMap(app::settings_map(app::Args{}))},
                   {"audio_io", qs(station_->args().audio_io)},
+                  {"profile", QString::fromUtf8(config::PROFILE.data(), config::PROFILE.size())},
                   {"live", QJsonArray::fromStringList(app::LIVE_SETTINGS)},  // taken without a restart (Station::update)
                   {"running", station_->running()}};
     QJsonObject choices;

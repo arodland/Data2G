@@ -46,7 +46,11 @@ const char* USAGE =
     "                   [--nods | --no-nods] [--drop-fronts | --no-drop-fronts]\n"
     "                   [--tx-const-env | --no-tx-const-env]\n"
     "                   [--dd-budget S] [--decoder-effort N] [--cw-id {off,add,only}] [--cw-wpm WPM]\n"
-    "                   [--hand-decoder {full,cheap}] [--tx-path {mic,flat}]\n"
+    "                   [--hand-decoder {full,cheap}]";
+// FM only (HF ignores it): between USAGE and USAGE_TAIL.
+const char* USAGE_FM = " [--tx-path {mic,flat}]";
+const char* USAGE_TAIL =
+    "\n"
     "                   [--rig | --no-rig] [--list-rigs] [--rig-model N] [--rig-device DEVICE] [--rig-baud BAUD]\n"
     "                   [--rig-data-bits {default,7,8}] [--rig-stop-bits {default,1,2}]\n"
     "                   [--rig-parity {default,none,odd,even}] [--rig-handshake {default,none,xonxoff,hardware}]\n"
@@ -152,8 +156,12 @@ const char* HELP =
     "                        CFO refinement: under half the CPU of a 40-channel round (0.37 s to 0.16 s on a\n"
     "                        desktop) for 0.2-0.4 dB (docs/hand-burst.md). Only a station running a HAND\n"
     "                        LISTEN round pays it (default full)\n"
-    "  --tx-path {mic,flat}  FM profile: the radio's TX audio path, mic (pre-emphasis and limiter) or flat\n"
-    "                        (a 9600 data port): sets the TX tilt, clipping and top-mode levels (default mic)\n"
+    ;
+// FM only: between HELP and HELP_TAIL.
+const char* HELP_FM =
+    "  --tx-path {mic,flat}  the radio's TX audio path, mic (pre-emphasis and limiter) or flat\n"
+    "                        (a 9600 data port): sets the TX tilt, clipping and top-mode levels (default mic)\n";
+const char* HELP_TAIL =
     "\nrig control (Hamlib, linked in):\n"
     "  --rig, --no-rig       rig control at all; --no-rig: no PTT (default: on)\n"
     "  --list-rigs           Hamlib's rig models: number, manufacturer, model, status\n"
@@ -194,6 +202,10 @@ T number(const std::string& opt, const std::string& v, const char* prog) {
     usage_error("argument " + opt + ": invalid " + (std::is_same_v<T, int> ? "int" : "float") + " value: '" + v + "'", prog);
 }
 
+constexpr bool FM = config::PROFILE == "fm";
+
+std::string usage() { return std::string(USAGE) + (FM ? USAGE_FM : "") + USAGE_TAIL; }
+
 // A program path with a space in it, given unquoted, arrives split over the
 // first arguments: RMS Trimode starts VARA that way. Windows finds the
 // program by trying each longer prefix; this finds where it stopped.
@@ -213,7 +225,7 @@ int first_argument([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
 }  // namespace
 
 void usage_error(const std::string& msg, const char* prog) {
-    std::fprintf(stderr, "usage: %-11s %s%s: error: %s\n", prog, USAGE, prog, msg.c_str());
+    std::fprintf(stderr, "usage: %-11s %s%s: error: %s\n", prog, usage().c_str(), prog, msg.c_str());
     std::exit(2);
 }
 
@@ -302,6 +314,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--rig-retries", [&](auto& o, auto& v) { a.rig_retries = i_(o, v); }},
         {"--rig-poll-interval", [&](auto& o, auto& v) { a.rig_poll_interval = d_(o, v); }},
     };
+    if (!FM) valued.erase("--tx-path");  // HF ignores it
     // The flags on this command line that others depend on (value: the last one given).
     std::map<std::string, std::string> given;
     static const std::set<std::string> tracked = {"--rig-model", "--rig-device", "--no-rig", "--ptt-device", "--ptt-gpio",
@@ -313,7 +326,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
     for (int i = first_argument(argc, argv); i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "-h" || arg == "--help") {
-            std::printf("usage: %-11s %s%s%s", prog, USAGE, HELP, extra_help);
+            std::printf("usage: %-11s %s%s%s%s%s", prog, usage().c_str(), HELP, FM ? HELP_FM : "", HELP_TAIL, extra_help);
             std::exit(0);
         }
         std::optional<std::string> inline_value;
