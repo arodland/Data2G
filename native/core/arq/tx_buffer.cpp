@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "arq/link.hpp"
+#include "audio/thread.hpp"
 
 namespace data2g::arq {
 
@@ -22,6 +23,7 @@ TxBuffer::TxBuffer(std::vector<double> head, std::size_t total, std::function<vo
     buf_.resize(std::max(total, have), 0.0);
     ready_.store(have);
     th_ = std::thread([this, build = std::move(build)] {
+        audio::thread_init("build");  // the station raises it over decoding: it computes, so not real-time
         try {
             build(*this);
         } catch (const std::exception& e) {  // the rest goes out as the silence it was allocated as

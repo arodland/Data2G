@@ -13,7 +13,8 @@ using ThreadInit = std::function<void(const char* role)>;
 // Install (or, with an empty function, remove) the hook. Not while audio threads are starting.
 void set_thread_init(ThreadInit f);
 
-// The calling thread says what it is: "capture", "playback", "tx".
+// The calling thread says what it is: "capture", "playback", "tx" (each blocks between short bursts of work),
+// or "build" (a transmission's audio built while it plays: arq::TxBuffer; computes for a while at a time).
 void thread_init(const char* role);
 
 }  // namespace data2g::audio

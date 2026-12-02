@@ -628,6 +628,13 @@ void Station::start() {
         // audio
         if (a_.realtime) {
             audio::set_thread_init([this](const char* role) {
+                if (std::string_view(role) == "build") {  // one per transmission: said once, either way
+                    const auto r = request_high_priority(-10);
+                    if (r.ok && !build_prio_said_.exchange(true)) logf(INFO, "TX build thread: %s", r.how.c_str());
+                    else if (!r.ok && !build_prio_warned_.exchange(true))
+                        logf(WARNING, "TX build thread at normal priority: %s", r.how.c_str());
+                    return;
+                }
                 const auto r = request_realtime(20);
                 if (r.ok) logf(INFO, "real-time %s thread: %s", role, r.how.c_str());
                 else if (!rt_warned_.exchange(true)) logf(WARNING, "no real-time scheduling for the audio threads: %s", r.how.c_str());
@@ -743,6 +750,7 @@ void Station::stop() {
     cap_.reset();
     audio::set_thread_init({});
     rt_warned_ = false;
+    build_prio_said_ = build_prio_warned_ = false;
     rate_ = config::FS;
     overflows_ = underruns_ = late_ = dropped_ = 0;
 }
