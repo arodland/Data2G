@@ -1,0 +1,14 @@
+# tone.txt's cells where the receiver without the check decodes most bursts
+qpsk-r1/2 awgn+t1500 9 8
+qpsk-r1/2 awgn+t1525 9 8
+16qam-r1/2 awgn+t1500 9 14
+16qam-r1/2 awgn+t1525 9 14
+16qam-r1/2 awgn+t1200+t1850 9 16
+16qam-r1/2 mpp+t1500 9 18
+16qam-r1/2 mpg+t1525 9 18
+qpsk-r1/2 mpd+t1500 9 12
+16qam-r1/2 0.5:1.5+t1525 9 20
+w48-qpsk-r1/2 awgn+t800+t2200 9 8
+w48-16qam-r1/2 awgn+t800+t2200 9 14
+w48-64l-r3/4 awgn+t2200 9 24
+w48-64l-r3/4 0.5:0.75+t2200 9 30

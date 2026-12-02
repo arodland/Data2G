@@ -1,0 +1,15 @@
+# a steady in-band tone (+tF: at F Hz): on a carrier, between two, and two at once. These SNRs put the
+# tone above the whole signal
+qpsk-r1/2 awgn+t1500 9 0
+qpsk-r1/2 awgn+t1525 9 0
+16qam-r1/2 awgn+t1500 9 6
+16qam-r1/2 awgn+t1525 9 6
+16qam-r1/2 mpp+t1500 9 10
+16qam-r1/2 mpg+t1525 9 12
+qpsk-r1/2 mpd+t1500 9 3
+16qam-r1/2 awgn+t1200+t1850 9 6
+16qam-r1/2 0.5:1.5+t1500 9 16
+w48-qpsk-r1/2 awgn+t800+t2200 9 1
+w48-16qam-r1/2 awgn+t800+t2200 9 7
+w48-16qam-r1/2 mpp+t2200 9 12
+w48-64l-r3/4 awgn+t2200 9 18
