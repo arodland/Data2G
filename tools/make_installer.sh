@@ -27,8 +27,9 @@ if [ ! -d "$STAGE_DIR" ]; then
 fi
 
 # The version from the one place it is declared.
-VERSION="$(sed -n 's/^project(data2g_native VERSION \([0-9.]*\).*/\1/p' "$ROOT/native/CMakeLists.txt" | head -1)"
+VERSION="$(sed -n 's/^set(DATA2G_VERSION "\([^"]*\)").*/\1/p' "$ROOT/native/CMakeLists.txt" | head -1)"
 [ -n "$VERSION" ] || { echo "make_installer: no version in native/CMakeLists.txt" >&2; exit 1; }
+VERSION_CORE="${VERSION%%-*}"  # x.y.z: Windows version blocks are numbers only
 
 # Download to .part, check the hash, then rename: a truncated file is never
 # found and used by the next run.
@@ -65,7 +66,7 @@ MINGW*|MSYS*|CYGWIN*)
     "$makensis" -VERSION
     out="$OUT_BASE-setup.exe"
     src="$(cygpath -w "$(cd "$STAGE_DIR/data2g" && pwd)")"
-    "$makensis" -V2 "-DVERSION=$VERSION" "-DSRCDIR=$src" \
+    "$makensis" -V2 "-DVERSION=$VERSION" "-DVERSION_CORE=$VERSION_CORE" "-DSRCDIR=$src" \
         "-DOUTFILE=$(cygpath -w "$(pwd)/$out")" "$(cygpath -w "$ROOT/native/packaging/installer.nsi")"
     ;;
 

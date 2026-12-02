@@ -28,7 +28,7 @@ BEGIN
       VALUE "InternalName",     "@DATA2G_RC_NAME@"
       VALUE "OriginalFilename", "@DATA2G_RC_NAME@.exe"
       VALUE "ProductName",      "@DATA2G_PRODUCT@"
-      VALUE "ProductVersion",   "@PROJECT_VERSION@"
+      VALUE "ProductVersion",   "@DATA2G_VERSION@"
     END
   END
   BLOCK "VarFileInfo"

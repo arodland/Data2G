@@ -37,7 +37,7 @@ set(DATA2G_BUILD_GUI OFF CACHE STRING "" FORCE)
 option(DATA2G_ANDROID_RIG "CAT/PTT through Hamlib (cross-builds its autotools tarball)" ON)
 set(DATA2G_BUILD_RIG ${DATA2G_ANDROID_RIG} CACHE BOOL "" FORCE)
 add_subdirectory(.. data2g_native EXCLUDE_FROM_ALL)
-get_directory_property(DATA2G_VERSION DIRECTORY .. DEFINITION PROJECT_VERSION)
+get_directory_property(DATA2G_VERSION DIRECTORY .. DEFINITION DATA2G_VERSION)
 
 qt_add_executable(data2g_android main.cpp modem.cpp tnc.cpp rigsettings.cpp waterfall.cpp service_jni.cpp)
 qt_add_qml_module(data2g_android URI Data2G VERSION 1.0

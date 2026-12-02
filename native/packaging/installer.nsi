@@ -17,6 +17,10 @@ Unicode true
 !ifndef VERSION
   !error "VERSION is required (see tools/make_installer.sh)"
 !endif
+; VERSION's x.y.z without a pre-release suffix: VIProductVersion takes numbers only.
+!ifndef VERSION_CORE
+  !error "VERSION_CORE is required (see tools/make_installer.sh)"
+!endif
 !ifndef SRCDIR
   !error "SRCDIR is required (see tools/make_installer.sh)"
 !endif
@@ -43,13 +47,13 @@ InstallDirRegKey HKLM "Software\Data2G" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${VERSION_CORE}.0"
 ; Same placeholder publisher as data2g.rc.in; both must match the signing
 ; certificate's subject once there is one.
 VIAddVersionKey "CompanyName" "Data2G"
 VIAddVersionKey "ProductName" "Data2G"
 VIAddVersionKey "ProductVersion" "${VERSION}"
-VIAddVersionKey "FileVersion" "${VERSION}.0"
+VIAddVersionKey "FileVersion" "${VERSION_CORE}.0"
 VIAddVersionKey "FileDescription" "Data2G installer"
 
 !define MUI_ICON "${__FILEDIR__}\data2g.ico"

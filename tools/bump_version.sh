@@ -2,7 +2,12 @@
 # Set the application version everywhere it is written down, and commit
 # it as "Release vX.Y.Z". Ported from SSTVAE's.
 #
-#   tools/bump_version.sh <x.y.z> [--dry-run] [--force] [--no-commit]
+#   tools/bump_version.sh <x.y.z[-(alpha|beta|rc)N]> [--dry-run] [--force] [--no-commit]
+#
+# A pre-release (1.0.0-beta1) is written as given everywhere except
+# pyproject.toml and uv.lock, which take its PEP 440 spelling (1.0.0b1;
+# uv rewrites any other spelling to that). native/CMakeLists.txt hands
+# project() only the x.y.z, for the platforms that want numbers.
 #
 # The version is written down in four places: native/CMakeLists.txt,
 # pyproject.toml, data2g/__init__.py and uv.lock. `.github/workflows/release.yml`
@@ -29,7 +34,7 @@ set -euo pipefail
 
 usage() {
     cat >&2 <<'EOF'
-usage: tools/bump_version.sh <x.y.z> [--dry-run] [--force] [--no-commit]
+usage: tools/bump_version.sh <x.y.z[-(alpha|beta|rc)N]> [--dry-run] [--force] [--no-commit]
 
   --dry-run    report what would change and write nothing
   --force      allow a version that is not greater than the current one,
@@ -58,14 +63,15 @@ for arg in "$@"; do
 done
 [ -n "$version" ] || usage
 
-# Strict numeric triple: installer.nsi builds `VIProductVersion
-# "${VERSION}.0"`, which must be four integers, and the release gate
-# extracts `[0-9.]*`, so `1.2.0-rc1` would truncate to 1.2.0 there,
-# compare equal, and fail inside makensis at the far end of the build.
-if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "version must be x.y.z with numeric parts (got '$version')" >&2
+# Only the forms tools/version_code.sh can order (and Android can number).
+# Spelled with a hyphen here; the PEP 440 spelling is for pyproject alone.
+if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[0-9]+)?$ ]] \
+   || ! tools_code="$("$(dirname "${BASH_SOURCE[0]}")/version_code.sh" "$version")"; then
+    echo "version must be x.y.z or x.y.z-(alpha|beta|rc)N (got '$version')" >&2
     exit 1
 fi
+pep440() { sed -E 's/-alpha/a/; s/-beta/b/; s/-rc/rc/' <<<"$1"; }
+py_version="$(pep440 "$version")"
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo"
@@ -118,9 +124,9 @@ if [ "$commit" -eq 1 ]; then
 fi
 
 # The first two expressions are copied verbatim from release.yml's check.
-read_cmake()     { sed -n 's/^project(data2g_native VERSION \([0-9.]*\).*/\1/p' "$cmake_file" | head -1; }
-read_pyproject() { sed -n 's/^version = "\([0-9.]*\)".*/\1/p' "$pyproject_file" | head -1; }
-read_init()      { sed -n 's/^__version__ = "\([0-9.]*\)".*/\1/p' "$init_file" | head -1; }
+read_cmake()     { sed -n 's/^set(DATA2G_VERSION "\([^"]*\)").*/\1/p' "$cmake_file" | head -1; }
+read_pyproject() { sed -n 's/^version = "\([^"]*\)".*/\1/p' "$pyproject_file" | head -1; }
+read_init()      { sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "$init_file" | head -1; }
 
 # The `data2g` entry's version, not the file's first `version =` line,
 # which belongs to some dependency.
@@ -146,19 +152,26 @@ echo "current: $cmake_file=$cmake_now  $pyproject_file=$pyproject_now"
 echo "         $init_file=$init_now  $lock_file=$lock_now"
 echo "new:     $version"
 
-if [ "$cmake_now" != "$pyproject_now" ] || [ "$cmake_now" != "$init_now" ] || [ "$cmake_now" != "$lock_now" ]; then
+if [ "$cmake_now" != "$init_now" ] || [ "$(pep440 "$cmake_now")" != "$pyproject_now" ] \
+   || [ "$pyproject_now" != "$lock_now" ]; then
     echo "note: the files disagree today; this run makes them agree." >&2
 fi
 
 # Against the highest of them, so a half-finished previous bump cannot
-# make a real increase look like a decrease. `sort -V`: 0.10.0 > 0.9.0.
-highest="$(printf '%s\n' "$cmake_now" "$pyproject_now" "$init_now" "$lock_now" | sort -V | tail -1)"
-if [ "$version" = "$highest" ]; then
+# make a real increase look like a decrease. Compared by version_code.sh,
+# not `sort -V`, which puts 1.0.0-beta1 after 1.0.0.
+highest="" highest_code=0
+for v in "$cmake_now" "$pyproject_now" "$init_now" "$lock_now"; do
+    c="$("$(dirname "${BASH_SOURCE[0]}")/version_code.sh" "$v")" \
+        || { echo "cannot order the current version '$v'" >&2; exit 1; }
+    [ "$c" -le "$highest_code" ] || { highest="$v" highest_code="$c"; }
+done
+if [ "$tools_code" -eq "$highest_code" ]; then
     if [ "$force" -eq 0 ]; then
         echo "already at $version (use --force to rewrite anyway)" >&2
         exit 1
     fi
-elif [ "$(printf '%s\n%s\n' "$version" "$highest" | sort -V | head -1)" = "$version" ]; then
+elif [ "$tools_code" -lt "$highest_code" ]; then
     if [ "$force" -eq 0 ]; then
         echo "$version is older than $highest (use --force if that is deliberate)" >&2
         exit 1
@@ -192,17 +205,17 @@ bump() {
 }
 
 bump "$cmake_file" \
-     '^project\(data2g_native VERSION [0-9]+\.[0-9]+\.[0-9]+' \
-     "project(data2g_native VERSION $version"
+     '^set\(DATA2G_VERSION "[^"]*"\)' \
+     "set(DATA2G_VERSION \"$version\")"
 bump "$pyproject_file" \
-     '^version = "[0-9]+\.[0-9]+\.[0-9]+"' \
-     "version = \"$version\""
+     '^version = "[^"]*"' \
+     "version = \"$py_version\""
 bump "$init_file" \
-     '^__version__ = "[0-9]+\.[0-9]+\.[0-9]+"' \
+     '^__version__ = "[^"]*"' \
      "__version__ = \"$version\""
 
 if [ "$dry_run" -eq 1 ]; then
-    echo "  would run  uv lock                 ($lock_file: $lock_now -> $version)"
+    echo "  would run  uv lock                 ($lock_file: $lock_now -> $py_version)"
     echo "dry run: nothing written"
     exit 0
 fi
@@ -214,10 +227,11 @@ uv lock
 # Read back through the gate's expressions: sed exits 0 whether or not
 # anything matched.
 ok=1
-for pair in "$cmake_file:$(read_cmake)" "$pyproject_file:$(read_pyproject)" "$init_file:$(read_init)" \
-            "$lock_file:$(read_lock)"; do
+for pair in "$cmake_file:$(read_cmake):$version" "$pyproject_file:$(read_pyproject):$py_version" \
+            "$init_file:$(read_init):$version" "$lock_file:$(read_lock):$py_version"; do
+    want="${pair##*:}" pair="${pair%:*}"
     got="${pair#*:}"
-    if [ "$got" != "$version" ]; then
+    if [ "$got" != "$want" ]; then
         echo "${pair%%:*} still reads '$got' after the edit" >&2
         ok=0
     fi

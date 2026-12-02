@@ -17,6 +17,13 @@ release.
    (steps in the header of `.github/workflows/release.yml`). The workflow
    bumps the four version files, not the guide.
 
+A pre-release is tagged `vX.Y.Z-alphaN`, `-betaN` or `-rcN` (N 1..29;
+`tools/version_code.sh`). `pyproject.toml` and `uv.lock` hold its PEP 440
+spelling (`X.Y.ZbN`); everything else holds it as tagged. The draft's
+"Set as a pre-release" box is kept on publish. A release marked that way
+is skipped by `releases/latest`, so README's download links keep pointing
+at the last full release.
+
 ## Updating the user's guide
 
 The guide is `docs/user-guide.md`, its screenshots are
