@@ -1151,7 +1151,7 @@ class Station:
             if F.T_REPLY not in ext:
                 self.peer_reply_recommend = reply_was
             abandoned = self._take_abandon(rx, ext)
-            slots, n_dec, n_old, delivered = self._take_data(rx, core, ext, dup, acted)
+            slots, n_dec, n_old, inline_ok, delivered = self._take_data(rx, core, ext, dup, acted)
         except ProtocolError as e:
             self._fail(f"protocol: {e}")
             return True
@@ -1159,7 +1159,7 @@ class Station:
         self._refine_measured(rx)
         self._note_harq(rx.submode, bool(slots) or F.T_INLINE in ext)
         if log.isEnabledFor(logging.INFO):
-            self._log_rx(rx, core, dup, slots, n_dec, n_old, before, was, repeat, abandoned)
+            self._log_rx(rx, core, dup, slots, n_dec, n_old, inline_ok, before, was, repeat, abandoned)
         self.reply_lost = repeat
         self._stale = repeat
         self.peer_burst = core.burst_seq
@@ -1521,9 +1521,9 @@ class Station:
         self._forget_all(rx)
         return True
 
-    def _take_data(self, rx: RxBurst, core, ext, dup: int, acted: int) -> tuple[list, int, int, bool]:
+    def _take_data(self, rx: RxBurst, core, ext, dup: int, acted: int) -> tuple[list, int, int, bool, bool]:
         """Decode and deliver their data slots.
-        -> (slots, decoded, already had, progress). Raises ProtocolError."""
+        -> (slots, slots decoded, already had, new inline data decoded, progress). Raises ProtocolError."""
         n_ctl_slots = dup * core.n_ctl
         slots = self._map(core, ext, rx.n_cw - n_ctl_slots + core.n_ctl, acted)
         bits = F.unpack_flags(ext.get(F.T_COMP, b""), len(slots))
@@ -1538,6 +1538,7 @@ class Station:
             self.rx.harq.clear()
         progress = False
         n_ok = n_new = n_dec = n_old = 0
+        inline_ok = False
         for i, (seq, rv) in enumerate(slots, start=n_ctl_slots):
             if seq is None or seq < self.rx.cum:
                 n_old += 1
@@ -1565,7 +1566,7 @@ class Station:
             # checked under its identity, as a data slot's CRC is (§2): seq, compression, slicing
             self._rx_new_end = max(self._rx_new_end or 0, seq + 1)
             if b[-2:] == F.inline_check(data_mask(self.peer, seq, self.key, z, self._peer_epoch), p):
-                n_dec += seq >= self.rx.cum
+                inline_ok = seq >= self.rx.cum
                 progress |= self.rx.accept(seq, p, z)
             else:
                 log.info("RX inline seq %d: check failed, dropped", seq)
@@ -1575,14 +1576,15 @@ class Station:
         # data fails while primed controls pass would otherwise never be left
         # a nod is neither a blind decode nor a loss of one: no turn for the policy
         self.policy.outcome(rx.submode, n_ok, n_new, usable=None if getattr(rx, "nod", False) else not self._primed_ctl)
-        return slots, n_dec, n_old, progress
+        return slots, n_dec, n_old, inline_ok, progress
 
-    def _log_rx(self, rx, core, dup, slots, n_dec, n_old, before, was, repeat, abandoned):
+    def _log_rx(self, rx, core, dup, slots, n_dec, n_old, inline_ok, before, was, repeat, abandoned):
         base0, next0, cum0 = before
-        kind = "data" if slots else ("poll" if core.ftype == F.PROBE else "ack")
+        kind = "data" if slots or inline_ok else ("poll" if core.ftype == F.PROBE else "ack")
         parts = [f"{kind} {self._burst_desc(rx.submode, rx.n_cw, dup == 2)}" + self._snr()]
-        if slots:
+        if slots or inline_ok:
             parts.append(f"resend {core.k} + new {len(slots) - core.k}, decoded {n_dec}/{len(slots) - n_old}"
+                         + (" + inline" if inline_ok else "")
                          + (f", {n_old} already had" if n_old else "")
                          + f", cum {cum0}->{self.rx.cum}" + (f" +{len(self.rx.buf)} held" if self.rx.buf else ""))
         if self.tx.base != base0:

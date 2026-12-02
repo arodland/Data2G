@@ -421,7 +421,8 @@ private:
     using PeerAsk = std::pair<std::optional<int>, int>;  // the peer's recommendation and size hint
     struct DataTaken {
         std::vector<std::pair<std::optional<std::int64_t>, int>> slots;
-        int n_dec = 0, n_old = 0;  // decoded; already had
+        int n_dec = 0, n_old = 0;  // data slots decoded; already had
+        bool inline_ok = false;    // new inline data (in the control) decoded
         bool progress = false;
     };
     bool handle_inner(RxBurst& rx);

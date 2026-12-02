@@ -51,7 +51,8 @@ from data2g.config import SNR_REF_BW_HZ
 from test_arq import (FakeRx, RandomPolicy, Script, clean, clean_not_settled_by_a_repeat, clean_settles_at_the_ack,
                       clean_settles_limbo, clean_then_session_end, clean_upto,
                       clean_with_everything_acked, finish, tx_queued_host_bytes, late_burst_from_before_an_abandon,
-                      late_burst_with_a_stale_ack, inline_capped_at_a_tlv, inline_lost_then_resent_in_a_slot, payload,
+                      late_burst_with_a_stale_ack, inline_capped_at_a_tlv, inline_logged_beside_the_slots,
+                      inline_lost_then_resent_in_a_slot, payload,
                       resend_rv_after_a_lost_reply,
                       short_writes)
 from test_arq_session import DECODE_S, HEADER_S, PTT_S
@@ -482,6 +483,11 @@ def test_inline_lost_then_resent_in_a_slot(native, pure, which):
 @pytest.mark.parametrize("which", ["py", "cpp"])
 def test_inline_capped_at_a_tlv(native, pure, which):
     inline_capped_at_a_tlv(impl(native, which)[0])
+
+
+@pytest.mark.parametrize("which", ["py", "cpp"])
+def test_inline_logged_beside_the_slots(native, pure, which, caplog):
+    inline_logged_beside_the_slots(impl(native, which)[0], caplog)
 
 
 @pytest.mark.parametrize("which", ["py", "cpp"])

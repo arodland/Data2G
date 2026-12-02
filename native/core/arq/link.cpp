@@ -1423,7 +1423,7 @@ Station::DataTaken Station::take_data(RxBurst& rxb, const Core& core, const Ext&
         p.resize(static_cast<std::size_t>(policy->payload_bytes(rxb.submode())), 0);
         // checked under its identity, as a data slot's CRC is (§2): seq, compression, slicing
         if (inline_check(data_mask(peer(), seq, key, z, peer_epoch), p) == Bytes(b.end() - 2, b.end())) {
-            out.n_dec += seq >= rx.cum;
+            out.inline_ok = seq >= rx.cum;
             out.progress |= rx.accept(seq, std::move(p), z);
         } else {
             log_write(LOG, INFO, format("RX inline seq %lld: check failed, dropped", static_cast<long long>(seq)));
@@ -1438,11 +1438,12 @@ Station::DataTaken Station::take_data(RxBurst& rxb, const Core& core, const Ext&
 void Station::log_rx(RxBurst& rxb, const Core& core, int dup, const DataTaken& data, std::int64_t base0, std::int64_t next0,
                      std::int64_t cum0, const PeerAsk& was, bool repeat, bool abandoned) {
     const auto& slots = data.slots;
-    const char* kind = !slots.empty() ? "data" : (core.ftype == PROBE ? "poll" : "ack");
+    const char* kind = !slots.empty() || data.inline_ok ? "data" : (core.ftype == PROBE ? "poll" : "ack");
     std::vector<std::string> parts{std::string(kind) + " " + burst_desc(rxb.submode(), rxb.n_cw(), dup == 2) + snr()};
-    if (!slots.empty())
+    if (!slots.empty() || data.inline_ok)
         parts.push_back("resend " + str(core.k) + " + new " + str(static_cast<int>(slots.size()) - core.k) + ", decoded " +
                         str(data.n_dec) + "/" + str(static_cast<int>(slots.size()) - data.n_old) +
+                        (data.inline_ok ? " + inline" : "") +
                         (data.n_old ? ", " + str(data.n_old) + " already had" : "") + ", cum " + str(cum0) + "->" + str(rx.cum) +
                         (rx.buf.empty() ? "" : " +" + str(rx.buf.size()) + " held"));
     if (tx.base != base0)

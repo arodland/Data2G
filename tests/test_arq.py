@@ -1,6 +1,7 @@
 """ARQ link core: codecs, and two stations in lockstep through a fake
 PHY with loss, asserting the accounting (docs/arq.md §10)."""
 
+import logging
 import random
 from collections import Counter
 
@@ -867,6 +868,27 @@ def inline_capped_at_a_tlv(cls):
         a.answered()
         assert len(p.slots) == (1 if inline else 2)
         assert b.handle(clean(p)) and b.read() == data
+
+
+def inline_logged_beside_the_slots(cls, caplog):
+    """The RX line counts data slots, then the inline codeword apart: a
+    write of 1 slot + a tail read "decoded 1/1 + inline" (was "2/1"), and
+    an inline-only burst is "data", not "ack"."""
+    caplog.set_level(logging.INFO)
+    for n, want in ((56, "data m46 x2 | resend 0 + new 1, decoded 1/1 + inline, cum 0->2"),
+                    (10, "data m46 x1 | resend 0 + new 0, decoded 0/0 + inline, cum 0->1")):
+        a, b = cls(0, Script([("m46", 4)]), master=True), cls(1, Script([("m46", 4)]))
+        data = random.Random(n).randbytes(n)
+        a.write(data)
+        p = a.build()
+        a.answered()
+        caplog.clear()
+        assert b.handle(clean(p)) and b.read() == data
+        assert any(want in r.getMessage() for r in caplog.records), [r.getMessage() for r in caplog.records]
+
+
+def test_inline_logged_beside_the_slots(caplog):
+    inline_logged_beside_the_slots(L.Station, caplog)
 
 
 def test_resend_rv_after_a_lost_reply():
