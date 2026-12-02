@@ -106,7 +106,7 @@ jobs:
         with:
           key: ccache-android
           max-size: 500M
-          save: ${{ github.ref == 'refs/heads/master' }}
+          save: ${{ github.event_name == 'push' }}
       # Play rejects a version code it has seen, so a release derives one
       # that increases with the version: X.Y.Z -> X*1000000 + Y*1000 + Z.
       # The APK is signed with a debug key committed in the repo (password

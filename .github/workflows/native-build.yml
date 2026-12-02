@@ -118,7 +118,7 @@ jobs:
             done
           '
       - name: Save ccache
-        if: github.ref == 'refs/heads/master'
+        if: github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
           path: ~/.ccache
@@ -272,7 +272,7 @@ jobs:
         with:
           key: ccache-${{ matrix.label }}
           max-size: 500M
-          save: ${{ github.ref == 'refs/heads/master' }}
+          save: ${{ github.event_name == 'push' }}
       # MSVC on PATH before CMake looks for a compiler. Otherwise Ninja finds
       # the runner's MinGW and builds a .pyd CPython cannot load ("DLL load
       # failed", nothing else).

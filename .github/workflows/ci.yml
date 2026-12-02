@@ -1,13 +1,13 @@
 # CI for the Python reference and the native (C++) port. Lifted from SSTVAE.
 #
-# Triggers: pull requests, pushes to master, and by hand. Pushing a feature
-# branch starts nothing.
+# Triggers: pull requests, pushes to master or v* maintenance branches, and by
+# hand. Pushing a feature branch starts nothing.
 
 name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, 'v[0-9]*']
   pull_request:
     # `labeled` as well as the defaults, so adding the `sign` label to an
     # open pull request produces a signed build without an empty push.
@@ -243,7 +243,7 @@ jobs:
         with:
           key: ccache-asan
           max-size: 500M
-          save: ${{ github.ref == 'refs/heads/master' }}
+          save: ${{ github.event_name == 'push' }}
       # C++ only: no module (ASan inside CPython reports CPython), no
       # Hamlib (prebuilt, uninstrumented), no Qt (not installed here, so
       # the host and Qt audio are skipped by AUTO; their logic lives in the
@@ -275,7 +275,7 @@ jobs:
         with:
           key: ccache-tsan
           max-size: 500M
-          save: ${{ github.ref == 'refs/heads/master' }}
+          save: ${{ github.event_name == 'push' }}
       # The runner kernel's 32-bit mmap randomization puts mappings where
       # TSan's shadow memory must go ("unexpected memory mapping").
       - name: Make room for TSan's shadow memory
