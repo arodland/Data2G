@@ -38,6 +38,24 @@ def test_full_scale_is_a_fixed_gain_under_full_scale(name):
         assert 20 * np.log10(env.max()) > -(config.tx_regrowth_db(name) + 0.5)
 
 
+@pytest.mark.parametrize("name", ["qpsk-r1/2", "w48-256l-r5/8", "fsk32r62-r1/2"])
+@pytest.mark.parametrize("over", [1.06, 1.5])
+def test_the_limiter_keeps_samples_at_full_scale(name, over):
+    """A burst over its mode's level (a peak past the measured regrowth) is limited: no sample past full scale,
+    each over-level sample scaled to its envelope's full scale, the rest by the gain alone. The envelope of the
+    result regrows by about half the excess (measured: 6% over 0.04-0.31 dB, 50% over 0.78-1.46 dB)."""
+    b = burst(name, 3, 1)
+    x = phy.tx_audio(b) * over
+    y = phy.full_scale(x, b)
+    raw = dsp.envelope(x / phy.full_level(b))
+    assert np.abs(y).max() <= 1.0 + 1e-12 and (raw > 1.0).any()  # it had something to do
+    over_at = raw > 1.0
+    np.testing.assert_allclose(y[over_at], (x / phy.full_level(b))[over_at] / raw[over_at], rtol=1e-12)
+    free = ~over_at
+    np.testing.assert_allclose(y[free], x[free] / phy.full_level(b), rtol=1e-12)
+    assert 20 * np.log10(dsp.envelope(y).max()) < 20 * np.log10(over)  # under the excess it took
+
+
 def test_every_hf_mode_is_measured():
     for name, spec in MODES.items():
         for cap in (0, 1, 2) if is_cpm(spec) else (0,):
@@ -47,3 +65,7 @@ def test_every_hf_mode_is_measured():
 def test_nod_and_no_burst_keep_their_own_peak():
     x = np.cos(np.arange(4000) * 0.3) * 2.5
     assert abs(np.max(dsp.envelope(phy.full_scale(x))) - 1.0) < 1e-9
+    b = burst("qpsk-r1/2", 2, 1)
+    b.level = 0.5  # an FM ping's level, here only to see the guard: its own peak
+    x = phy.tx_audio(b)
+    assert abs(np.max(dsp.envelope(phy.full_scale(x, b))) - 1.0) < 1e-9

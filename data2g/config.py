@@ -443,7 +443,7 @@ CLIP_OVERSHOOT_TABLE, _CLIP_ENTRIES = _load_clip_table()
 # (waveform.dsp.clip_level) TX_REGROWTH_DB below full scale, fixed before the burst is built, not
 # from its own envelope peak. Per mode and bandwidth cap (a CPM grid's TX filter is the cap's), the
 # most the TX filter regrows the envelope past the threshold over many bursts:
-# codes_data/tx_regrowth.json, scripts/tx_regrowth.py --write. An envelope limiter takes the rest.
+# codes_data/tx_regrowth.json, scripts/tx_regrowth.py --write. full_scale's limiter takes the rest.
 def _load_tx_regrowth() -> dict:
     import json
 

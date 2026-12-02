@@ -126,13 +126,16 @@ def full_scale(x: np.ndarray, burst=None) -> np.ndarray:
     every burst, so modes keep their levels (config.FM_TX_PEAK). HF (PEP
     limited; arq.engine._start_tx's reasons): a data burst's full_level at
     full scale, a gain known before the burst is built (streaming TX, #412),
-    then an envelope limiter at full scale for a peak past the mode's
-    measured regrowth; without `burst`, a nod, or a mode not measured
-    (config.tx_regrowth_db), its own envelope peak."""
+    then a limiter for a peak past the mode's measured regrowth: each sample
+    times min(1, 1 / its envelope), so none goes past full scale; where it
+    acts, the envelope regrows by about half the excess (6% over: 0.04-0.31
+    dB; test_the_limiter_keeps_samples_at_full_scale); without `burst`, a nod, a probe or level (tx_audio's
+    additions past the clipper), or a mode not measured (config.tx_regrowth_db),
+    its own envelope peak."""
     if PROFILE == "fm":
         return np.clip(x / FM_TX_PEAK, -1.0, 1.0)
-    if burst is None or getattr(burst, "nod", None) is not None or \
-            config.tx_regrowth_db(burst.submode, burst.cap) is None:
+    if burst is None or getattr(burst, "nod", None) is not None or getattr(burst, "probe", False) or \
+            getattr(burst, "level", 1.0) != 1.0 or config.tx_regrowth_db(burst.submode, burst.cap) is None:
         return x / np.max(dsp.envelope(x))
     y = x / full_level(burst)
     return y * np.minimum(1.0, 1.0 / np.maximum(dsp.envelope(y), 1e-12))
