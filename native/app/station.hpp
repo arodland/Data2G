@@ -215,6 +215,7 @@ private:
     std::thread engine_thread_;
     std::atomic<bool> stop_{false}, failed_{false};
     std::atomic<bool> rt_warned_{false};
+    std::atomic<bool> build_prio_said_{false}, build_prio_warned_{false};  // the TX build thread's priority, said once
     bool running_ = false;
     std::uint64_t overflows_ = 0, underruns_ = 0, late_ = 0, dropped_ = 0;  // engine thread
 

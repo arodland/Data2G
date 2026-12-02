@@ -22,4 +22,9 @@ struct RealtimeResult {
 // the system bus.
 RealtimeResult request_realtime(int priority = 20);
 
+// For a thread that computes for long stretches but must keep ahead of one that is real-time (the TX build,
+// arq::TxBuffer): a lower nice value, not real-time scheduling. Directly when RLIMIT_NICE allows it, else
+// through RealtimeKit (MakeThreadHighPriority, capped at its MinNiceLevel).
+RealtimeResult request_high_priority(int nice = -10);
+
 }  // namespace data2g::app
