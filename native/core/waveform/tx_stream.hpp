@@ -9,6 +9,7 @@
 // given whole: its active power sets the clip threshold. Long signals only (>= config::ANALYTIC_MIN
 // samples, where analytic is blocked); ACE's projector and FM's output-RMS scale need the whole burst.
 
+#include <complex>
 #include <cstddef>
 #include <span>
 #include <utility>
@@ -44,7 +45,9 @@ private:
     bool advance(std::size_t pass);  // one more chunk of pass `pass` (passes_.size(): the limiter)
     double limiter_in(std::size_t i) const;
 
-    std::vector<double> x_, front_, taps_spectrum_;
+    std::vector<double> x_, front_;
+    std::vector<std::complex<double>> taps_spectrum_, spec_;  // the FIR's spectrum; a chunk's (scratch)
+    std::vector<double> seg_, buf_;  // an analytic block's input, a chunk's FIR input (scratch)
     std::vector<Pass> passes_;
     std::vector<double> out_;
     std::size_t n_, taps_, limiter_blocks_ = 0, ready_ = 0;

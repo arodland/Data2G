@@ -32,6 +32,7 @@ TxStream::TxStream(std::vector<double> x, double clip_headroom_db, std::vector<d
     : x_(std::move(x)), front_(std::move(front)), n_(x_.size()), taps_(0) {
     for (double& v : front_) v *= gain;
     out_.assign(front_.size() + n_, 0.0);
+    seg_.resize(SEG);  // the limiter reads it even for silence
     active_hi = std::min(active_hi, n_);
     active_lo = std::min(active_lo, active_hi);
     const double power = mean_square(std::span<const double>(x_).subspan(active_lo, active_hi - active_lo));
@@ -44,13 +45,12 @@ TxStream::TxStream(std::vector<double> x, double clip_headroom_db, std::vector<d
     const auto taps = dsp::firwin_bandpass(config::TX_FILTER_TAPS, bandpass.first, bandpass.second, config::FS);
     taps_ = taps.size();
     if (2 * (taps_ - 1) + KEEP > FIR_N) throw std::invalid_argument("TxStream: TX filter too long for a chunk's FFT");
-    std::vector<double> buf(FIR_N, 0.0);
-    std::copy(taps.begin(), taps.end(), buf.begin());
-    std::vector<cdouble> spec(FIR_N / 2 + 1);
+    buf_.assign(FIR_N, 0.0);
+    std::copy(taps.begin(), taps.end(), buf_.begin());
+    taps_spectrum_.resize(FIR_N / 2 + 1);
     pocketfft::r2c(pocketfft::shape_t{FIR_N}, pocketfft::stride_t{sizeof(double)}, pocketfft::stride_t{sizeof(cdouble)},
-                   0, true, buf.data(), spec.data(), 1.0);
-    taps_spectrum_.resize(2 * spec.size());
-    std::copy_n(reinterpret_cast<const double*>(spec.data()), taps_spectrum_.size(), taps_spectrum_.begin());
+                   0, true, buf_.data(), taps_spectrum_.data(), 1.0);
+    spec_.resize(taps_spectrum_.size());
     for (double k : overshoot) passes_.push_back({k, std::vector<double>(n_), std::vector<double>(n_)});
 }
 
@@ -65,7 +65,8 @@ double TxStream::limiter_in(std::size_t i) const {
 }
 
 bool TxStream::advance(std::size_t pass) {
-    std::vector<double> seg(SEG);
+    // seg_ and buf_ are shared by every stage: each fills one only after its recursive advance() calls return
+    auto& seg = seg_;
     if (pass == passes_.size()) {  // the limiter, over front and burst: |analytic| past 1.0 back to 1.0
         const std::size_t m = out_.size(), j = limiter_blocks_;
         if (j * KEEP >= m) return false;
@@ -110,17 +111,17 @@ bool TxStream::advance(std::size_t pass) {
         ++s.blocks;
     }
     // the FIR on [a, b): np.convolve(clipped, taps, "same") there, as one linear FFT convolution
-    std::vector<double> buf(FIR_N, 0.0);
+    auto& buf = buf_;
+    std::fill(buf.begin(), buf.end(), 0.0);
     for (std::size_t t = 0; t < b - a + 2 * h; ++t) {
         const std::size_t i = a + t;  // clipped index i - h
         buf[t] = i >= h && i - h < n_ ? s.clipped[i - h] : 0.0;
     }
-    std::vector<cdouble> X(FIR_N / 2 + 1);
+    auto& X = spec_;
     const pocketfft::shape_t shape{FIR_N};
     const pocketfft::stride_t sr{sizeof(double)}, sc{sizeof(cdouble)};
     pocketfft::r2c(shape, sr, sc, 0, true, buf.data(), X.data(), 1.0);
-    const auto* H = reinterpret_cast<const cdouble*>(taps_spectrum_.data());
-    for (std::size_t t = 0; t < X.size(); ++t) X[t] *= H[t];
+    for (std::size_t t = 0; t < X.size(); ++t) X[t] *= taps_spectrum_[t];
     pocketfft::c2r(shape, sc, sr, 0, false, X.data(), buf.data(), 1.0 / static_cast<double>(FIR_N));
     std::copy_n(buf.begin() + static_cast<std::ptrdiff_t>(2 * h), b - a, s.out.begin() + static_cast<std::ptrdiff_t>(a));
     s.done = b;

@@ -77,7 +77,7 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path = {}
 // A burst's audio (tx_audio) for the sound card (phy.py full_scale). FM: one fixed scale
 // (config::FM_TX_PEAK) so modes keep their levels. HF (PEP limited): a data burst's full_level at
 // full scale, a gain known before the burst is built (streaming TX, #412), then an envelope
-// limiter at full scale; without `burst`, a nod, or a mode not measured, its own envelope peak.
+// limiter (no sample past full scale; phy.py full_scale); without `burst`, a nod, a probe or level, or a mode not measured, its own envelope peak.
 std::vector<double> full_scale(std::vector<double> x, const TxBurst* burst = nullptr);
 // phy.py full_level: HF, the envelope level of tx_audio(burst) that full_scale sends at full scale.
 double full_level(const TxBurst& burst);
