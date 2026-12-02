@@ -24,7 +24,12 @@
 #                          still builds the rig controller and PTT keyer.
 
 cmake_minimum_required(VERSION 3.24)
-project(data2g_native VERSION 0.6.0 LANGUAGES CXX)
+# The release version (tools/bump_version.sh): x.y.z or x.y.z-(alpha|beta|rc)N.
+# project() takes only the x.y.z, which is what goes where a platform wants
+# numbers: the .exe's version block and the macOS bundle.
+set(DATA2G_VERSION "0.6.0")
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" _data2g_version_core "${DATA2G_VERSION}")
+project(data2g_native VERSION ${_data2g_version_core} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -105,9 +110,9 @@ if(NOT DATA2G_PROFILE STREQUAL "hf")
   target_include_directories(data2g_core BEFORE PUBLIC "${_profile_dir}")
 endif()
 target_include_directories(data2g_core PUBLIC core)
-# The release version (tools/bump_version.sh): the host's VERSION reply and the About box,
-# the same number as the .exe's version block and the macOS bundle's.
-target_compile_definitions(data2g_core PUBLIC DATA2G_VERSION="${PROJECT_VERSION}")
+# The release version, pre-release suffix included: the host's VERSION reply and the About
+# box. The .exe's version block and the macOS bundle get PROJECT_VERSION, its x.y.z.
+target_compile_definitions(data2g_core PUBLIC DATA2G_VERSION="${DATA2G_VERSION}")
 target_include_directories(data2g_core SYSTEM PUBLIC third_party/pocketfft)
 find_package(Threads REQUIRED)
 find_package(ZLIB)
