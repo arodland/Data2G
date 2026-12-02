@@ -145,6 +145,7 @@ set_source_files_properties(
   core/waveform/sync.cpp
   core/waveform/ofdm.cpp
   core/waveform/dsp.cpp
+  core/waveform/tx_stream.cpp
   core/dsp/dsp.cpp
   core/util/linalg.cpp
   PROPERTIES

@@ -650,6 +650,27 @@ double full_level(const Spec& spec) {
     return waveform::clip_level(spec.headroom) * std::pow(10.0, waveform::tx_regrowth_db_of(spec.name) / 20);
 }
 
+std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits, const Spec& spec,
+                                              std::optional<int> connect_hash, bool with, double gain) {
+    if (config::PROFILE != "hf" || !spec.ace.empty()) return nullptr;  // FM's output RMS, ACE's projector: whole
+    const auto& b = waveform::band(spec.band);
+    const auto sym = constellation::modulate(bits, points_of(spec));
+    const size_t nc = static_cast<size_t>(b.nc());
+    if (sym.size() % (DATA_SYMS_PER_FRAME * nc)) throw std::invalid_argument("tx_stream: not whole frames");
+    Mat<cd> data(sym.size() / nc, nc);
+    data.data = sym;
+    auto x = burst_waveform(data, spec, connect_hash);
+    if (!waveform::TxStream::fits(x.size())) return nullptr;
+    std::vector<double> f;
+    if (with && front::enabled())
+        f = front::tones_ahead(front::OFDM_GRID, front::FAMILY[front::band_front(spec.sync_band)], front_level(spec));
+    const auto o = b.spec->clip_overshoot;
+    const std::size_t hi = x.size() - LEADOUT_SAMPLES;
+    return std::make_unique<waveform::TxStream>(std::move(x), spec.headroom, std::vector<double>(o.begin(), o.end()),
+                                                LEADIN_SAMPLES, hi, waveform::band(spec.sync_band).tx_bandpass(),
+                                                std::move(f), gain);
+}
+
 double front_level(const Spec& spec) {
     return waveform::clip_level(spec.headroom) * std::pow(10.0, waveform::tx_front_db(spec.name) / 20);
 }

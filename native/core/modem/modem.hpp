@@ -25,6 +25,7 @@
 #include "generated/modem.hpp"
 #include "modem/timing.hpp"
 #include "util/mat.hpp"
+#include "waveform/tx_stream.hpp"
 #include "waveform/ofdm.hpp"
 #include "waveform/sync.hpp"
 
@@ -110,6 +111,11 @@ std::vector<double> with_front(std::vector<double> y, const Spec& spec);
 double full_level(const Spec& spec);
 // modem.front_level: a front's envelope peak in the same units, a typical burst's peak.
 double front_level(const Spec& spec);
+// The sound card's audio of modulate_bits (HF, mic path) with its front, scaled by `gain` (arq::full_scale's)
+// and built a piece at a time (waveform::TxStream, streaming TX #412); nullptr where it can't stream (FM,
+// ACE, a short burst): build it whole.
+std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits, const Spec& spec,
+                                              std::optional<int> connect_hash, bool front, double gain);
 // Coded bits in burst order (codes::spread) -> unit-RMS audio.
 std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec& spec,
                                   std::string_view tx_path = {}, std::optional<int> connect_hash = std::nullopt);

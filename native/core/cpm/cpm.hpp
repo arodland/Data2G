@@ -13,12 +13,14 @@
 #include <functional>
 #include <map>
 #include <numbers>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "waveform/tx_stream.hpp"
 #include "tables/cpm.hpp"
 #include "util/mat.hpp"
 
@@ -98,6 +100,10 @@ std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap =
 double full_level(const Spec& s, int cap = 0);
 // cpm.front_level: a LIGHT_GRIDS front's envelope peak in the same units, a typical burst's peak.
 double front_level(const Spec& s, int cap = 0);
+// tx_audio's audio for the sound card, scaled by `gain` (arq::full_scale's) and built a piece at a time
+// (waveform::TxStream, streaming TX #412); nullptr where it can't stream (FM, a short burst).
+std::unique_ptr<waveform::TxStream> tx_stream(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded,
+                                              bool dup, int cap, std::optional<int> connect_hash, double gain);
 
 // (n_sym, m + 2 extra) tone energies from `start`, CFO removed (a wide grid: its kept sub-windows'
 // summed); shares per row.

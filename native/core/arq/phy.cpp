@@ -176,6 +176,44 @@ std::vector<double> full_scale(std::vector<double> x, const TxBurst* burst) {
     return x;
 }
 
+std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
+    if (config::PROFILE != "hf" || burst.nod || burst.probe || burst.level != 1.0 ||
+        !waveform::tx_regrowth_db(burst.submode, burst.cap))
+        return nullptr;
+    const Mode& md = mode_at(burst.submode);
+    const double gain = 1.0 / full_level(burst);
+    const std::size_t n = burst.slots.size();
+    if (md.is_cpm()) {  // as tx_audio
+        const auto n_ctl = std::count_if(burst.slots.begin(), burst.slots.end(),
+                                         [](const Slot& s) { return s.mask_id.seq >= SEQ_MOD; });
+        std::vector<std::vector<std::uint8_t>> coded;
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto& s = burst.slots[i];
+            coded.push_back(codes::encode(static_cast<std::ptrdiff_t>(i) < n_ctl ? ctl_code(md) : data_code(md),
+                                          s.payload, s.rv, mask_value(s.mask_id), static_cast<int>(i)));
+        }
+        std::optional<int> ch;
+        if (!burst.connect_callee.empty() && n_ctl == 1 && n == 1)
+            if (const auto info = cpm::connect_header_for(md.cpm->name))
+                ch = config::connect_hash(burst.connect_callee, info->bits);
+        return cpm::tx_stream(*md.cpm, coded, n_ctl == 2, burst.cap, ch, gain);
+    }
+    const auto& s = codes::spec(*md.ofdm);
+    std::vector<std::uint8_t> bits;
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto c = codes::encode(s, burst.slots[i].payload, burst.slots[i].rv, mask_value(burst.slots[i].mask_id),
+                                     static_cast<int>(i));
+        bits.insert(bits.end(), c.begin(), c.end());
+    }
+    std::optional<int> ch;
+    if (!burst.connect_callee.empty() && n == 1)
+        if (const auto info = modem::connect_header_for(md.ofdm->name))
+            ch = config::connect_hash(burst.connect_callee, info->bits);
+    return modem::tx_stream(
+        codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm)), *md.ofdm,
+        ch, burst.front, gain);
+}
+
 double full_level(const TxBurst& burst) {
     const Mode& md = mode_at(burst.submode);
     return md.is_cpm() ? cpm::full_level(*md.cpm, burst.cap) : modem::full_level(*md.ofdm);
