@@ -76,7 +76,14 @@ std::vector<double> tx_condition(std::span<const double> x, double clip_headroom
     for (std::size_t i = 0; i < ks.size(); ++i) {
         const double k = ks[i];
         const std::vector<cdouble> z = dsp::hilbert(out);
+        // most samples are under the threshold: scale exactly 1, so skip abs and pow there (the
+        // margin keeps a sample whose abs() rounds onto the threshold on the full path)
+        const double below2 = thresh * thresh * (1 - 1e-12);
         for (std::size_t j = 0; j < out.size(); ++j) {
+            if (std::norm(z[j]) < below2) {
+                out[j] = z[j].real();
+                continue;
+            }
             double scale = std::min(1.0, thresh / std::max(std::abs(z[j]), 1e-12));
             // numpy computes `** 2.0` as a square, any other power with pow
             if (k == 2.0) scale = scale * scale;
