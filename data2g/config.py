@@ -239,6 +239,16 @@ TX_BANDPASS = (float(CARRIER0 - 2 * RS), float(CARRIER0 + RS * (NC + 1)))
 # 8 kHz. In taps it would widen with FS (twice the transition at 16 kHz cost the
 # edge carriers ~3 dB), so it scales; LEADIN_SAMPLES, in time, covers its tails.
 TX_FILTER_TAPS = FS // 40 + 1
+# The TX side's analytic signal (waveform.dsp.analytic): overlap-save blocks of ANALYTIC_SEG samples
+# keeping the middle ANALYTIC_SEG - 2 * ANALYTIC_MARGIN, on a grid from sample 0 with zeros
+# past either end, so a block depends only on samples near it (a burst can be built in pieces).
+# A whole-burst FFT at the burst's own length cost 160 ms a clip pass on a CM4 (16 s burst, a
+# Bluestein length); blocks are ~13x cheaper. Against scipy's whole-signal hilbert, through
+# arq.phy.tx_audio on the longest accepted bursts of five modes: difference -74..-90 dB of the
+# burst, PAPR within 0.002 dB (SEG 4096, MARGIN 512; data2g-bench-tx and the PR's study).
+ANALYTIC_SEG = 4096
+ANALYTIC_MARGIN = 512
+ANALYTIC_MIN = 2 * ANALYTIC_SEG  # shorter signals: scipy's whole-signal hilbert
 # (what the clipper does to the data, as a receiver sees it: CLIP, below BANDS)
 
 # --- receiver -----------------------------------------------------------------

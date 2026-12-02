@@ -13,6 +13,7 @@
 #include "util/pool.hpp"
 #include "cpm/cpm.hpp"
 #include "dsp/dsp.hpp"
+#include "waveform/dsp.hpp"
 #include "generated/config.hpp"
 #include "arq/nod.hpp"
 #include "arq/probe.hpp"
@@ -161,8 +162,8 @@ std::vector<double> full_scale(std::vector<double> x) {
         for (double& v : x) v = std::clamp(v / config::FM_TX_PEAK, -1.0, 1.0);
         return x;
     }
-    double peak = 0.0;  // the envelope, not the samples: w48's crests fall up to 1.8 dB between samples
-    for (const dsp::cdouble& z : dsp::hilbert(x)) peak = std::max(peak, std::abs(z));
+    // the envelope, not the samples: w48's crests fall up to 1.8 dB between samples
+    const double peak = waveform::envelope_peak(x);
     for (double& v : x) v /= peak;
     return x;
 }

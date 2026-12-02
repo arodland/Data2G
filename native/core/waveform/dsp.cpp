@@ -59,6 +59,26 @@ std::vector<cdouble> freq_correct(std::span<const cdouble> z, double f_hz) {
     return out;
 }
 
+std::vector<cdouble> analytic(std::span<const double> x) {
+    const std::size_t n = x.size();
+    if (n < static_cast<std::size_t>(config::ANALYTIC_MIN)) return dsp::hilbert(x);
+    constexpr std::size_t SEG = config::ANALYTIC_SEG, M = config::ANALYTIC_MARGIN, KEEP = SEG - 2 * M;
+    std::vector<double> p(M + n + M + KEEP, 0.0);  // zeros past either end
+    std::copy(x.begin(), x.end(), p.begin() + M);
+    std::vector<cdouble> out(n);
+    for (std::size_t s = 0; s < n; s += KEEP) {
+        const auto z = dsp::hilbert(std::span<const double>(p.data() + s, SEG));
+        std::copy_n(z.begin() + M, std::min(KEEP, n - s), out.begin() + static_cast<std::ptrdiff_t>(s));
+    }
+    return out;
+}
+
+double envelope_peak(std::span<const double> x) {
+    double m = 0.0;
+    for (const cdouble& z : analytic(x)) m = std::max(m, std::abs(z));
+    return m;
+}
+
 std::vector<double> tx_condition(std::span<const double> x, double clip_headroom_db, std::span<const double> overshoot,
                                  std::size_t active_lo, std::size_t active_hi, std::pair<double, double> bandpass,
                                  const Projector& project, std::span<const double> closing) {
@@ -75,7 +95,7 @@ std::vector<double> tx_condition(std::span<const double> x, double clip_headroom
     if (project) ks.insert(ks.end(), closing.begin(), closing.end());
     for (std::size_t i = 0; i < ks.size(); ++i) {
         const double k = ks[i];
-        const std::vector<cdouble> z = dsp::hilbert(out);
+        const std::vector<cdouble> z = analytic(out);
         // most samples are under the threshold: scale exactly 1, so skip abs and pow there (the
         // margin keeps a sample whose abs() rounds onto the threshold on the full path)
         const double below2 = thresh * thresh * (1 - 1e-12);
