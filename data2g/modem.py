@@ -523,16 +523,25 @@ def ace_projector(spec: SubmodeSpec, data: np.ndarray, dirs: np.ndarray):
     """Active constellation extension (constellation.ace_dirs), for
     tx_condition: demodulate each data cell of the clipped burst, move it
     into its point's allowed region (the point scaled by the carrier's
-    clip gain), and add the difference back as those carriers."""
+    clip gain), and add the difference back as those carriers. The gain:
+    config.ace_gain's for this pass, measured, where the clip setting has
+    one (each symbol then reads only itself: streaming TX), else estimated
+    from this burst."""
     b = ofdm.band(spec.band)
     win, full = ace_cells(spec, len(data))
     X, D = data.reshape(-1, b.nc), dirs.reshape(-1, b.nc, 2)
     dem = b.mod[NCP:].conj()
+    table = config.ace_gain(spec.name, spec.headroom, b.spec.clip_overshoot, spec.ace)  # modulate_bits' setting
+    calls = [0]  # the projection pass: tx_condition calls it once after each overshoot pass
 
     def project(x):
         got = (2.0 / M) * (x[win] @ dem)
         # per carrier: the TX bandpass shapes the band edges, pilots included
-        g = np.sum(X.conj() * got, axis=0).real / np.sum(np.abs(X) ** 2, axis=0)
+        if table is not None and calls[0] < len(table):
+            g = table[calls[0]]
+        else:
+            g = np.sum(X.conj() * got, axis=0).real / np.sum(np.abs(X) ** 2, axis=0)
+        calls[0] += 1
         x = x.copy()
         x[full] += np.real((constellation.ace_project(got, g * X, D) - got) @ b.mod.T)
         return x

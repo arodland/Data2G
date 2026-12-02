@@ -80,5 +80,6 @@ constexpr ModePeak peaks[] = {
 
 const std::span<const ModePeak> MODE_PEAK_DB = peaks;
 const std::span<const ModePeak> TX_REGROWTH_DB;
+const std::span<const AceGain> ACE_GAIN;
 
 }  // namespace data2g::tables

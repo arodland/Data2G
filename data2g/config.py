@@ -456,6 +456,34 @@ def _load_tx_regrowth() -> dict:
 _TX_REGROWTH = _load_tx_regrowth()
 
 
+# ACE's clip gain (modem.ace_projector, streaming TX #412): per mode, per projection pass (one per
+# clip overshoot factor) and carrier, the mean of the per-burst estimate over long bursts, so each
+# symbol's projection reads only that symbol. codes_data/ace_gain.json, scripts/ace_gain.py --write;
+# each entry with the clip setting it was measured under (headroom, overshoot, closing): another
+# setting (a clip study's) estimates the gain from its own burst, as before.
+def _load_ace_gain() -> dict:
+    import json
+
+    p = data_path("ace_gain.json")
+    if PROFILE != "hf" or not p.exists():
+        return {}
+    return json.loads(p.read_text())["gain"]
+
+
+_ACE_GAIN = _load_ace_gain()
+
+
+def ace_gain(mode: str, headroom: float, overshoot, closing):
+    """(passes, carriers) ACE clip gains for a mode at this clip setting, or None (none measured there)."""
+    e = _ACE_GAIN.get(mode)
+    if e is None or (e["headroom"], tuple(e["overshoot"]), tuple(e["closing"])) != \
+            (float(headroom), tuple(map(float, overshoot)), tuple(map(float, closing))):
+        return None
+    import numpy as np
+
+    return np.asarray(e["g"], dtype=float)
+
+
 def tx_regrowth_db(mode: str, cap: int = 0) -> float | None:
     """TX_REGROWTH_DB for a mode (OFDM submode or CPM mode name) and bandwidth cap; None for a mode not
     measured (full_scale then uses the burst's own envelope peak)."""
