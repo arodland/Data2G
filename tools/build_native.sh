@@ -64,6 +64,6 @@ cmake "${cmake_args[@]}"
 cmake --build "$build" --parallel "${JOBS:-8}"  # shared machine: cap it
 
 if (( run_tests )); then
-    ctest --test-dir "$build" --output-on-failure
+    ctest --test-dir "$build" --output-on-failure --parallel "${JOBS:-8}"
     (cd "$root" && "$py" -m pytest tests --native -q)
 fi
