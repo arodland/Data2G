@@ -28,8 +28,9 @@ double mean_square(std::span<const double> v) {
 bool TxStream::fits(std::size_t n) { return n >= static_cast<std::size_t>(config::ANALYTIC_MIN); }
 
 TxStream::TxStream(std::vector<double> x, double clip_headroom_db, std::vector<double> overshoot, std::size_t active_lo,
-                   std::size_t active_hi, std::pair<double, double> bandpass, std::vector<double> front, double gain)
-    : x_(std::move(x)), front_(std::move(front)), n_(x_.size()), taps_(0) {
+                   std::size_t active_hi, std::pair<double, double> bandpass, std::vector<double> front, double gain,
+                   std::vector<double> closing, std::shared_ptr<const Projection> project)
+    : x_(std::move(x)), front_(std::move(front)), project_(std::move(project)), n_(x_.size()), taps_(0) {
     for (double& v : front_) v *= gain;
     out_.assign(front_.size() + n_, 0.0);
     seg_.resize(SEG);  // the limiter reads it even for silence
@@ -51,12 +52,24 @@ TxStream::TxStream(std::vector<double> x, double clip_headroom_db, std::vector<d
     pocketfft::r2c(pocketfft::shape_t{FIR_N}, pocketfft::stride_t{sizeof(double)}, pocketfft::stride_t{sizeof(cdouble)},
                    0, true, buf_.data(), taps_spectrum_.data(), 1.0);
     spec_.resize(taps_spectrum_.size());
-    for (double k : overshoot) passes_.push_back({k, std::vector<double>(n_), std::vector<double>(n_)});
+    // as tx_condition: a pass per overshoot factor, each followed by the projection, then the closing passes
+    for (double k : overshoot) passes_.push_back({k, std::vector<double>(n_), std::vector<double>(n_), 0, 0, project_ != nullptr});
+    if (project_) {
+        for (double k : closing) passes_.push_back({k, std::vector<double>(n_), std::vector<double>(n_)});
+        order_.resize(project_->cells.size());
+        for (std::size_t i = 0; i < order_.size(); ++i) order_[i] = i;
+        std::sort(order_.begin(), order_.end(), [&](std::size_t a, std::size_t b) { return project_->cells[a] < project_->cells[b]; });
+    }
 }
 
 double TxStream::in(std::size_t pass, std::size_t i) const { return pass == 0 ? x_[i] : passes_[pass - 1].out[i]; }
 
-std::size_t TxStream::in_ready(std::size_t pass) const { return pass == 0 ? n_ : passes_[pass - 1].done; }
+std::size_t TxStream::ready(const Pass& s) const {
+    if (!s.project || s.next >= order_.size()) return s.done;
+    return std::min(s.done, static_cast<std::size_t>(project_->cells[order_[s.next]]));
+}
+
+std::size_t TxStream::in_ready(std::size_t pass) const { return pass == 0 ? n_ : ready(passes_[pass - 1]); }
 
 double TxStream::limiter_in(std::size_t i) const {
     if (i < front_.size()) return front_[i];
@@ -71,7 +84,7 @@ bool TxStream::advance(std::size_t pass) {
         const std::size_t m = out_.size(), j = limiter_blocks_;
         if (j * KEEP >= m) return false;
         const std::size_t need = std::min(n_, (j + 1) * KEEP + M > front_.size() ? (j + 1) * KEEP + M - front_.size() : 0);
-        while (!passes_.empty() && passes_.back().done < need) advance(pass - 1);
+        while (!passes_.empty() && ready(passes_.back()) < need) advance(pass - 1);
         for (std::size_t t = 0; t < SEG; ++t) {
             const std::size_t i = j * KEEP + t;
             seg[t] = i >= M && i - M < m ? limiter_in(i - M) : 0.0;
@@ -125,6 +138,10 @@ bool TxStream::advance(std::size_t pass) {
     pocketfft::c2r(shape, sc, sr, 0, false, X.data(), buf.data(), 1.0 / static_cast<double>(FIR_N));
     std::copy_n(buf.begin() + static_cast<std::ptrdiff_t>(2 * h), b - a, s.out.begin() + static_cast<std::ptrdiff_t>(a));
     s.done = b;
+    if (s.project)  // every symbol now filtered whole: projected (it reads and writes only its own samples)
+        while (s.next < order_.size() &&
+               static_cast<std::size_t>(project_->cells[order_[s.next]]) + project_->sym_len <= s.done)
+            project_->apply(pass, order_[s.next++], s.out);
     return true;
 }
 

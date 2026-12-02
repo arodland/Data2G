@@ -108,8 +108,11 @@ def test_tx_stream_is_full_scale_of_tx_audio(native, pure):
         got, readies = native.phy.tx_stream(b, 8000)
         close(got, PHY.full_scale(PHY.tx_audio(b), b))
         assert readies[0] < len(got)
-    b, _ = ofdm_burst("w48-16qam-r1/2", 5)  # ACE: its projector reads the whole burst
-    assert native.phy.tx_stream(b, 8000) is None
+    for name, n in (("w48-16qam-r1/2", 5), ("w48-16qam-r3/4", 26)):  # ACE: its measured gains (config.ace_gain)
+        b, _ = ofdm_burst(name, n)
+        got, readies = native.phy.tx_stream(b, 8000)
+        close(got, PHY.full_scale(PHY.tx_audio(b), b))
+        assert readies[0] < len(got)
 
 
 

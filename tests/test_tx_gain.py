@@ -83,3 +83,16 @@ def test_nod_and_no_burst_keep_their_own_peak():
     b.level = 0.5  # an FM ping's level, here only to see the guard: its own peak
     x = phy.tx_audio(b)
     assert abs(np.max(dsp.envelope(phy.full_scale(x, b))) - 1.0) < 1e-9
+
+
+def test_ace_modes_have_measured_gains_at_their_setting():
+    """config.ace_gain covers every ACE mode at its production clip setting (so it streams), and only there."""
+    from data2g import modem
+
+    for name, spec in MODES.items():
+        if is_cpm(spec) or not spec.ace:
+            continue
+        o = modem.ofdm.band(spec.band).spec.clip_overshoot
+        g = config.ace_gain(name, spec.headroom, o, spec.ace)
+        assert g is not None and g.shape == (len(o), modem.ofdm.band(spec.band).nc), name
+        assert config.ace_gain(name, spec.headroom + 1, o, spec.ace) is None  # a clip study's setting: estimated
