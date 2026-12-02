@@ -1145,7 +1145,7 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
     - BUFFER is the plain VARA count (no next-burst credit).
     - CLEANTXBUFFER reports host byte offsets (below).
     - TXPOWER gets the output volume, dB with one decimal (`TXPOWER -1.2`).
-      `TXPOWER dB` sets it, -60 to 0 (0 puts a burst's peak at full scale):
+      `TXPOWER dB` sets it, -60 to 0 (0 puts the mode's highest burst peak at full scale, phy.full_scale):
       OK, or WRONG out of range or not a number. Applies from the next audio
       block; the station's own setting (--output-volume, the GUI) is the start.
     - TIMEOUT gets the link idle timeout, seconds with one decimal

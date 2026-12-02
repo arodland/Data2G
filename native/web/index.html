@@ -204,6 +204,7 @@ input[type=range] { flex: 1; min-width: 120px; }
     <fieldset><legend>Transmit</legend>
       <div class="row"><label for="rig_mode">Mode on connect</label><select id="rig_mode" data-kind="str"></select></div>
       <div class="row"><label>PTT delays</label><span class="inline">On <input type="number" id="ptt_on_delay_ms" data-kind="num" min="0" max="2000"> ms Off <input type="number" id="ptt_off_delay_ms" data-kind="num" min="0" max="2000"> ms</span></div>
+      <div class="row"><label>Build ahead</label><span class="inline"><input type="number" id="tx_prebuffer_ms" data-kind="num" min="0" max="10000" title="How much of a long burst is built before keying; the rest is built while it plays. 0 builds every burst whole first."> ms</span></div>
     </fieldset>
   </div>
   <div class="savebar">

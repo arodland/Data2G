@@ -13,12 +13,14 @@
 #include <functional>
 #include <map>
 #include <numbers>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "waveform/tx_stream.hpp"
 #include "tables/cpm.hpp"
 #include "util/mat.hpp"
 
@@ -83,7 +85,7 @@ std::vector<double> tones(const Grid& g, std::span<const int> sym, double glide 
 std::vector<double> modulate(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded, bool dup, int cap = 0,
                              std::optional<int> connect_hash = std::nullopt);
 // cpm.modulate as Python's: bandpass(modulate), and under the universal front a LIGHT_GRIDS burst's family
-// front ahead of it at the burst's peak (a floor grid's head is modulate's).
+// front ahead of it at a typical burst's peak (front_level; a floor grid's head is modulate's). HF: the clip level fixed.
 std::vector<double> tx_audio(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded, bool dup, int cap = 0,
                              std::optional<int> connect_hash = std::nullopt);
 // cpm.tx_filter: the grid's TX filter under bandwidth cap code `cap` (0..2).
@@ -91,8 +93,17 @@ const tables::CpmTxFilter& tx_filter(const Grid& g, int cap);
 // cpm.TxFilter.overshoot: CLIP_OVERSHOOT, its last factor repeated to `passes`.
 std::vector<double> overshoot(const tables::CpmTxFilter& f);
 // cpm.bandpass: modulate()'s audio through the TX filter of cap code `cap`,
-// clip and filter (waveform::tx_condition) over the tones +- its margin.
-std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap = 0);
+// clip and filter (waveform::tx_condition) over the tones +- its margin. `by_input`: tx_condition's.
+std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap = 0, bool by_input = false);
+// cpm.full_level: HF, the envelope level of tx_audio's audio sent at full scale (arq::full_scale): the grid's
+// clip threshold plus the mode's TX regrowth at this cap.
+double full_level(const Spec& s, int cap = 0);
+// cpm.front_level: a LIGHT_GRIDS front's envelope peak in the same units, a typical burst's peak.
+double front_level(const Spec& s, int cap = 0);
+// tx_audio's audio for the sound card, scaled by `gain` (arq::full_scale's) and built a piece at a time
+// (waveform::TxStream, streaming TX #412); nullptr where it can't stream (FM, a short burst).
+std::unique_ptr<waveform::TxStream> tx_stream(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded,
+                                              bool dup, int cap, std::optional<int> connect_hash, double gain);
 
 // (n_sym, m + 2 extra) tone energies from `start`, CFO removed (a wide grid: its kept sub-windows'
 // summed); shares per row.

@@ -487,6 +487,11 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     ptt_on_ = spin(0, 2000, a.ptt_on_delay_ms, tr(" ms"));
     ptt_off_ = spin(0, 2000, a.ptt_off_delay_ms, tr(" ms"));
     tx->addRow(tr("PTT delays"), row({new QLabel(tr("On")), ptt_on_, new QLabel(tr("Off")), ptt_off_}));
+    tx_prebuffer_ = spin(0, 10000, a.tx_prebuffer_ms, tr(" ms"));
+    tx_prebuffer_->setToolTip(tr("How much of a long burst is built before keying; the rest is built while it "
+                                 "plays. Raise it if the log reports the build falling behind; 0 builds every "
+                                 "burst whole first."));
+    tx->addRow(tr("Build ahead"), tx_prebuffer_);
     top->addStretch();
 
     connect(interface_, &QComboBox::currentIndexChanged, this, [this] { sync_interface(); });
@@ -629,6 +634,7 @@ void SettingsDialog::apply_to(app::Args& a) const {
     a.rig_debug = rig_debug_->isChecked();
     a.ptt_on_delay_ms = ptt_on_->value();
     a.ptt_off_delay_ms = ptt_off_->value();
+    a.tx_prebuffer_ms = tx_prebuffer_->value();
     a.listen = listen_->text().trimmed().toStdString();
     a.command_port = cmd_port_->value();
     a.kiss_port = kiss_port_->value();

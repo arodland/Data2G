@@ -117,10 +117,12 @@ std::vector<double> firwin_lowpass(int numtaps, double cutoff_hz, double fs) {
 std::vector<cdouble> hilbert(std::span<const double> x) {
     const std::size_t n = x.size();
     if (n == 0) return {};
-    std::vector<cdouble> spectrum = fft(std::vector<cdouble>(x.begin(), x.end()), true);
-    const std::size_t pos_end = n % 2 == 0 ? n / 2 : (n + 1) / 2, neg = n % 2 == 0 ? n / 2 + 1 : (n + 1) / 2;
+    // the real input's half spectrum (r2c: half a complex FFT's work); the negative half stays zero
+    std::vector<cdouble> spectrum(n, 0.0);  // r2c fills bins 0..n/2
+    pocketfft::r2c(pocketfft::shape_t{n}, pocketfft::stride_t{sizeof(double)}, pocketfft::stride_t{sizeof(cdouble)},
+                   std::size_t{0}, true, x.data(), spectrum.data(), 1.0);
+    const std::size_t pos_end = n % 2 == 0 ? n / 2 : (n + 1) / 2;
     for (std::size_t i = 1; i < pos_end; ++i) spectrum[i] *= 2.0;
-    for (std::size_t i = neg; i < n; ++i) spectrum[i] = 0.0;
     return fft(spectrum, false);
 }
 
@@ -132,6 +134,32 @@ std::vector<double> convolve_same(std::span<const double> a, std::span<const dou
     // is BLAS ddot's, unknowable: tolerance-class either way)
     const std::ptrdiff_t offset = (m - 1) / 2;
     std::vector<double> out(a.size(), 0.0);
+    // A long filter on a long signal: overlap-save with real FFTs of FFT_CONV_N, a block's
+    // N - m + 1 outputs at a time (within 1e-14 of the direct sum; the TX filter's 201 taps on a
+    // 126k-sample burst: 194 ms direct, data2g-bench-tx on a CM4).
+    constexpr std::ptrdiff_t FFT_CONV_N = 4096, FFT_CONV_MIN_TAPS = 64;
+    if (m >= FFT_CONV_MIN_TAPS && 2 * m <= FFT_CONV_N && n > FFT_CONV_N) {
+        const std::size_t N = FFT_CONV_N, nc = N / 2 + 1;
+        const std::ptrdiff_t L = FFT_CONV_N - m + 1;
+        const pocketfft::shape_t shape{N};
+        const pocketfft::stride_t sr{sizeof(double)}, sc{sizeof(cdouble)};
+        std::vector<double> buf(N, 0.0);
+        std::vector<cdouble> H(nc), X(nc);
+        std::copy(v.begin(), v.end(), buf.begin());
+        pocketfft::r2c(shape, sr, sc, 0, true, buf.data(), H.data(), 1.0);
+        // full convolution index k = i + offset; a block's input starts m - 1 before its first output
+        for (std::ptrdiff_t k0 = offset; k0 < offset + n; k0 += L) {
+            const std::ptrdiff_t s = k0 - (m - 1);
+            for (std::ptrdiff_t j = 0; j < FFT_CONV_N; ++j)
+                buf[static_cast<std::size_t>(j)] = s + j >= 0 && s + j < n ? a[static_cast<std::size_t>(s + j)] : 0.0;
+            pocketfft::r2c(shape, sr, sc, 0, true, buf.data(), X.data(), 1.0);
+            for (std::size_t j = 0; j < nc; ++j) X[j] *= H[j];
+            pocketfft::c2r(shape, sc, sr, 0, false, X.data(), buf.data(), 1.0 / static_cast<double>(N));
+            const std::ptrdiff_t cnt = std::min(L, offset + n - k0);
+            std::copy_n(buf.begin() + (m - 1), cnt, out.begin() + (k0 - offset));
+        }
+        return out;
+    }
     for (std::ptrdiff_t t = 0; t < m; ++t) {
         const std::ptrdiff_t shift = offset - t;  // out[i] reads a[i + shift]
         const std::ptrdiff_t lo = std::max<std::ptrdiff_t>(0, -shift), hi = std::min(n, n - shift);

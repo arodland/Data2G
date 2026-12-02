@@ -128,7 +128,7 @@ def sequence(call: str, seed: int = 0, reps: int = 2, modes=None) -> tuple[np.nd
                                sync_s=(start + (front.cpm_lead(spec.grid) if is_cpm(spec)
                                                 else front.ofdm_lead() + LEADIN_SAMPLES)) / FS,
                                tx=b, audio=x))
-            parts += [np.zeros(lead), PHY.full_scale(x), np.zeros(int(GAP_S * FS))]  # as the engine sends it
+            parts += [np.zeros(lead), PHY.full_scale(x), np.zeros(int(GAP_S * FS))]  # at its own peak (the engine: up to ~0.6 dB under, #412)
             t += lead + len(x) + int(GAP_S * FS)
     parts.append(cwid.audio(cwid.id_text(call) + " SK"))
     return np.concatenate(parts), bursts

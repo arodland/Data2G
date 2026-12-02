@@ -535,9 +535,35 @@ def mode_peaks_cpp() -> str:
         return ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(PHY.peak_db(m, c)) for c in range(3))}}}}}"
                           for m in ALL_MODES)
 
-    return (HEADER.format(src="data2g/arq/phy.py") + '#include "tables/predictor.hpp"\n\nnamespace data2g::tables {\n\n'
-            f"namespace {{\nconstexpr ModePeak peaks[] = {{\n{rows()}}};\n}}  // namespace\n\n"
-            "const std::span<const ModePeak> MODE_PEAK_DB = peaks;\n\n}  // namespace data2g::tables\n")
+    # config.tx_regrowth_db (codes_data/tx_regrowth.json; FM has none: one fixed TX scale)
+    from data2g import config
+
+    def table(name, d):
+        body = ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(float(v)) for v in ks)}}}}}" for m, ks in d.items())
+        return f"constexpr ModePeak {name}[] = {{\n{body}}};\n" if body else ""
+
+    reg = bool(config._TX_REGROWTH)
+    regrowth = table("regrowth", config._TX_REGROWTH) + table("front", config._TX_FRONT)
+    # config.ace_gain (codes_data/ace_gain.json): per mode its setting and gains, flattened pass by pass
+    ace_rows = []
+    for i, (m, e) in enumerate(config._ACE_GAIN.items()):
+        flat = [v for p in e["g"] for v in p]
+        nums = lambda vs: ", ".join(repr(float(v)) for v in vs)  # noqa: E731
+        regrowth += (f"constexpr double ace_ov_{i}[] = {{{nums(e['overshoot'])}}};\n"
+                     f"constexpr double ace_cl_{i}[] = {{{nums(e['closing'])}}};\n"
+                     f"constexpr double ace_g_{i}[] = {{{nums(flat)}}};\n")
+        ace_rows.append(f"    {{{cxx(m)}, {repr(float(e['headroom']))}, ace_ov_{i}, ace_cl_{i}, {len(e['g'])}, "
+                        f"{len(e['g'][0])}, ace_g_{i}}}")
+    if ace_rows:
+        regrowth += "const AceGain ace_gain[] = {\n" + ",\n".join(ace_rows) + "};\n"
+    return (HEADER.format(src="data2g/arq/phy.py, data2g/codes_data/tx_regrowth.json") +
+            '#include "tables/predictor.hpp"\n\nnamespace data2g::tables {\n\n'
+            f"namespace {{\nconstexpr ModePeak peaks[] = {{\n{rows()}}};\n{regrowth}}}  // namespace\n\n"
+            "const std::span<const ModePeak> MODE_PEAK_DB = peaks;\n"
+            f"const std::span<const ModePeak> TX_REGROWTH_DB{' = regrowth' if reg else ''};\n"
+            f"const std::span<const ModePeak> TX_FRONT_DB{' = front' if reg else ''};\n"
+            f"const std::span<const AceGain> ACE_GAIN{' = ace_gain' if ace_rows else ''};\n\n"
+            "}  // namespace data2g::tables\n")
 
 
 FILES["mode_peaks.cpp"] = mode_peaks_cpp

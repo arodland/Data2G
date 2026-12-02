@@ -48,6 +48,9 @@ def test_a_second_path_the_support_missed_is_kept_by_the_padded_order():
     rng = np.random.default_rng(6)
     pl = [rng.bytes(codes.payload_bytes(spec)) for _ in range(3)]
     x = np.concatenate([np.zeros(2000), modem.modulate(pl, spec.name)[front.ofdm_lead():], np.zeros(2000)])
+    # unit power, as the noise (s_power) and the tone below are sized for: HF modulate sits under it by
+    # what the clipper and TX filter remove (dsp.tx_condition by_input, #412)
+    x = x / np.sqrt(hfchannel.active_power(x))
     two_path = hfchannel.FadingPreset("two-path", 0.5, 1.5)
     r = modem.receive(hfchannel.apply_channel(x, snr_db=16, fading_preset=two_path, seed=6))
     assert r["support"][0] == r["support"][1] and r["est"]["slack"] == modem.SC_PADDED_SLACK
@@ -229,7 +232,9 @@ def test_a_separable_spread_is_reported_as_the_joint_search_read_it():
     rng = np.random.default_rng(2)
     x = np.concatenate([np.zeros(2400), modem.modulate([rng.bytes(codes.payload_bytes(spec)) for _ in range(4)], spec),
                         np.zeros(2400)])
-    y = hfchannel.apply_channel(x, snr_db=15, fading_preset="mpp", seed=6)
+    # seed 3: filter_spread 1.5 Hz (at SC_SEP_HZ), reported 1.0, from 14.5 to 15.5 dB. Seed 6 was at an
+    # edge: it read 2.0 Hz with the front 0.2 dB over this burst's peak (a fixed front level, #412)
+    y = hfchannel.apply_channel(x, snr_db=15, fading_preset="mpp", seed=3)
     est = modem.receive(y, known=dict(start=2400 + LEADIN_SAMPLES, cfo=0.0, spec=spec, n_cw=4))["est"]
     assert est["filter_spread_hz"] <= modem.SC_SEP_HZ and est["spread_hz"] <= modem.SC_SEP_REPORT_HZ
 

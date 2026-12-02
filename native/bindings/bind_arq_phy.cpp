@@ -364,6 +364,21 @@ void bind_arq_phy(py::module_& m) {
         }
         return np(x);
     }, py::arg("burst"), py::arg("tx_path") = py::none(), py::arg("level") = py::none());
+    p.def("full_scale", [](const In<double>& x, const py::object& burst) {
+        const auto b = burst.is_none() ? nullptr : burst_cpp(burst);
+        return np(full_scale(vec(x), b.get()));
+    }, py::arg("x"), py::arg("burst") = py::none());
+    p.def("full_level", [](const py::handle& burst) { return full_level(*burst_cpp(burst)); });
+    // tx_stream pulled `step` samples at a time: (audio, ready after each pull), or None (built whole)
+    p.def("tx_stream", [](const py::handle& burst, std::size_t step) -> py::object {
+        const auto b = burst_cpp(burst);
+        auto s = tx_stream(*b);
+        if (!s) return py::none();
+        std::vector<std::size_t> readies;
+        for (std::size_t r = 0; r < s->size();) readies.push_back(r = s->produce(r + step));
+        const auto out = s->output();
+        return py::make_tuple(np(std::vector<double>(out.begin(), out.end())), readies);
+    }, py::arg("burst"), py::arg("step") = 8000);
     p.def("soft_bits", [](const py::dict& r) {
         const auto h = heard_of(r);
         return soft_py(h, *soft_bits(h));

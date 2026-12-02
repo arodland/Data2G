@@ -6,8 +6,10 @@
 #include <numbers>
 #include <numeric>
 #include <stdexcept>
+#include <string>
 
 #include "dsp/dsp.hpp"
+#include "tables/predictor.hpp"
 #include "util/simd.hpp"
 
 namespace data2g::waveform {
@@ -106,9 +108,29 @@ std::vector<cdouble> freq_correct(std::span<const cdouble> z, double f_hz) {
     return out;
 }
 
+std::vector<cdouble> analytic(std::span<const double> x) {
+    const std::size_t n = x.size();
+    if (n < static_cast<std::size_t>(config::ANALYTIC_MIN)) return dsp::hilbert(x);
+    constexpr std::size_t SEG = config::ANALYTIC_SEG, M = config::ANALYTIC_MARGIN, KEEP = SEG - 2 * M;
+    std::vector<double> p(M + n + M + KEEP, 0.0);  // zeros past either end
+    std::copy(x.begin(), x.end(), p.begin() + M);
+    std::vector<cdouble> out(n);
+    for (std::size_t s = 0; s < n; s += KEEP) {
+        const auto z = dsp::hilbert(std::span<const double>(p.data() + s, SEG));
+        std::copy_n(z.begin() + M, std::min(KEEP, n - s), out.begin() + static_cast<std::ptrdiff_t>(s));
+    }
+    return out;
+}
+
+double envelope_peak(std::span<const double> x) {
+    double m = 0.0;
+    for (const cdouble& z : analytic(x)) m = std::max(m, std::abs(z));
+    return m;
+}
+
 std::vector<double> tx_condition(std::span<const double> x, double clip_headroom_db, std::span<const double> overshoot,
                                  std::size_t active_lo, std::size_t active_hi, std::pair<double, double> bandpass,
-                                 const Projector& project, std::span<const double> closing) {
+                                 const Projector& project, std::span<const double> closing, bool by_input) {
     active_hi = std::min(active_hi, x.size());
     active_lo = std::min(active_lo, active_hi);
     const auto active = [&](std::span<const double> v) { return v.subspan(active_lo, active_hi - active_lo); };
@@ -122,8 +144,15 @@ std::vector<double> tx_condition(std::span<const double> x, double clip_headroom
     if (project) ks.insert(ks.end(), closing.begin(), closing.end());
     for (std::size_t i = 0; i < ks.size(); ++i) {
         const double k = ks[i];
-        const std::vector<cdouble> z = dsp::hilbert(out);
+        const std::vector<cdouble> z = analytic(out);
+        // most samples are under the threshold: scale exactly 1, so skip abs and pow there (the
+        // margin keeps a sample whose abs() rounds onto the threshold on the full path)
+        const double below2 = thresh * thresh * (1 - 1e-12);
         for (std::size_t j = 0; j < out.size(); ++j) {
+            if (std::norm(z[j]) < below2) {
+                out[j] = z[j].real();
+                continue;
+            }
             double scale = std::min(1.0, thresh / std::max(std::abs(z[j]), 1e-12));
             // numpy computes `** 2.0` as a square, any other power with pow
             if (k == 2.0) scale = scale * scale;
@@ -133,9 +162,30 @@ std::vector<double> tx_condition(std::span<const double> x, double clip_headroom
         out = dsp::convolve_same(out, taps);
         if (project && i < overshoot.size()) out = project(out);
     }
-    const double rms = std::sqrt(mean_square(active(out)));
+    const double rms = std::sqrt(by_input ? power : mean_square(active(out)));
     for (double& v : out) v /= rms;
     return out;
+}
+
+double clip_level(double clip_headroom_db) { return std::sqrt(2.0) * std::pow(10.0, clip_headroom_db / 20); }
+
+std::optional<double> tx_regrowth_db(std::string_view mode, int cap) {
+    if (cap < 0 || cap > 2) throw std::out_of_range("no bandwidth cap " + std::to_string(cap));
+    for (const auto& r : tables::TX_REGROWTH_DB)
+        if (r.mode == mode) return r.db[cap];
+    return std::nullopt;
+}
+
+double tx_front_db(std::string_view mode, int cap) {
+    if (cap < 0 || cap > 2) throw std::out_of_range("no bandwidth cap " + std::to_string(cap));
+    for (const auto& r : tables::TX_FRONT_DB)
+        if (r.mode == mode) return r.db[cap];
+    throw std::out_of_range("no TX front level for " + std::string(mode) + ": run scripts/tx_regrowth.py --write");
+}
+
+double tx_regrowth_db_of(std::string_view mode, int cap) {
+    if (const auto r = tx_regrowth_db(mode, cap)) return *r;
+    throw std::out_of_range("no TX regrowth for " + std::string(mode) + ": run scripts/tx_regrowth.py --write");
 }
 
 double papr_db(std::span<const double> x) {

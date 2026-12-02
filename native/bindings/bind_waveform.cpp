@@ -77,15 +77,16 @@ void bind_waveform(py::module_& m) {
     w.def("freq_correct", [](const In<cdouble>& z, double f) { return np(waveform::freq_correct(view(z), f)); });
     w.def("tx_condition", [](const In<double>& x, double headroom, const std::vector<double>& overshoot,
                              std::size_t lo, std::size_t hi, std::pair<double, double> bandpass, py::object project,
-                             const std::vector<double>& closing) {
+                             const std::vector<double>& closing, bool by_input) {
         waveform::Projector proj;
         if (!project.is_none())
             proj = [project](std::span<const double> v) {
                 return vec(project(np<double>(v)).cast<In<double>>());
             };
-        return np(waveform::tx_condition(view(x), headroom, overshoot, lo, hi, bandpass, proj, closing));
+        return np(waveform::tx_condition(view(x), headroom, overshoot, lo, hi, bandpass, proj, closing, by_input));
     }, py::arg("x"), py::arg("clip_headroom_db"), py::arg("overshoot"), py::arg("active_lo"), py::arg("active_hi"),
-       py::arg("bandpass"), py::arg("project") = py::none(), py::arg("closing") = std::vector<double>{});
+       py::arg("bandpass"), py::arg("project") = py::none(), py::arg("closing") = std::vector<double>{},
+       py::arg("by_input") = false);
     w.def("papr_db", [](const In<double>& x) { return waveform::papr_db(view(x)); });
 
     w.def("cfo_grid", [](double reach) { return np(waveform::cfo_grid(reach)); }, py::arg("reach") = config::ACQUIRE_REACH_HZ);

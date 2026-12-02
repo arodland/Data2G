@@ -44,6 +44,7 @@
 #include <vector>
 
 #include "arq/phy.hpp"
+#include "arq/tx_buffer.hpp"
 #include <set>
 #include "arq/ping.hpp"
 #include "arq/probe.hpp"
@@ -153,6 +154,11 @@ std::uint16_t to_half(double x);  // numpy's float64 -> float16: round to neares
 
 struct EngineConfig {
     double ptt_delay_s = 0.1;
+    // Streaming TX (#412): seconds of a burst built before it is keyed, the rest built while it plays
+    // (arq::tx_stream; bursts that can't stream are built whole first). <= 0: every burst whole first, the
+    // default: keying then waits on the build alone, so a simulation's timeline is the same every run. The
+    // host sets it (--tx-prebuffer-ms).
+    double tx_prebuffer_s = 0.0;
     std::string record_dir;  // empty: no recording
     bool record_async = false;  // the recording written by a thread of its own (Recorder)
     std::optional<std::uint64_t> seed;  // the engine's DefaultRng (nullopt: random)
@@ -214,13 +220,14 @@ public:
         std::vector<double> audio;  // a burst's peak at 1.0
         bool ptt = false;
         // Set on the step a transmission starts: the whole burst's audio (its first block is `audio`'s start),
+        // still being built past ready() (streaming TX: TxBuffer::wait before reading on),
         // so a front end can play it on a clock of its own instead of block by block from this step's.
-        std::shared_ptr<const std::vector<double>> tx_burst;
+        std::shared_ptr<const TxBuffer> tx_burst;
         bool tx_abort = false;  // abort() was called since the last step: whatever is playing should stop
     };
     struct Tx {
         TxBurstPtr burst;
-        std::vector<double> audio;
+        std::shared_ptr<TxBuffer> audio;
         std::size_t pos = 0;
     };
 
@@ -334,6 +341,10 @@ public:
     std::int64_t ptt_delay() const { return ptt_delay_; }  // samples of silence before each burst's audio
     // Session stage, from the next burst keyed: EngineConfig's ptt_delay_s.
     void set_ptt_delay(double s) { ptt_delay_ = static_cast<std::int64_t>(s * config::FS); }
+    // Any thread, from the next transmission: EngineConfig's tx_prebuffer_s.
+    void set_tx_prebuffer(double s) { tx_prebuffer_ = s; }
+    // Blocks whose audio was not yet built when it was due (streaming TX: each waited; 0 on a sound host).
+    int tx_build_waits() const { return tx_build_waits_; }
     // Seconds from this engine's sample clock to RF for my own audio: keying, the TX lead, the card's
     // output latency, capture backlog. Any thread (the station's transmit thread measures it per
     // burst); Hand timing allows for it on both ends (engine.py's tx_latency_s, issue #200).
@@ -390,6 +401,8 @@ protected:
         receiver_.expect(grids, lo, hi, cfo);
     }
     virtual std::vector<double> tx_audio(const TxBurst& b) { return arq::tx_audio(b); }
+    // full_scale(tx_audio(b)) a piece at a time, nullptr to build it whole (a Python tx_audio seam's engine).
+    virtual std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& b) { return arq::tx_stream(b); }
     virtual void hear_burst(receiver::BurstEvent& ev, double t);
     std::optional<double> dd_budget(double end, double t) const;
     // Wall seconds since the block being processed came in (dd_budget's; a seam so tests needn't race the clock).
@@ -449,6 +462,8 @@ private:
     receiver::Receiver receiver_;
     receiver::NoiseProfile noise_;  // the passband's noise between bursts (recorded with each burst heard)
     std::atomic<std::int64_t> ptt_delay_;  // set_ptt_delay on the session stage; read on both
+    std::atomic<double> tx_prebuffer_;
+    std::atomic<int> tx_build_waits_{0};
     std::atomic<double> tx_latency_{0.0};
     std::chrono::steady_clock::time_point arrived_{};  // the block being processed: Block::arrived
     std::optional<Recorder> rec_;
