@@ -1001,7 +1001,8 @@ BestHeader best_header(std::span<const cd> z0, std::span<const std::string_view>
     };
     std::vector<Good> good;
     int detected = 0;
-    bool waiting = false;
+    std::optional<int64_t> wait_at;
+    const auto note_wait = [&](int64_t pos) { wait_at = wait_at ? std::min(*wait_at, pos) : pos; };
     const auto len = static_cast<int64_t>(z0.size());
     for (const auto name : search_bands(bands, accept)) {
         const Mat<double>* S = nullptr;
@@ -1027,7 +1028,7 @@ BestHeader best_header(std::span<const cd> z0, std::span<const std::string_view>
         for (size_t h = 0; h < hyps.size(); ++h) {
             const auto [start, f] = hyps[h];
             if (!complete && start + 2 * M > len - hdr_end) {
-                waiting = waiting || !final;
+                if (!final) note_wait(start);
                 continue;
             }
             auto zb = std::make_shared<const std::vector<cd>>(waveform::freq_correct(z0, f));
@@ -1036,7 +1037,7 @@ BestHeader best_header(std::span<const cd> z0, std::span<const std::string_view>
                 if (!(0 <= s && s <= len - hdr_end)) continue;
                 auto r = read_header(*zb, s, name, accept);
                 if (!complete && !final && r.pending_copy && r.hdr.score < COPY_COMMIT_SCORE) {
-                    waiting = true;
+                    note_wait(s);
                     continue;
                 }
                 if (r.valid && (!complete || burst_end(r.p0, *r.hdr.spec, r.hdr.n_cw) <= len)) {
@@ -1053,7 +1054,9 @@ BestHeader best_header(std::span<const cd> z0, std::span<const std::string_view>
     size_t best = 0;  // max(): the first of equal ranks
     for (size_t i = 1; i < good.size(); ++i)
         if (good[i].rank > good[best].rank) best = i;
-    if (waiting && good[best].rank < STREAM_COMMIT_SCORE) throw SyncError("a header is still arriving");
+    if (wait_at && good[best].rank < STREAM_COMMIT_SCORE &&
+        *wait_at <= good[best].hd.start + preamble_samples(band(good[best].hd.band)))
+        throw SyncError("a header is still arriving");
     return {std::move(good[best].hd), std::move(good[best].acq), good[best].z};
 }
 

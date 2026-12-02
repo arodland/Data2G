@@ -1166,6 +1166,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             }
             if (!p && expected_)
                 if (auto c = primed()) p = Pending{*c};
+            if (p && p->start() + off_ <= last_start_) p.reset();  // the suspect burst just handled, still in the kept window
             if (!p) {
                 if (sense) sense_on_air();
                 else present_ = false;
@@ -1174,7 +1175,6 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
                 break;
             }
             expected_.reset();
-            if (p->start() + off_ <= last_start_) break;  // the suspect burst just handled, still in the kept window
             p->shift(off_);
             pending_ = p;
             present_ = false;

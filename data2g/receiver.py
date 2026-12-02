@@ -1229,6 +1229,8 @@ class Receiver:
                         p = self._find_copy()  # the preamble faded: the frame pilots and header copy
                     if p is None and self.expected is not None:
                         p = self._primed()
+                if p is not None and p["start"] + self.off <= self.last_start:
+                    p = None  # the suspect burst just handled, still in the kept window
                 if p is None:
                     if self.sense:
                         self._sense()
@@ -1239,8 +1241,6 @@ class Receiver:
                                max(self.hold, self.off + len(self.buf) - self.expected[1]))
                     break
                 self.expected = None
-                if p["start"] + self.off <= self.last_start:
-                    break  # the suspect burst just handled, still in the kept window
                 self.pending = _shift(p, self.off)
                 self._present = False  # (read again once nothing is locked)
                 # BUSY at once on a clear header (or a copy lock: its pilots
