@@ -53,11 +53,12 @@ def test_front_sits_at_a_typical_burst_peak(name):
 @pytest.mark.parametrize("name", ["qpsk-r1/2", "w48-256l-r5/8", "fsk32r62-r1/2"])
 @pytest.mark.parametrize("over", [1.06, 1.5])
 def test_the_limiter_keeps_samples_at_full_scale(name, over):
-    """A burst over its mode's level (a peak past the measured regrowth) is limited: no sample past full scale,
+    """A burst whose peak is past full scale (past the measured regrowth) is limited: no sample past full scale,
     each over-level sample scaled to its envelope's full scale, the rest by the gain alone. The envelope of the
     result regrows by about half the excess (measured: 6% over 0.04-0.31 dB, 50% over 0.78-1.46 dB)."""
     b = burst(name, 3, 1)
-    x = phy.tx_audio(b) * over
+    x = phy.tx_audio(b)
+    x = x * over / np.max(dsp.envelope(x / phy.full_level(b)))  # its peak `over` times full scale
     y = phy.full_scale(x, b)
     raw = dsp.envelope(x / phy.full_level(b))
     assert np.abs(y).max() <= 1.0 + 1e-12 and (raw > 1.0).any()  # it had something to do
