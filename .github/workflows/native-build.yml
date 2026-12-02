@@ -58,6 +58,13 @@ jobs:
         with:
           path: native/.deps
           key: deps-linux-armhf-${{ hashFiles('native/cmake/*.cmake', 'tools/make_installer.sh') }}
+      - name: Cache ccache
+        uses: actions/cache@v6
+        with:
+          path: ~/.ccache
+          key: ccache-linux-armhf-${{ github.run_id }}
+          restore-keys: |
+            ccache-linux-armhf-
       - name: Name the package
         env:
           VERSION: ${{ inputs.version }}
@@ -66,29 +73,34 @@ jobs:
         env:
           FM_DIR: ${{ inputs.fm && 'native/build-fm' || '' }}
         run: |
-          docker run --rm --platform linux/arm/v7 -v "$PWD:/src" -w /src \
-            -e pkg -e FM_DIR debian:trixie bash -euo pipefail -c '
+          mkdir -p "$HOME/.ccache"
+          docker run --rm --platform linux/arm/v7 -v "$PWD:/src" -v "$HOME/.ccache:/ccache" -w /src \
+            -e pkg -e FM_DIR -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=500M \
+            debian:trixie bash -euo pipefail -c '
             uname -m
             apt-get update -qq
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-              build-essential cmake ninja-build pkg-config ca-certificates curl file \
+              build-essential ccache cmake ninja-build pkg-config ca-certificates curl file \
               zlib1g-dev qt6-base-dev qt6-multimedia-dev qt6-websockets-dev \
               qt6-qpa-plugins qt6-wayland desktop-file-utils appstream > /dev/null
             cmake -S native -B native/build -G Ninja \
               -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDATA2G_BUILD_PYMODULE=OFF \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DDATA2G_BUILD_HOST=ON -DDATA2G_BUILD_QTAUDIO=ON -DDATA2G_BUILD_RIG=ON \
               -DDATA2G_AUDIO_BACKEND=miniaudio -DDATA2G_BUILD_GUI=ON \
               -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps"
             cmake --build native/build --parallel
-            ctest --test-dir native/build --output-on-failure --timeout 600
+            ctest --test-dir native/build --output-on-failure --parallel --timeout 600
             # the FM profile, packaged beside the HF one (no apostrophes: this script is single-quoted)
             cmake -S native -B native/build-fm -G Ninja \
               -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDATA2G_BUILD_PYMODULE=OFF -DDATA2G_PROFILE=fm \
+              -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DDATA2G_BUILD_HOST=ON -DDATA2G_BUILD_QTAUDIO=ON -DDATA2G_BUILD_RIG=ON \
               -DDATA2G_AUDIO_BACKEND=miniaudio -DDATA2G_BUILD_GUI=ON \
               -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps"
             cmake --build native/build-fm --parallel
-            ctest --test-dir native/build-fm --output-on-failure --timeout 600
+            ccache -s || true
+            ctest --test-dir native/build-fm --output-on-failure --parallel --timeout 600
             tools/package_app.sh native/build dist "${FM_DIR:-}"
             dist/data2g/data2g host --help > /dev/null
             dist/data2g/data2g web --help > /dev/null
@@ -159,26 +171,37 @@ jobs:
           exit 1
       # tests/test_sstvae_golden.py compares the waveform with SSTVAE's
       # Python and skips without a checkout; a skip is not a pass.
+      # Skipped on cross builds (macos-x86_64): no pybind11 module or pytest.
       - uses: actions/checkout@v7
+        if: matrix.osx_arch == ''
         with:
           repository: arodland/SSTVAE
           ref: cc06e8775615ad3afe93e1c1eb9e55aaeab0ed94
           path: .sstvae-ref
       - uses: actions/setup-python@v7
+        if: matrix.osx_arch == ''
         with:
           python-version: "3.12"
       - uses: astral-sh/setup-uv@v8.3.2
-      # The `tnc` extra (pyaudio) builds from source except on Windows, so
-      # it needs PortAudio's headers first.
-      - name: PortAudio headers for pyaudio (Linux)
+        if: matrix.osx_arch == ''
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      # Linux system packages in one apt-get pass: PortAudio headers for
+      # pyaudio, Qt's X11/OpenGL/PulseAudio runtime libs (aqt brings none),
+      # and desktop-file-utils/appstream for AppImage metadata validation.
+      - name: System packages (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y portaudio19-dev
+          sudo apt-get install -y portaudio19-dev libgl1-mesa-dev libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
+            libpulse0 desktop-file-utils appstream
       - name: PortAudio headers for pyaudio (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.osx_arch == ''
         run: brew install portaudio
-      # The locked versions (uv.lock), installed with pip into this job's
+      # The locked versions (uv.lock), installed with uv pip into this job's
       # Python. Installed, not just present: the `pytest` console script
       # does not put the working directory on sys.path (SSTVAE: `python -m
       # pytest` locally hid that). pybind11 for the module. The `tnc` extra
@@ -187,6 +210,7 @@ jobs:
       # scripts/train_outcome.py, and the --native suite should run what the
       # Python job runs, not a subset.
       - name: Python packages
+        if: matrix.osx_arch == ''
         shell: bash
         run: |
           # Homebrew's prefix is not on the compiler's default search path
@@ -195,13 +219,15 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then
             export CFLAGS="-I$(brew --prefix)/include" LDFLAGS="-L$(brew --prefix)/lib"
           fi
+          py="$(python -c 'import sys; print(sys.executable)')"
           uv export --frozen --no-emit-project --extra dev --extra tnc --no-hashes -o "$RUNNER_TEMP/requirements.txt"
-          python -m pip install -r "$RUNNER_TEMP/requirements.txt" -e . pybind11
-          python -m pip install torch==2.14.0 --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --system --python "$py" -r "$RUNNER_TEMP/requirements.txt" -e . pybind11
+          uv pip install --system --python "$py" torch==2.14.0 --index-url https://download.pytorch.org/whl/cpu
       # Install Qt below runs its own setup-python and rewrites PATH, so a
       # later bare `python` is a different interpreter with none of the
       # above (SSTVAE). Pin this one now and use it explicitly.
       - name: Pin this job's python
+        if: matrix.osx_arch == ''
         shell: bash
         run: |
           echo "DATA2G_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
@@ -225,17 +251,6 @@ jobs:
           # every platform so "which Qt" is not per-platform. Drop once a
           # release has the fix.
           aqtsource: "git+https://github.com/miurahr/aqtinstall@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b"
-      # aqt's Qt brings no system libraries; these are what its plugins
-      # dlopen. desktop-file-utils and appstream let make_installer.sh
-      # validate the AppImage metadata instead of skipping it.
-      - name: Qt runtime dependencies (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-x11-0 \
-            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
-            libpulse0 desktop-file-utils appstream
       # The whole FetchContent tree, never part of it: SSTVAE cached only
       # *-subbuild once, restored "already extracted" stamps beside an empty
       # source dir, and failed on every platform in 40 ms. Holds the built
@@ -246,6 +261,11 @@ jobs:
         with:
           path: native/.deps
           key: deps-${{ matrix.label }}-${{ hashFiles('native/cmake/*.cmake', 'tools/make_installer.sh', 'tools/sign.sh') }}
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ccache-${{ matrix.label }}
+          max-size: 500M
       # MSVC on PATH before CMake looks for a compiler. Otherwise Ninja finds
       # the runner's MinGW and builds a .pyd CPython cannot load ("DLL load
       # failed", nothing else).
@@ -264,16 +284,28 @@ jobs:
         env:
           OSX_ARCH: ${{ matrix.osx_arch }}
         run: |
+          py_args=()
+          if [ -z "${OSX_ARCH:-}" ]; then
+            py_args=(
+              "-DPython3_EXECUTABLE=$DATA2G_PYTHON"
+              "-Dpybind11_DIR=$("$DATA2G_PYTHON" -c 'import pybind11; print(pybind11.get_cmake_dir())')"
+            )
+          else
+            py_args=(-DCMAKE_OSX_ARCHITECTURES="$OSX_ARCH" -DDATA2G_BUILD_PYMODULE=OFF)
+          fi
+          # CMP0141 + Embedded (/Z7): ccache on MSVC cannot cache /Zi (shared vc140.pdb);
+          # the linker still emits the .exe PDBs uploaded as -symbols below.
           cmake -S native -B native/build -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            ${OSX_ARCH:+-DCMAKE_OSX_ARCHITECTURES=$OSX_ARCH} \
-            ${OSX_ARCH:+-DDATA2G_BUILD_PYMODULE=OFF} \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_POLICY_DEFAULT_CMP0141=NEW \
+            -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded \
+            "${py_args[@]}" \
             -DDATA2G_BUILD_HOST=ON -DDATA2G_BUILD_QTAUDIO=ON -DDATA2G_BUILD_RIG=ON \
             -DDATA2G_AUDIO_BACKEND=miniaudio \
             -DDATA2G_BUILD_GUI=ON \
-            -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps" \
-            -DPython3_EXECUTABLE="$DATA2G_PYTHON" \
-            -Dpybind11_DIR="$("$DATA2G_PYTHON" -c 'import pybind11; print(pybind11.get_cmake_dir())')"
+            -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps"
       - name: Build
         run: cmake --build native/build --parallel
       # Windows: a bad import library or a missing DLL links cleanly and the
@@ -299,7 +331,7 @@ jobs:
             throw ("data2g-host exited {0} (0x{0:X8}); 0xC0000135 is STATUS_DLL_NOT_FOUND" -f $p.ExitCode)
           }
       - name: C++ tests
-        run: ctest --test-dir native/build --output-on-failure --timeout 600
+        run: ctest --test-dir native/build --output-on-failure --parallel --timeout 600
       # The Python suite with the C++ functions substituted in: the port's
       # acceptance test. --native fails, not skips, on a missing module.
       - name: Python suite against the C++ core
@@ -314,16 +346,26 @@ jobs:
         env:
           OSX_ARCH: ${{ matrix.osx_arch }}
         run: |
+          py_args=()
+          if [ -z "${OSX_ARCH:-}" ]; then
+            py_args=(
+              "-DPython3_EXECUTABLE=$DATA2G_PYTHON"
+              "-Dpybind11_DIR=$("$DATA2G_PYTHON" -c 'import pybind11; print(pybind11.get_cmake_dir())')"
+            )
+          else
+            py_args=(-DCMAKE_OSX_ARCHITECTURES="$OSX_ARCH" -DDATA2G_BUILD_PYMODULE=OFF)
+          fi
           cmake -S native -B native/build-fm -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDATA2G_PROFILE=fm \
-            ${OSX_ARCH:+-DCMAKE_OSX_ARCHITECTURES=$OSX_ARCH} \
-            ${OSX_ARCH:+-DDATA2G_BUILD_PYMODULE=OFF} \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_POLICY_DEFAULT_CMP0141=NEW \
+            -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded \
+            "${py_args[@]}" \
             -DDATA2G_BUILD_HOST=ON -DDATA2G_BUILD_QTAUDIO=ON -DDATA2G_BUILD_RIG=ON \
             -DDATA2G_AUDIO_BACKEND=miniaudio \
             -DDATA2G_BUILD_GUI=ON \
-            -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps" \
-            -DPython3_EXECUTABLE="$DATA2G_PYTHON" \
-            -Dpybind11_DIR="$("$DATA2G_PYTHON" -c 'import pybind11; print(pybind11.get_cmake_dir())')"
+            -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps"
       - name: Build (FM)
         run: cmake --build native/build-fm --parallel
       - name: The FM host starts
@@ -332,7 +374,7 @@ jobs:
           exe=native/build-fm/data2g-host-fm; [ -f "$exe.exe" ] && exe="$exe.exe"
           "$exe" --help > /dev/null && echo "FM data2g-host starts"
       - name: C++ tests (FM)
-        run: ctest --test-dir native/build-fm --output-on-failure --timeout 600
+        run: ctest --test-dir native/build-fm --output-on-failure --parallel --timeout 600
       - name: Python suite against the C++ core (FM)
         if: matrix.osx_arch == ''
         env:

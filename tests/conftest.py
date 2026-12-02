@@ -21,10 +21,10 @@ not). Tests that need every substitution undone monkeypatch
 native_subs.originals back.
 
 Parallel: pyproject's addopts run the suite on pytest-xdist workers
-(`-n auto --dist loadgroup`), min(8, cores / 2) of them (the machine is
-shared; DATA2G_TEST_WORKERS sets the count, `-n 0` runs in one process),
-one BLAS thread each. LONG_FIRST's tests are handed out first, each to
-its own worker, so the longest don't start last.
+(`-n auto --dist loadgroup`), all cores on CI or min(8, cores / 2) locally
+(the machine is shared; DATA2G_TEST_WORKERS sets the count, `-n 0` runs in
+one process), one BLAS thread each. LONG_FIRST's tests are handed out first,
+each to its own worker, so the longest don't start last.
 """
 
 import os
@@ -41,19 +41,34 @@ if os.environ.get("PYTEST_XDIST_WORKER"):
 import native_subs  # noqa: E402
 import pytest  # noqa: E402
 
-# Tests that take tens of seconds each (real time over named pipes, 70 s):
-# first in the collection, so loadgroup's per-test scheduling starts each
-# on its own worker at once.
-LONG_FIRST = ("tests/test_native_host_e2e.py::",)
+# Tests that take tens of seconds each (real time over named pipes ~70 s,
+# then 15-25 s simulations): first in the collection, so loadgroup's per-test
+# scheduling starts them on workers right away instead of as tail stragglers.
+LONG_FIRST = (
+    ("tests/test_native_host_e2e.py::",),
+    ("tests/test_cwid.py::", "tests/test_native_fuzz.py::",
+     "tests/test_receiver.py::test_busy_ends_with_the_signal_not_a_false_headers_claim"),
+)
 
 
 def pytest_xdist_auto_num_workers(config):
     n = os.environ.get("DATA2G_TEST_WORKERS")
-    return int(n) if n else min(8, max(1, (os.cpu_count() or 2) // 2))
+    if n:
+        return int(n)
+    cores = os.cpu_count() or 2
+    # Dedicated CI runners (3-4 vCPUs): use every core; half-cores left macos-15 at 1 worker.
+    if os.environ.get("CI"):
+        return cores
+    return min(8, max(1, cores // 2))
 
 
 def pytest_collection_modifyitems(config, items):
-    items.sort(key=lambda it: not it.nodeid.startswith(LONG_FIRST))  # stable: the rest keep their order
+    def _rank(it):
+        for i, prefixes in enumerate(LONG_FIRST):
+            if it.nodeid.startswith(prefixes):
+                return i
+        return len(LONG_FIRST)
+    items.sort(key=_rank)  # stable: the rest keep their order
     # @pytest.mark.hf_only("what another profile must re-measure"): a test of an
     # HF calibration (measured at 8 kHz, on HF channels or recordings) skips
     # under another DATA2G_PROFILE until that profile has its own.
