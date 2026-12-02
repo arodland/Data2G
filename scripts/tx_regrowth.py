@@ -2,7 +2,7 @@
 envelope past its clip threshold (waveform.dsp.clip_level), the most over --seeds bursts of random
 size, plus --margin; and config.tx_front_db, the median, where a front goes (its burst's typical
 peak, as the front was set from the burst's own peak before). arq.phy.full_scale sends that level at full scale, so the gain is known before
-the burst is built (streaming TX, #412); an envelope limiter takes anything past it. MODES only: a
+the burst is built (streaming TX, #412); arq.phy.full_scale's limiter takes anything past it. MODES only: a
 mode without an entry (the dormant wide-bin toolbox grids') goes out at its own envelope peak.
 
     uv run python scripts/tx_regrowth.py --write data2g/codes_data/tx_regrowth.json

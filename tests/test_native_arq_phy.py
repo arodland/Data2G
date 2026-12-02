@@ -73,6 +73,7 @@ def test_tx_audio(native, pure):
         x = PHY.tx_audio(b)  # the sound card's: the mode's fixed level, then the limiter (#412)
         close(native.phy.full_scale(x, b), PHY.full_scale(x, b))
         close(native.phy.full_scale(x), PHY.full_scale(x))
+        close(native.phy.full_scale(x * 1.5, b), PHY.full_scale(x * 1.5, b))  # the limiter at work
     for name in ("fsk8r50-r1/2", "fsk32r62-r1/3"):
         spec = cpm.SPECS[name]
         ctl = bytes(codes.payload_bytes(cpm.CTL[spec.grid]))
