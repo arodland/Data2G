@@ -934,20 +934,16 @@ Engine::Done Engine::process(Block& b) {
             }
         }
     }
-    if (tx_ && !tx_->keyed) {  // streaming TX (#412): keyed once the PTT delay and tx_prebuffer_s are built
-        const double pre = tx_prebuffer_.load();
-        const std::size_t size = tx_->audio->size();
-        tx_->keyed = tx_->audio->ready() >= (pre <= 0 ? size : std::min(size, static_cast<std::size_t>(ptt_delay_) +
-                                                                                   static_cast<std::size_t>(pre * config::FS)));
-    }
-    if (tx_ && tx_->keyed) {
+    if (tx_) {
         const TxBuffer& a = *tx_->audio;
         if (tx_->pos == 0) d.out.tx_burst = tx_->audio;
         const auto n = std::min<std::size_t>(static_cast<std::size_t>(k), a.size() - tx_->pos);
-        if (a.ready() < tx_->pos + n) {  // the build fell behind the air: wait (it is the burst's own audio)
+        if (a.ready() < tx_->pos + n) {  // the build fell behind the air: wait for it (the burst's own audio)
+            ++tx_build_waits_;
             log_write(LOG, WARNING, format("tx build behind playback at %.2f s of %.2f s", static_cast<double>(tx_->pos) / config::FS,
                                            static_cast<double>(a.size()) / config::FS));
-            a.wait(tx_->pos + n, std::chrono::seconds(5));
+            while (!a.wait(tx_->pos + n, std::chrono::seconds(1)))  // it always ends: the builder publishes all
+                log_write(LOG, WARNING, "tx build still behind playback");
         }
         std::copy_n(a.view().begin() + static_cast<std::ptrdiff_t>(tx_->pos), n, d.out.audio.begin());
         tx_->pos += n;
@@ -984,7 +980,7 @@ Engine::Done Engine::process(Block& b) {
     }
     n_ += k;
     d.out.tx_abort = abort_pending_.exchange(false);
-    d.out.ptt = tx_.has_value() && tx_->keyed;
+    d.out.ptt = tx_.has_value();
     transmitting_ = d.out.ptt;
     return d;
 }
@@ -1681,6 +1677,7 @@ void Engine::start_tx(const std::vector<TxBurstPtr>& bursts, double t, const TxB
             const auto out = buf.fill();
             std::size_t at = start;
             for (auto& p : *parts) {
+                if (buf.cancelled()) return;
                 if (!p.stream) {
                     std::copy(p.whole.begin(), p.whole.end(), out.begin() + static_cast<std::ptrdiff_t>(at));
                     buf.publish(at += p.whole.size());
@@ -1698,6 +1695,12 @@ void Engine::start_tx(const std::vector<TxBurstPtr>& bursts, double t, const TxB
             }
         });
     }
+    // Keyed once the PTT delay and tx_prebuffer_s are built (streaming TX, #412): waited for here, as a whole
+    // burst's build always was, so PTT, the CW plan and the recorder's times all start on this block.
+    const std::size_t need = std::min(total, static_cast<std::size_t>(ptt_delay_) +
+                                                 static_cast<std::size_t>(tx_prebuffer_.load() * config::FS));
+    while (!tx.audio->wait(need, std::chrono::seconds(1)))  // it always ends: the builder publishes all
+        log_write(LOG, WARNING, "tx build: waiting for the prebuffer");
     cw_plan(bursts, lens, t);
     if (rec_) {
         // one event per burst, at its own start: the first's seconds include

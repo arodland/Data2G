@@ -157,10 +157,10 @@ int main(int argc, char** argv) {
     std::printf("turn: %.0f s, SNR %g/%g dB (%g s/%g s), B t_turn %.1f s, pool %d: %zu bytes to B (%.0f bps); "
                 "A bursts %d, A again before B's reply %d, B bursts %d; B codewords decoded %d failed %d; "
                 "B direct replies %zu: p50 %.2f p90 %.2f p99 %.2f max %.2f s; later %zu; "
-                "A after B %zu: p50 %.2f p90 %.2f max %.2f s\n",
+                "A after B %zu: p50 %.2f p90 %.2f max %.2f s; tx build waits A %d B %d\n",
                 seconds, hi, lo, hi_s, lo_s, b_tturn, threads, got.load(), 8.0 * static_cast<double>(got) / seconds,
                 a_bursts, a_again, b_bursts, decoded.load(), failed.load(), direct.size(), pct(direct, 0.5),
                 pct(direct, 0.9), pct(direct, 0.99), pct(direct, 1.0), turn.size() - direct.size(), a_turn.size(),
-                pct(a_turn, 0.5), pct(a_turn, 0.9), pct(a_turn, 1.0));
+                pct(a_turn, 0.5), pct(a_turn, 0.9), pct(a_turn, 1.0), a.tx_build_waits(), b.tx_build_waits());
     return 0;
 }

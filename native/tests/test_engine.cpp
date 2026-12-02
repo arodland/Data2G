@@ -192,11 +192,11 @@ void streamed_tx() {
         std::shared_ptr<const TxBuffer> whole;
         bool started = false, streams = false;
         for (int i = 0; i < 400 && !(started && !e.tx()); ++i) {
-            if (!started && e.tx()) streams = arq::tx_stream(*e.tx()->burst) != nullptr;  // this burst's path
             const auto o = e.step(silence);
             if (o.tx_burst) {
                 whole = o.tx_burst;
                 started = true;
+                streams = e.tx() && arq::tx_stream(*e.tx()->burst) != nullptr;  // this burst's path
                 check::is_true(o.ptt, "PTT up with the burst's first block");
             }
             if (started) got.insert(got.end(), o.audio.begin(), o.audio.end());  // the last block's step drops PTT
