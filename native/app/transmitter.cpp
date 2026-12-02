@@ -37,7 +37,7 @@ void Transmitter::stop() {
     if (thread_.joinable()) thread_.join();
 }
 
-void Transmitter::submit(std::shared_ptr<const std::vector<double>> burst, double behind_s) {
+void Transmitter::submit(std::shared_ptr<const arq::TxBuffer> burst, double behind_s) {
     const auto t = std::chrono::steady_clock::now() - std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(behind_s));
     {
         std::lock_guard lock(mu_);
@@ -79,9 +79,16 @@ void Transmitter::run() {
             ptt_ = true;
             on_ptt_(true);
             audio::Interpolator interp(rate_);
-            const auto& a = *job.audio;
+            const auto& buf = *job.audio;
+            const auto a = buf.view();
             for (std::size_t pos = 0; pos < a.size() && !stopped(); pos += block) {
                 while (play_.queued() > ahead && !stopped()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                // streaming TX (#412): the build is far ahead of the air; a wait here is what an underrun would be
+                const std::size_t end = std::min(a.size(), pos + block);
+                if (buf.ready() < end) {
+                    logf(WARNING, "transmit: build behind the air at %.2f s", static_cast<double>(pos) / config::FS);
+                    while (!buf.wait(end, std::chrono::milliseconds(50)) && !stopped()) {}
+                }
                 if (stopped()) break;
                 if (pos == 0 && on_latency_)  // what is queued (the lead) and the card go out ahead of this block
                     on_latency_(std::chrono::duration<double>(std::chrono::steady_clock::now() - job.engine_t).count() +

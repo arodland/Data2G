@@ -42,6 +42,7 @@ struct Args {
     bool rig_debug = false;          // Hamlib's trace into the log
     bool list_rigs = false;
     int ptt_on_delay_ms = 100, ptt_off_delay_ms = 50, tx_lead_ms = 100;
+    int tx_prebuffer_ms = 1000;  // streaming TX (#412): a burst's audio built before keying, the rest as it plays
     double min_header_score = 0.0;
     int buffer_credit = -1;
     bool record = false;                   // log every burst heard and sent

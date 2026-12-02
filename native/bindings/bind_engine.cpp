@@ -183,7 +183,7 @@ void bind_engine(py::module_& m) {
         // what tx's audio would give, without copying it out (speedtest.py's airtime count)
         .def_property_readonly("tx_samples", [](const PyEngine& self) -> std::size_t {
             const auto& t = self.tx();
-            return t ? t->audio.size() : 0;
+            return t ? t->audio->size() : 0;
         })
         .def_property_readonly("ptt_delay", &PyEngine::ptt_delay)
         .def_property("tx_latency_s", &PyEngine::tx_latency, &PyEngine::set_tx_latency)
