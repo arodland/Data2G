@@ -103,10 +103,10 @@ def substitutions(native):
         d = lock(g, n.prime_lock(g.name, x, lo, hi, cfo))
         return None if d is None else dict(d, primed=True)
 
-    def measure(g, E, n_sym):
+    def measure(g, E, n_sym, Z=None):
         if not own_grid(g):
-            return py["measure"](g, E, n_sym)
-        m = n.measure(g.name, E, n_sym)
+            return py["measure"](g, E, n_sym, Z)
+        m = n.measure(g.name, E, n_sym, Z)
         return dict(snr_est=m["snr_est"], spread_est=m["spread_est"], delay_est_ms=0.0, headroom=0.0,
                     frames=m["frames"], snr=m["snr"])
 

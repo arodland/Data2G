@@ -1543,7 +1543,118 @@ std::optional<Lock> late_lock(const Grid& g, std::span<const double> x, const Lo
 // autocovariance holds up; with none, too fast or no fading by the excess
 // variance, unless the symbols on the same or adjacent winning tones (`tones`)
 // are correlated: slow selective fading, unmeasured (constants: cpm.py's SPREAD_*).
-static double spread(const Grid& g, const std::vector<double>& top, double n0, const std::vector<int>& tones) {
+// Grid points are (k - 200) / 400 and tone steps dv[i] are integers, so all 2*pi*gk*dv angles lie on a 400-pt circle.
+struct Trig400 {
+    double c[400], s[400];
+    Trig400() {
+        for (int i = 0; i < 400; ++i) {
+            const double th = (2.0 * PI) * (static_cast<double>(i) / 400.0);
+            c[i] = std::cos(th);
+            s[i] = std::sin(th);
+        }
+    }
+};
+static const Trig400 trig;
+
+// cpm._tone_delta: consecutive pairs p ~ exp(i (nu - 2 pi d delta)), d the tone step -> (the grid index - 200, delta),
+// delta on the 401-point grid over +-0.5 (the first best, as np.argmax)
+static std::pair<int, double> tone_delta(const std::vector<int>& d, const std::vector<cdouble>& p, std::size_t m) {
+    // the pairs summed per tone step d first (cpm.py: np.unique, np.add.at): the grid's phase depends on d alone
+    std::vector<cdouble> qd(2 * m - 1);
+    std::vector<char> seen(2 * m - 1, 0);
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        const auto j = static_cast<std::size_t>(d[i] + static_cast<int>(m) - 1);
+        qd[j] += p[i];
+        seen[j] = 1;
+    }
+    std::vector<int> dv;
+    std::vector<cdouble> q;
+    for (std::size_t j = 0; j < qd.size(); ++j)
+        if (seen[j]) dv.push_back(static_cast<int>(j) - static_cast<int>(m) + 1), q.push_back(qd[j]);
+    int best_k = 200;
+    double best2 = -1.0;
+    std::vector<int> idxs(q.size());
+    for (std::size_t i = 0; i < q.size(); ++i) {
+        int idx = (-200 * dv[i]) % 400;
+        if (idx < 0) idx += 400;
+        idxs[i] = idx;
+    }
+    for (int k = 0; k < 401; ++k) {
+        double sr = 0.0, si = 0.0;
+        for (std::size_t i = 0; i < q.size(); ++i) {
+            const int idx = idxs[i];
+            const double cr = trig.c[idx], ci = trig.s[idx];
+            const double qr = q[i].real(), qi = q[i].imag();
+            sr += cr * qr - ci * qi;
+            si += cr * qi + ci * qr;
+            int nxt = idx + dv[i];
+            if (nxt >= 400) nxt -= 400;
+            else if (nxt < 0) nxt += 400;
+            idxs[i] = nxt;
+        }
+        const double v2 = sr * sr + si * si;
+        if (v2 > best2) best2 = v2, best_k = k;
+    }
+    return {best_k - 200, best_k == 400 ? 0.5 : best_k * (1.0 / 400) + -0.5};
+}
+
+// data2g.cpm.fast_spread: past what the energies resolve, each row's winning-tone bin of Z is the channel
+// (h = 1: every symbol starts at the same carrier phase); a fit of log |c(k)| = -b k^2 through the origin
+// over the lags whose complex correlation holds up (constants: cpm.py's SPREAD_FAST_*).
+static double fast_spread(const Grid& g, const Mat<std::complex<double>>& Z) {
+    constexpr int LAGS = 4;
+    constexpr double SIG = 2.5, MIN_HZ = 6.0, MAX_HZ = 40.0;
+    constexpr std::size_t MIN_SYMS = 16;
+    const std::size_t n = Z.rows;
+    Mat<double> P(Z.rows, Z.cols);
+    std::vector<std::complex<double>> h(n);
+    std::vector<double> ph(n);
+    std::vector<int> w(n);
+    for (std::size_t r = 0; r < n; ++r) {
+        std::size_t t = 0;
+        for (std::size_t k = 0; k < Z.cols; ++k) {
+            P[r][k] = std::norm(Z[r][k]);
+            if (P[r][k] > P[r][t]) t = k;  // np.argmax: the first of equals
+        }
+        w[r] = static_cast<int>(t);
+        h[r] = Z[r][t];
+        ph[r] = P[r][t];
+    }
+    if (n >= 2) {  // each bin's phase also turns with its tone (coh_metric's timing ramp, delta): taken out
+        std::vector<int> d(n - 1);
+        std::vector<cdouble> p(n - 1);
+        for (std::size_t i = 0; i + 1 < n; ++i) {
+            d[i] = w[i + 1] - w[i];
+            p[i] = h[i + 1] * std::conj(h[i]) * ph[i + 1] * ph[i];
+        }
+        const double delta = tone_delta(d, p, Z.cols).second;
+        for (std::size_t r = 0; r < n; ++r) h[r] *= std::polar(1.0, 2 * PI * delta * w[r]);
+    }
+    if (n < MIN_SYMS) return MAX_HZ;
+    const double n0 = median_rest(P) / std::numbers::ln2;
+    const double p = np_mean(ph), s = p - n0;
+    if (s <= 0) return MAX_HZ;
+    double c[LAGS];
+    for (int k = 1; k <= LAGS; ++k) {
+        std::complex<double> acc = 0.0;
+        for (std::size_t i = 0; i + k < n; ++i) acc += h[i + k] * std::conj(h[i]);
+        c[k - 1] = std::abs(acc / static_cast<double>(n - k));
+    }
+    int m = 0;
+    while (m < LAGS && c[m] > SIG / std::sqrt(static_cast<double>(n)) * p) ++m;
+    if (m == 0) return MAX_HZ;
+    double sxy = 0.0, sxx = 0.0;
+    for (int i = 0; i < m; ++i) {
+        const double x = static_cast<double>((i + 1) * (i + 1));
+        sxy += x * std::log(std::min(c[i] / s, 1.0));
+        sxx += x * x;
+    }
+    const double b = -sxy / sxx;
+    return std::clamp(std::sqrt(2 * std::max(b, 0.0)) * baud(g) / PI, MIN_HZ, MAX_HZ);
+}
+
+static double spread(const Grid& g, const std::vector<double>& top, double n0, const std::vector<int>& tones,
+                     const Mat<std::complex<double>>* Z) {
     constexpr int LAGS = 8;
     constexpr double NEAR_Z = 2.0, NEAR_S0 = 0.08, NEAR_S1 = 0.16;  // cpm.SPREAD_NEAR_S
     constexpr std::size_t MIN_SYMS = 16;
@@ -1584,7 +1695,8 @@ static double spread(const Grid& g, const std::vector<double>& top, double n0, c
             pairs += p.size();
         }
         const double np_ = static_cast<double>(pairs);
-        return pairs > 0 && v > 0 && num / np_ / v * std::sqrt(np_) > NEAR_Z ? UNMEASURED_HZ : MAX_HZ;
+        if (pairs > 0 && v > 0 && num / np_ / v * std::sqrt(np_) > NEAR_Z) return UNMEASURED_HZ;
+        return Z ? fast_spread(g, *Z) : MAX_HZ;
     }
     std::vector<double> x(m), y(m);
     for (int i = 0; i < m; ++i) {
@@ -1598,10 +1710,12 @@ static double spread(const Grid& g, const std::vector<double>& top, double n0, c
         sxx[i] = (x[i] - mx) * (x[i] - mx);
     }
     const double b = -np_sum(sxy) / np_sum(sxx);
-    return std::min(std::sqrt(std::max(b, 0.0)) * baud(g) / PI, MAX_HZ);
+    const double hz = std::sqrt(std::max(b, 0.0)) * baud(g) / PI;
+    if (hz >= MAX_HZ) return Z ? fast_spread(g, *Z) : MAX_HZ;  // at the energies' limit: the bins, if given
+    return hz;
 }
 
-Measure measure(const Grid& g, const Mat<double>& E, int n_sym) {
+Measure measure(const Grid& g, const Mat<double>& E, int n_sym, const Mat<std::complex<double>>* Z) {
     // a wide grid: per sub-window (spread's noise variance is then approximate)
     const double kd = kept(g);
     auto top = row_max(E);
@@ -1639,7 +1753,7 @@ Measure measure(const Grid& g, const Mat<double>& E, int n_sym) {
             if (E[r][j] > E[r][k]) k = j;
         tones[r] = static_cast<int>(k);
     }
-    out.spread_est = spread(g, top, n0, tones);
+    out.spread_est = spread(g, top, n0, tones, kept(g) == 1 ? Z : nullptr);
     out.snr_est = 10 * std::log10(es_n0 * g.rate / config::SNR_REF_BW_HZ);
     out.frames = std::max(1.0, static_cast<double>(n_sym * g.T) / config::FRAME_SAMPLES);
     return out;
@@ -2198,56 +2312,7 @@ Mat<double> coh_metric_impl(const Mat<cdouble>& Z0, const Mat<double>& P1, int W
         p[i] = a[i + 1] * std::conj(a[i]) * c[i + 1] * c[i];
         d[i] = t[i + 1] - t[i];
     }
-    // the pairs summed per tone step d first (cpm.py: np.unique, np.add.at): the grid's phase depends on d alone
-    std::vector<cdouble> qd(2 * m - 1);
-    std::vector<char> seen(2 * m - 1, 0);
-    for (std::size_t i = 0; i < p.size(); ++i) {
-        const auto j = static_cast<std::size_t>(d[i] + static_cast<int>(m) - 1);
-        qd[j] += p[i];
-        seen[j] = 1;
-    }
-    std::vector<int> dv;
-    std::vector<cdouble> q;
-    for (std::size_t j = 0; j < qd.size(); ++j)
-        if (seen[j]) dv.push_back(static_cast<int>(j) - static_cast<int>(m) + 1), q.push_back(qd[j]);
-    // Grid points are (k - 200) / 400 and tone steps dv[i] are integers, so all 2*pi*gk*dv angles lie on a 400-pt circle.
-    struct Trig400 {
-        double c[400], s[400];
-        Trig400() {
-            for (int i = 0; i < 400; ++i) {
-                const double th = (2.0 * PI) * (static_cast<double>(i) / 400.0);
-                c[i] = std::cos(th);
-                s[i] = std::sin(th);
-            }
-        }
-    };
-    static const Trig400 trig;
-    int best_k = 200;
-    double best2 = -1.0;
-    std::vector<int> idxs(q.size());
-    for (std::size_t i = 0; i < q.size(); ++i) {
-        int idx = (-200 * dv[i]) % 400;
-        if (idx < 0) idx += 400;
-        idxs[i] = idx;
-    }
-    for (int k = 0; k < 401; ++k) {
-        double sr = 0.0, si = 0.0;
-        for (std::size_t i = 0; i < q.size(); ++i) {
-            const int idx = idxs[i];
-            const double cr = trig.c[idx], ci = trig.s[idx];
-            const double qr = q[i].real(), qi = q[i].imag();
-            sr += cr * qr - ci * qi;
-            si += cr * qi + ci * qr;
-            int nxt = idx + dv[i];
-            if (nxt >= 400) nxt -= 400;
-            else if (nxt < 0) nxt += 400;
-            idxs[i] = nxt;
-        }
-        const double v2 = sr * sr + si * si;
-        if (v2 > best2) best2 = v2, best_k = k;
-    }
-    const double delta = best_k == 400 ? 0.5 : best_k * (1.0 / 400) + -0.5;
-    const int best_kk = best_k - 200;
+    const auto [best_kk, delta] = tone_delta(d, p, m);
     // p_rot = p exp(2 pi i delta d) (cpm.coh_metric), from the trig table: delta d is on the 400-pt circle
     std::vector<cdouble> p_rot(p.size());
     double sr = 0.0, si = 0.0;

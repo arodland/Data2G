@@ -266,3 +266,19 @@ def test_w48_ace_closing_passes_bound_pep():
         assert len(SUBMODES[name].ace) >= 2
         assert phy.peak_db(name) <= ceiling
 
+
+
+def test_a_fast_spread_is_reported_as_the_filter_chose_it():
+    """Past SC_SEP_HZ the report is the spread the filter chose, not capped at 4.0 Hz as it was (#427: a 4.0 Hz cap
+    read every w48 burst from 5 to 25 Hz alike, where its codewords go from decoding to none). 10 Hz, 2 ms."""
+    from data2g import front  # (the burst behind its universal front, if on)
+
+    from data2g.config import LEADIN_SAMPLES
+
+    spec = SUBMODES["w48-qpsk-r1/3"]
+    rng = np.random.default_rng(0)
+    x = np.concatenate([np.zeros(2400), modem.modulate([rng.bytes(codes.payload_bytes(spec)) for _ in range(4)], spec)
+                        [front.ofdm_lead():], np.zeros(2400)])
+    y = hfchannel.apply_channel(x, snr_db=15, fading_preset=hfchannel.FadingPreset("p", 10.0, 2.0), seed=0)
+    est = modem.receive(y, known=dict(start=2400 + LEADIN_SAMPLES, cfo=0.0, spec=spec, n_cw=4))["est"]
+    assert est["spread_hz"] == est["filter_spread_hz"] > 4.0
