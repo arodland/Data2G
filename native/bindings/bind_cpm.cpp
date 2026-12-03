@@ -323,15 +323,17 @@ void bind_cpm(py::module_& m) {
         In<std::complex<double>> none(std::vector<py::ssize_t>{0, 1});
         return np(cpm::dd_soft(burst(spec, dup, n_cw, none), mat(metric), slot));
     });
-    c.def("measure", [](const std::string& g, const In<double>& E, int n_sym) {
-        const auto r = cpm::measure(grid(g), mat(E), n_sym);
+    c.def("measure", [](const std::string& g, const In<double>& E, int n_sym,
+                        const std::optional<In<std::complex<double>>>& Z) {
+        const auto z = Z ? mat(*Z) : Mat<std::complex<double>>{};
+        const auto r = cpm::measure(grid(g), mat(E), n_sym, Z ? &z : nullptr);
         py::dict d;
         d["snr_est"] = r.snr_est;
         d["spread_est"] = r.spread_est;
         d["frames"] = r.frames;
         d["snr"] = np(r.snr);
         return d;
-    });
+    }, py::arg("g"), py::arg("E"), py::arg("n_sym"), py::arg("Z") = py::none());
 }
 
 }  // namespace data2g::bind

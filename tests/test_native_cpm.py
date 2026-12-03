@@ -202,6 +202,22 @@ def test_spread_on_selective_fading_matches(native, reference, name):
     assert seen == {cpm.UNMEASURED_SPREAD_HZ, cpm.SPREAD_MAX_HZ, "fit"}
 
 
+@pytest.mark.parametrize("name", ["fsk32r62-r2/3", "fsk8r50-r1/3"])
+def test_fast_spread_from_the_bins_matches(native, reference, name):
+    """cpm.fast_spread (#427): measure with receive's Z reads alike in both, and reads past SPREAD_MAX_HZ."""
+    from test_cpm import _faded_burst
+
+    past = 0
+    for doppler in (5.0, 15.0, 30.0):
+        for seed in range(6):
+            g, r = _faded_burst(name, doppler, 7.0, 10, seed)
+            E, Z = r["E"], r["Z"]
+            m, m_ref = native.cpm.measure(g.name, E, len(E), Z), ref(reference, "measure")(g, E, len(E), Z)
+            assert m["spread_est"] == pytest.approx(m_ref["spread_est"], rel=1e-9, abs=1e-12), (doppler, seed)
+            past += m_ref["spread_est"] > cpm.SPREAD_MAX_HZ
+    assert past >= 8
+
+
 @pytest.mark.parametrize("name,n_data", [(s.name, n) for s in DATA_SPECS.values() if s.name.endswith("r1/2")
                                          for n in (0, 3)])
 @pytest.mark.own_sync("native against Python on today's own-sync CPM receiver")

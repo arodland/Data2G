@@ -1325,6 +1325,49 @@ SPREAD_EXCESS_FIT = 0.05
 # with multipath the far tones fade apart whatever the rate.
 SPREAD_NEAR_S = (0.08, 0.16)
 SPREAD_NEAR_Z = 2.0
+# Past what the energies resolve (no fit, not slow by the near tones, or a
+# fit at SPREAD_MAX_HZ), the complex bins read on (#427): with h = 1 every
+# symbol starts at the same carrier phase, so each row's winning-tone bin
+# (receive's Z), with coh_metric's timing ramp taken out (_tone_delta), is
+# the channel itself, and its lag correlation is the channel's, not the
+# square of it as the energies' is: exp(-2 pi^2 sigma^2 (k T)^2) for a
+# Gaussian Doppler of 2 sigma Hz. scripts/cpm_fast_spread.py (7 ms two paths,
+# 0-20 dB, 60 seeds, decided tones), median: c32r62 15 / 20 / 30 / 45 Hz
+# 14-16 / 19-20 / 29-30 / 35 (12 before); c8r50 16 / 24 / 28 / 32-33;
+# c16r25 (40 ms symbols) 14-16 past 15 Hz, else SPREAD_FAST_MAX_HZ. Under
+# 10 Hz c32r62 and c8r50 read as before (c16r25: 2-10% of 5 Hz bursts moved). Floored at
+# SPREAD_FAST_MIN_HZ, so that what read SPREAD_MAX_HZ still reads fast to the
+# shifter's robust mode (policy.ROBUST_FAST_SPREAD_HZ, ROBUST_START_SPREAD_HZ:
+# 6 Hz); SPREAD_FAST_MAX_HZ where no lag holds up. Without Z (a wide grid: its
+# rows are sub-windows) SPREAD_MAX_HZ as before.
+SPREAD_FAST_LAGS = 4
+SPREAD_FAST_MIN_HZ = 6.0
+SPREAD_FAST_MAX_HZ = 40.0
+
+
+def fast_spread(g: Grid, Z: np.ndarray) -> float:
+    """Doppler spread (2 sigma, Hz) from each row's winning-tone bin of Z (rows x tones, complex):
+    a fit of log |c(k)| = -b k^2 through the origin over the lags whose correlation holds up."""
+    P = np.abs(Z) ** 2
+    w = P.argmax(axis=1)
+    h = Z[np.arange(len(Z)), w]
+    n = len(h)
+    if n >= 2:  # each bin's phase also turns with its tone (coh_metric's timing ramp, delta): taken out
+        h = h * np.exp(2j * np.pi * _tone_delta(w, P[np.arange(n), w], h)[0] * w)
+    n0 = np.median(np.sort(P, axis=1)[:, :-1]) / _noise_median(1)
+    p = float(np.mean(np.abs(h) ** 2))
+    s = p - n0
+    if n < SPREAD_MIN_SYMS or s <= 0:
+        return SPREAD_FAST_MAX_HZ
+    c = np.array([abs(np.mean(h[k:] * np.conj(h[:n - k]))) for k in range(1, SPREAD_FAST_LAGS + 1)])
+    m = 0
+    while m < SPREAD_FAST_LAGS and c[m] > SPREAD_SIG / np.sqrt(n) * p:
+        m += 1
+    if m == 0:
+        return SPREAD_FAST_MAX_HZ
+    x = np.arange(1, m + 1, dtype=np.float64) ** 2
+    b = -float(np.sum(x * np.log(np.minimum(c[:m] / s, 1.0)))) / float(np.sum(x * x))
+    return float(np.clip(np.sqrt(2 * max(b, 0.0)) * g.baud / np.pi, SPREAD_FAST_MIN_HZ, SPREAD_FAST_MAX_HZ))
 
 
 def _near_lags(g: Grid) -> range:
@@ -1344,13 +1387,14 @@ def _slow_by_near_tones(g: Grid, t: np.ndarray, v: float, tones: np.ndarray) -> 
     return n > 0 and v > 0 and num / n / v * np.sqrt(n) > SPREAD_NEAR_Z
 
 
-def spread(g: Grid, top: np.ndarray, n0: float, tones: np.ndarray | None = None) -> float:
+def spread(g: Grid, top: np.ndarray, n0: float, tones: np.ndarray | None = None, Z: np.ndarray | None = None) -> float:
     """Doppler spread (2 sigma, Hz) from per-symbol energies (noise n0 per
     bin): a least-squares fit of log c(k) = a - b k^2 (Gaussian Doppler:
     c(k) = A exp(-(2 pi sigma k T)^2)) over the lags 1.. whose
     autocovariance c(k) holds up; with none, too fast or no fading, by the
     excess variance, unless the symbols on the same or adjacent tones
-    (`tones`: each symbol's winning tone) say slow: then unmeasured."""
+    (`tones`: each symbol's winning tone) say slow: then unmeasured. Too
+    fast: fast_spread's reading of the complex bins Z, if given."""
     n = len(top)
     if n < SPREAD_MIN_SYMS:
         return UNMEASURED_SPREAD_HZ
@@ -1367,18 +1411,24 @@ def spread(g: Grid, top: np.ndarray, n0: float, tones: np.ndarray | None = None)
     if m < 2:
         if excess < SPREAD_EXCESS_MIN:
             return 0.0
-        return UNMEASURED_SPREAD_HZ if tones is not None and _slow_by_near_tones(g, t, v, tones) else SPREAD_MAX_HZ
+        if tones is not None and _slow_by_near_tones(g, t, v, tones):
+            return UNMEASURED_SPREAD_HZ
+        return fast_spread(g, Z) if Z is not None else SPREAD_MAX_HZ
     x = np.arange(1, m + 1, dtype=np.float64) ** 2
     y = np.log(c[:m])
     mx, my = np.mean(x), np.mean(y)
     b = -np.sum((x - mx) * (y - my)) / np.sum((x - mx) ** 2)
-    return float(min(np.sqrt(max(b, 0.0)) * g.baud / np.pi, SPREAD_MAX_HZ))
+    hz = float(np.sqrt(max(b, 0.0)) * g.baud / np.pi)
+    if hz >= SPREAD_MAX_HZ:  # at the energies' limit: the bins, if given (c32r62 15 Hz read 12 half the time)
+        return fast_spread(g, Z) if Z is not None else SPREAD_MAX_HZ
+    return hz
 
 
-def measure(g: Grid, E: np.ndarray, n_sym: int) -> dict:
+def measure(g: Grid, E: np.ndarray, n_sym: int, Z: np.ndarray | None = None) -> dict:
     """The gear shifter's measurements, as arq.phy.measure gives them for
     OFDM: SNR in the 2500 Hz reference, Doppler spread (spread(), from the
-    winning tone's energy over time), and `snr`, per symbol, from the
+    winning tone's energy over time; past what that resolves, from receive's
+    complex bins Z if given: fast_spread), and `snr`, per symbol, from the
     winning tone's energy over the noise bins (phy.measure makes the
     effective-MI features of it). With a carrier (tone_floors), snr_est
     reads the tones scaled down to the quietest quarter's floor, Es back up
@@ -1405,7 +1455,8 @@ def measure(g: Grid, E: np.ndarray, n_sym: int) -> dict:
         Ew = E * r
         n0w = max(np.median(np.sort(Ew, axis=1)[:, :-1]) / _noise_median(k), 1e-300)
         es_n0 = max(float(np.mean(Ew.max(axis=1)) / k - n0w) / float(np.mean(r)), 1e-12) / n0w
-    return dict(snr_est=10 * np.log10(es_n0 * g.rate / SNR_REF_BW_HZ), spread_est=spread(g, top, n0, E.argmax(axis=1)),
+    sp = spread(g, top, n0, E.argmax(axis=1), Z if k == 1 else None)
+    return dict(snr_est=10 * np.log10(es_n0 * g.rate / SNR_REF_BW_HZ), spread_est=sp,
                 delay_est_ms=0.0, headroom=0.0, frames=max(1.0, n_sym * g.T / FRAME_SAMPLES), snr=snr)
 
 
@@ -1809,6 +1860,18 @@ def bins(g: Grid, x: np.ndarray, start: int, n_sym: int, cfo: float) -> np.ndarr
     return np.fft.fft(z.reshape(n_sym, T), axis=1)[:, :g.m]
 
 
+def _tone_delta(t: np.ndarray, c: np.ndarray, a: np.ndarray) -> tuple:
+    """coh_metric's timing ramp: rows' winning tones t, their energies c and bins a -> (delta, the consecutive
+    pairs p ~ exp(i (nu - 2 pi d delta)), d the tone step), delta on a 401-point grid over +-0.5."""
+    d = np.diff(t)
+    p = a[1:] * np.conj(a[:-1]) * c[1:] * c[:-1]
+    grid = np.linspace(-0.5, 0.5, 401)
+    dv, inv = np.unique(d, return_inverse=True)  # the pairs summed per tone step first: the phase depends on d alone
+    q = np.zeros(len(dv), complex)
+    np.add.at(q, inv, p)
+    return grid[np.argmax(np.abs(np.exp(2j * np.pi * np.outer(grid, dv)) @ q))], p
+
+
 def coh_metric(Z: np.ndarray, P: np.ndarray, W: int, n0: float, L: int = 1) -> np.ndarray:
     """(n, m) complex bins of consecutive rows and P (n, m) the probability
     of each tone sent (one-hot where known) -> (n, m) tone log-likelihoods,
@@ -1838,12 +1901,7 @@ def coh_metric(Z: np.ndarray, P: np.ndarray, W: int, n0: float, L: int = 1) -> n
     c = P[r, t]
     a = Z0[r, t]
     d = np.diff(t)
-    p = a[1:] * np.conj(a[:-1]) * c[1:] * c[:-1]  # ~ exp(i (nu - 2 pi d delta))
-    grid = np.linspace(-0.5, 0.5, 401)
-    dv, inv = np.unique(d, return_inverse=True)  # the pairs summed per tone step first: the phase depends on d alone
-    q = np.zeros(len(dv), complex)
-    np.add.at(q, inv, p)
-    delta = grid[np.argmax(np.abs(np.exp(2j * np.pi * np.outer(grid, dv)) @ q))]
+    delta, p = _tone_delta(t, c, a)
     p_rot = p * np.exp(2j * np.pi * delta * d)
     nu = np.angle(np.sum(p_rot))
     tone_rot = np.exp(2j * np.pi * delta * np.arange(m))[None]
