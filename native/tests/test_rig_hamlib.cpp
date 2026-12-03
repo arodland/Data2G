@@ -25,6 +25,7 @@
 
 #include "audio/fifo.hpp"
 #include "check.hpp"
+#include "rig/cm108.hpp"
 #include "rig/controller.hpp"
 #include "rig/hamlib/hamlib.hpp"
 #include "rig/keyer.hpp"
@@ -164,8 +165,9 @@ void test_cm108() {
     };
     const std::string missing = open_error();
     check::is_true(!missing.empty(), "cm108: a missing hidraw device fails the open");
-    check::is_true(missing.find("/nonexistent/data2g-hidraw") != std::string::npos && missing.find("udev") != std::string::npos,
-                   "cm108: the error names the device and the likely fix: " + missing);
+    check::is_true(missing.find("/nonexistent/data2g-hidraw") != std::string::npos, "cm108: the error names the device: " + missing);
+    if (rig::CM108_KEYED_BY_HAMLIB)  // Hamlib says only "I/O error"; ours names the OS's reason itself
+        check::is_true(missing.find("udev") != std::string::npos, "cm108: Hamlib's error gets the likely fix: " + missing);
     check::is_true(missing.find('\n') == std::string::npos, "cm108: one line");
 #ifdef __linux__
     // A file that opens but is no hidraw device: Hamlib's CM108 check (a
@@ -210,6 +212,7 @@ bool listening(int port) {
 // device is missing, so getting as far as it proves the serial port opened.
 void test_cm108_keeps_cat_baud() {
     check::current_step = "cm108 keeps the CAT baud";
+    if (!rig::CM108_KEYED_BY_HAMLIB) return;  // a Hamlib quirk: off Linux it never sees ptt_bitnum
     const int master = posix_openpt(O_RDWR | O_NOCTTY);
     check::is_true(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "a pty for the CAT port");
     if (master < 0) return;
@@ -229,7 +232,7 @@ void test_cm108_keeps_cat_baud() {
         } catch (const rig::RigError& e) {
             error = e.what();
         }
-        check::is_true(error.find("Invalid configuration") == std::string::npos && error.find("udev") != std::string::npos,
+        check::is_true(error.find("Invalid configuration") == std::string::npos && error.find("data2g-hidraw") != std::string::npos,
                        "GPIO" + std::to_string(gpio) + ": the serial port opens, then the missing CM108 fails: " + error);
     }
     close(master);

@@ -2,6 +2,7 @@
 // to HamlibConfig, and check()'s messages. The usage errors (which exit)
 // are tested on the binary, in tests/test_native_host_e2e.py.
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -138,13 +139,11 @@ void test_cm108() {
                    "--ptt-method cm108 with its device and pin");
     const rig::HamlibConfig d = app::hamlib_config(parse({"--ptt-method", "cm108"}));
     check::is_true(d.ptt_device.empty() && d.ptt_gpio == 3, "cm108 defaults: found device, GPIO3");
-#ifdef __linux__
-    check::is_true(!app::check(a), "cm108 is valid on Linux: " + app::check(a).value_or(""));
-#else
-    check::is_true(app::check(a).has_value(), "cm108 is refused off Linux");
-#endif
+    check::is_true(!app::check(a), "cm108 is valid on every desktop: " + app::check(a).value_or(""));
+    const auto& menu = app::rig_choices("ptt_method");
+    check::is_true(std::find(menu.begin(), menu.end(), "cm108") != menu.end(), "cm108 is in the PTT menu");
     app::Args bad = a;
-    bad.ptt_method = "cat";  // the range is checked for every method, and cm108 is refused off Linux first
+    bad.ptt_method = "cat";  // the range is checked for every method
     bad.ptt_gpio = 9;        // a hand-edited settings file
     check::equal(app::check(bad).value_or(""), std::string("--ptt-gpio: must be 1 to 8 (GPIO1-GPIO8)"), "pin out of range");
     bad.ptt_gpio = 0;

@@ -44,7 +44,8 @@ struct RigModel {
 
 // Vox: do not key at all (the rig keys on its own audio). Cm108: a GPIO pin
 // of a CM108-family USB sound chip (the TOADs DI, the DRA series and many other
-// interfaces), through its HID device: Hamlib's RIG_PTT_CM108, Linux only.
+// interfaces), through its HID device: Hamlib's RIG_PTT_CM108 on Linux, our
+// own Cm108Gpio on Windows and macOS (rig/cm108.hpp). Not on Android.
 enum class PttMethod { Vox, Cat, Dtr, Rts, Cm108 };
 // Which input CAT keying selects on a rig with two (RIG_PTT_RIG_MICDATA).
 enum class PttAudio { Mic, Data };
@@ -119,7 +120,8 @@ struct HamlibConfig {
     PttMethod ptt_method = PttMethod::Cat;
     PttAudio ptt_audio = PttAudio::Mic;
     // DTR/RTS: keying on another port; empty: the CAT device.
-    // Cm108: the chip's HID device (/dev/hidraw3); empty: the only CM108 found.
+    // Cm108: the chip's HID device (/dev/hidraw3; rig/cm108.hpp says what a
+    // path is elsewhere); empty: the only CM108 found.
     std::string ptt_device;
     // Cm108: the GPIO pin that keys, as the chip's datasheet numbers them
     // (GPIO1..GPIO8). 3 is the one nearly every interface wires to PTT.
