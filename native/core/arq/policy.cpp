@@ -27,6 +27,12 @@ double quantize_boost(double b) {
     return b > 0.0 ? std::floor(b / HARQ_BOOST_STEP_DB + 0.5) * HARQ_BOOST_STEP_DB : 0.0;
 }
 
+double np_median(std::vector<double> v) {  // the middle one, or the mean of the middle two
+    std::sort(v.begin(), v.end());
+    const std::size_t n = v.size();
+    return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;
+}
+
 double logit_shift(double q, double b) {
     q = std::clamp(q, 1e-6, 1 - 1e-6);
     return 1 / (1 + std::exp(-(std::log(q / (1 - q)) + b)));
@@ -331,7 +337,12 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         }
         return it->second;
     };
-    auto q_burst = [&](const Mode& s, int n_cw) { return logit_shift(predicted_at(s, n_cw).burst, get(bias_burst, s.name)); };
+    // policy.py FAST_OFDM_*: on the peer's median spread, the OFDM data modes' P(usable) down
+    const bool fast_ofdm = !spreads.empty() && np_median(spreads) >= FAST_OFDM_SPREAD_HZ;
+    auto q_burst = [&](const Mode& s, int n_cw) {
+        const double off = fast_ofdm && s.ofdm && s.ofdm->code == "ldpc" ? FAST_OFDM_LOGIT : 0.0;
+        return logit_shift(predicted_at(s, n_cw).burst, get(bias_burst, s.name) + off);
+    };
     auto q_cw = [&](const Mode& s, int n_cw, double boost = 0.0) {
         return logit_shift(predicted_at(s, n_cw, boost).cw, get(bias, s.name));
     };

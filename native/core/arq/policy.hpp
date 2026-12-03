@@ -59,6 +59,10 @@ inline constexpr std::string_view ROBUST_FAST = config::PROFILE == "fm" ? ROBUST
 inline constexpr std::string_view ROBUST_WIDE = config::PROFILE == "fm" ? ROBUST_CONNECT : "fsk8w50-r1/2";
 inline constexpr int ROBUST_CONNECT_TRIES = 3;  // connect retries in ROBUST_CONNECT before ROBUST_WIDE ("RRRWW")
 inline constexpr double ROBUST_FAST_SPREAD_HZ = 6.0;
+// policy.py FAST_OFDM_*: OFDM data (LDPC) modes' P(usable) logit shifted while the
+// peer's median spread_est is at least FAST_OFDM_SPREAD_HZ (#368)
+inline constexpr double FAST_OFDM_SPREAD_HZ = 20.0;
+inline constexpr double FAST_OFDM_LOGIT = -4.0;
 struct Robust {
     std::string_view connect, fast;  // policy.py's ROBUST_CONNECT and ROBUST_FAST
     std::vector<std::string_view> connects;  // ROBUST_CONNECTS: the retries' modes ("RRRWW")

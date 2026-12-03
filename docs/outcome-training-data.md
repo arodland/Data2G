@@ -117,6 +117,14 @@ the same `--first` seeds draw other kinds after it.
 | `session_data_front_floor.csv` | `--floor --agc --sessions 3000 --first 21500000` (same) | floor + AGC | same | 5fb2f41 | 160,185 rows |
 | `session_data_front_sev.csv` | `--severe --agc --sessions 2000 --first 21700000` (same) | severe + AGC | same | 5fb2f41 | 69,210 rows |
 | `session_data_front_short.csv` | `--short --agc --sessions 800 --first 21800000` (same) | short chat/winlink + AGC | same | 5fb2f41 | 30,786 rows |
+| `session_data_r427.csv` | `with_native session_data --agc --sessions 2900 --first 25000000` (`runs/r427/r427_round.sh`), `DATA2G_SPREAD_CARRY=1` | regular + AGC | `steer_r427.npz` (fronts_lcb05, as installed), offsets as shipped, Python shifter | f0794c9 (master 65ef62d: the CPM Slepian estimator #366, scattered pilots' padded support #381; + #427: spread_est past 12 Hz on CPM, past 4 Hz on OFDM) | the fast region's model (#368; 130,357 rows) |
+| `session_data_r427_slow.csv` | `--slow --agc --sessions 800 --first 25100000` (same) | slow + AGC | same | f0794c9 | 66,017 rows |
+| `session_data_r427_high.csv` | `--high --agc --sessions 1200 --first 25200000` (same) | high + AGC | same | f0794c9 | 55,787 rows |
+| `session_data_r427_awgnhigh.csv` | `--high --kinds awgn --agc --sessions 400 --first 25300000` (same) | high AWGN + AGC | same | f0794c9 | 18,675 rows |
+| `session_data_r427_fastlow.csv` | `--fastlow --agc --sessions 1200 --first 25400000` (same) | fastlow + AGC | same | f0794c9 | 114,486 rows |
+| `session_data_r427_floor.csv` | `--floor --agc --sessions 3000 --first 25500000` (same) | floor + AGC | same | f0794c9 | 156,974 rows |
+| `session_data_r427_sev.csv` | `--severe --agc --sessions 2000 --first 25700000` (same) | severe + AGC | same | f0794c9 | 70,046 rows |
+| `session_data_r427_short.csv` | `--short --agc --sessions 800 --first 25800000` (same) | short chat/winlink + AGC | same | f0794c9 | 30,945 rows |
 
 **Sizing `--short`.** A 100-session pilot (seeds 18000000-18000099, 2.6 min on 4 workers, peak RSS 0.3 GB) gave
 37.5 rows per session, 38% of them in that cell: median 4 frames measured and 1.05 s per burst (on air 4 and 1.05 s;
@@ -164,6 +172,8 @@ sent at the same moment; one row per candidate.
 | `outcome_data_n10top_next.csv` | `with_native outcome_data --cands n10-64l-r3/4,n10-256l-r3/4 --samples 8000 --first 19900000` (same) | none | 4d210db | top n10 modes on scattered pilots (31,984 rows) |
 | `outcome_data_general_front.csv` | `with_native outcome_data --samples 40000 --first 21600000` (`runs/front_retrain/front_round.sh`) | none | 991aa6f (its receive through the front, `receiver.receive_any`) | the general set under the universal front (159,264 rows) |
 | `outcome_data_n10top_front.csv` | `with_native outcome_data --cands n10-64l-r3/4,n10-256l-r3/4 --samples 8000 --first 21900000` (same) | none | 991aa6f | top n10 modes under the front (31,992 rows) |
+| `outcome_data_general_r427.csv` | `with_native outcome_data --samples 40000 --first 25600000` (`runs/r427/r427_round.sh`) | none | f0794c9 | the general set on the #427 tree (159,228 rows) |
+| `outcome_data_n10top_r427.csv` | `with_native outcome_data --cands n10-64l-r3/4,n10-256l-r3/4 --samples 8000 --first 25900000` (same) | none | f0794c9 | top n10 modes on the #427 tree (31,988 rows) |
 
 ## Mixes
 
@@ -267,3 +277,22 @@ sent at the same moment; one row per candidate.
     -3..-4% (~4 SE), `mpg:-4` -5..-7% (~2 SE), `mpg:10` -3% (~3 SE); `lowlat-d:10/20` -16%/-12% then -4%/-5% (SE 5-9).
   - Codeword failure in usable bursts, as run: 10.0% on both sets against nextd_lcb025's 10.7% (low SNR 15% against
     17%, mpd 10-11% against 13.7%). nextd_lcb025 ran at 8.5% on `next` without the front (seeds 3000+).
+- **r368 (not shipped):** the `front` round's recipe on master d4d2db5 (#366 Slepian, #381 padded support), seeds
+  24.0M-24.9M (`runs/r368/`; 834,607 rows, not archived: superseded by r427). Against fronts_lcb05 (seeds 9000+,
+  10000+, 36 cells): means +0.1..+0.5%, but every arm lost `hilat-d` +20 by 22-25%. At the 12 Hz `spread_est` CPM
+  read on every channel past 10-15 Hz, it rated `w48-16qam-r1/3` 0.14-0.25 usable, where the data had 0 of 1,600
+  codewords: #427.
+- **r427le12 / r427s_lcb05 (installed as the fast region's model):** r368's recipe on f0794c9 (+ #427), seeds
+  25.0M-25.9M (`runs/r427/`; 834,607 rows: the 8 `_r427` session sets and both `_r427` offline sets).
+  `r427le12`: twelve CNPs on the outcomes (`--labels`, seeds 1-12, 60 epochs; held-out test about 1.32).
+  `r427s_lcb05`: a student from fronts_lcb05's weights (`--init`, lr 2e-4, 20 epochs) on `r427le12` at LCB 0.5.
+  As a whole replacement (seeds 9000+ / 10000+, 24 x 600 s, PEP 5, 36 cells, against fronts_lcb05 on master) it
+  still lost `hilat-d` +10/+20 by 23-25%. Too few rows read 20+ Hz on c32r62 (60 w48 rows), and c8r50/c16r25
+  over-read 10-15 Hz channels as 20-40 Hz, where w48 decodes. It also lost `awgn` -8 (-8..-10%), `lowlat-d` 0
+  (-12..-16%) and `mpp` -12 (-7%). It ships routed (`predictor.FAST`): a median `spread_est` of 6 Hz and up, every
+  SNR, with `policy.FAST_OFDM_*` (OFDM data modes' P(usable) logit -4 at a median of 20 Hz and up). Same seeds:
+  mean +2.2% / +1.5%; awgn, mpg, mpp, mpd and nvis-d cells within +-2% (awgn burst for burst); `hilat-m` 0 +17..23%,
+  `lowlat-d` +10/+20 +15..46%; `lowlat-d` 0 -11..-15% (CPM reports no delay spread: `qpsk-r1/3` decodes at 3 ms,
+  not at 6) and `hilat-d` +10/+20 -2..-6%. The rule baked into the student's targets (`--cond` on each row's own
+  `spread_est`, `r427sc_lcb05`) lost `hilat-d` -14..-19%: #432. `r427d_lcb05`, distilled from scratch, judged
+  alike and not shipped.
