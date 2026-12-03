@@ -295,4 +295,9 @@ sent at the same moment; one row per candidate.
   `lowlat-d` +10/+20 +15..46%; `lowlat-d` 0 -11..-15% (CPM reports no delay spread: `qpsk-r1/3` decodes at 3 ms,
   not at 6) and `hilat-d` +10/+20 -2..-6%. The rule baked into the student's targets (`--cond` on each row's own
   `spread_est`, `r427sc_lcb05`) lost `hilat-d` -14..-19%: #432. `r427d_lcb05`, distilled from scratch, judged
-  alike and not shipped.
+  alike and not shipped. Confirmed as shipped (native shifter, no study switches) against master 65ef62d on
+  untouched seeds 11000..11023 (`runs/r427/confirm.sh`, `paired_confirm_s11000.txt`): mean +2.4% over the 36 cells;
+  `hilat-m` 0 +28%, `lowlat-d` +10/+20 +25%/+43%, `nvis-d` 10 +3.4%; `lowlat-d` 0 -14% (2.4 SE), `hilat-d` +10/+20
+  -1..-2%; every awgn, mpg, mpp, mpd and nvis-d cell else within +-1.1% (awgn burst for burst). The Python shifter
+  gives the same numbers on those seeds. The judges before it ran with the old `DATA2G_LOGIT_OFFSETS`
+  (w48-16qam-r1/2 -1.0, n10-256l-r3/4 -0.5) in both arms; the shipped default has none.
