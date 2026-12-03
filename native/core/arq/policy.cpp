@@ -232,7 +232,7 @@ int GearShifter::gate() const {
     if (!tables::OUTCOME_GATE_MEMBERS.empty() && med < tables::OUTCOME_GATE_SPREAD_HZ &&
         snr < tables::OUTCOME_GATE_SNR_DB)
         return 1;
-    if (!tables::OUTCOME_FAST_MEMBERS.empty() && med >= tables::OUTCOME_FAST_SPREAD_HZ && snr >= tables::OUTCOME_FAST_SNR_LO_DB &&
+    if ((!tables::OUTCOME_FAST_MEMBERS.empty() || tables::OUTCOME_FAST_IS_CNP) && med >= tables::OUTCOME_FAST_SPREAD_HZ && snr >= tables::OUTCOME_FAST_SNR_LO_DB &&
         snr < tables::OUTCOME_FAST_SNR_HI_DB)
         return 2;
     return 0;
