@@ -338,8 +338,7 @@ std::vector<float> dense(const tables::MlpLayer& L, const std::vector<float>& h,
 }
 
 // Batched CNP encoding of B inputs (each with its log2(seconds) column dropped here).
-std::vector<float> cnp_encode_batch(std::span<const std::vector<double>> xs) {
-    const auto& C = tables::OUTCOME_CNP;
+std::vector<float> cnp_encode_batch(const tables::CnpModel& C, std::span<const std::vector<double>> xs) {
     const std::size_t B = xs.size(), nin = C.mean.size();
     std::vector<float> h(B * nin);
     for (std::size_t b = 0; b < B; ++b) {
@@ -356,9 +355,8 @@ std::vector<float> cnp_encode_batch(std::span<const std::vector<double>> xs) {
 // Head logits (P(usable), P(codeword)) per (mode, log2 seconds) query from one encoding.
 // Hoists z @ W_head0[0:nz, :] once per encoding instead of repeating it B times, and splits
 // large query batches across the thread pool (each row is independent -> bit-exact).
-std::vector<std::array<double, 2>> cnp_heads(const float* z, std::size_t nz,
+std::vector<std::array<double, 2>> cnp_heads(const tables::CnpModel& C, const float* z, std::size_t nz,
                                              const std::vector<std::pair<int, double>>& q) {
-    const auto& C = tables::OUTCOME_CNP;
     const std::size_t nd = static_cast<std::size_t>(C.n_desc), nq = nd + 1, B = q.size();
     if (B == 0) return {};
     const auto& L0 = C.head[0];
@@ -392,7 +390,12 @@ std::vector<std::array<double, 2>> cnp_heads(const float* z, std::size_t nz,
     return out;
 }
 
-bool is_cnp(int model) { return model == 0 && tables::OUTCOME_IS_CNP; }
+bool is_cnp(int model) { return (model == 0 && tables::OUTCOME_IS_CNP) || (model == 2 && tables::OUTCOME_FAST_IS_CNP); }
+// the CNP of model 0 (installed) or 2 (the fast region's)
+const tables::CnpModel& cnp_of(int model) { return model == 2 ? tables::OUTCOME_FAST_CNP : tables::OUTCOME_CNP; }
+bool energy_of(int model) {
+    return model == 1 ? tables::OUTCOME_GATE_ENERGY : model == 2 ? tables::OUTCOME_FAST_ENERGY : tables::OUTCOME_ENERGY;
+}
 
 }  // namespace
 
@@ -402,15 +405,16 @@ std::vector<std::vector<double>> outcome_logits_batch(const std::vector<std::vec
                                        : tables::OUTCOME_MEMBERS;
     if (is_cnp(model)) {  // every mode at each input's own burst length
         const std::size_t n = tables::OUTCOME_MODES.size();
-        const std::size_t nz = static_cast<std::size_t>(tables::OUTCOME_CNP.enc.back().out);
-        const auto zs = cnp_encode_batch(xs);
+        const auto& C = cnp_of(model);
+        const std::size_t nz = static_cast<std::size_t>(C.enc.back().out);
+        const auto zs = cnp_encode_batch(C, xs);
         std::vector<std::vector<double>> out;
         out.reserve(xs.size());
         for (std::size_t b = 0; b < xs.size(); ++b) {
             std::vector<std::pair<int, double>> q(n);
-            const double lsec = xs[b][static_cast<std::size_t>(tables::OUTCOME_CNP.secs_col)];
+            const double lsec = xs[b][static_cast<std::size_t>(C.secs_col)];
             for (std::size_t k = 0; k < n; ++k) q[k] = {static_cast<int>(k), lsec};
-            const auto z = cnp_heads(zs.data() + b * nz, nz, q);
+            const auto z = cnp_heads(C, zs.data() + b * nz, nz, q);
             std::vector<double> row(2 * n);
             for (std::size_t k = 0; k < n; ++k) row[k] = z[k][0], row[n + k] = z[k][1];
             out.push_back(std::move(row));
@@ -517,9 +521,7 @@ std::vector<std::vector<Outcome>> predict_outcomes(const std::vector<OutcomeQuer
         }
         return out;
     }
-    const bool energy = model == 1   ? tables::OUTCOME_GATE_ENERGY
-                        : model == 2 ? tables::OUTCOME_FAST_ENERGY
-                                     : tables::OUTCOME_ENERGY;
+    const bool energy = energy_of(model);
     std::vector<std::vector<double>> xs;
     xs.reserve(qs.size());
     for (const auto& q : qs) xs.push_back(outcome_inputs(q.m, band, gap, q.seconds, prev, tables::OUTCOME_BANDS, energy));
@@ -535,11 +537,12 @@ std::vector<std::vector<Outcome>> predict_outcomes(const std::vector<OutcomeQuer
 }
 
 namespace {
-std::vector<Outcome> cnp_eval_queries(const float* enc, std::size_t nz, std::span<const ModeQuery> qs) {
+std::vector<Outcome> cnp_eval_queries(const tables::CnpModel& C, const float* enc, std::size_t nz,
+                                      std::span<const ModeQuery> qs) {
     std::vector<std::pair<int, double>> q;
     q.reserve(qs.size());
     for (const auto& mq : qs) q.push_back({mq.mode, std::log2(mq.seconds)});
-    const auto z = cnp_heads(enc, nz, q);
+    const auto z = cnp_heads(C, enc, nz, q);
     std::vector<Outcome> out(qs.size());
     for (std::size_t i = 0; i < qs.size(); ++i)
         out[i] = {sigmoid(std::clamp(z[i][0], -40.0, 40.0)), sigmoid(std::clamp(z[i][1], -40.0, 40.0))};
@@ -556,9 +559,9 @@ std::vector<Outcome> predict_queries(const Measured& m, std::string_view band, d
     }
     if (is_cnp(model)) {
         const std::vector<std::vector<double>> xs = {
-            outcome_inputs(m, band, gap, 1.0, prev, tables::OUTCOME_BANDS, tables::OUTCOME_ENERGY)};
-        const auto enc = cnp_encode_batch(xs);
-        return cnp_eval_queries(enc.data(), enc.size(), qs);
+            outcome_inputs(m, band, gap, 1.0, prev, tables::OUTCOME_BANDS, energy_of(model))};
+        const auto enc = cnp_encode_batch(cnp_of(model), xs);
+        return cnp_eval_queries(cnp_of(model), enc.data(), enc.size(), qs);
     }
     std::vector<double> secs;
     for (const auto& mq : qs)
@@ -584,10 +587,10 @@ std::vector<std::vector<Outcome>> predict_queries_batch(std::span<const Measured
             std::vector<std::vector<double>> xs;
             xs.reserve(B);
             for (std::size_t b = 0; b < B; ++b)
-                xs.push_back(outcome_inputs(ms[b], band, gap, 1.0, prev, tables::OUTCOME_BANDS, tables::OUTCOME_ENERGY));
-            const auto enc = cnp_encode_batch(xs);
+                xs.push_back(outcome_inputs(ms[b], band, gap, 1.0, prev, tables::OUTCOME_BANDS, energy_of(model)));
+            const auto enc = cnp_encode_batch(cnp_of(model), xs);
             const std::size_t nz = enc.size() / B;
-            for (std::size_t b = 0; b < B; ++b) out[b] = cnp_eval_queries(enc.data() + b * nz, nz, qss[b]);
+            for (std::size_t b = 0; b < B; ++b) out[b] = cnp_eval_queries(cnp_of(model), enc.data() + b * nz, nz, qss[b]);
             return out;
         }
     }
