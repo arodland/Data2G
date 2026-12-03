@@ -170,10 +170,11 @@ const char* HELP =
     "                        hold a control line for the session (an interface powered from it)\n"
     "  --ptt-method {cat,dtr,rts,cm108,vox}\n"
     "                        cat: a CAT command; dtr/rts: a serial control line; cm108: a GPIO pin of a\n"
-    "                        CM108 USB sound interface (TOADs DI, DRA...; Linux); vox: never key (the rig\n"
-    "                        keys on the audio) (default cat)\n"
-    "  --ptt-device DEVICE   dtr/rts: the port whose line keys, if not --rig-device's; cm108: its\n"
-    "                        /dev/hidrawN, if not the only CM108 plugged in\n"
+    "                        CM108 USB sound interface (TOADs DI, DRA...); vox: never key (the rig keys\n"
+    "                        on the audio) (default cat)\n"
+    "  --ptt-device DEVICE   dtr/rts: the port whose line keys, if not --rig-device's; cm108: its HID\n"
+    "                        device (/dev/hidrawN on Linux), if not the only CM108 plugged in; with\n"
+    "                        more than one, the error names them all\n"
     "  --ptt-gpio N          cm108: the GPIO pin that keys, 1-8 (default 3)\n"
     "  --ptt-audio {mic,data}  the input CAT keying selects, on rigs with two (TS-480 and the like)\n"
     "                        (default mic)\n"
@@ -399,16 +400,6 @@ E named(const std::array<rig::Named<E>, N>& table, const std::string& value) {
 
 }  // namespace
 
-// The PTT methods this platform can key with: CM108 is Linux only (Hamlib's
-// is a hidraw ioctl), so the GUI and web lists don't offer it elsewhere.
-std::vector<std::string> ptt_methods() {
-    std::vector<std::string> all = names(rig::PTT_METHOD_NAMES);
-#ifndef __linux__
-    all.erase(std::remove(all.begin(), all.end(), "cm108"), all.end());
-#endif
-    return all;
-}
-
 // The spellings are rig/config.hpp's name tables, in their order.
 const std::vector<std::string>& rig_choices(std::string_view field) {
     static const std::map<std::string, std::vector<std::string>, std::less<>> choices = {
@@ -418,7 +409,7 @@ const std::vector<std::string>& rig_choices(std::string_view field) {
         {"rig_handshake", names(rig::HANDSHAKE_NAMES)},
         {"rig_dtr", names(rig::LINE_STATE_NAMES)},
         {"rig_rts", names(rig::LINE_STATE_NAMES)},
-        {"ptt_method", ptt_methods()},
+        {"ptt_method", names(rig::PTT_METHOD_NAMES)},
         {"ptt_audio", names(rig::PTT_AUDIO_NAMES)},
         {"rig_mode", names(rig::RIG_MODE_NAMES)},
     };
@@ -458,19 +449,12 @@ bool list_rigs() {
 
 std::optional<std::string> check(const Args& a) {
     // Saved settings come through here too, so every value is checked, not only flags.
-#ifndef __linux__
-    // Hamlib's CM108 keying is a Linux hidraw ioctl; elsewhere it opens a path that isn't there.
-    if (a.rig && a.ptt_method == "cm108") return "--ptt-method cm108: only on Linux for now (choose cat, dtr, rts or vox)";
-#endif
     for (const auto& [flag, field, value] :
          {std::tuple{"--rig-data-bits", "rig_data_bits", &a.rig_data_bits}, {"--rig-stop-bits", "rig_stop_bits", &a.rig_stop_bits},
           {"--rig-parity", "rig_parity", &a.rig_parity}, {"--rig-handshake", "rig_handshake", &a.rig_handshake},
           {"--rig-dtr", "rig_dtr", &a.rig_dtr}, {"--rig-rts", "rig_rts", &a.rig_rts}, {"--ptt-method", "ptt_method", &a.ptt_method},
           {"--ptt-audio", "ptt_audio", &a.ptt_audio}, {"--rig-mode", "rig_mode", &a.rig_mode}}) {
-        // Every PTT method name is valid (one this platform can't key with
-        // is refused above, when there's a rig); rig_choices is the menu.
-        static const std::vector<std::string> all_ptt = names(rig::PTT_METHOD_NAMES);
-        const auto& c = std::string_view(field) == "ptt_method" ? all_ptt : rig_choices(field);
+        const auto& c = rig_choices(field);
         if (std::find(c.begin(), c.end(), *value) == c.end()) {
             std::string all;
             for (const auto& x : c) all += (all.empty() ? "" : ", ") + x;

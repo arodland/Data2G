@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -151,8 +152,14 @@ public:
         if (rig_ != nullptr) return;
         // Before rig_init: a CM108 that can't be found throws with nothing to clean up.
         if (config_.ptt_method == PttMethod::Cm108) cm108_device_ = resolve_cm108_device(config_.ptt_device);
+        // Off Linux the CM108 is ours (Hamlib's ptt_type None); a bad device fails here too.
+        if (config_.ptt_method == PttMethod::Cm108 && !CM108_KEYED_BY_HAMLIB)
+            cm108_ = std::make_unique<Cm108Gpio>(cm108_device_, config_.ptt_gpio);
         rig_ = rig_init(static_cast<rig_model_t>(config_.model));
-        if (rig_ == nullptr) throw RigError("Hamlib does not know rig model " + std::to_string(config_.model));
+        if (rig_ == nullptr) {
+            cm108_.reset();
+            throw RigError("Hamlib does not know rig model " + std::to_string(config_.model));
+        }
         // Tokens, not the port structs: those are Hamlib internals (IN_HAMLIB).
         if (!config_.device.empty()) set_conf("rig_pathname", config_.device);
         if (config_.baud > 0) set_conf("serial_speed", std::to_string(config_.baud));
@@ -166,11 +173,12 @@ public:
         if (rc != RIG_OK) {
             std::string msg = hamlib_error("could not open the rig", rc);
             // Hamlib opens the PTT port last and says only "I/O error": name the likely cause.
-            if (config_.ptt_method == PttMethod::Cm108 && rc == -RIG_EIO)
+            if (config_.ptt_method == PttMethod::Cm108 && CM108_KEYED_BY_HAMLIB && rc == -RIG_EIO)
                 msg += "; if that is the CM108's " + cm108_device_ +
                        ", check that it can be opened for writing (a udev rule; see the User's Guide)";
             rig_cleanup(rig_);
             rig_ = nullptr;
+            cm108_.reset();
             throw RigError(msg);
         }
         open_ = true;
@@ -179,6 +187,7 @@ public:
 
     void close() noexcept override {
         if (rig_ == nullptr) return;
+        cm108_.reset();  // releases the pin
         if (open_) rig_close(rig_);
         open_ = false;
         rig_cleanup(rig_);
@@ -187,6 +196,10 @@ public:
 
     void set_ptt(bool on) override {
         require_open();
+        if (cm108_) {
+            cm108_->set(on);
+            return;
+        }
         // RIG_PTT_ON, not ON_MIC: on a MICDATA rig they differ (TX vs TX0).
         const ptt_t key = config_.ptt_audio == PttAudio::Data && config_.ptt_method == PttMethod::Cat ? RIG_PTT_ON_DATA : RIG_PTT_ON;
         const int rc = reconnecting([&] { return rig_set_ptt(rig_, RIG_VFO_CURR, on ? key : RIG_PTT_OFF); });
@@ -276,6 +289,10 @@ private:
             case PttMethod::Rts: set_conf("ptt_type", "RTS"); break;
             // GPIO1..8 is Hamlib's ptt_bitnum 0..7; open() found the device.
             case PttMethod::Cm108: {
+                if (!CM108_KEYED_BY_HAMLIB) {  // open() keys it with a Cm108Gpio
+                    set_conf("ptt_type", "None");
+                    break;
+                }
                 set_conf("ptt_type", "CM108");
                 set_conf("ptt_pathname", cm108_device_);
                 // Hamlib 4.7.2's conf.c stores ptt_bitnum in the CAT port's
@@ -320,7 +337,8 @@ private:
     }
 
     HamlibConfig config_;
-    std::string cm108_device_;  // PttMethod::Cm108: the hidraw device open() resolved
+    std::string cm108_device_;  // PttMethod::Cm108: the HID device open() resolved
+    std::unique_ptr<Cm108Gpio> cm108_;  // PttMethod::Cm108 off Linux, where Hamlib can't key it
     RIG* rig_ = nullptr;
     bool open_ = false;
 };

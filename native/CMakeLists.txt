@@ -130,6 +130,12 @@ int main() { return static_cast<int>(x.fetch_add(1)); }" DATA2G_ATOMIC64_BUILTIN
 if(NOT DATA2G_ATOMIC64_BUILTIN)
   target_link_libraries(data2g_core PUBLIC atomic)
 endif()
+# CM108 PTT off Linux keys through the OS's HID API (core/rig/cm108_win.cpp, cm108_mac.cpp).
+if(WIN32)
+  target_link_libraries(data2g_core PUBLIC setupapi hid)
+elseif(APPLE)
+  target_link_libraries(data2g_core PUBLIC "-framework IOKit" "-framework CoreFoundation")
+endif()
 set_target_properties(data2g_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # GCC's -O2 cost model (-fvect-cost-model=very-cheap) leaves hot inner loops
 # scalar across FEC, DSP, equalization, acquisition and the outcome model;

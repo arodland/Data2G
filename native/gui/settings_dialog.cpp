@@ -445,8 +445,8 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     ptt_audio_ = choice("ptt_audio", a.ptt_audio, {tr("Mic / front"), tr("Data / rear")});
     form->addRow(tr("Transmit audio"), ptt_audio_);
     auto* note = new QLabel(tr("VOX: never key (the rig keys on the audio). DTR and RTS may use another port. "
-                               "CM108 GPIO: a pin of a CM108 USB sound interface such as the TOADs DI (Linux); "
-                               "the port is its /dev/hidrawN, found by itself when only one is plugged in. "
+                               "CM108 GPIO: a pin of a CM108 USB sound interface such as the TOADs DI; "
+                               "the port is found by itself when only one is plugged in (hover to see them). "
                                "Transmit audio: the input CAT keying selects, on rigs with two."));
     note->setWordWrap(true);
     form->addRow(note);
@@ -546,7 +546,7 @@ void SettingsDialog::sync_rig() {
     if (cm108) {
         const auto found = rig::find_cm108_devices();
         ptt_device_->setPlaceholderText(found.size() == 1 ? tr("(auto: %1)").arg(qs(found.front().path))
-                                        : found.empty()   ? tr("(none found: /dev/hidrawN)")
+                                        : found.empty()   ? tr("(none found)")
                                                           : tr("(%1 found: choose one)").arg(found.size()));
         QStringList list;
         for (const auto& d : found) list << tr("%1: %2").arg(qs(d.path), qs(d.name));
