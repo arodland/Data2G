@@ -106,12 +106,15 @@ def test_numpy_primitives(native):
 def test_tx_condition(native, py, name):
     rng = np.random.default_rng(4)
     b = py.band(name)
-    x = b.modulate_symbols(np.exp(2j * np.pi * rng.random((30, b.nc))))
-    x = np.concatenate([np.zeros(800), x, np.zeros(800)])
     bp = b.spec.tx_bandpass
-    want = py.tx_condition(x, 1.0, (1.0, 1.5, 2.0), active=slice(800, len(x) - 800), bandpass=bp)
-    got = native.waveform.tx_condition(x, 1.0, [1.0, 1.5, 2.0], 800, len(x) - 800, bp)
-    close(got, want, SUM_TOL)
+    # 300 symbols: past config.ANALYTIC_MIN, the blocked analytic signal (dsp.analytic)
+    for n_sym in (300, 30):
+        x = b.modulate_symbols(np.exp(2j * np.pi * rng.random((n_sym, b.nc))))
+        x = np.concatenate([np.zeros(800), x, np.zeros(800)])
+        want = py.tx_condition(x, 1.0, (1.0, 1.5, 2.0), active=slice(800, len(x) - 800), bandpass=bp)
+        got = native.waveform.tx_condition(x, 1.0, [1.0, 1.5, 2.0], 800, len(x) - 800, bp)
+        close(got, want, SUM_TOL)
+    assert 300 * len(b.mod) > config.ANALYTIC_MIN
     # the ACE hook: a projector after each overshoot pass, then the closing passes
     calls = []
 

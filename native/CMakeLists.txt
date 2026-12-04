@@ -30,7 +30,7 @@
 #                          PTT (docs/EMBEDDING.md). No Qt. HF profile only.
 
 cmake_minimum_required(VERSION 3.24)
-project(data2g_native VERSION 0.6.0 LANGUAGES CXX)
+project(data2g_native VERSION 0.6.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -248,6 +248,10 @@ if(DATA2G_BUILD_EMBED AND DATA2G_PROFILE STREQUAL "hf")
   target_include_directories(data2g_embed PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/embed/include)
   target_link_libraries(data2g_embed PUBLIC data2g_core)
 endif()
+
+# data2g-bench-tx: time to build the longest accepted burst's audio, per mode, RV 0 and half RV 1.
+add_executable(data2g-bench-tx apps/data2g_bench_tx.cpp)
+target_link_libraries(data2g-bench-tx PRIVATE data2g_core)
 
 # data2g_station: the runtime both apps share (app/station.*, with its
 # options, TCP servers and plot conversion beside it). Qt Core + Network,

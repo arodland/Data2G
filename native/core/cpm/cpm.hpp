@@ -10,6 +10,7 @@
 #include <array>
 #include <complex>
 #include <cstdint>
+#include <memory>
 #include <functional>
 #include <map>
 #include <optional>
@@ -18,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "waveform/tx_stream.hpp"
 #include "tables/cpm.hpp"
 #include "util/mat.hpp"
 
@@ -59,8 +61,15 @@ const tables::CpmTxFilter& tx_filter(const Grid& g, int cap);
 // cpm.TxFilter.overshoot: CLIP_OVERSHOOT, its last factor repeated to `passes`.
 std::vector<double> overshoot(const tables::CpmTxFilter& f);
 // cpm.bandpass: modulate()'s audio through the TX filter of cap code `cap`,
-// clip and filter (waveform::tx_condition) over the tones +- its margin.
-std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap = 0);
+// clip and filter (waveform::tx_condition) over the tones +- its margin. `by_input`: tx_condition's.
+std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap = 0, bool by_input = false);
+// cpm.full_level: HF, the envelope level of bandpass(modulate)'s audio sent at full scale (arq::full_scale): the grid's
+// clip threshold plus the mode's TX regrowth at this cap.
+double full_level(const Spec& s, int cap = 0);
+// bandpass(modulate)'s audio for the sound card, scaled by `gain` (arq::full_scale's) and built a piece at a
+// time (waveform::TxStream, streaming TX #412); nullptr where it can't stream (FM, a short burst).
+std::unique_ptr<waveform::TxStream> tx_stream(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded,
+                                              bool dup, int cap, double gain);
 
 // (n_sym, m + 2 extra) tone energies from `start`, CFO removed; shares per row.
 Mat<double> energies(const Grid& g, std::span<const double> x, std::int64_t start, int n_sym, double cfo, int extra = 0);

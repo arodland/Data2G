@@ -192,7 +192,12 @@ int main() {
         for (std::size_t j = 0; j < p.size(); ++j) p[j] = static_cast<std::uint8_t>(i * 31 + j);
         burst.slots.push_back({{7, 0, i}, 0, p});
     }
-    const auto x = arq::tx_audio(burst);
+    auto x = arq::tx_audio(burst);
+    // unit RMS, as the noise levels below were picked for (HF tx_audio sits under it by the clipper's loss)
+    double ms = 0.0;
+    for (double v : x) ms += v * v;
+    const double rms = std::sqrt(ms / static_cast<double>(x.size()));
+    for (double& v : x) v /= rms;
     const auto y_fail = on_air(x, 1.6, 11), y_mixed = on_air(x, 1.05, 12);
     pool::set_threads(1);
     const auto want = run(y_fail, y_mixed);

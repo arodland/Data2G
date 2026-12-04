@@ -36,6 +36,7 @@ const char* USAGE =
     "                   [--list-audio-devices] [--input-device INPUT_DEVICE] [--output-device OUTPUT_DEVICE]\n"
     "                   [--sample-rate SAMPLE_RATE] [--output-volume OUTPUT_VOLUME] [--ptt-on-delay-ms PTT_ON_DELAY_MS]\n"
     "                   [--ptt-off-delay-ms PTT_OFF_DELAY_MS] [--tx-lead-ms TX_LEAD_MS]\n"
+    "                   [--tx-prebuffer-ms TX_PREBUFFER_MS]\n"
     "                   [--min-header-score MIN_HEADER_SCORE] [--pending {off,fsk,robust,ofdm,all}]\n"
     "                   [--buffer-credit BUFFER_CREDIT]\n"
     "                   [--record | --no-record] [--record-dir RECORD_DIR] [--log-level LOG_LEVEL]\n"
@@ -75,11 +76,13 @@ const char* HELP =
     "  --input-device INPUT_DEVICE   index or name substring (see --list-audio-devices)\n"
     "  --output-device OUTPUT_DEVICE index or name substring\n"
     "  --sample-rate SAMPLE_RATE     a multiple of 8000 (default 48000)\n"
-    "  --output-volume OUTPUT_VOLUME dB; 0 puts a burst's peak at full scale (default 0)\n"
+    "  --output-volume OUTPUT_VOLUME dB; 0 puts a mode's highest burst peak at full scale (default 0)\n"
     "  --ptt-on-delay-ms PTT_ON_DELAY_MS   (default 100)\n"
     "  --ptt-off-delay-ms PTT_OFF_DELAY_MS (default 50)\n"
     "  --tx-lead-ms TX_LEAD_MS       TX audio queued ahead of the sound card: slack for a late audio step\n"
     "                                (default 100)\n"
+    "  --tx-prebuffer-ms TX_PREBUFFER_MS  a long burst's audio built before keying, the rest while it\n"
+    "                                plays; 0 builds every burst whole first (default 1000)\n"
     "  --min-header-score MIN_HEADER_SCORE (default 0.0)\n"
     "  --pending {off,fsk,robust,ofdm,all}  PENDING (CANCELPENDING after) on a header that may be a CONNECT\n"
     "                                while listening: robust (alias fsk), the robust connect mode only (HF: FSK;\n"
@@ -253,6 +256,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--ptt-on-delay-ms", [&](auto& o, auto& v) { a.ptt_on_delay_ms = i_(o, v); }},
         {"--ptt-off-delay-ms", [&](auto& o, auto& v) { a.ptt_off_delay_ms = i_(o, v); }},
         {"--tx-lead-ms", [&](auto& o, auto& v) { a.tx_lead_ms = i_(o, v); }},
+        {"--tx-prebuffer-ms", [&](auto& o, auto& v) { a.tx_prebuffer_ms = std::max(i_(o, v), 0); }},
         {"--min-header-score", [&](auto& o, auto& v) { a.min_header_score = d_(o, v); }},
         {"--buffer-credit", [&](auto& o, auto& v) { a.buffer_credit = i_(o, v); }},
         {"--record-dir", [&](auto&, auto& v) { a.record_dir = v; }},

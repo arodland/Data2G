@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <sys/resource.h>
+#include <cerrno>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -60,9 +61,30 @@ RealtimeResult request_realtime(int priority) {
 #endif
 }
 
+RealtimeResult request_high_priority(int nice) {
+    const auto tid = static_cast<id_t>(syscall(SYS_gettid));
+    if (setpriority(PRIO_PROCESS, tid, nice) == 0) return {true, "nice " + std::to_string(nice)};
+    const int direct_error = errno;
+#ifdef DATA2G_HAVE_QTDBUS
+    QDBusConnection bus = QDBusConnection::systemBus();
+    if (!bus.isConnected()) return {false, "no system bus for RealtimeKit (direct: " + std::string(std::strerror(direct_error)) + ")"};
+    QDBusInterface rtkit("org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1", "org.freedesktop.RealtimeKit1", bus);
+    if (!rtkit.isValid()) return {false, "RealtimeKit is not running (direct: " + std::string(std::strerror(direct_error)) + ")"};
+    const QVariant floor = rtkit.property("MinNiceLevel");
+    if (floor.isValid()) nice = std::max(nice, floor.toInt());
+    const QDBusReply<void> reply = rtkit.call("MakeThreadHighPriorityWithPID", static_cast<qulonglong>(getpid()),
+                                              static_cast<qulonglong>(tid), nice);
+    if (!reply.isValid()) return {false, "RealtimeKit refused: " + reply.error().message().toStdString()};
+    return {true, "nice " + std::to_string(nice) + " via RealtimeKit"};
+#else
+    return {false, std::string("not permitted (") + std::strerror(direct_error) + "); built without D-Bus for RealtimeKit"};
+#endif
+}
+
 #else
 
 RealtimeResult request_realtime(int) { return {false, "real-time scheduling is not supported on this platform yet"}; }
+RealtimeResult request_high_priority(int) { return {false, "thread priorities are not supported on this platform yet"}; }
 
 #endif
 

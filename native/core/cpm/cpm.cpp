@@ -257,10 +257,26 @@ std::vector<double> overshoot(const tables::CpmTxFilter& f) {
     return o;
 }
 
-std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap) {
+std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap, bool by_input) {
     const auto& f = tx_filter(g, cap);
     return waveform::tx_condition(x, g.clip_db, overshoot(f), 0, std::numeric_limits<std::size_t>::max(),
-                                  {g.f0 - f.bp, g.f0 + (g.m - 1) * g.rate + f.bp});
+                                  {g.f0 - f.bp, g.f0 + (g.m - 1) * g.rate + f.bp}, {}, {}, by_input);
+}
+
+double full_level(const Spec& s, int cap) {
+    return waveform::clip_level(grid_of(s).clip_db) * std::pow(10.0, waveform::tx_regrowth_db_of(s.name, cap) / 20);
+}
+
+std::unique_ptr<waveform::TxStream> tx_stream(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded,
+                                              bool dup, int cap, double gain) {
+    if (config::PROFILE != "hf") return nullptr;
+    const Grid& g = grid_of(s);
+    auto x = modulate(s, coded, dup, cap);
+    if (!waveform::TxStream::fits(x.size())) return nullptr;
+    const auto& tf = tx_filter(g, cap);
+    return std::make_unique<waveform::TxStream>(std::move(x), g.clip_db, overshoot(tf), 0, std::numeric_limits<std::size_t>::max(),
+                                                std::make_pair(g.f0 - tf.bp, g.f0 + (g.m - 1) * g.rate + tf.bp),
+                                                std::vector<double>{}, gain);
 }
 
 std::vector<double> modulate(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded, bool dup, int cap) {

@@ -324,6 +324,7 @@ bool Station::update(const Args& b) {
         auto& e = *engine_;
         host_->output_volume = b.output_volume;
         e.set_ptt_delay(b.ptt_on_delay_ms / 1000.0);
+        e.set_tx_prebuffer(b.tx_prebuffer_ms / 1000.0);
         e.set_noise_rule(b.noise_rule);
         e.cw_id = b.cw_id;
         e.cw_wpm = b.cw_wpm;
@@ -471,6 +472,7 @@ void Station::start() {
         monitor_ = std::make_unique<MonitorThread>();
         arq::EngineConfig cfg;
         cfg.ptt_delay_s = a_.ptt_on_delay_ms / 1000.0;
+        cfg.tx_prebuffer_s = a_.tx_prebuffer_ms / 1000.0;
         cfg.record_dir = record_path(a_);
         cfg.record_async = true;  // a slow disk must not delay a decode or an ACK
         cfg.min_header_score = a_.min_header_score;
@@ -622,6 +624,13 @@ void Station::start() {
         // audio
         if (a_.realtime) {
             audio::set_thread_init([this](const char* role) {
+                if (std::string_view(role) == "build") {  // one per transmission: said once, either way
+                    const auto r = request_high_priority(-10);
+                    if (r.ok && !build_prio_said_.exchange(true)) logf(INFO, "TX build thread: %s", r.how.c_str());
+                    else if (!r.ok && !build_prio_warned_.exchange(true))
+                        logf(WARNING, "TX build thread at normal priority: %s", r.how.c_str());
+                    return;
+                }
                 const auto r = request_realtime(20);
                 if (r.ok) logf(INFO, "real-time %s thread: %s", role, r.how.c_str());
                 else if (!rt_warned_.exchange(true)) logf(WARNING, "no real-time scheduling for the audio threads: %s", r.how.c_str());
@@ -737,6 +746,7 @@ void Station::stop() {
     cap_.reset();
     audio::set_thread_init({});
     rt_warned_ = false;
+    build_prio_said_ = build_prio_warned_ = false;
     rate_ = config::FS;
     overflows_ = underruns_ = late_ = dropped_ = 0;
 }

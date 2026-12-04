@@ -13,6 +13,7 @@
 #include "util/pool.hpp"
 #include "cpm/cpm.hpp"
 #include "dsp/dsp.hpp"
+#include "waveform/dsp.hpp"
 #include "generated/config.hpp"
 #include "arq/nod.hpp"
 #include "arq/probe.hpp"
@@ -156,15 +157,62 @@ std::vector<double> tone_scale(std::vector<double> x) {
     return x;
 }
 
-std::vector<double> full_scale(std::vector<double> x) {
+std::vector<double> full_scale(std::vector<double> x, const TxBurst* burst) {
     if constexpr (config::PROFILE == "fm") {
         for (double& v : x) v = std::clamp(v / config::FM_TX_PEAK, -1.0, 1.0);
         return x;
     }
-    double peak = 0.0;  // the envelope, not the samples: w48's crests fall up to 1.8 dB between samples
-    for (const dsp::cdouble& z : dsp::hilbert(x)) peak = std::max(peak, std::abs(z));
-    for (double& v : x) v /= peak;
+    if (!burst || burst->nod || burst->probe || burst->level != 1.0 || !waveform::tx_regrowth_db(burst->submode, burst->cap)) {
+        // the envelope, not the samples: w48's crests fall up to 1.8 dB between samples
+        const double peak = waveform::envelope_peak(x);
+        for (double& v : x) v /= peak;
+        return x;
+    }
+    const double g = 1.0 / full_level(*burst);
+    for (double& v : x) v *= g;
+    const auto z = waveform::analytic(x);  // the limiter (phy.py full_scale): no sample past full scale
+    for (std::size_t i = 0; i < x.size(); ++i) x[i] *= std::min(1.0, 1.0 / std::max(std::abs(z[i]), 1e-12));
     return x;
+}
+
+std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
+    if (config::PROFILE != "hf" || burst.nod || burst.probe || burst.level != 1.0 ||
+        !waveform::tx_regrowth_db(burst.submode, burst.cap))
+        return nullptr;
+    const Mode& md = mode_at(burst.submode);
+    const std::size_t n = burst.slots.size();
+    // before any encoding: what modem/cpm::tx_stream would turn away (ACE without a measured gain; a burst too short to stream, by its
+    // length, which is never more than its audio's) is built whole by the caller anyway
+    if ((!md.is_cpm() && !md.ofdm->ace.empty() && !modem::ace_gain(*md.ofdm)) ||
+        !waveform::TxStream::fits(static_cast<std::size_t>(burst_seconds(md, static_cast<int>(n), false) * config::FS)))
+        return nullptr;
+    const double gain = 1.0 / full_level(burst);
+    if (md.is_cpm()) {  // as tx_audio
+        const auto n_ctl = std::count_if(burst.slots.begin(), burst.slots.end(),
+                                         [](const Slot& s) { return s.mask_id.seq >= SEQ_MOD; });
+        std::vector<std::vector<std::uint8_t>> coded;
+        for (std::size_t i = 0; i < n; ++i) {
+            const auto& s = burst.slots[i];
+            coded.push_back(codes::encode(static_cast<std::ptrdiff_t>(i) < n_ctl ? ctl_code(md) : data_code(md),
+                                          s.payload, s.rv, mask_value(s.mask_id), static_cast<int>(i)));
+        }
+        return cpm::tx_stream(*md.cpm, coded, n_ctl == 2, burst.cap, gain);
+    }
+    const auto& s = codes::spec(*md.ofdm);
+    std::vector<std::uint8_t> bits;
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto c = codes::encode(s, burst.slots[i].payload, burst.slots[i].rv, mask_value(burst.slots[i].mask_id),
+                                     static_cast<int>(i));
+        bits.insert(bits.end(), c.begin(), c.end());
+    }
+    return modem::tx_stream(
+        codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm)), *md.ofdm,
+        gain);
+}
+
+double full_level(const TxBurst& burst) {
+    const Mode& md = mode_at(burst.submode);
+    return md.is_cpm() ? cpm::full_level(*md.cpm, burst.cap) : modem::full_level(*md.ofdm);
 }
 
 std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std::optional<double> level) {
@@ -185,7 +233,8 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
             coded.push_back(codes::encode(static_cast<std::ptrdiff_t>(i) < n_ctl ? ctl_code(md) : data_code(md),
                                           s.payload, s.rv, mask_value(s.mask_id), static_cast<int>(i)));
         }
-        return cpm::bandpass(cpm::grid_of(*md.cpm), cpm::modulate(*md.cpm, coded, n_ctl == 2, burst.cap), burst.cap);
+        return cpm::bandpass(cpm::grid_of(*md.cpm), cpm::modulate(*md.cpm, coded, n_ctl == 2, burst.cap), burst.cap,
+                             config::PROFILE != "fm");  // HF: the clip level fixed (cpm::full_level)
     }
     const auto& s = codes::spec(*md.ofdm);
     std::vector<std::uint8_t> bits;

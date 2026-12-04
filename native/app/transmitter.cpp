@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <exception>
 #include <span>
 #include <string>
@@ -37,7 +39,7 @@ void Transmitter::stop() {
     if (thread_.joinable()) thread_.join();
 }
 
-void Transmitter::submit(std::shared_ptr<const std::vector<double>> burst, double behind_s) {
+void Transmitter::submit(std::shared_ptr<const arq::TxBuffer> burst, double behind_s) {
     const auto t = std::chrono::steady_clock::now() - std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(behind_s));
     {
         std::lock_guard lock(mu_);
@@ -79,10 +81,26 @@ void Transmitter::run() {
             ptt_ = true;
             on_ptt_(true);
             audio::Interpolator interp(rate_);
-            const auto& a = *job.audio;
+            const auto& buf = *job.audio;
+            const auto a = buf.view();
+            // this burst's account (logged at its end): underruns, waits on the build, and the least audio queued
+            // ahead of the card when a block went in (the margin a dropout would have used up)
+            const std::uint64_t under0 = play_.underruns();
+            int build_waits = 0;
+            double build_wait_s = 0.0, least_ahead_s = INFINITY;
             for (std::size_t pos = 0; pos < a.size() && !stopped(); pos += block) {
                 while (play_.queued() > ahead && !stopped()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                // streaming TX (#412): the build is far ahead of the air; a wait here is what an underrun would be
+                const std::size_t end = std::min(a.size(), pos + block);
+                if (buf.ready() < end) {
+                    logf(WARNING, "transmit: build behind the air at %.2f s", static_cast<double>(pos) / config::FS);
+                    const auto t0 = std::chrono::steady_clock::now();
+                    while (!buf.wait(end, std::chrono::milliseconds(50)) && !stopped()) {}
+                    ++build_waits;
+                    build_wait_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+                }
                 if (stopped()) break;
+                if (pos > 0) least_ahead_s = std::min(least_ahead_s, static_cast<double>(play_.queued()) / rate_);
                 if (pos == 0 && on_latency_)  // what is queued (the lead) and the card go out ahead of this block
                     on_latency_(std::chrono::duration<double>(std::chrono::steady_clock::now() - job.engine_t).count() +
                                 static_cast<double>(play_.queued()) / rate_ + play_.output_latency());
@@ -93,6 +111,15 @@ void Transmitter::run() {
             }
             if (stopped()) play_.flush();
             keyer_.unkey([this] { active_ = false; });  // drain, off delay, unmute, PTT off
+            const auto under = play_.underruns() - under0;
+            const double least_ms = std::isfinite(least_ahead_s) ? 1000 * least_ahead_s : 0.0;
+            if (under || build_waits)  // "underrun" only when there was one: tests and users grep for it
+                logf(WARNING, "transmit: %.2f s burst, %llu underruns, %d waits on the build (%.0f ms), least queued ahead %.0f ms",
+                     static_cast<double>(a.size()) / config::FS, static_cast<unsigned long long>(under), build_waits,
+                     1000 * build_wait_s, least_ms);
+            else
+                logf(INFO, "transmit: %.2f s burst, no gaps, least queued ahead %.0f ms",
+                     static_cast<double>(a.size()) / config::FS, least_ms);
             // a PTT off the rig didn't take stays pending in the keyer, and is tried again (it gives up after a few)
             for (int i = 0; keyer_.keyed() && i < 10; ++i) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
