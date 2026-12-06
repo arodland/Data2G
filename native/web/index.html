@@ -178,7 +178,7 @@ input[type=range] { flex: 1; min-width: 120px; }
     </fieldset>
 
     <fieldset><legend>Radio interface</legend>
-      <div class="row"><label for="tci">Interface</label><select id="tci" data-kind="bool"><option value="false">Sound card + Hamlib</option><option value="true">TCI</option></select></div>
+      <div class="row"><label for="tci">Interface</label><select id="tci" data-kind="bool"><option value="false">Sound card</option><option value="true">TCI</option></select></div>
       <div class="row" data-show="tci"><label for="tci_host">TCI server</label><input id="tci_host" data-kind="str" title="host:port of the SDR program's TCI server"></div>
       <div class="row" data-show="card"><label for="input_device">Input</label><select id="input_device" data-kind="str" class="grow"></select></div>
       <div class="row" data-show="card"><label for="output_device">Output</label><select id="output_device" data-kind="str" class="grow"></select></div>
@@ -187,24 +187,28 @@ input[type=range] { flex: 1; min-width: 120px; }
       <div class="note" id="audio-io" hidden></div>
     </fieldset>
 
-    <fieldset data-show="card"><legend>Hamlib</legend>
-      <div class="check"><input type="checkbox" id="rig" data-kind="bool"><label for="rig">Use rig control (PTT through Hamlib)</label></div>
+    <fieldset data-show="card"><legend>Rig control (CAT)</legend>
       <div class="row"><label for="rig_model">Rig</label><input id="rig_model" data-kind="model" list="rig-models" class="grow" placeholder="model number, or search"></div>
       <datalist id="rig-models"></datalist>
       <div class="row" data-port="device"><label for="rig_device">Device</label><input id="rig_device" data-kind="str" class="grow"></div>
       <div class="row" data-port="serial"><label>Serial</label><span class="inline">Baud <select id="rig_baud" data-kind="num"></select> Data <select id="rig_data_bits" data-kind="str"></select> Stop <select id="rig_stop_bits" data-kind="str"></select></span></div>
       <div class="row" data-port="serial"><label></label><span class="inline">Parity <select id="rig_parity" data-kind="str"></select> Handshake <select id="rig_handshake" data-kind="str"></select></span></div>
-      <div class="row" data-port="serial" title="Held for the whole session: how an interface powered from the control lines stays fed"><label>Control lines</label><span class="inline">DTR <select id="rig_dtr" data-kind="str"></select> RTS <select id="rig_rts" data-kind="str"></select></span></div>
-      <div class="row"><label for="ptt_method">PTT</label><span class="inline"><select id="ptt_method" data-kind="str"></select> Port <input id="ptt_device" data-kind="str" placeholder="(the device above)"> <span id="ptt_gpio-row" title="The CM108's pin that keys the radio: GPIO3 on the TOADs DI and most interfaces">GPIO <input type="number" id="ptt_gpio" data-kind="num" min="1" max="8"></span></span></div>
-      <div class="row"><label for="ptt_audio">Transmit audio</label><select id="ptt_audio" data-kind="str"></select></div>
-      <div class="note">VOX: never key (the rig keys on the audio). DTR and RTS may use another port. CM108 GPIO: a pin of a CM108 USB sound interface such as the TOADs DI; the port is found by itself when only one is plugged in (hover to see them). Transmit audio: the input CAT keying selects, on rigs with two.</div>
-      <div class="row"><label>Hamlib</label><span class="inline">Timeout <input type="number" id="rig_timeout_ms" data-kind="num" min="1" max="60000"> ms Retries <input type="number" id="rig_retries" data-kind="num" min="0" max="10"></span></div>
-      <div class="row"><label for="rig_poll_interval">Frequency poll</label><span class="inline"><input type="number" id="rig_poll_interval" data-kind="num" min="0" max="3600" step="0.1" title="Read the dial frequency this often, for the monitor tab; 0: off (key only)"> s</span></div>
-      <div class="check"><input type="checkbox" id="rig_debug" data-kind="bool"><label for="rig_debug">Hamlib's trace in the log</label></div>
+      <div class="row" data-cat><label>Hamlib</label><span class="inline">Timeout <input type="number" id="rig_timeout_ms" data-kind="num" min="1" max="60000"> ms Retries <input type="number" id="rig_retries" data-kind="num" min="0" max="10"></span></div>
+      <div class="row" data-cat><label for="rig_poll_interval">Frequency poll</label><span class="inline"><input type="number" id="rig_poll_interval" data-kind="num" min="0" max="3600" step="0.1" title="Read the dial frequency this often, for the monitor tab; 0: off (key only)"> s</span></div>
+      <div class="check" data-cat><input type="checkbox" id="rig_debug" data-kind="bool"><label for="rig_debug">Hamlib's trace in the log</label></div>
+    </fieldset>
+
+    <fieldset data-show="card"><legend>PTT</legend>
+      <div class="row"><label for="ptt_method">Keyed by</label><select id="ptt_method" data-kind="str" title="None: never key (the rig keys on the audio). CAT: a command to the rig above. DTR, RTS: a serial port's control line. CM108: a GPIO pin of a CM108 USB sound interface (DRA, AIOC, TOADs DI...)"></select></div>
+      <div class="row" id="ptt_device-row"><label for="ptt_device">Port</label><input id="ptt_device" data-kind="str" class="grow"></div>
+      <div class="row" id="lines-row" title="Held for the whole session, on the PTT port (DTR/RTS PTT) or else the CAT port: how an interface powered from the control lines stays fed"><label>Hold</label><span class="inline"><span id="rig_dtr-set">DTR <select id="rig_dtr" data-kind="str"></select></span> <span id="rig_rts-set">RTS <select id="rig_rts" data-kind="str"></select></span></span></div>
+      <div class="row" data-cm108><label for="cm108_device">Interface</label><select id="cm108_device" data-kind="str" class="grow" title="Saved by the USB port it is plugged into"></select></div>
+      <div class="row" data-cm108><label for="ptt_gpio">Pin</label><span class="inline" title="The CM108's pin that keys the radio: GPIO3 on nearly every interface">GPIO <input type="number" id="ptt_gpio" data-kind="num" min="1" max="8"></span></div>
+      <div class="row" id="ptt_audio-row"><label for="ptt_audio">Transmit audio</label><select id="ptt_audio" data-kind="str" title="The input CAT keying selects, on rigs with two"></select></div>
     </fieldset>
 
     <fieldset><legend>Transmit</legend>
-      <div class="row"><label for="rig_mode">Mode on connect</label><select id="rig_mode" data-kind="str"></select></div>
+      <div class="row" id="rig_mode-row"><label for="rig_mode">Mode on connect</label><select id="rig_mode" data-kind="str"></select></div>
       <div class="row"><label>PTT delays</label><span class="inline">On <input type="number" id="ptt_on_delay_ms" data-kind="num" min="0" max="2000"> ms Off <input type="number" id="ptt_off_delay_ms" data-kind="num" min="0" max="2000"> ms</span></div>
       <div class="row"><label>Build ahead</label><span class="inline"><input type="number" id="tx_prebuffer_ms" data-kind="num" min="0" max="10000" title="How much of a long burst is built before keying; the rest is built while it plays. 0 builds every burst whole first."> ms</span></div>
     </fieldset>
@@ -458,11 +462,12 @@ function connect() {
 // ---- settings (gui/settings_dialog.cpp's fields; app/settings.hpp's keys)
 const LABELS = {  // in app::rig_choices' order, as the dialog's
   rig_data_bits: ["Default"], rig_stop_bits: ["Default"], rig_parity: ["Default", "None", "Odd", "Even"],
-  rig_handshake: ["Default", "None", "XON/XOFF", "Hardware"], rig_dtr: ["Default", "High", "Low"], rig_rts: ["Default", "High", "Low"],
-  ptt_method: ["VOX", "CAT", "DTR", "RTS", "CM108 GPIO"], ptt_audio: ["Mic / front", "Data / rear"], rig_mode: ["None", "USB", "Data/Pkt"],
+  rig_handshake: ["Default", "None", "XON/XOFF", "Hardware"], rig_dtr: ["Neither", "High", "Low"], rig_rts: ["Neither", "High", "Low"],
+  ptt_method: ["None (VOX)", "CAT", "DTR", "RTS", "CM108"], ptt_audio: ["Mic / front", "Data / rear"], rig_mode: ["None", "USB", "Data/Pkt"],
 };
 const PORT = {NONE: 0, SERIAL: 1, NETWORK: 2, OTHER: 3};
 let cfg = null, models = new Map();  // number -> [number, label, port, micdata]
+let hadCat = false;  // sync: the rig was None, or not, last time
 const dirty = new Set();
 const fields = () => document.querySelectorAll("#settings [data-kind]");
 
@@ -496,19 +501,30 @@ function write(el, v) {
 function sync() {  // what shows, as the dialog's sync_interface and sync_rig
   const tci = $("tci").value === "true";
   for (const el of document.querySelectorAll("[data-show]")) el.hidden = (el.dataset.show === "tci") !== tci;
-  const n = modelNumber($("rig_model").value), m = models.get(n);
+  // CAT and PTT are separate choices; each shows only what it needs (gui/settings_dialog.cpp sync_rig)
+  const n = modelNumber($("rig_model").value), m = models.get(n), cat = n !== 0;
   const port = m ? m[2] : n === 2 ? PORT.NETWORK : PORT.SERIAL;  // without Hamlib to ask: 2 is rigctld
-  for (const el of document.querySelectorAll("[data-port=serial]")) el.hidden = port !== PORT.SERIAL;
-  document.querySelector("[data-port=device]").hidden = port === PORT.NONE;
+  const serial = cat && port === PORT.SERIAL;
+  for (const el of document.querySelectorAll("[data-port=serial]")) el.hidden = !serial;
+  document.querySelector("[data-port=device]").hidden = !cat || port === PORT.NONE;
+  for (const el of document.querySelectorAll("[data-cat]")) el.hidden = !cat;
   $("rig_device").placeholder = port === PORT.SERIAL ? "/dev/ttyUSB0 or COM5" : n === 2 ? "localhost:4532" : port === PORT.NETWORK ? "host:port" : "(Hamlib's default)";
-  const method = $("ptt_method").value;
-  const cm108 = method === "cm108", found = cfg.cm108 || [];
-  $("ptt_device").disabled = !(method === "dtr" || method === "rts" || cm108);
-  $("ptt_gpio-row").hidden = !cm108;
-  $("ptt_device").placeholder = !cm108 ? "(the device above)"
-    : found.length === 1 ? `(auto: ${found[0][0]})` : found.length ? `(${found.length} found: choose one)` : "(none found)";
-  $("ptt_device").title = cm108 ? (found.map(d => `${d[0]}: ${d[1]}`).join("\n") || "No CM108 sound interface is plugged in") : "";
-  $("ptt_audio").disabled = !(method === "cat" && m && m[3]);
+  const pm = $("ptt_method");
+  if (cat !== hadCat) {  // picking a rig makes CAT the PTT if nothing keyed; dropping it, the reverse
+    hadCat = cat;
+    if (cat && pm.value === "vox") { pm.value = "cat"; dirty.add("ptt_method"); pm.classList.add("dirty"); }
+    if (!cat && pm.value === "cat") { pm.value = "vox"; dirty.add("ptt_method"); pm.classList.add("dirty"); }
+  }
+  pm.querySelector("option[value=cat]").disabled = !cat;
+  const method = pm.value, line = method === "dtr" || method === "rts";
+  $("ptt_device-row").hidden = !line;
+  $("ptt_device").placeholder = serial ? "(the CAT port)" : "/dev/ttyUSB0 or COM5";
+  $("lines-row").hidden = !(line || serial);  // the other line on the PTT port, or both on a serial CAT port
+  $("rig_dtr-set").hidden = method === "dtr";
+  $("rig_rts-set").hidden = method === "rts";
+  for (const el of document.querySelectorAll("[data-cm108]")) el.hidden = method !== "cm108";
+  $("ptt_audio-row").hidden = !(method === "cat" && m && m[3]);
+  $("rig_mode-row").hidden = !(cat || tci);  // TCI sets the mode too
   $("record_dir").disabled = !$("record").checked;
   $("data-port").textContent = "data on " + (Number($("command_port").value) + 1);
   const e = Number($("decoder_effort").value);
@@ -535,11 +551,15 @@ async function loadSettings() {
   options($("sample_rate"), [8000, 16000, 24000, 32000, 48000, 96000].map(r => [r, r]), v.sample_rate);
   options($("rig_baud"), [[0, "Default"], ...[1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200].map(b => [b, b])], v.rig_baud);
   for (const [f, values] of Object.entries(cfg.choices)) options($(f), values.map((x, i) => [x, LABELS[f][i] ?? x]), v[f]);
+  options($("cm108_device"), [["", "(the only one plugged in)"], ...cfg.cm108], v.cm108_device);
   $("tci_host").placeholder = cfg.defaults.tci_host;
   $("audio-io").hidden = !cfg.audio_io;
   $("audio-io").textContent = `Audio is --audio-io ${cfg.audio_io} for this run.`;
   dirty.clear();
-  for (const el of fields()) { el.classList.remove("dirty"); write(el, v[el.id]); }
+  // a saved 'no rig' shows as no CAT and no PTT
+  const shown = id => !v.rig && id === "rig_model" ? 0 : !v.rig && id === "ptt_method" ? "vox" : v[id];
+  for (const el of fields()) { el.classList.remove("dirty"); write(el, shown(el.id)); }
+  hadCat = modelNumber($("rig_model").value) !== 0;
   sync();
 }
 
@@ -556,6 +576,8 @@ $("settings").onsubmit = async e => {
   e.preventDefault();
   const changes = {};  // only what was edited: a command line's value stays unless changed here
   for (const id of dirty) changes[id] = read($(id));
+  const rig = !(read($("rig_model")) === 0 && read($("ptt_method")) === "vox");  // neither: no rig at all
+  if (rig !== cfg.values.rig) Object.assign(changes, {rig, rig_model: read($("rig_model")), ptt_method: read($("ptt_method"))});
   $("save").disabled = true;
   $("save-msg").className = ""; $("save-msg").textContent = "Saving...";
   try {

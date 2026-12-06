@@ -300,7 +300,7 @@ QJsonObject WebUi::status(Seqs& seq, bool hex) const {
     o["link"] = link;
     o["abortable"] = s.running() && (l.state == SessionState::CONNECTING || l.state == SessionState::CONNECTED ||
                                      l.state == SessionState::DISCONNECTING);
-    if (s.running() && (a.rig_poll_interval > 0 || a.tci)) {  // TCI reports the dial unasked
+    if (s.running() && ((a.rig_poll_interval > 0 && a.rig_model != rig::MODEL_NONE) || a.tci)) {  // TCI reports the dial unasked
         const auto hz = s.rig_frequency();
         o["dial"] = hz ? QJsonValue(*hz) : QJsonValue();
     }
@@ -350,14 +350,15 @@ QJsonObject WebUi::settings() const {
 #endif
     o["inputs"] = inputs;
     o["outputs"] = outputs;
-    QJsonArray models;  // [number, label, port type, has mic/data audio]
+    // [number, label, port type, has mic/data audio]; "None" first: PTT only
+    QJsonArray models{QJsonArray{rig::MODEL_NONE, QStringLiteral("None (no CAT)"), int(rig::PortType::None), false}};
 #ifdef DATA2G_HAVE_RIG
     for (const rig::RigModel& m : rig::list_models())
         models.append(QJsonArray{m.model, qs(m.label()), int(m.port), rig::supports_ptt_audio_source(m.model)});
 #endif
     o["rig_models"] = models;
-    QJsonArray cm108;  // [path, name]: the CM108 interfaces plugged in, for PTT by GPIO
-    for (const auto& d : rig::find_cm108_devices()) cm108.append(QJsonArray{qs(d.path), qs(d.name)});
+    QJsonArray cm108;  // [id, label]: the CM108 interfaces plugged in, for PTT by GPIO
+    for (const auto& d : rig::find_cm108_devices()) cm108.append(QJsonArray{qs(d.id), qs(d.label())});
     o["cm108"] = cm108;
     return o;
 }

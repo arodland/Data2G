@@ -6,7 +6,9 @@
 //
 // A device's path is "DevSrvsID:<registry entry id>", as hidapi spells it:
 // IORegistry paths can outgrow io_string_t on deep USB trees. The id is new
-// each time the interface is plugged in, like a Linux hidrawN.
+// each time the interface is plugged in, like a Linux hidrawN, so what a
+// setting saves is Cm108Device::id: "loc:" and the USB LocationID in hex,
+// which encodes the bus and port path and stays put across replugs.
 #ifdef __APPLE__
 
 #include "rig/cm108.hpp"
@@ -19,6 +21,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <utility>
@@ -67,6 +70,9 @@ std::vector<Cm108Device> find_cm108_devices(const std::string& /*sysfs*/) {
         if (is_cm108(d.vendor, d.product) && IORegistryEntryGetRegistryEntryID(s, &id) == KERN_SUCCESS) {
             d.path = PATH_PREFIX + std::to_string(id);
             d.name = string_property(s, CFSTR(kIOHIDProductKey));
+            char loc[24];
+            std::snprintf(loc, sizeof loc, "loc:%08x", number_property(s, CFSTR(kIOHIDLocationIDKey)));
+            d.id = loc;
             found.push_back(std::move(d));
         }
         IOObjectRelease(s);

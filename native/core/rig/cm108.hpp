@@ -21,6 +21,8 @@
 #include <string>
 #include <vector>
 
+#include "rig/backend.hpp"
+
 namespace data2g::rig {
 
 // Whether Hamlib keys the CM108 (Linux), or Cm108Gpio does (Windows, macOS).
@@ -33,9 +35,20 @@ inline constexpr bool CM108_KEYED_BY_HAMLIB = true;
 struct Cm108Device {
     // What Cm108Gpio and Hamlib open: /dev/hidraw3; a Windows device
     // interface path (\\?\hid#vid_0d8c&pid_013c...); a macOS IORegistry path.
+    // Linux and macOS number it afresh each time it is plugged in.
     std::string path;
+    // What a setting saves: the USB port it is plugged into, which stays
+    // put across replugs and reboots. Linux: the USB device's sysfs name
+    // ("1-1.4"). macOS: "loc:" and its LocationID in hex. Windows: the
+    // path, whose instance part Windows derives from the port for a chip
+    // with no serial number (no CM108 has one).
+    std::string id;
     std::string name;  // the product: "C-Media Electronics Inc. USB Audio Device"
+    std::string card;  // Linux: its ALSA card's id ("Device"), to match the audio pickers; else empty
     unsigned vendor = 0, product = 0;
+
+    // "C-Media ... Device (card Device, USB 1-1.4)": what a picker shows.
+    std::string label() const;
 };
 
 // Whether Hamlib's cm108_open will accept a chip with these USB ids: the
@@ -49,9 +62,11 @@ bool is_cm108(unsigned vendor, unsigned product);
 // Linux.
 std::vector<Cm108Device> find_cm108_devices(const std::string& sysfs = "/sys");
 
-// The device to key: `configured` if it is set, else the one CM108 found.
-// Throws RigError when there is none, or more than one to choose from
-// (naming them, so the operator can pick).
+// The device to key, as a path: the one plugged in whose id (or path) is
+// `configured`; a path that exists, as given; or, with `configured` empty,
+// the only CM108 found. Throws RigError when there is none, when the one
+// asked for is not plugged in, or when there is more than one to choose
+// from (naming them, so the operator can pick).
 std::string resolve_cm108_device(const std::string& configured, const std::string& sysfs = "/sys");
 
 // The output report that sets `gpio` (1..8) high or low and makes it an
@@ -63,14 +78,14 @@ std::array<std::uint8_t, 5> cm108_report(int gpio, bool on);
 // A CM108's GPIO pin, held open for keying. Opening releases the pin (PTT
 // off), as Hamlib's rig_open does; the destructor releases it again and
 // closes. Throws RigError naming the device and the OS's reason.
-class Cm108Gpio {
+class Cm108Gpio final : public PttSwitch {
 public:
     Cm108Gpio(const std::string& path, int gpio);
-    ~Cm108Gpio();
+    ~Cm108Gpio() override;
     Cm108Gpio(const Cm108Gpio&) = delete;
     Cm108Gpio& operator=(const Cm108Gpio&) = delete;
 
-    void set(bool on);
+    void set(bool on) override;
 
 private:
     struct Device;  // per platform: an fd, a HANDLE, an IOHIDDeviceRef

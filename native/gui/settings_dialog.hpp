@@ -9,11 +9,13 @@
 // The Station tab also sets data2g-web's password (app/web_password.hpp),
 // saved on OK when one is typed.
 //
-// The Rig tab picks the radio interface first: a sound card and Hamlib, or
-// TCI; only that interface's settings show. Its Hamlib part is SSTVAE's
-// (WSJT-X's Radio tab): a model picker with search, the device and serial
-// fields only where the model's port type uses them, PTT method, and Test
-// CAT / Test PTT on a worker thread.
+// The Rig tab picks the radio interface first: a sound card, or TCI; only
+// that interface's settings show. With a sound card, CAT and PTT are two
+// choices: a rig (Hamlib; "None" first) and what keys (none, CAT, DTR/RTS,
+// a CM108), each showing only the fields it needs (rig/ptt_switch.hpp says
+// who keys). The CAT part is SSTVAE's (WSJT-X's Radio tab): a model picker
+// with search, the device and serial fields only where the model's port
+// type uses them, and Test CAT / Test PTT on a worker thread.
 #pragma once
 
 #include <QDialog>
@@ -59,19 +61,21 @@ private:
     void test_rig(bool key_ptt);
 
     app::Args base_;  // what apply_to keeps for fields the dialog doesn't show
-    QWidget *serial_row_, *serial_row2_, *lines_row_;
+    QWidget *serial_row_, *serial_row2_, *lines_row_, *hamlib_row_;
+    QLabel *dtr_label_, *rts_label_;
+    bool had_cat_ = false;  // sync_rig: the rig was None, or not, last time
     QLineEdit* mycall_;
     QComboBox* interface_;  // sound card + Hamlib (false) or TCI (true)
     QLineEdit* tci_host_;
-    QGroupBox *tci_box_, *hamlib_box_;
+    QGroupBox *tci_box_, *hamlib_box_, *ptt_box_;
     QFormLayout* audio_form_;
     QComboBox *input_, *output_, *rate_;
     QDoubleSpinBox* volume_;
     QSpinBox *ptt_on_, *ptt_off_, *ptt_gpio_, *tx_prebuffer_;
-    QFormLayout* rig_form_;
-    QCheckBox *rig_on_, *rig_debug_;
+    QFormLayout *rig_form_, *ptt_form_, *tx_form_;
+    QCheckBox* rig_debug_;
     QComboBox *rig_model_, *baud_, *data_bits_, *stop_bits_, *parity_, *handshake_, *dtr_, *rts_, *ptt_method_, *ptt_audio_,
-        *rig_mode_;
+        *rig_mode_, *cm108_;
     QLineEdit *rig_device_, *ptt_device_;
     QSpinBox *timeout_, *retries_;
     QDoubleSpinBox* poll_;

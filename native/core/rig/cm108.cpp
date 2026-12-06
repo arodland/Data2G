@@ -41,6 +41,32 @@ bool parse_hid_id(std::string_view value, unsigned& vendor, unsigned& product) {
     return true;
 }
 
+// The USB device a hidraw node hangs off, as sysfs places it:
+// .../usb1/1-1/1-1.4/1-1.4:1.3/0003:0D8C:013C.0005 (device) is interface
+// 1-1.4:1.3 of USB device 1-1.4. Empty: not on USB.
+fs::path usb_device(const fs::path& hid) {
+    std::error_code ec;
+    const fs::path real = fs::canonical(hid, ec);
+    if (ec) return {};
+    const fs::path iface = real.parent_path();
+    if (iface.filename().string().find(':') == std::string::npos) return {};
+    return iface.parent_path();
+}
+
+// The ALSA card on the same USB device: <usb>/<interface>/sound/cardN/id.
+std::string alsa_card(const fs::path& usb) {
+    std::error_code ec;
+    for (const auto& iface : fs::directory_iterator(usb, ec)) {
+        std::error_code ec2;
+        for (const auto& card : fs::directory_iterator(iface.path() / "sound", ec2)) {
+            if (card.path().filename().string().rfind("card", 0) != 0) continue;
+            std::string id;
+            if (std::ifstream in(card.path() / "id"); in && std::getline(in, id) && !id.empty()) return id;
+        }
+    }
+    return {};
+}
+
 // hidraw10 after hidraw9, as /dev lists them.
 int hidraw_number(const std::string& name) {
     constexpr std::string_view prefix = "hidraw";
@@ -48,12 +74,6 @@ int hidraw_number(const std::string& name) {
     return std::atoi(name.c_str() + prefix.size());
 }
 
-#endif
-
-#if defined(_WIN32) || defined(__APPLE__)
-constexpr const char* PORT_HINT = "its device path (the settings dialog lists them)";
-#else
-constexpr const char* PORT_HINT = "its /dev/hidrawN";
 #endif
 
 }  // namespace
@@ -71,16 +91,37 @@ std::array<std::uint8_t, 5> cm108_report(int gpio, bool on) {
     return {0x00, 0x00, on ? bit : std::uint8_t{0}, bit, 0x00};
 }
 
+std::string Cm108Device::label() const {
+    std::string where = card.empty() ? "" : "card " + card + ", ";
+#if defined(_WIN32)
+    // The path is the id here, and long: its instance part tells two apart.
+    const auto a = id.find('#'), b = a == std::string::npos ? a : id.find('#', a + 1),
+               c = b == std::string::npos ? b : id.find('#', b + 1);
+    where += "USB " + (c == std::string::npos ? id : id.substr(b + 1, c - b - 1));
+#else
+    where += "USB " + id;
+#endif
+    return (name.empty() ? std::string("CM108") : name) + " (" + where + ")";
+}
+
 std::string resolve_cm108_device(const std::string& configured, const std::string& sysfs) {
-    if (!configured.empty()) return configured;
     const auto found = find_cm108_devices(sysfs);
+    const auto names = [&found] {
+        std::string all;
+        for (const auto& d : found) all += (all.empty() ? "" : ", ") + d.label();
+        return all;
+    };
+    if (!configured.empty()) {
+        for (const auto& d : found)
+            if (d.id == configured || d.path == configured) return d.path;
+        std::error_code ec;
+        if (fs::exists(configured, ec)) return configured;  // a path, as Hamlib takes one (and the tests' plain file)
+        throw RigError("PTT by CM108: " + configured + " is not plugged in (unplugged, or moved to another USB port?)" +
+                       (found.empty() ? std::string("; no CM108 sound interface found") : "; found: " + names()));
+    }
     if (found.size() == 1) return found.front().path;
-    if (found.empty())
-        throw RigError(std::string("PTT by CM108: no CM108 sound interface found (is it plugged in?); give ") + PORT_HINT +
-                       " as the PTT port");
-    std::string all;
-    for (const auto& d : found) all += (all.empty() ? "" : ", ") + d.path + " (" + d.name + ")";
-    throw RigError("PTT by CM108: more than one CM108 sound interface (" + all + "); give the one to key as the PTT port");
+    if (found.empty()) throw RigError("PTT by CM108: no CM108 sound interface found (is it plugged in?)");
+    throw RigError("PTT by CM108: more than one CM108 sound interface (" + names() + "); choose the one to key");
 }
 
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -105,6 +146,9 @@ std::vector<Cm108Device> find_cm108_devices(const std::string& sysfs) {
         }
         if (!have_id || !is_cm108(d.vendor, d.product)) continue;
         d.path = "/dev/" + n;
+        const fs::path usb = usb_device(cls / n / "device");
+        d.id = usb.empty() ? d.path : usb.filename().string();
+        if (!usb.empty()) d.card = alsa_card(usb);
         found.push_back(std::move(d));
     }
     return found;

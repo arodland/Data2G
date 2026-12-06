@@ -133,12 +133,13 @@ void test_every_flag() {
 
 void test_cm108() {
     check::current_step = "cm108";
-    const app::Args a = parse({"--rig-model", "1", "--ptt-method", "cm108", "--ptt-device", "/dev/hidraw4", "--ptt-gpio", "4"});
+    const app::Args a = parse({"--rig-model", "0", "--ptt-method", "cm108", "--cm108-device", "1-1.4", "--ptt-gpio", "4"});
     const rig::HamlibConfig h = app::hamlib_config(a);
-    check::is_true(h.ptt_method == rig::PttMethod::Cm108 && h.ptt_device == "/dev/hidraw4" && h.ptt_gpio == 4,
-                   "--ptt-method cm108 with its device and pin");
+    check::is_true(h.model == rig::MODEL_NONE && h.ptt_method == rig::PttMethod::Cm108 && h.cm108_device == "1-1.4" &&
+                       h.ptt_gpio == 4,
+                   "--ptt-method cm108 with its device and pin, no CAT");
     const rig::HamlibConfig d = app::hamlib_config(parse({"--ptt-method", "cm108"}));
-    check::is_true(d.ptt_device.empty() && d.ptt_gpio == 3, "cm108 defaults: found device, GPIO3");
+    check::is_true(d.cm108_device.empty() && d.ptt_gpio == 3, "cm108 defaults: found device, GPIO3");
     check::is_true(!app::check(a), "cm108 is valid on every desktop: " + app::check(a).value_or(""));
     const auto& menu = app::rig_choices("ptt_method");
     check::is_true(std::find(menu.begin(), menu.end(), "cm108") != menu.end(), "cm108 is in the PTT menu");
@@ -151,8 +152,25 @@ void test_cm108() {
     app::Args saved;
     saved.ptt_method = "cm108";
     saved.ptt_gpio = 2;
+    saved.cm108_device = "3-2";
     const app::Args back = app::from_settings(app::settings_map(saved), app::Args{});
-    check::is_true(back.ptt_method == "cm108" && back.ptt_gpio == 2, "ptt_gpio survives the settings file");
+    check::is_true(back.ptt_method == "cm108" && back.ptt_gpio == 2 && back.cm108_device == "3-2",
+                   "ptt_gpio and cm108_device survive the settings file");
+}
+
+// --rig-model 0: no CAT rig; PTT by a line of its own, a CM108, or nothing.
+void test_no_cat() {
+    check::current_step = "no CAT";
+    const auto err = [](const std::vector<std::string>& v) { return app::check(parse(v)).value_or(""); };
+    check::equal(err({"--rig-model", "0", "--ptt-method", "vox"}), std::string(), "no CAT, VOX");
+    check::equal(err({"--rig-model", "0", "--ptt-method", "rts", "--ptt-device", "COM5", "--rig-dtr", "high"}), std::string(),
+                 "no CAT, RTS on a port, DTR held");
+    check::is_true(err({"--rig-model", "0"}).find("needs a CAT rig") != std::string::npos, "no CAT, CAT PTT: refused");
+    check::is_true(err({"--rig-model", "0", "--ptt-method", "dtr"}).find("--ptt-device") != std::string::npos,
+                   "no CAT, DTR with no port: refused");
+    check::is_true(err({"--ptt-method", "dtr"}).find("not a serial one") != std::string::npos, "rigctld, DTR with no port: refused");
+    check::equal(err({"--rig-model", "3073", "--ptt-method", "dtr"}), std::string(), "a serial CAT rig: DTR on its port");
+    check::equal(err({"--tci", "--rig-model", "0"}), std::string(), "TCI ignores the rig settings");
 }
 
 void test_check() {
@@ -260,6 +278,7 @@ int main() {
     test_every_flag();
     test_check();
     test_cm108();
+    test_no_cat();
     test_noise_rule();
     test_decoder_effort();
     test_dd_budget();

@@ -116,6 +116,7 @@ app::Args persisted() {
     a.rig_rts = "low";
     a.ptt_method = "rts";
     a.ptt_device = "/dev/ttyUSB2";
+    a.cm108_device = "9-9";  // not plugged in: kept, marked
     a.ptt_audio = "data";
     a.rig_mode = "pkt_usb";
     a.rig_timeout_ms = 750;
@@ -286,14 +287,48 @@ void test_settings(const QTemporaryDir& dir) {
     }
 
     // model 2 with no device (rigctld on localhost) stays that, and a saved
-    // 'no rig' stays off; neither opens anything
+    // 'no rig' shows as no CAT and no PTT, and stays off; neither opens anything
     app::Args r;
-    for (bool on : {true, false}) {
-        r.rig = on;
+    {
         gui::SettingsDialog rd(r, {}, {});
         app::Args f;
         rd.apply_to(f);
-        check::is_true(f == r, on ? "model 2 default round trips through the dialog" : "rig off round trips");
+        check::is_true(f == r, "model 2 default round trips through the dialog");
+    }
+    {
+        r.rig = false;
+        gui::SettingsDialog rd(r, {}, {});
+        app::Args f;
+        rd.apply_to(f);
+        check::is_true(!f.rig && f.rig_model == rig::MODEL_NONE && f.ptt_method == "vox", "rig off: no CAT, no PTT, still off");
+        r.rig = true;
+    }
+    // CAT and PTT: picking a rig makes CAT the PTT, dropping it the reverse;
+    // each PTT method shows only its own fields
+    {
+        gui::SettingsDialog rd(r, {}, {});
+        auto* model = rd.findChild<QComboBox*>(QStringLiteral("rig_model"));
+        auto* method = rd.findChild<QComboBox*>(QStringLiteral("ptt_method"));
+        auto* port = rd.findChild<QLineEdit*>(QStringLiteral("ptt_device"));
+        auto* cm108 = rd.findChild<QComboBox*>(QStringLiteral("cm108_device"));
+        auto* ptt = rd.findChild<QWidget*>(QStringLiteral("ptt"));
+        check::is_true(model && method && port && cm108 && ptt, "rig, PTT method, port, CM108 and the PTT box found");
+        if (model && method && port && cm108 && ptt) {
+            const auto pick = [](QComboBox* c, const QVariant& v) { c->setCurrentIndex(c->findData(v)); };
+            check::is_true(!ptt->isHidden(), "sound card: the PTT box shows");
+            pick(model, rig::MODEL_NONE);
+            app::Args f;
+            rd.apply_to(f);
+            check::is_true(f.rig_model == rig::MODEL_NONE && f.ptt_method == "vox" && !f.rig, "no rig: CAT PTT becomes none");
+            pick(method, QStringLiteral("rts"));
+            check::is_true(!port->isHidden() && cm108->isHidden(), "RTS: the port shows, not the CM108");
+            pick(method, QStringLiteral("cm108"));
+            check::is_true(port->isHidden() && !cm108->isHidden(), "CM108: the interface shows, not the port");
+            pick(method, QStringLiteral("vox"));
+            pick(model, 3073);
+            rd.apply_to(f);
+            check::is_true(f.rig && f.rig_model == 3073 && f.ptt_method == "cat", "a rig picked: CAT PTT");
+        }
     }
     // older settings: rigctld's address apart, "host" for --listen
     QSettings legacy(dir.filePath(QStringLiteral("legacy.ini")), QSettings::IniFormat);

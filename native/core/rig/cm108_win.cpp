@@ -105,6 +105,7 @@ std::vector<Cm108Device> find_cm108_devices(const std::string& /*sysfs*/) {
         if (HidD_GetAttributes(h, &attr) && is_cm108(attr.VendorID, attr.ProductID) && output_report_length(h) >= REPORT_SIZE) {
             Cm108Device d;
             d.path = utf8(detail->DevicePath);
+            d.id = d.path;  // stable: the instance part comes from the USB port (no serial number)
             d.vendor = attr.VendorID;
             d.product = attr.ProductID;
             wchar_t name[256] = {};

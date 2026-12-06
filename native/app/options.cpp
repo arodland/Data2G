@@ -52,7 +52,8 @@ const char* USAGE =
     "                   [--rig-data-bits {default,7,8}] [--rig-stop-bits {default,1,2}]\n"
     "                   [--rig-parity {default,none,odd,even}] [--rig-handshake {default,none,xonxoff,hardware}]\n"
     "                   [--rig-dtr {default,high,low}] [--rig-rts {default,high,low}]\n"
-    "                   [--ptt-method {cat,dtr,rts,cm108,vox}] [--ptt-device DEVICE] [--ptt-gpio N]\n"
+    "                   [--ptt-method {cat,dtr,rts,cm108,vox}] [--ptt-device DEVICE] [--cm108-device ID]\n"
+    "                   [--ptt-gpio N]\n"
     "                   [--ptt-audio {mic,data}]\n"
     "                   [--rig-mode {none,usb,pkt_usb}] [--rig-timeout-ms MS] [--rig-retries N]\n"
     "                   [--rig-poll-interval S] [--rig-debug | --no-rig-debug]\n";
@@ -160,21 +161,25 @@ const char* HELP =
     "\nrig control (Hamlib, linked in):\n"
     "  --rig, --no-rig       rig control at all; --no-rig: no PTT (default: on)\n"
     "  --list-rigs           Hamlib's rig models: number, manufacturer, model, status\n"
-    "  --rig-model N         Hamlib model (see --list-rigs); 2 is NET rigctl, a rigctld client (default 2)\n"
+    "  --rig-model N         Hamlib model (see --list-rigs); 2 is NET rigctl, a rigctld client; 0: no CAT\n"
+    "                        rig, PTT only (--ptt-method dtr, rts, cm108 or vox) (default 2)\n"
     "  --rig-device DEVICE   serial device (/dev/ttyUSB0, COM5) or host:port; default: Hamlib's\n"
     "                        (for model 2, rigctld at localhost:4532)\n"
     "  --rig-baud BAUD       serial speed; 0: the model's (default 0)\n"
     "  --rig-data-bits, --rig-stop-bits, --rig-parity, --rig-handshake\n"
     "                        serial line settings; default: the model's\n"
     "  --rig-dtr, --rig-rts {default,high,low}\n"
-    "                        hold a control line for the session (an interface powered from it)\n"
+    "                        hold a control line for the session (an interface powered from it): on the\n"
+    "                        PTT port with --ptt-method dtr/rts (the other line), else on the CAT port\n"
     "  --ptt-method {cat,dtr,rts,cm108,vox}\n"
     "                        cat: a CAT command; dtr/rts: a serial control line; cm108: a GPIO pin of a\n"
     "                        CM108 USB sound interface (TOADs DI, DRA...); vox: never key (the rig keys\n"
     "                        on the audio) (default cat)\n"
-    "  --ptt-device DEVICE   dtr/rts: the port whose line keys, if not --rig-device's; cm108: its HID\n"
-    "                        device (/dev/hidrawN on Linux), if not the only CM108 plugged in; with\n"
-    "                        more than one, the error names them all\n"
+    "  --ptt-device DEVICE   dtr/rts: the port whose line keys (/dev/ttyUSB0, COM5); default: the CAT\n"
+    "                        rig's serial port. Needed with --rig-model 0 or a network rig\n"
+    "  --cm108-device ID     cm108: the interface, by its USB port as the settings list it (1-1.4 on\n"
+    "                        Linux), or a device path; default: the only CM108 plugged in (with more\n"
+    "                        than one, the error names them all)\n"
     "  --ptt-gpio N          cm108: the GPIO pin that keys, 1-8 (default 3)\n"
     "  --ptt-audio {mic,data}  the input CAT keying selects, on rigs with two (TS-480 and the like)\n"
     "                        (default mic)\n"
@@ -300,6 +305,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--rig-rts", [&](auto&, auto& v) { a.rig_rts = v; }},
         {"--ptt-method", [&](auto&, auto& v) { a.ptt_method = v; }},
         {"--ptt-device", [&](auto&, auto& v) { a.ptt_device = v; }},
+        {"--cm108-device", [&](auto&, auto& v) { a.cm108_device = v; }},
         {"--ptt-gpio", [&](auto& o, auto& v) { a.ptt_gpio = i_(o, v); }},
         {"--ptt-audio", [&](auto&, auto& v) { a.ptt_audio = v; }},
         {"--rig-mode", [&](auto&, auto& v) { a.rig_mode = v; }},
@@ -309,12 +315,12 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
     };
     // The flags on this command line that others depend on (value: the last one given).
     std::map<std::string, std::string> given;
-    static const std::set<std::string> tracked = {"--rig-model", "--rig-device", "--no-rig", "--ptt-device", "--ptt-gpio",
+    static const std::set<std::string> tracked = {"--rig-model", "--rig-device", "--no-rig", "--ptt-device", "--cm108-device", "--ptt-gpio",
                                                     "--record-dir", "--no-record", "--tci", "--no-tci", "--input-device",
                                                     "--output-device", "--audio-io", "--ptt-method"};
     // a sound card or radio named here means not TCI: they turn a saved TCI off (TCI ignores them)
     static const std::vector<std::string> not_tci = {"--input-device", "--output-device", "--audio-io", "--rig-model",
-                                                     "--rig-device", "--ptt-method", "--ptt-device"};
+                                                     "--rig-device", "--ptt-method", "--ptt-device", "--cm108-device"};
     for (int i = first_argument(argc, argv); i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "-h" || arg == "--help") {
@@ -362,8 +368,12 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
     if (given.count("--no-record") && given.count("--record-dir"))
         usage_error("--no-record with a directory to record to (--record-dir)", prog);
     if (given.count("--record-dir")) a.record = true;
-    if (given.count("--ptt-device") && a.ptt_method != "dtr" && a.ptt_method != "rts" && a.ptt_method != "cm108")
-        usage_error("--ptt-device is the port that keys: it needs --ptt-method dtr, rts or cm108, not " + a.ptt_method, prog);
+    if (given.count("--ptt-device") && a.ptt_method != "dtr" && a.ptt_method != "rts")
+        usage_error("--ptt-device is the serial port whose line keys: it needs --ptt-method dtr or rts, not " + a.ptt_method +
+                        (a.ptt_method == "cm108" ? " (a CM108 is --cm108-device)" : ""),
+                    prog);
+    if (given.count("--cm108-device") && a.ptt_method != "cm108")
+        usage_error("--cm108-device is the CM108 that keys: it needs --ptt-method cm108, not " + a.ptt_method, prog);
     if (given.count("--ptt-gpio") && a.ptt_method != "cm108")
         usage_error("--ptt-gpio is the CM108's keying pin: it needs --ptt-method cm108, not " + a.ptt_method, prog);
     return a;
@@ -429,6 +439,7 @@ rig::HamlibConfig hamlib_config(const Args& a) {
     h.rts = named(rig::LINE_STATE_NAMES, a.rig_rts);
     h.ptt_method = named(rig::PTT_METHOD_NAMES, a.ptt_method);
     h.ptt_device = a.ptt_device;
+    h.cm108_device = a.cm108_device;
     h.ptt_gpio = a.ptt_gpio;
     h.ptt_audio = named(rig::PTT_AUDIO_NAMES, a.ptt_audio);
     h.mode = named(rig::RIG_MODE_NAMES, a.rig_mode);
@@ -484,10 +495,19 @@ std::optional<std::string> check(const Args& a) {
     if (a.hand_decoder != "full" && a.hand_decoder != "cheap")
         return "--hand-decoder: invalid choice: '" + a.hand_decoder + "' (choose from full, cheap)";
     if (!(a.cw_wpm >= 15 && a.cw_wpm <= 40)) return "--cw-wpm: 15-40";
+    if (a.rig && !a.tci) {
+        const bool cat = a.rig_model != rig::MODEL_NONE;
+        if (!cat && a.ptt_method == "cat") return "--ptt-method cat needs a CAT rig (--rig-model), not 0 (none)";
+        bool cat_serial = false;
 #ifdef DATA2G_HAVE_RIG
-    if (a.rig && !rig::model_info(a.rig_model))
-        return "--rig-model " + std::to_string(a.rig_model) + ": not a model this Hamlib knows (see --list-rigs)";
+        if (cat && !rig::model_info(a.rig_model))
+            return "--rig-model " + std::to_string(a.rig_model) + ": not a model this Hamlib knows (see --list-rigs)";
+        cat_serial = rig::cat_serial(a.rig_model);
 #endif
+        if ((a.ptt_method == "dtr" || a.ptt_method == "rts") && a.ptt_device.empty() && !cat_serial)
+            return "--ptt-method " + a.ptt_method + " needs the serial port that keys (--ptt-device)" +
+                   (cat ? ": the CAT rig's port is not a serial one" : "");
+    }
     if (a.broadcast_mode) {
         try {
             kisslink::check_mode(*a.broadcast_mode, kiss_cap(a.kiss_bw));
