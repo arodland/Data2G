@@ -202,7 +202,7 @@ input[type=range] { flex: 1; min-width: 120px; }
       <div class="row"><label for="ptt_method">Keyed by</label><select id="ptt_method" data-kind="str" title="None: never key (the rig keys on the audio). CAT: a command to the rig above. DTR, RTS: a serial port's control line. CM108: a GPIO pin of a CM108 USB sound interface (DRA, AIOC, TOADs DI...)"></select></div>
       <div class="row" id="ptt_device-row"><label for="ptt_device">Port</label><input id="ptt_device" data-kind="str" class="grow"></div>
       <div class="row" id="lines-row" title="Held for the whole session, on the PTT port (DTR/RTS PTT) or else the CAT port: how an interface powered from the control lines stays fed"><label>Hold</label><span class="inline"><span id="rig_dtr-set">DTR <select id="rig_dtr" data-kind="str"></select></span> <span id="rig_rts-set">RTS <select id="rig_rts" data-kind="str"></select></span></span></div>
-      <div class="row" data-cm108><label for="cm108_device">Interface</label><select id="cm108_device" data-kind="str" class="grow" title="Saved by the USB port it is plugged into"></select></div>
+      <div class="row" data-cm108><label for="cm108_device">Interface</label><select id="cm108_device" data-kind="str" class="grow" title="Saved by the USB port it is plugged into"></select> <button type="button" id="cm108-refresh" title="List the CM108 interfaces plugged in now">Refresh</button></div>
       <div class="row" data-cm108><label for="ptt_gpio">Pin</label><span class="inline" title="The CM108's pin that keys the radio: GPIO3 on nearly every interface">GPIO <input type="number" id="ptt_gpio" data-kind="num" min="1" max="8"></span></div>
       <div class="row" id="ptt_audio-row"><label for="ptt_audio">Transmit audio</label><select id="ptt_audio" data-kind="str" title="The input CAT keying selects, on rigs with two"></select></div>
     </fieldset>
@@ -592,6 +592,12 @@ $("settings").onsubmit = async e => {
   }
 };
 
+$("cm108-refresh").onclick = async () => {  // re-list, keeping the choice (marked if it's gone)
+  const r = await fetch("/api/cm108");
+  if (!r.ok) return;
+  cfg.cm108 = (await r.json()).cm108;
+  options($("cm108_device"), [["", "(the only one plugged in)"], ...cfg.cm108], $("cm108_device").value);
+};
 $("logout").onclick = async () => { await post("/api/logout", {}); location.reload(); };
 
 // ---- start

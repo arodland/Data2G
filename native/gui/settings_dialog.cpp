@@ -475,12 +475,14 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     pf->addRow(tr("Hold"), lines_row_);
     cm108_ = new QComboBox;
     cm108_->setObjectName(QStringLiteral("cm108_device"));
-    cm108_->addItem(tr("(the only one plugged in)"), QString());
-    for (const auto& d : rig::find_cm108_devices()) cm108_->addItem(qs(d.label()), qs(d.id));
-    if (cm108_->findData(qs(a.cm108_device)) < 0) cm108_->addItem(tr("%1 (not found)").arg(qs(a.cm108_device)), qs(a.cm108_device));
-    cm108_->setCurrentIndex(cm108_->findData(qs(a.cm108_device)));
     cm108_->setToolTip(tr("Saved by the USB port it is plugged into"));
-    pf->addRow(tr("Interface"), cm108_);
+    fill_cm108(qs(a.cm108_device));
+    auto* rescan = new QPushButton(tr("Refresh"));
+    rescan->setObjectName(QStringLiteral("cm108_refresh"));
+    rescan->setToolTip(tr("List the CM108 interfaces plugged in now"));
+    connect(rescan, &QPushButton::clicked, this, [this] { fill_cm108(cm108_->currentData().toString()); });
+    cm108_row_ = row({cm108_, rescan});
+    pf->addRow(tr("Interface"), cm108_row_);
     ptt_gpio_ = spin(1, rig::MAX_CM108_GPIO, a.ptt_gpio);
     ptt_gpio_->setPrefix(tr("GPIO"));
     ptt_gpio_->setToolTip(tr("The CM108's pin that keys the radio: GPIO3 on nearly every interface"));
@@ -584,11 +586,20 @@ void SettingsDialog::sync_rig() {
     dtr_->setVisible(method != "dtr");
     rts_label_->setVisible(method != "rts");
     rts_->setVisible(method != "rts");
-    set_row_visible(ptt_form_, cm108_, cm108);
+    set_row_visible(ptt_form_, cm108_row_, cm108);
     set_row_visible(ptt_form_, ptt_gpio_, cm108);
     set_row_visible(ptt_form_, ptt_audio_, method == "cat" && micdata);
     set_row_visible(ptt_form_, test_ptt_, method != "vox");
     set_row_visible(tx_form_, rig_mode_, cat || interface_->currentData().toBool());  // TCI sets the mode too
+}
+
+// The CM108s plugged in now, keeping `current` chosen (marked if it isn't).
+void SettingsDialog::fill_cm108(const QString& current) {
+    cm108_->clear();
+    cm108_->addItem(tr("(the only one plugged in)"), QString());
+    for (const auto& d : rig::find_cm108_devices()) cm108_->addItem(qs(d.label()), qs(d.id));
+    if (cm108_->findData(current) < 0) cm108_->addItem(tr("%1 (not found)").arg(current), current);
+    cm108_->setCurrentIndex(cm108_->findData(current));
 }
 
 void SettingsDialog::test_rig(bool key_ptt) {

@@ -59,9 +59,10 @@ private:
     void sync_rig();  // which rig fields show (model's port type) and are enabled (PTT method)
     void sync_interface();  // TCI or sound card + Hamlib: which boxes and audio rows show
     void test_rig(bool key_ptt);
+    void fill_cm108(const QString& current);
 
     app::Args base_;  // what apply_to keeps for fields the dialog doesn't show
-    QWidget *serial_row_, *serial_row2_, *lines_row_, *hamlib_row_;
+    QWidget *serial_row_, *serial_row2_, *lines_row_, *hamlib_row_, *cm108_row_;
     QLabel *dtr_label_, *rts_label_;
     bool had_cat_ = false;  // sync_rig: the rig was None, or not, last time
     QLineEdit* mycall_;

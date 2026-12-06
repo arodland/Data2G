@@ -329,6 +329,15 @@ QJsonObject WebUi::status(Seqs& seq, bool hex) const {
     return o;
 }
 
+namespace {
+// [id, label]: the CM108 interfaces plugged in, for PTT by GPIO.
+QJsonArray cm108_list() {
+    QJsonArray out;
+    for (const auto& d : rig::find_cm108_devices()) out.append(QJsonArray{qs(d.id), qs(d.label())});
+    return out;
+}
+}  // namespace
+
 QJsonObject WebUi::settings() const {
     QJsonObject o{{"values", QJsonObject::fromVariantMap(app::settings_map(station_->args()))},
                   {"defaults", QJsonObject::fromVariantMap(app::settings_map(app::Args{}))},
@@ -357,9 +366,7 @@ QJsonObject WebUi::settings() const {
         models.append(QJsonArray{m.model, qs(m.label()), int(m.port), rig::supports_ptt_audio_source(m.model)});
 #endif
     o["rig_models"] = models;
-    QJsonArray cm108;  // [id, label]: the CM108 interfaces plugged in, for PTT by GPIO
-    for (const auto& d : rig::find_cm108_devices()) cm108.append(QJsonArray{qs(d.id), qs(d.label())});
-    o["cm108"] = cm108;
+    o["cm108"] = cm108_list();
     return o;
 }
 
@@ -376,6 +383,7 @@ WebUi::Reply WebUi::handle(const QByteArray& method, const QByteArray& target, c
         if (!authed) return error(401, QStringLiteral("log in"));
         if (path == "/api/session") return {200, "application/json", json({{"ok", true}})};
         if (path == "/api/settings") return {200, "application/json", json(settings())};
+        if (path == "/api/cm108") return {200, "application/json", json({{"cm108", cm108_list()}})};  // the Refresh button
         return error(404, QStringLiteral("no such page"));
     }
     if (method != "POST") return error(405, QStringLiteral("GET or POST"));

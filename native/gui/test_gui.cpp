@@ -16,6 +16,7 @@
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
 #include <QTableWidget>
@@ -321,9 +322,18 @@ void test_settings(const QTemporaryDir& dir) {
             rd.apply_to(f);
             check::is_true(f.rig_model == rig::MODEL_NONE && f.ptt_method == "vox" && !f.rig, "no rig: CAT PTT becomes none");
             pick(method, QStringLiteral("rts"));
-            check::is_true(!port->isHidden() && cm108->isHidden(), "RTS: the port shows, not the CM108");
+            check::is_true(port->isVisibleTo(ptt) && !cm108->isVisibleTo(ptt), "RTS: the port shows, not the CM108");
             pick(method, QStringLiteral("cm108"));
-            check::is_true(port->isHidden() && !cm108->isHidden(), "CM108: the interface shows, not the port");
+            check::is_true(!port->isVisibleTo(ptt) && cm108->isVisibleTo(ptt), "CM108: the interface shows, not the port");
+            if (auto* refresh = rd.findChild<QPushButton*>(QStringLiteral("cm108_refresh"))) {
+                cm108->addItem(QStringLiteral("stale"), QStringLiteral("5-5"));
+                cm108->setCurrentIndex(cm108->count() - 1);
+                refresh->click();
+                check::is_true(cm108->currentData().toString() == QStringLiteral("5-5") && cm108->currentText().contains("not found"),
+                               "refresh: re-listed, the choice kept (marked: not plugged in)");
+            } else {
+                check::is_true(false, "a CM108 refresh button");
+            }
             pick(method, QStringLiteral("vox"));
             pick(model, 3073);
             rd.apply_to(f);
