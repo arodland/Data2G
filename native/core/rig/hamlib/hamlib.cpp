@@ -237,7 +237,7 @@ public:
         }
         if (keying_ == Keying::Own && (config_.ptt_method == PttMethod::Dtr || config_.ptt_method == PttMethod::Rts))
             ptt(std::string(config_.ptt_method == PttMethod::Dtr ? "DTR" : "RTS") + " of " + config_.ptt_device);
-        return out;
+        return out.empty() ? std::string("no CAT rig") : out;
     }
 
 private:

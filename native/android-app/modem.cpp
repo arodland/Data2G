@@ -64,7 +64,15 @@ app::Args load_args() {
     base.rig = false;       // a phone acoustically coupled, or VOX, has no rig to open
     base.realtime = false;  // RealtimeKit is Linux desktop; the Java audio threads ask Android instead
     QSettings s;
-    return app::load_settings(s, base);
+    app::Args a = app::load_settings(s, base);
+    // "None" (keying only) was Hamlib's dummy rig before rig::MODEL_NONE: the
+    // same thing now, as on the desktop. Nothing here offered the dummy itself.
+    if (a.rig_model == rig::MODEL_DUMMY) a.rig_model = rig::MODEL_NONE;
+    // Line keying's port is the USB serial device: the desktop's DTR/RTS port
+    // setting (app::check wants one with no serial CAT). The bridge keys it
+    // either way (rig/bridged.hpp).
+    if (a.ptt_method == "dtr" || a.ptt_method == "rts") a.ptt_device = a.rig_device;
+    return a;
 }
 
 std::string rig_connection() {
@@ -137,10 +145,11 @@ void Modem::start() {
     }
     const app::Args a = load_args();
     if (!a.mycall) return fail("set your callsign in Settings first");
-    if (const auto bad = app::check(a)) return fail(*bad);
-    // Hamlib's dummy accepts a PTT command and keys nothing.
-    if (a.rig && a.ptt_method == "cat" && a.rig_model == rig::MODEL_DUMMY)
+    if (a.rig && a.ptt_method == "cat" && a.rig_model == rig::MODEL_NONE)  // before check(), whose words are the CLI's
         return fail("CAT keying needs a radio: choose one in Settings");
+    if (a.rig && (a.ptt_method == "dtr" || a.ptt_method == "rts") && a.rig_device.empty())
+        return fail("line keying needs the USB serial device: choose one in Settings");
+    if (const auto bad = app::check(a)) return fail(*bad);
     station_ = std::make_unique<app::Station>(a);
 #ifdef DATA2G_HAVE_RIG
     // USB and Bluetooth radios through the loopback bridge (rig/bridged.hpp);

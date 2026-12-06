@@ -21,8 +21,8 @@ ColumnLayout {
     }
 
     // Keying first, since it decides what else is needed: VOX nothing, a control
-    // line only the USB serial device (Hamlib's dummy stands in for the radio,
-    // shown as None), CAT a connection and a radio model.
+    // line only the USB serial device (the radio None: no CAT, as on the
+    // desktop's rig::MODEL_NONE), CAT a connection and a radio model.
     readonly property bool cat: rig.keying === "cat"
     readonly property bool line: rig.keying === "dtr" || rig.keying === "rts"
 
@@ -159,10 +159,10 @@ ColumnLayout {
             }
 
             // The serial speed is CAT's: line keying with no radio chosen doesn't care.
-            Label { text: "Speed"; visible: pane.rig.connection === "usb" && (pane.cat || pane.rig.model !== 1) }
+            Label { text: "Speed"; visible: pane.rig.connection === "usb" && (pane.cat || pane.rig.model !== 0) }
             ComboBox {
                 Layout.fillWidth: true
-                visible: pane.rig.connection === "usb" && (pane.cat || pane.rig.model !== 1)
+                visible: pane.rig.connection === "usb" && (pane.cat || pane.rig.model !== 0)
                 model: ["Default", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200"]
                 Component.onCompleted: currentIndex = pane.rig.baud === 0 ? 0 : Math.max(0, model.indexOf(String(pane.rig.baud)))
                 onActivated: pane.rig.baud = currentIndex === 0 ? 0 : parseInt(currentText)

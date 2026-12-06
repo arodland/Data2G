@@ -40,8 +40,11 @@ const std::vector<rig::RigModel>& all_models() {
 }
 
 QVariantMap model_row(const rig::RigModel& m) {
-    const QString label = m.model == rig::MODEL_DUMMY ? QObject::tr("None (keying only, no CAT)") : QString::fromStdString(m.label());
-    return {{QStringLiteral("number"), m.model}, {QStringLiteral("label"), label}};
+    return {{QStringLiteral("number"), m.model}, {QStringLiteral("label"), QString::fromStdString(m.label())}};
+}
+// rig::MODEL_NONE: no Hamlib model, so not in all_models().
+QVariantMap none_row() {
+    return {{QStringLiteral("number"), rig::MODEL_NONE}, {QStringLiteral("label"), QObject::tr("None (keying only, no CAT)")}};
 }
 
 }  // namespace
@@ -76,9 +79,9 @@ void RigSettings::setKeying(const QString& k) {
             a.ptt_method = k.toStdString();
             a.rig_dtr = a.rig_rts = "default";  // a level held for the old keying line could be the new one's
         }
-        // Line keying needs no CAT: Hamlib's dummy, shown as "None". NET rigctl (the
-        // desktop's default) means nothing over USB.
-        if (line && a.rig_model == rig::MODEL_NET_RIGCTL) a.rig_model = rig::MODEL_DUMMY;
+        // Line keying needs no CAT: None. NET rigctl (the desktop's default) means
+        // nothing over USB.
+        if (line && a.rig_model == rig::MODEL_NET_RIGCTL) a.rig_model = rig::MODEL_NONE;
     });
     Q_EMIT changed();
 }
@@ -101,7 +104,7 @@ void RigSettings::setModel(int m) {
 }
 QString RigSettings::modelLabel() const {
     const int m = model();
-    if (m == rig::MODEL_DUMMY) return keying() == QLatin1String("cat") ? tr("Choose a radio") : tr("None (keying only)");
+    if (m == rig::MODEL_NONE) return keying() == QLatin1String("cat") ? tr("Choose a radio") : tr("None (keying only)");
     for (const auto& r : all_models())
         if (r.model == m) return QString::fromStdString(r.label());
     return tr("model %1").arg(m);
@@ -170,13 +173,15 @@ void RigSettings::setOtherLine(const QString& state) {
 QVariantList RigSettings::findModels(const QString& query) const {
     const QString needle = query.trimmed();
     QVariantList out;
-    // Empty: None (the dummy) and NET rigctl first (no radio needed; share the station PC's), then the rest.
+    // Empty: None and NET rigctl first (no radio needed; share the station PC's), then the rest.
+    if (needle.isEmpty() || none_row().value(QStringLiteral("label")).toString().contains(needle, Qt::CaseInsensitive))
+        out.append(none_row());
     if (needle.isEmpty()) {
         for (const auto& m : all_models())
-            if (m.model == rig::MODEL_DUMMY || m.model == rig::MODEL_NET_RIGCTL) out.append(model_row(m));
+            if (m.model == rig::MODEL_NET_RIGCTL) out.append(model_row(m));
     }
     for (const auto& m : all_models()) {
-        if (needle.isEmpty() ? (m.model == rig::MODEL_DUMMY || m.model == rig::MODEL_NET_RIGCTL)
+        if (needle.isEmpty() ? m.model == rig::MODEL_NET_RIGCTL
                              : !QString::fromStdString(m.label()).contains(needle, Qt::CaseInsensitive))
             continue;
         out.append(model_row(m));
