@@ -85,9 +85,10 @@ public:
     // that new samples are dropped and counted (a reader stalled that long
     // is broken anyway).
     explicit CaptureFifo(int rate, double capacity_s = 60.0);
+    virtual ~CaptureFifo() = default;
 
-    // Device thread.
-    void write(std::span<const double> x);
+    // Device thread. (Virtual for audio/keeper.hpp's gates, as PlaybackFifo::pull.)
+    virtual void write(std::span<const double> x);
     // The device reported input lost before we saw it (PortAudio's
     // paInputOverflow; a backend that can tell calls this).
     void overflow() { overflows_.fetch_add(1, std::memory_order_relaxed); }
@@ -121,6 +122,7 @@ private:
 class PlaybackFifo {
 public:
     PlaybackFifo(int rate, double lead_s, double capacity_s = 30.0);
+    virtual ~PlaybackFifo() = default;
 
     // Writer's thread. Key-up: queue the lead, then count short pulls as
     // underruns.
@@ -141,11 +143,15 @@ public:
 
     // Device thread: fills `out` (mono), zero-padding a shortfall. Returns
     // the samples that were real audio.
-    std::size_t pull(std::span<float> out);
+    virtual std::size_t pull(std::span<float> out);
 
     // Set by the backend: how long the device holds audio after pull().
     void set_output_latency(double s) { latency_s_.store(s, std::memory_order_relaxed); }
     double output_latency() const { return latency_s_.load(std::memory_order_relaxed); }
+
+    // Set by audio/keeper.hpp while the device is lost: what is written goes nowhere, so don't key the radio for it.
+    void set_stopped(bool on) { stopped_.store(on, std::memory_order_relaxed); }
+    bool stopped() const { return stopped_.load(std::memory_order_relaxed); }
 
     std::size_t queued() const { return ring_.size(); }
     std::uint64_t underruns() const { return underruns_.load(std::memory_order_relaxed); }
@@ -155,7 +161,7 @@ private:
     int rate_;
     std::size_t lead_;
     SpscRing<float> ring_;
-    std::atomic<bool> active_{false}, flush_{false};
+    std::atomic<bool> active_{false}, flush_{false}, stopped_{false};
     std::atomic<double> latency_s_{0.0};
     std::atomic<std::uint64_t> underruns_{0};
     std::vector<float> scratch_;  // writer's thread only

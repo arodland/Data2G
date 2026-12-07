@@ -10,6 +10,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
 #include <numbers>
 #include <random>
 #include <stdexcept>
@@ -21,6 +24,7 @@
 
 #include "audio/audio.hpp"
 #include "audio/fifo.hpp"
+#include "audio/keeper.hpp"
 #include "audio/pipe.hpp"
 #include "audio/filters.hpp"
 #include "check.hpp"
@@ -372,6 +376,175 @@ void test_keyer() {
     none.unkey();
 }
 
+// A sound card that can be stopped, unplugged and hung, shared by the devices opened on it.
+struct FlakyCard {
+    std::atomic<bool> running{true};  // false: its devices move nothing
+    std::atomic<bool> plugged{true};  // false: opening one throws
+    std::atomic<bool> hung{false};    // true: opening or closing one blocks
+    std::atomic<int> opened{0}, closed{0};
+    void block() const {
+        while (hung) std::this_thread::sleep_for(5ms);
+    }
+};
+
+// One of its devices: `period` is called every 10 ms.
+struct FlakyDevice {
+    std::shared_ptr<FlakyCard> card;
+    std::atomic<bool> stop{false};
+    std::thread t;
+    FlakyDevice(std::shared_ptr<FlakyCard> c, std::function<void()> period) : card(std::move(c)) {
+        card->block();
+        if (!card->plugged) throw std::runtime_error("no such device");
+        ++card->opened;
+        t = std::thread([this, period = std::move(period)] {
+            while (!stop) {
+                if (card->running) period();
+                std::this_thread::sleep_for(10ms);
+            }
+        });
+    }
+    ~FlakyDevice() {
+        card->block();
+        stop = true;
+        t.join();
+        ++card->closed;
+    }
+};
+
+bool eventually(const std::function<bool()>& f, std::chrono::milliseconds t = 5000ms) {
+    const auto end = std::chrono::steady_clock::now() + t;
+    while (!f()) {
+        if (std::chrono::steady_clock::now() > end) return false;
+        std::this_thread::sleep_for(5ms);
+    }
+    return true;
+}
+
+constexpr audio::KeeperTiming FAST{0.3, 0.1, 0.5, 0.3};
+
+void test_find_again() {
+    check::current_step = "find_again";
+    const std::vector<audio::DeviceInfo> then{{"USB Audio CODEC", 2, "a"}, {"USB Audio CODEC", 2, "b"}, {"Speakers", 2, "c"}};
+    using R = std::optional<std::size_t>;
+    const std::vector<audio::DeviceInfo> swapped{then[1], then[0]};
+    check::is_true(audio::find_again(swapped, then[0], then) == R(1), "by id, wherever it is listed");
+    const std::vector<audio::DeviceInfo> twin{then[1], then[2]};
+    check::is_true(!audio::find_again(twin, then[0], then), "never another radio's codec of the same name");
+    const std::vector<audio::DeviceInfo> moved{{"Speakers", 2, "d"}};
+    check::is_true(audio::find_again(moved, then[2], then) == R(0), "a new id: by name, if there was only ever one");
+    const std::vector<audio::DeviceInfo> longer{{"Speakers 2", 2, "e"}};
+    check::is_true(!audio::find_again(longer, then[2], then), "not by part of the name");
+}
+
+void test_keeper_capture() {
+    check::current_step = "keeper: capture";
+    auto card = std::make_shared<FlakyCard>();
+    audio::CaptureFifo fifo(config::FS);
+    std::atomic<int> ones{0}, zeros{0};
+    std::mutex m;
+    std::vector<std::string> said;
+    std::thread engine([&] {
+        while (const auto x = fifo.read(80)) ++((*x)[0] == 1.0 ? ones : zeros);
+    });
+    const auto open = [card](audio::CaptureFifo& f) {
+        auto d = std::make_shared<FlakyDevice>(card, [&f] { f.write(std::vector<double>(80, 1.0)); });
+        return audio::CaptureKeeper::Opened{d, "flaky"};
+    };
+    const auto log = [&](bool, const std::string& s) {
+        std::lock_guard lock(m);
+        said.push_back(s);
+    };
+    {
+        audio::CaptureKeeper k(fifo, "audio input", open, log, FAST);
+        check::equal(k.description(), std::string("flaky"), "what it opened");
+        check::is_true(eventually([&] { return ones > 20; }) && zeros == 0 && !k.lost(), "a working device's audio comes through");
+
+        card->plugged = card->running = false;
+        check::is_true(eventually([&] { return k.lost(); }), "a device that stops is noticed");
+        const int z0 = zeros;
+        const auto t0 = std::chrono::steady_clock::now();
+        std::this_thread::sleep_for(1s);
+        const double want = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count() * 100;
+        check::is_true(std::abs((zeros - z0) - want) < 25, "silence at real time meanwhile: the engine's clock runs");
+        check::is_true(eventually([&] { return card->closed == 1; }), "the dead device is closed");
+
+        card->plugged = card->running = true;
+        const int o0 = ones;
+        check::is_true(eventually([&] { return !k.lost() && ones > o0 + 20; }), "plugged back in: audio again");
+        const int z1 = zeros;
+        std::this_thread::sleep_for(300ms);
+        check::is_true(zeros <= z1 + 1, "and no more silence");
+        {
+            std::lock_guard lock(m);
+            check::equal(said.size(), std::size_t{3}, "said once each: stopped, can't open, back");
+        }
+
+        // it stops, and closing it hangs (a frozen sound server); another opens once that clears
+        card->hung = true;
+        card->running = false;
+        check::is_true(eventually([&] { return k.lost(); }), "stopped again");
+        const int z2 = zeros;
+        std::this_thread::sleep_for(500ms);
+        check::is_true(zeros > z2 + 20, "a hung close doesn't stop the silence");
+        card->running = true;  // the one left behind comes back to life: none of its audio gets in
+        const int o1 = ones;
+        std::this_thread::sleep_for(300ms);
+        check::is_true(ones == o1, "a device left behind is cut off");
+        card->hung = false;
+        check::is_true(eventually([&] { return !k.lost() && ones > o1 + 20; }), "and back when the hang clears");
+
+        card->hung = true;  // and the Keeper can still be destroyed
+    }
+    card->hung = false;
+    check::is_true(eventually([&] { return card->opened == card->closed; }), "everything opened is closed in the end");
+
+    const auto t0 = std::chrono::steady_clock::now();
+    card->hung = true;
+    bool threw = false;
+    try {
+        audio::CaptureKeeper k(fifo, "audio input", open, log, FAST);
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    check::is_true(threw && std::chrono::steady_clock::now() - t0 < 2s, "an open that hangs times out");
+    card->hung = false;
+    check::is_true(eventually([&] { return card->opened == card->closed; }), "and is closed if it opens after all");
+    card->plugged = false;
+    threw = false;
+    try {
+        audio::CaptureKeeper k(fifo, "audio input", open, log, FAST);
+    } catch (const std::runtime_error& e) {
+        threw = std::string(e.what()) == "no such device";
+    }
+    check::is_true(threw, "a first open's error is the caller's");
+    fifo.close();
+    engine.join();
+}
+
+void test_keeper_playback() {
+    check::current_step = "keeper: playback";
+    auto card = std::make_shared<FlakyCard>();
+    audio::PlaybackFifo fifo(config::FS, 0.0);
+    const auto open = [card](audio::PlaybackFifo& f) {
+        f.set_output_latency(0.07);
+        auto d = std::make_shared<FlakyDevice>(card, [&f] {
+            std::vector<float> x(80);
+            f.pull(x);
+        });
+        return audio::PlaybackKeeper::Opened{d, "flaky"};
+    };
+    audio::PlaybackKeeper k(fifo, "audio output", open, [](bool, const std::string&) {}, FAST);
+    check::is_true(fifo.output_latency() == 0.07, "the device's latency is the FIFO's");
+    fifo.write(std::vector<double>(800, 0.5));
+    check::is_true(eventually([&] { return fifo.queued() == 0; }) && !fifo.stopped(), "the device plays what is queued");
+    card->running = card->plugged = false;
+    check::is_true(eventually([&] { return k.lost() && fifo.stopped(); }), "a device that stops is noticed");
+    fifo.write(std::vector<double>(800, 0.5));
+    check::is_true(eventually([&] { return fifo.queued() == 0; }), "what is queued for it is dropped");
+    card->running = card->plugged = true;
+    check::is_true(eventually([&] { return !k.lost() && !fifo.stopped(); }), "and it comes back");
+}
+
 }  // namespace
 
 void test_pipe_io() {
@@ -437,6 +610,9 @@ int main() {
     test_close_unblocks_a_reader();
     test_playback();
     test_keyer();
+    test_find_again();
+    test_keeper_capture();
+    test_keeper_playback();
     test_pipe_io();
     return check::report("audio");
 }

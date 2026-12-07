@@ -9,6 +9,7 @@
 #include <condition_variable>
 #include <ctime>
 #include <functional>
+#include <future>
 #include <utility>
 #include <variant>
 
@@ -35,6 +36,7 @@
 
 #ifdef DATA2G_HAVE_AUDIO
 #include "audio/card.hpp"
+#include "audio/keeper.hpp"
 #endif
 #ifdef DATA2G_HAVE_RIG
 #include "rig/hamlib/hamlib.hpp"
@@ -51,14 +53,42 @@ namespace data2g::app {
 
 #ifdef DATA2G_HAVE_AUDIO
 struct Station::SoundCard {
-    std::unique_ptr<audio::card::Capture> cap;
-    std::unique_ptr<audio::card::Playback> play;
+    std::unique_ptr<audio::CaptureKeeper> cap;
+    std::unique_ptr<audio::PlaybackKeeper> play;
 };
 #else
 struct Station::SoundCard {};
 #endif
 
 namespace {
+
+#ifdef DATA2G_HAVE_AUDIO
+constexpr double LIST_TIMEOUT_S = 3.0;
+
+// How a Keeper opens the `kind` ("input", "output") device `want`: the one it asks for, and from then on that same
+// one. Owns what it uses: a Keeper's device threads can outlive the station.
+template <class Device, class Keeper>
+typename Keeper::Open opener(std::vector<audio::DeviceInfo> (*list)(), std::string want, std::string kind, int rate, audio::card::Report report) {
+    struct Chosen {
+        std::vector<audio::DeviceInfo> listing;
+        std::size_t i;
+    };
+    auto first = std::make_shared<std::optional<Chosen>>();
+    return [=](typename Keeper::Fifo& fifo) -> typename Keeper::Opened {
+        const auto devices = list();
+        std::optional<std::size_t> i;
+        if (*first) {
+            const auto& was = (*first)->listing[(*first)->i];
+            i = audio::find_again(devices, was, (*first)->listing);
+            if (!i) throw std::runtime_error("no device \"" + was.name + "\"");
+        } else if ((i = audio::select_device(devices, want, kind))) {
+            first->emplace(Chosen{devices, *i});
+        }
+        auto d = std::make_shared<Device>(i, rate, fifo, report);
+        return {d, d->device_name() + " (" + std::to_string(d->channels()) + " ch)"};
+    };
+}
+#endif
 
 QHostAddress resolve(const std::string& name) {
     QHostAddress a;
@@ -383,6 +413,33 @@ std::optional<RxConstellation> Station::take_constellation() {
 
 bool Station::busy() const { return engine_ && engine_->channel_busy(); }
 
+#ifdef DATA2G_HAVE_AUDIO
+AudioDevices audio_devices() {
+    auto p = std::make_shared<std::promise<AudioDevices>>();
+    auto f = p->get_future();
+    std::thread([p] {
+        try {
+            p->set_value({audio::card::input_devices(), audio::card::output_devices()});
+        } catch (...) {
+            p->set_exception(std::current_exception());
+        }
+    }).detach();
+    if (f.wait_for(std::chrono::duration<double>(LIST_TIMEOUT_S)) != std::future_status::ready)
+        throw std::runtime_error("timed out listing audio devices");
+    return f.get();
+}
+#endif
+
+std::string Station::audio_trouble() const {
+#ifdef DATA2G_HAVE_AUDIO
+    if (card_) {
+        const bool in = card_->cap && card_->cap->lost(), out = card_->play && card_->play->lost();
+        if (in || out) return std::string("audio ") + (in && out ? "input and output" : in ? "input" : "output") + " stopped, reopening";
+    }
+#endif
+    return "";
+}
+
 AudioCounters Station::counters() const {
     if (!cap_ || !play_) return {};
     return {cap_->overflows(), play_->underruns(), cap_->late_events(), cap_->dropped(), cap_->backlog_s(),
@@ -673,13 +730,15 @@ void Station::start() {
             if (rate_ <= 0 || rate_ % config::FS)
                 throw UsageError("--sample-rate must be a multiple of " + std::to_string(config::FS));
             play_ = std::make_unique<audio::PlaybackFifo>(rate_, lead_s);
-            const auto in = audio::select_device(audio::card::input_devices(), a_.input_device.value_or(""), "input");
-            const auto out = audio::select_device(audio::card::output_devices(), a_.output_device.value_or(""), "output");
+            const auto say = [](bool error, const std::string& s) { log_line(error ? ERROR : INFO, s); };
             card_ = std::make_unique<SoundCard>();
-            card_->cap = std::make_unique<audio::card::Capture>(in, rate_, *cap_, report);
-            card_->play = std::make_unique<audio::card::Playback>(out, rate_, *play_, report);
-            logf(INFO, "audio: in %s (%d ch), out %s (%d ch) at %d Hz", card_->cap->device_name().c_str(), card_->cap->channels(),
-                 card_->play->device_name().c_str(), card_->play->channels(), rate_);
+            card_->cap = std::make_unique<audio::CaptureKeeper>(
+                *cap_, "audio input",
+                opener<audio::card::Capture, audio::CaptureKeeper>(audio::card::input_devices, a_.input_device.value_or(""), "input", rate_, report), say);
+            card_->play = std::make_unique<audio::PlaybackKeeper>(
+                *play_, "audio output",
+                opener<audio::card::Playback, audio::PlaybackKeeper>(audio::card::output_devices, a_.output_device.value_or(""), "output", rate_, report), say);
+            logf(INFO, "audio: in %s, out %s at %d Hz", card_->cap->description().c_str(), card_->play->description().c_str(), rate_);
 #else
             throw UsageError("built without sound card audio: only --audio-io pipe:IN,OUT");
 #endif
@@ -730,17 +789,11 @@ void Station::stop() {
     if (kiss_) kiss_->close_clients();
     if (pipe_) pipe_->stop();
     tci_.reset();
-#ifdef DATA2G_HAVE_AUDIO
-    if (card_) {
-        if (card_->cap) card_->cap->stop();
-        if (card_->play) card_->play->stop();
-    }
-#endif
+    card_.reset();
     // released in reverse order of use; the ports close here, so a restart can listen again
     cmd_.reset();
     data_.reset();
     kiss_.reset();
-    card_.reset();
     pipe_.reset();
     rig_.reset();
     host_.reset();

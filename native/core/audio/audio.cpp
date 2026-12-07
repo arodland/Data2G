@@ -94,6 +94,15 @@ std::optional<std::size_t> select_device(std::span<const DeviceInfo> devices, st
                                 "' (see --list-audio-devices)");
 }
 
+std::optional<std::size_t> find_again(std::span<const DeviceInfo> now, const DeviceInfo& was,
+                                      std::span<const DeviceInfo> then) {
+    for (std::size_t i = 0; i < now.size(); ++i)
+        if (!was.id.empty() && now[i].id == was.id) return i;
+    const auto same = [&](const DeviceInfo& d) { return d.name == was.name; };
+    if (std::count_if(now.begin(), now.end(), same) != 1 || std::count_if(then.begin(), then.end(), same) != 1) return std::nullopt;
+    return static_cast<std::size_t>(std::find_if(now.begin(), now.end(), same) - now.begin());
+}
+
 int bytes_per_sample(SampleFormat f) {
     switch (f) {
         case SampleFormat::Float: return 4;

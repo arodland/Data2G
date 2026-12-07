@@ -208,6 +208,10 @@ void card_stops() {
     check::is_true(wait_for([&] { return off >= 1 && !tx.ptt(); }, 5000), "PTT off within 5 s of the card stopping");
     tx.submit(burst());
     check::is_true(wait_for([&] { return off >= 2 && !tx.ptt(); }, 8000), "the next burst gives up too");
+    play.set_stopped(true);  // the keeper has noticed (audio/keeper.hpp)
+    tx.submit(burst());
+    wait_for([] { return false; }, 300);
+    check::is_true(on == 2 && !tx.ptt(), "and once it is known to be gone, the radio isn't keyed at all");
 }
 
 }  // namespace

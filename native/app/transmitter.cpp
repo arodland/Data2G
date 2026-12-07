@@ -74,6 +74,10 @@ void Transmitter::run() {
             q_.pop_front();
         }
         if (job.generation != generation_) continue;  // aborted before it began
+        if (play_.stopped()) {
+            logf(WARNING, "transmit: no audio output: a %.1f s burst not sent", static_cast<double>(job.audio->size()) / config::FS);
+            continue;
+        }
         const auto stopped = [&] { return stop_ || job.generation != generation_; };
         try {
             active_ = true;
@@ -98,7 +102,8 @@ void Transmitter::run() {
                     else stalled = std::chrono::steady_clock::now() - moved > std::chrono::duration<double>(audio::PlaybackFifo::STALL_S);
                     left = now;
                 }
-                if (stalled) {
+                if (stalled || play_.stopped()) {
+                    stalled = true;
                     logf(ERROR, "transmit: the audio output stopped %.1f s into a burst: PTT off", static_cast<double>(pos) / config::FS);
                     break;
                 }

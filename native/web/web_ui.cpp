@@ -22,9 +22,6 @@
 #include "arq/session.hpp"
 #include "generated/config.hpp"
 #include "rig/cm108.hpp"
-#ifdef DATA2G_HAVE_AUDIO
-#include "audio/card.hpp"
-#endif
 #ifdef DATA2G_HAVE_RIG
 #include "rig/hamlib/hamlib.hpp"
 #endif
@@ -278,7 +275,8 @@ QJsonObject WebUi::status(Seqs& seq, bool hex) const {
         on << QStringLiteral("KISS %1:%2").arg(qs(a.listen)).arg(a.kiss_port);
         on << (a.audio_io.empty() ? QStringLiteral("audio %1 / %2").arg(qs(a.input_device.value_or("default")), qs(a.output_device.value_or("default")))
                                   : QStringLiteral("audio %1").arg(qs(a.audio_io)));
-        o["station"] = QStringLiteral("%1 on %2").arg(call, on.join(QStringLiteral(", ")));
+        const std::string trouble = s.audio_trouble();
+        o["station"] = trouble.empty() ? QStringLiteral("%1 on %2").arg(call, on.join(QStringLiteral(", "))) : QStringLiteral("%1: %2").arg(call, qs(trouble));
     }
     o["running"] = s.running();
 
@@ -346,8 +344,9 @@ QJsonObject WebUi::settings() const {
     QJsonArray inputs, outputs;
 #ifdef DATA2G_HAVE_AUDIO
     try {
-        for (const auto& d : audio::card::input_devices()) inputs.append(qs(d.name));
-        for (const auto& d : audio::card::output_devices()) outputs.append(qs(d.name));
+        const auto devices = app::audio_devices();
+        for (const auto& d : devices.inputs) inputs.append(qs(d.name));
+        for (const auto& d : devices.outputs) outputs.append(qs(d.name));
     } catch (const std::exception& e) {  // the sound server gone: the settings still open
         app::log_line(app::ERROR, e.what());
     }
