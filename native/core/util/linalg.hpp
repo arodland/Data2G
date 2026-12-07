@@ -43,12 +43,14 @@ void lu_solve(T* a, int n, T* b, int nrhs) {
         }
     }
     for (int k = n - 1; k >= 0; --k) {
-        const T inv = T(1) / a[k * n + k];
-        for (int j = 0; j < nrhs; ++j) {
-            T s = b[k * nrhs + j];
-            for (int i = k + 1; i < n; ++i) s -= a[k * n + i] * b[i * nrhs + j];
-            b[k * nrhs + j] = s * inv;
+        T* bk = b + k * nrhs;
+        for (int i = k + 1; i < n; ++i) {
+            const T aki = a[k * n + i];
+            const T* bi = b + i * nrhs;
+            for (int j = 0; j < nrhs; ++j) bk[j] -= aki * bi[j];
         }
+        const T inv = T(1) / a[k * n + k];
+        for (int j = 0; j < nrhs; ++j) bk[j] *= inv;
     }
 }
 

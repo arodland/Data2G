@@ -36,7 +36,7 @@ inline constexpr double DEFAULT_SPREAD_HZ = 0.2;
 inline constexpr int FIRST_PATH_SEARCH = 32;
 inline constexpr double FIRST_PATH_FRAC = 0.5;
 inline constexpr int PROFILE_TAG = 32;
-inline constexpr int PROTOCOL_VERSION = 5;
+inline constexpr int PROTOCOL_VERSION = 6;
 inline constexpr std::array<std::string_view, 4> HEADER_COPY_BANDS = {"w", "w48", "f55", "f108"};
 inline constexpr int HEADER_COPY_AFTER = 2;
 inline constexpr int MAX_CODEWORDS = 64;
@@ -104,9 +104,9 @@ struct Submode {
     std::span<const double> ace;
 };
 
-inline constexpr std::array<double, 1> ACE_28 = {1.0};
-inline constexpr std::array<double, 1> ACE_29 = {1.0};
-inline constexpr std::array<double, 1> ACE_31 = {1.0};
+inline constexpr std::array<double, 2> ACE_28 = {1.0, 1.0};
+inline constexpr std::array<double, 2> ACE_29 = {1.0, 1.0};
+inline constexpr std::array<double, 2> ACE_31 = {1.0, 1.0};
 
 inline constexpr std::array<Submode, 65> SUBMODES = {{
     {0, "ack-4f", "polar", "gray-qam4", "w", "w", 4, 56, 2, 960, 24, 4, 0.0, {}},

@@ -108,7 +108,9 @@ SLOW_DB, SLOW_TAU_S = 3.0, 60.0
 
 
 def one(args):
-    chan, snr, seed, horizon, policy, intf, *cap = args  # cap: the session's bandwidth cap code (default 2)
+    chan, snr, seed, horizon, policy, intf, *rest = args
+    cap = rest[0] if rest else 2  # the session's bandwidth cap code (modes.CAP_HZ)
+    writer = rest[1] if len(rest) > 1 else "a"  # who sends the bulk data: a caller, b callee
     rows = []
     spec = INTF.PRESETS.get(intf or "clean", INTF.Spec())
     rec = G.RecordedNoise(REC_NOISE, seed) if intf == "rec" else None
@@ -118,8 +120,9 @@ def one(args):
     ch = G.ContinuousChannel(chan, snr, seed, horizon, interference=(spec, spec), recorded=rec, **wander)
     # an interfered cell is its own 'channel' (paired_loss groups by channel and SNR)
     tag = dict(channel=chan if intf in (None, "clean") else f"{chan}/{intf}", snr=snr, seed=seed)
-    res = L.run(L.make_policy(policy), L.make_policy(policy), None, L.WORKLOADS["bulk"](random.Random(seed + 7)),
-                seed=seed, horizon=horizon, phy=AuditPhy(ch, rows, tag), cap=cap[0] if cap else 2)
+    steps = [(writer, *st[1:]) for st in L.WORKLOADS["bulk"](random.Random(seed + 7))]
+    res = L.run(L.make_policy(policy), L.make_policy(policy), None, steps,
+                seed=seed, horizon=horizon, phy=AuditPhy(ch, rows, tag), cap=cap)
     for r in rows:
         r["delivered_Bps"] = round(res["delivered"] / horizon, 1)
     return rows
@@ -173,6 +176,8 @@ def main():
                     help="channel:snr[:interference],... (default CELLS); interference: an interference.PRESETS "
                          "name, or rec (noise recorded on air: --recordings)")
     ap.add_argument("--recordings", default=None, help="recordings directory, for 'rec' cells")
+    ap.add_argument("--callee-sends", action="store_true",
+                    help="the callee sends the bulk data (default the caller): exercises the caller's replies")
     ap.add_argument("--average-snr", action="store_true",
                     help="allow SNR against each burst's average power (without DATA2G_PEP_REF_DB)")
     a = ap.parse_args()
@@ -190,7 +195,7 @@ def main():
         global REC_NOISE
         REC_NOISE = G.load_recorded_noise(sorted(p.parent for p in Path(a.recordings).glob("*/audio_in.f16")))
         print(f"recorded noise: {len(REC_NOISE) / G.FS / 60:.1f} min", flush=True)
-    jobs = [(c, s, seed, a.horizon, a.policy, i, a.cap) for c, s, i in cells
+    jobs = [(c, s, seed, a.horizon, a.policy, i, a.cap, "b" if a.callee_sends else "a") for c, s, i in cells
             for seed in range(a.seed0, a.seed0 + a.seeds)]
     with Pool(a.jobs) as pool, open(a.out, "w", newline="") as f:
         w = None

@@ -324,10 +324,16 @@ public:
     std::string cw_id = "off";  // "off", "add", "only" (CW_PLAN_S)
     double cw_wpm = cwid::WPM;
     std::string hand_round = "full";  // "cheap": --hand-decoder cheap's grids (hand::ROUND_CHEAP)
-    std::string pending = "fsk";  // "off", "fsk", "ofdm", "all" (PENDING_SLACK_S)
+    std::string pending = "all";  // "off", "fsk", "ofdm", "all" (PENDING_SLACK_S)
     // Nods (docs/arq.md §3b) from the next session (one in progress keeps what it told its peer).
     void set_nods(bool on);
     bool nods() const { return nods_; }
+    // CAP_NOFRONT (Session::nofront, docs/universal-front.md) from the next session, as set_nods.
+    void set_nofront(bool on);
+    bool nofront() const { return nofront_; }
+    // REQ_TX_CONST_ENV (Session::tx_const_env, issue #211) from the next session, as set_nods.
+    void set_tx_const_env(bool on);
+    bool tx_const_env() const { return tx_const_env_; }
     std::optional<double> next_event() { return session_->next_event(); }
     const std::optional<Tx>& tx() const { return tx_; }
     // The burst on air's submode (the session's, when an ID rides with it); nullptr: nothing on air.
@@ -347,8 +353,8 @@ public:
     // Session stage, from the next session on: EngineConfig's noise_rule.
     void set_noise_rule(double w) { cfg_.noise_rule = w; }
     const std::deque<TxBurstPtr>& extra() const { return extra_; }
-    // (port, frame)s heard for KISS clients since the last call
-    std::vector<std::pair<int, Bytes>> take_kiss_rx() { return std::exchange(kiss_rx_, {}); }
+    // (port, frame, cmd)s heard for KISS clients since the last call
+    std::vector<kisslink::RxFrame> take_kiss_rx() { return std::exchange(kiss_rx_, {}); }
     kisslink::KissLink* kiss() const { return cfg_.kiss; }
 
     // -- Hand bursts (the D2G net's show of hands: hand/hand.hpp, docs/arq.md §9), session stage.
@@ -425,7 +431,7 @@ private:
     Done process_safe(Block& b);  // process(); a throw drops the session and plays silence
     void hear(std::vector<receiver::Receiver::Item>& items, double t);
     std::vector<TxBurstPtr> kiss_burst(std::int64_t k, bool busy);
-    bool cq(ModemRx& rx, const receiver::BurstEvent* ev = nullptr, double t = 0.0);
+    bool cq(ModemRx& rx, const receiver::BurstEvent* ev = nullptr);
     TxBurstPtr ping_burst(const std::string& to, const std::optional<Bytes>& report) const;
     void on_ping(ByteView body, const receiver::BurstEvent* ev);
     void probe_check(double t);
@@ -485,7 +491,7 @@ private:
     };
     std::optional<Pend> pend_;  // PENDING raised
     void pending_resolve();
-    std::vector<std::pair<int, Bytes>> kiss_rx_;
+    std::vector<kisslink::RxFrame> kiss_rx_;
     bool tx_kiss_ = false;  // the burst on air is a KISS one
     std::int64_t kiss_busy_ = 0;  // samples of unbroken BUSY a queued KISS burst has waited
     bool kiss_deferred_ = false;  // ... and it has waited on BUSY
@@ -543,6 +549,9 @@ private:
     std::function<void(const BurstPreview&)> on_preview_;
     std::atomic<bool> preview_on_{false};
     std::atomic<bool> sense_on_{true};
+    // the session's band_search() (CAP_NOFRONT, front::enabled()), from the worker for the receiver's thread; a
+    // block late, as the session's state is
+    std::atomic<bool> band_search_{false};
     // the receiving thread's: the burst being previewed, keyed by its lock's start
     struct Preview {
         std::int64_t start = -1;
@@ -602,6 +611,8 @@ private:
     };
     std::optional<NodWatch> nod_watch_;
     bool nods_ = true;
+    bool nofront_ = true;
+    bool tx_const_env_ = false;
     void watch_nods(std::int64_t end);
     void nod_collect(std::span<const double> x, double t);
     double hand_hold_ = 0.0;  // no CQ/broadcast/CW starts before this (an open window)

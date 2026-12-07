@@ -44,7 +44,8 @@ const char* USAGE =
     "                   [--decode-worker | --no-decode-worker] [--audio-io pipe:IN,OUT]\n"
     "                   [--tci | --no-tci] [--tci-host HOST[:PORT]] [--threads N] [--realtime | --no-realtime]\n"
     "                   [--live-constellation | --no-live-constellation] [--busy-sense | --no-busy-sense]\n"
-    "                   [--nods | --no-nods]\n"
+    "                   [--nods | --no-nods] [--drop-fronts | --no-drop-fronts]\n"
+    "                   [--tx-const-env | --no-tx-const-env]\n"
     "                   [--dd-budget S] [--decoder-effort N] [--cw-id {off,add,only}] [--cw-wpm WPM]\n"
     "                   [--hand-decoder {full,cheap}] [--tx-path {mic,flat}]\n"
     "                   [--rig | --no-rig] [--list-rigs] [--rig-model N] [--rig-device DEVICE] [--rig-baud BAUD]\n"
@@ -84,9 +85,10 @@ const char* HELP =
     "  --tx-prebuffer-ms TX_PREBUFFER_MS  a long burst's audio built before keying, the rest while it\n"
     "                                plays; 0 builds every burst whole first (default 1000)\n"
     "  --min-header-score MIN_HEADER_SCORE (default 0.0)\n"
-    "  --pending {off,fsk,robust,ofdm,all}  PENDING (CANCELPENDING after) on a header that may be a CONNECT\n"
-    "                                while listening: robust (alias fsk), the robust connect mode only (HF: FSK;\n"
-    "                                FM: n10 OFDM); ofdm, the first-try connect modes; all, both (default fsk)\n"
+    "  --pending {off,fsk,robust,ofdm,all}  PENDING (CANCELPENDING after) on a CONNECT header whose callee hash\n"
+    "                                matches a registered call while listening: all, every connect mode (default);\n"
+    "                                robust (alias fsk), the robust connect modes only (HF: FSK; FM: n10 OFDM);\n"
+    "                                ofdm, the first-try connect modes; off\n"
     "  --buffer-credit BUFFER_CREDIT bytes queued for the next burst that BUFFER leaves out, at most, so VARA\n"
     "                                clients that throttle on it (Pat) keep a whole burst queued; -1: the next\n"
     "                                burst's full capacity, 0: report every unacked byte (plain VARA) (default -1)\n"
@@ -131,6 +133,15 @@ const char* HELP =
     "                        they keep going unheard. Unsteady audio timing at either station can cause\n"
     "                        that. Takes effect at the next session.\n"
     "                        (default: on)\n"
+    "  --drop-fronts, --no-drop-fronts\n"
+    "                        let the connected station send its OFDM bursts without the universal front\n"
+    "                        (0.32 s a burst); this station then searches every band during the session,\n"
+    "                        which costs more CPU. HF only. Takes effect at the next session. (default: on)\n"
+    "  --tx-const-env, --no-tx-const-env\n"
+    "                        transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis\n"
+    "                        radios such as the QDX or QMX in DIGI mode (still receives OFDM; negotiates\n"
+    "                        REQ_TX_CONST_ENV in CONNECT). HF only. Takes effect at the next session.\n"
+    "                        (default: off)\n"
     "  --dd-budget S         seconds a burst's decode may spend re-estimating the channel from its own\n"
     "                        decoded codewords (DD), counted from its soft bits; the pass in progress is\n"
     "                        abandoned when it runs out. In a session DD also stops when the reply is\n"
@@ -231,6 +242,8 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--busy-sense", {&a.busy_sense, true}},
         {"--no-busy-sense", {&a.busy_sense, false}},
         {"--nods", {&a.nods, true}}, {"--no-nods", {&a.nods, false}},
+        {"--drop-fronts", {&a.drop_fronts, true}}, {"--no-drop-fronts", {&a.drop_fronts, false}},
+        {"--tx-const-env", {&a.tx_const_env, true}}, {"--no-tx-const-env", {&a.tx_const_env, false}},
         {"--tci", {&a.tci, true}},     {"--no-tci", {&a.tci, false}},
         {"--rig", {&a.rig, true}},     {"--no-rig", {&a.rig, false}},
         {"--record", {&a.record, true}}, {"--no-record", {&a.record, false}},

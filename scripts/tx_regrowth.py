@@ -1,6 +1,7 @@
 """config.tx_regrowth_db: per HF mode and bandwidth cap, how far the TX filter regrows a burst's
 envelope past its clip threshold (waveform.dsp.clip_level), the most over --seeds bursts of random
-size, plus --margin. arq.phy.full_scale sends that level at full scale, so the gain is known before
+size, plus --margin; and config.tx_front_db, the median, where a front goes (its burst's typical
+peak, as the front was set from the burst's own peak before). arq.phy.full_scale sends that level at full scale, so the gain is known before
 the burst is built (streaming TX, #412); arq.phy.full_scale's limiter takes anything past it. MODES only: a
 mode without an entry (the dormant wide-bin toolbox grids') goes out at its own envelope peak.
 
@@ -21,7 +22,7 @@ from concurrent.futures import ProcessPoolExecutor  # noqa: E402
 
 import numpy as np  # noqa: E402
 
-from data2g import codes, config, cpm  # noqa: E402
+from data2g import codes, config, cpm, front  # noqa: E402
 from data2g.arq import engine, phy  # noqa: E402
 from data2g.arq.burst import Slot, TxBurst, ctl_mask, data_mask  # noqa: E402
 from data2g.arq.modes import MODES, burst_seconds, is_cpm  # noqa: E402
@@ -42,7 +43,7 @@ def _burst(name: str, spec, n_cw: int, cap: int, rng) -> TxBurst:
 def measure(job) -> tuple:
     """(mode, cap, [peak over clip level, dB, per seed])."""
     name, cap, seeds, top = job
-    config._TX_REGROWTH[name] = [0.0] * len(CAPS)  # measured against the clip level itself
+    config._TX_REGROWTH[name] = config._TX_FRONT[name] = [0.0] * len(CAPS)  # fronts at the clip level: never the max
     spec = MODES[name]
     level = dsp.clip_level(cpm.GRIDS[spec.grid].clip_db if is_cpm(spec) else spec.headroom)
     k = 2 if is_cpm(spec) else 1
@@ -80,18 +81,23 @@ def main():
         for cap in CAPS if is_cpm(spec) else (0,):
             jobs.append((name, cap, a.seeds, top))
     table: dict = {}
+    fronts: dict = {}
     with ProcessPoolExecutor(a.workers) as ex:
         for name, cap, r in ex.map(measure, jobs):
             k = float(np.ceil((max(r) + a.margin) * 100) / 100)
+            med = float(np.round(np.median(r), 2))
             table.setdefault(name, [None] * len(CAPS))[cap] = k
+            fronts.setdefault(name, [None] * len(CAPS))[cap] = med
             print(f"{name:22} cap {cap}: max {max(r):+.3f} median {np.median(r):+.3f} dB -> {k:.2f}", flush=True)
-    for name, ks in table.items():  # OFDM has no cap filter: the one value for every cap
-        table[name] = [ks[0] if v is None else v for v in ks]
+    for t in (table, fronts):  # OFDM has no cap filter: the one value for every cap
+        for name, ks in t.items():
+            t[name] = [ks[0] if v is None else v for v in ks]
     if a.write:
         commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-        meta = dict(script="scripts/tx_regrowth.py", seeds=a.seeds, margin_db=a.margin, max_s=MAX_S, commit=commit)
+        meta = dict(script="scripts/tx_regrowth.py", seeds=a.seeds, margin_db=a.margin, max_s=MAX_S, commit=commit,
+                    front=front.ENABLED)
         with open(a.write, "w") as f:
-            json.dump({"meta": meta, "regrowth_db": table}, f, indent=1, sort_keys=True)
+            json.dump({"meta": meta, "regrowth_db": table, "front_db": fronts}, f, indent=1, sort_keys=True)
             f.write("\n")
         print("wrote", a.write)
 

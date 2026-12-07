@@ -149,6 +149,12 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent) : QMai
     auto* central = new QWidget;
     auto* top = new QVBoxLayout(central);
 
+    // Remove at the 1.0.0 release.
+    auto* dev = new QLabel(tr("DEVELOPMENT RELEASE"));
+    dev->setAlignment(Qt::AlignCenter);
+    dev->setStyleSheet(QStringLiteral("QLabel { background: #c00000; color: white; font-weight: bold; padding: 4px; }"));
+    top->addWidget(dev);
+
     waterfall_ = new Waterfall;
     waterfall_->set_source([this](std::size_t n, std::uint64_t* total, bool* tx) {
         return station_ ? station_->input_tail(n, total, tx) : std::vector<double>{};

@@ -1,6 +1,6 @@
 # Data2G User's Guide
 
-For Data2G 0.6.1.
+For Data2G 1.0.0-beta1.
 
 Data2G is a data modem for HF amateur radio. It turns the audio going in and out of your SSB transceiver into a reliable data link, so that other programs can chat, send email, or move files over the air. It is free, open source, and has no speed restrictions.
 
@@ -68,8 +68,8 @@ Downloads are on the [Releases page](https://github.com/arodland/Data2G/releases
 
 Download one of:
 
-- `data2g-0.6.1-windows-x64-setup.exe`: the installer. It installs to `C:\Program Files\Data2G`, adds a Start Menu entry, and can add a desktop shortcut. It needs administrator rights.
-- `data2g-0.6.1-windows-x64-portable.zip`: no installation. Unzip it anywhere and run `data2g-gui.exe`.
+- `data2g-1.0.0-beta1-windows-x64-setup.exe`: the installer. It installs to `C:\Program Files\Data2G`, adds a Start Menu entry, and can add a desktop shortcut. It needs administrator rights.
+- `data2g-1.0.0-beta1-windows-x64-portable.zip`: no installation. Unzip it anywhere and run `data2g-gui.exe`.
 
 The Start Menu entry opens the GUI. The other programs (`data2g-host.exe`, `data2g-web.exe`) are in the same folder and are run from a Command Prompt or PowerShell window.
 
@@ -77,8 +77,8 @@ The Start Menu entry opens the GUI. The other programs (`data2g-host.exe`, `data
 
 Download the `.dmg` for your Mac:
 
-- `data2g-0.6.1-macos-arm64.dmg` for Apple Silicon (M1 and later).
-- `data2g-0.6.1-macos-x86_64.dmg` for Intel Macs.
+- `data2g-1.0.0-beta1-macos-arm64.dmg` for Apple Silicon (M1 and later).
+- `data2g-1.0.0-beta1-macos-x86_64.dmg` for Intel Macs.
 
 Open it and drag Data2G to Applications. The first time Data2G opens the sound card, macOS asks for permission to use the microphone. Say yes: that is how Data2G hears your radio.
 
@@ -93,22 +93,22 @@ The command-line programs live inside the app bundle:
 
 Download the AppImage for your machine:
 
-- `data2g-0.6.1-linux-x86_64.AppImage` for Intel and AMD PCs.
-- `data2g-0.6.1-linux-aarch64.AppImage` for 64-bit ARM, including the Raspberry Pi 4 and 5.
-- `data2g-0.6.1-linux-armhf.AppImage` for 32-bit ARM: a Raspberry Pi running a 32-bit OS (section 10).
+- `data2g-1.0.0-beta1-linux-x86_64.AppImage` for Intel and AMD PCs.
+- `data2g-1.0.0-beta1-linux-aarch64.AppImage` for 64-bit ARM, including the Raspberry Pi 4 and 5.
+- `data2g-1.0.0-beta1-linux-armhf.AppImage` for 32-bit ARM: a Raspberry Pi running a 32-bit OS (section 10).
 
 Make it executable and run it:
 
 ```
-chmod +x data2g-0.6.1-linux-x86_64.AppImage
-./data2g-0.6.1-linux-x86_64.AppImage
+chmod +x data2g-1.0.0-beta1-linux-x86_64.AppImage
+./data2g-1.0.0-beta1-linux-x86_64.AppImage
 ```
 
 With no arguments the AppImage opens the GUI. Put `host` or `web` first to run one of the other front ends:
 
 ```
-./data2g-0.6.1-linux-x86_64.AppImage host --help
-./data2g-0.6.1-linux-x86_64.AppImage web
+./data2g-1.0.0-beta1-linux-x86_64.AppImage host --help
+./data2g-1.0.0-beta1-linux-x86_64.AppImage web
 ```
 
 There is also a `.tar.gz` for each architecture. Unpack it and run the `data2g` launcher inside, which takes the same `host` and `web` arguments.
@@ -205,7 +205,7 @@ Start with **Radio interface**. The most common configuration is **Sound card + 
 - **Input**: the sound device that carries the radio's receive audio.
 - **Output**: the sound device that feeds the radio's transmit audio.
 - **Sample rate**: leave it at 48000 unless your device needs something else.
-- **Output volume**: Data2G's transmit level in dB, at most 0. At 0 dB, the loudest peak a mode can produce is at the sound card's full scale, so a transmission's own peak sits at or up to about 0.7 dB under it (the level is set before the burst is built). Lower it to bring your radio's drive down, or if your sound card distorts when driven to full scale.
+- **Output volume**: Data2G's transmit level in dB, at most 0. At 0 dB, the loudest peak a mode can produce is at the sound card's full scale, so a transmission's own peak sits at or up to about 0.6 dB under it (the level is set before the burst is built). Lower it to bring your radio's drive down, or if your sound card distorts when driven to full scale.
 
 For a radio with a built-in USB sound card, both devices usually have "USB Audio" in their names. Pick the radio's device for both, not your computer's speakers and microphone.
 
@@ -538,7 +538,7 @@ The same settings appear in the GUI's settings dialog (tabs **Station** and **Ri
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
-Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, output volume, PTT delays, build ahead, decoder effort, noise rule, nods, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
+Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, output volume, PTT delays, build ahead, decoder effort, noise rule, nods, dropping fronts, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
 
 The web UI's Settings tab has the same fields on one page:
 
@@ -557,6 +557,8 @@ The web UI's Settings tab has the same fields on one page:
 
 - **Noise rule**: how cautious the gear shifter is about using parts of the passband where your receiver has recently heard interference. At 1.00, the default, a mode whose band has been noisy is treated as if the signal were weaker there. Slide it to 0 to turn the rule off. Most stations should leave it alone.
 - **Nods**: on the slowest modes, lets a station answer with a nod, a very short reply, in place of a full acknowledgment burst (section 6). Leave it on. Turn it off if the log shows nods repeatedly going unheard, which unsteady audio timing at either station can cause. Turning it off at either station stops nods in both directions. A change takes effect at the next session.
+- **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send its OFDM bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
+- **Constant-envelope TX only (QDX / QMX DIGI)** (`--tx-const-env`): restricts your station's transmissions to constant-envelope FSK/CPM modes, for Class-E or direct-synthesis transceivers such as the QDX or a QMX in DIGI mode. Your station still receives OFDM from linear-rig peers, and tells the other station at connect time to recommend only FSK/CPM modes to you. HF only. A change takes effect at the next session.
 
 ### Ports
 
@@ -699,7 +701,7 @@ Listening is not the problem. On a Pi 4, searching for signals takes about half 
 For a Pi with no screen, run the web UI and do everything else from a browser:
 
 ```
-./data2g-0.6.1-linux-aarch64.AppImage web --web-listen 0.0.0.0
+./data2g-1.0.0-beta1-linux-aarch64.AppImage web --web-listen 0.0.0.0
 ```
 
 The first run asks for a password. Then open `http://<the Pi's address>:8400/` from another computer and set up the radio on the Settings tab. Once it is configured you can keep using the web UI, or switch to `host` for the lowest overhead.

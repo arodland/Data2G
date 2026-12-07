@@ -271,10 +271,10 @@ void sync_kiss() {
     Engine a("W1AW", ca), b("K2XYZ", cb);
     const Bytes ui = ui_frame("!beacon");
     ka.enqueue(ui);
-    std::vector<std::pair<int, Bytes>> heard;
+    std::vector<kisslink::RxFrame> heard;
     check::is_true(link(a, b, 12, 30, [&] {
         for (auto& f : b.take_kiss_rx()) heard.push_back(std::move(f));
-        return std::find(heard.begin(), heard.end(), std::pair<int, Bytes>{0, ui}) != heard.end();
+        return std::find(heard.begin(), heard.end(), kisslink::RxFrame{0, ui, 0}) != heard.end();
     }, 5), "a UI frame crosses");
 }
 
@@ -344,6 +344,38 @@ void nods_setting() {
                    "its station sends and hears none; the peer's does");
     e.set_nods(true);
     check::is_true(!e.session().station->nod && !e.session().nods, "on mid-session: from the next one");
+}
+
+// The host's drop-fronts setting (--no-drop-fronts, Session::nofront: CAP_NOFRONT): as nods, the next session's.
+void nofront_setting() {
+    check::current_step = "nofront setting";
+    Engine e("W1AW"), b("K2XYZ");
+    check::is_true(e.nofront() && e.session().nofront, "default on");
+    e.set_nofront(false);
+    check::is_true(!e.session().nofront, "off: the idle session too");
+    b.listen();
+    e.connect("K2XYZ", 2);
+    check::is_true(link(e, b, 12, 60, [&] { return both(e, b, SessionState::CONNECTED); }, 0), "connected");
+    e.set_nofront(true);
+    check::is_true(e.nofront() && !e.session().nofront, "on mid-session: from the next one");
+}
+
+// The host's tx-const-env setting (--tx-const-env, Session::tx_const_env: REQ_TX_CONST_ENV, #211):
+// default off, updates the idle session at once, mid-session change takes effect on the next session.
+void tx_const_env_setting() {
+    check::current_step = "tx_const_env setting";
+    Engine e("W1AW"), b("K2XYZ");
+    check::is_true(!e.tx_const_env() && !e.session().tx_const_env, "default off");
+    e.set_tx_const_env(true);
+    check::is_true(e.tx_const_env() && e.session().tx_const_env, "on: the idle session too");
+    b.listen();
+    e.connect("K2XYZ", 2);
+    check::is_true(link(e, b, 12, 60, [&] { return both(e, b, SessionState::CONNECTED); }, 0), "connected");
+    if (config::PROFILE != "fm") {
+        check::is_true((b.session().peer_req & REQ_TX_CONST_ENV) != 0, "peer sees REQ_TX_CONST_ENV");
+    }
+    e.set_tx_const_env(false);
+    check::is_true(!e.tx_const_env() && e.session().tx_const_env, "off mid-session: from the next one");
 }
 
 // Mid-burst BUSY sensing (--busy-sense / --no-busy-sense): default on, live toggle clears BUSY on the next block.
@@ -715,6 +747,8 @@ int main() {
     streamed_tx();
     noise_rule_config();
     nods_setting();
+    nofront_setting();
+    tx_const_env_setting();
     busy_sense_setting();
     turnaround_budget();
     sync_session(dir);

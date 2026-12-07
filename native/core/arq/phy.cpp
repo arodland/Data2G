@@ -7,6 +7,7 @@
 #include <cstring>
 #include <numeric>
 #include <set>
+#include <tuple>
 
 #include "constellation/constellation.hpp"
 #include "util/cancel.hpp"
@@ -182,9 +183,9 @@ std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
     const Mode& md = mode_at(burst.submode);
     const std::size_t n = burst.slots.size();
     // before any encoding: what modem/cpm::tx_stream would turn away (ACE without a measured gain; a burst too short to stream, by its
-    // length, which is never more than its audio's) is built whole by the caller anyway
+    // length without the front, which is never more than its audio's) is built whole by the caller anyway
     if ((!md.is_cpm() && !md.ofdm->ace.empty() && !modem::ace_gain(*md.ofdm)) ||
-        !waveform::TxStream::fits(static_cast<std::size_t>(burst_seconds(md, static_cast<int>(n), false) * config::FS)))
+        !waveform::TxStream::fits(static_cast<std::size_t>(burst_seconds(md, static_cast<int>(n), false, false) * config::FS)))
         return nullptr;
     const double gain = 1.0 / full_level(burst);
     if (md.is_cpm()) {  // as tx_audio
@@ -196,7 +197,11 @@ std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
             coded.push_back(codes::encode(static_cast<std::ptrdiff_t>(i) < n_ctl ? ctl_code(md) : data_code(md),
                                           s.payload, s.rv, mask_value(s.mask_id), static_cast<int>(i)));
         }
-        return cpm::tx_stream(*md.cpm, coded, n_ctl == 2, burst.cap, gain);
+        std::optional<int> ch;
+        if (!burst.connect_callee.empty() && n_ctl == 1 && n == 1)
+            if (const auto info = cpm::connect_header_for(md.cpm->name))
+                ch = config::connect_hash(burst.connect_callee, info->bits);
+        return cpm::tx_stream(*md.cpm, coded, n_ctl == 2, burst.cap, ch, gain);
     }
     const auto& s = codes::spec(*md.ofdm);
     std::vector<std::uint8_t> bits;
@@ -205,9 +210,13 @@ std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
                                      static_cast<int>(i));
         bits.insert(bits.end(), c.begin(), c.end());
     }
+    std::optional<int> ch;
+    if (!burst.connect_callee.empty() && n == 1)
+        if (const auto info = modem::connect_header_for(md.ofdm->name))
+            ch = config::connect_hash(burst.connect_callee, info->bits);
     return modem::tx_stream(
         codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm)), *md.ofdm,
-        gain);
+        ch, burst.front, gain);
 }
 
 double full_level(const TxBurst& burst) {
@@ -233,8 +242,11 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
             coded.push_back(codes::encode(static_cast<std::ptrdiff_t>(i) < n_ctl ? ctl_code(md) : data_code(md),
                                           s.payload, s.rv, mask_value(s.mask_id), static_cast<int>(i)));
         }
-        return cpm::bandpass(cpm::grid_of(*md.cpm), cpm::modulate(*md.cpm, coded, n_ctl == 2, burst.cap), burst.cap,
-                             config::PROFILE != "fm");  // HF: the clip level fixed (cpm::full_level)
+        std::optional<int> ch;
+        if (!burst.connect_callee.empty() && n_ctl == 1 && n == 1)
+            if (const auto info = cpm::connect_header_for(md.cpm->name))
+                ch = config::connect_hash(burst.connect_callee, info->bits);
+        return cpm::tx_audio(*md.cpm, coded, n_ctl == 2, burst.cap, ch);
     }
     const auto& s = codes::spec(*md.ofdm);
     std::vector<std::uint8_t> bits;
@@ -243,9 +255,14 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
                                      static_cast<int>(i));
         bits.insert(bits.end(), c.begin(), c.end());
     }
+    std::optional<int> ch;
+    if (!burst.connect_callee.empty() && n == 1)
+        if (const auto info = modem::connect_header_for(md.ofdm->name))
+            ch = config::connect_hash(burst.connect_callee, info->bits);
     auto x = modem::modulate_bits(
         codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm)), *md.ofdm,
-        tx_path);
+        tx_path, ch);
+    if (burst.front) x = modem::with_front(std::move(x), *md.ofdm);
     const double g = level.value_or(burst.level);
     if (g != 1.0)
         for (double& v : x) v *= g;
@@ -270,10 +287,7 @@ std::shared_ptr<const SlotSoft> soft_bits(const Heard& r) {
 namespace {
 
 double n0_k_at(const modem::DataEstimate& est, std::size_t row, std::size_t k) {
-    const auto nc = static_cast<std::size_t>(est.nc);
-    if (est.n0_k.empty()) return est.n0;
-    if (est.n0_k.size() == nc) return est.n0_k[k];
-    return est.n0_k[(row / config::DATA_SYMS_PER_FRAME) * nc + k];
+    return est.n0_at(row, k);  // per carrier, per frame, or per data cell (scattered pilots' hot carriers)
 }
 
 }  // namespace
@@ -317,12 +331,15 @@ Measured measure(const Heard& r) {
     for (std::size_t i = 0; i < h2.size(); ++i) h2[i] = std::norm(est.h.data[i]);
     out.mi = effective_mi_all(h2, var);
     // n0_spread_db (phy.py): only a per-frame noise estimate (config::EST_WINDOW) has frames to compare
-    if (nc > 0 && est.n0_k.size() >= 2 * nc && est.n0_k.size() % nc == 0) {
-        std::vector<double> db(est.n0_k.size() / nc);
+    // (per data cell, scattered pilots' hot carriers: a frame's 5 nc cells; the same every frame)
+    const std::size_t per = est.n0_k.size() == static_cast<std::size_t>(est.n_f) * config::DATA_SYMS_PER_FRAME * nc
+                                ? config::DATA_SYMS_PER_FRAME * nc : nc;
+    if (nc > 0 && est.n0_k.size() >= 2 * per && est.n0_k.size() % per == 0) {
+        std::vector<double> db(est.n0_k.size() / per);
         for (std::size_t f = 0; f < db.size(); ++f) {
             double s = 0.0;
-            for (std::size_t k = 0; k < nc; ++k) s += est.n0_k[f * nc + k];
-            db[f] = 10 * std::log10(s / static_cast<double>(nc));
+            for (std::size_t k = 0; k < per; ++k) s += est.n0_k[f * per + k];
+            db[f] = 10 * std::log10(s / static_cast<double>(per));
         }
         double mean = 0.0, ss = 0.0;
         for (double v : db) mean += v;
@@ -1161,7 +1178,6 @@ ModemRx::Est ModemRx::dd_estimate() const {
     const double g = est.gain, p = est.p_sig;
     Mat<cd> z(rows, nc);
     Mat<double> w(rows, nc);
-    std::vector<double> la1(static_cast<std::size_t>(m)), la0(static_cast<std::size_t>(m)), lp(M), prob(M);
     SymCache& cache = sym_cache_;
     if (cache.valid.size() != n_sym) {
         cache.L.assign(n_sym * static_cast<std::size_t>(m), 0.0);
@@ -1169,61 +1185,88 @@ ModemRx::Est ModemRx::dd_estimate() const {
         cache.w.assign(n_sym, 0.0);
         cache.valid.assign(n_sym, 0);
     }
-    // split: per symbol, independent
-    for (std::size_t j = 0; j < n_sym; ++j) {
-        if ((j & 255) == 0) cancel::check();
-        // no posterior for this symbol's codeword: no soft pilot (z, w stay 0), whatever the math says
-        if (!K[j * m]) continue;
-        const std::size_t row = j / nc, c = j % nc;
-        double* cL = &cache.L[j * static_cast<std::size_t>(m)];
-        if (cache.valid[j] && std::equal(cL, cL + m, &L[j * m])) {
+    // Per-symbol soft pilots: independent across j, parallelized in chunks.
+    // Converged codewords (all |L| >= 30) take an O(m) hard-bit fast path;
+    // soft symbols use factorized bit probabilities (m exp calls instead of M).
+    constexpr std::size_t CHUNK = 256;
+    const std::size_t n_chunks = (n_sym + CHUNK - 1) / CHUNK;
+    pool::parallel_for(n_chunks, [&](std::size_t ci) {
+        cancel::check();
+        const std::size_t j0 = ci * CHUNK;
+        const std::size_t j1 = std::min(n_sym, j0 + CHUNK);
+        double p0[8], p1[8], prob[256];
+        for (std::size_t j = j0; j < j1; ++j) {
+            // no posterior for this symbol's codeword: no soft pilot (z, w stay 0), whatever the math says
+            if (!K[j * m]) continue;
+            const std::size_t row = j / nc, c = j % nc;
+            double* cL = &cache.L[j * static_cast<std::size_t>(m)];
+            if (cache.valid[j] && std::equal(cL, cL + m, &L[j * m])) {
+                z[row][c] = cache.z[j];
+                w[row][c] = cache.w[j];
+                continue;
+            }
+            std::copy(&L[j * m], &L[j * m] + m, cL);
+            cache.valid[j] = 1;
+            cache.z[j] = 0.0;
+            cache.w[j] = 0.0;
+            bool all_hard = true;
+            std::size_t hard_idx = 0;
+            for (int b = 0; b < m; ++b) {
+                const double lj = L[j * m + b];
+                if (std::abs(lj) < 30.0) {
+                    all_hard = false;
+                    break;
+                }
+                hard_idx = (hard_idx << 1) | (lj < 0.0 ? 1u : 0u);
+            }
+            cd x = 0.0;
+            double v = 0.0;
+            if (all_hard) {
+                x = pts.points[hard_idx];
+                v = 0.0;
+            } else {
+                for (int b = 0; b < m; ++b) {
+                    const double l = std::clamp(L[j * m + b], -30.0, 30.0);
+                    p1[b] = 1.0 / (1.0 + std::exp(l));
+                    p0[b] = 1.0 - p1[b];
+                }
+                prob[0] = 1.0;
+                std::size_t cur = 1;
+                for (int b = 0; b < m; ++b) {
+                    const double q0 = p0[b], q1 = p1[b];
+                    for (std::size_t a = cur; a-- > 0;) {
+                        const double pa = prob[a];
+                        prob[2 * a] = pa * q0;
+                        prob[2 * a + 1] = pa * q1;
+                    }
+                    cur *= 2;
+                }
+                double e2 = 0.0;
+                for (std::size_t a = 0; a < M; ++a) {
+                    const double pa = prob[a];
+                    x += pa * pts.points[a];
+                    e2 += pa * std::norm(pts.points[a]);
+                }
+                v = std::max(e2 - std::norm(x), 0.0);
+            }
+            if (!(std::abs(x) > 1e-3)) continue;
+            cache.z[j] = modem::data_row(R.raw, row)[c] / (g * x);
+            // modem::noise_var's with |h|^2 at its expectation g^2 p, plus the soft symbol's own variance
+            const double n0 = est.n0_at(row, c);
+            cache.w[j] = g * g * std::norm(x) / (n0 + est.clip_ratio * (g * g) * p + g * g * p * v);
             z[row][c] = cache.z[j];
             w[row][c] = cache.w[j];
-            continue;
         }
-        std::copy(&L[j * m], &L[j * m] + m, cL);
-        cache.valid[j] = 1;
-        cache.z[j] = 0.0;
-        cache.w[j] = 0.0;
-        // log P(label) per point, labels MSB first (modulate's order)
-        for (int b = 0; b < m; ++b) {
-            const double l = std::clamp(L[j * m + b], -30.0, 30.0);
-            la1[b] = -std::log1p(std::exp(-std::abs(l))) - std::max(l, 0.0);   // -logaddexp(0, l)
-            la0[b] = -std::log1p(std::exp(-std::abs(l))) - std::max(-l, 0.0);  // -logaddexp(0, -l)
-        }
-        double top = -INFINITY;
-        for (std::size_t a = 0; a < M; ++a) {
-            double s1 = 0.0, s0 = 0.0;
-            for (int b = 0; b < m; ++b) {
-                if ((a >> (m - 1 - b)) & 1)
-                    s1 += la1[b];
-                else
-                    s0 += la0[b];
-            }
-            lp[a] = s1 + s0;
-            top = std::max(top, lp[a]);
-        }
-        double sum = 0.0;
-        for (std::size_t a = 0; a < M; ++a) sum += prob[a] = std::exp(lp[a] - top);
-        cd x = 0.0;
-        double e2 = 0.0;
-        for (std::size_t a = 0; a < M; ++a) {
-            prob[a] /= sum;
-            x += prob[a] * pts.points[a];
-            e2 += prob[a] * std::norm(pts.points[a]);
-        }
-        const double v = e2 - std::norm(x);
-        if (!(std::abs(x) > 1e-3)) continue;
-        cache.z[j] = modem::data_row(R.raw, row)[c] / (g * x);
-        // modem::noise_var's with |h|^2 at its expectation g^2 p, plus the soft symbol's own variance
-        const double n0 = est.n0_at(row, c);
-        cache.w[j] = g * g * std::norm(x) / (n0 + est.clip_ratio * (g * g) * p + g * g * p * v);
-        z[row][c] = cache.z[j];
-        w[row][c] = cache.w[j];
+    });
+    Mat<cd> h;
+    Mat<double> mse;
+    if (R.sc) {  // scattered pilots (modem::ScInfo): the cells at their own symbols
+        std::tie(h, mse) = modem::sc_refine(R, z, w);
+    } else {
+        const auto t = modem::symbol_times(R);
+        std::tie(h, mse) = equalizer::refine(R.hp, t.pilots, z, w, t.rows, R.support, est.p_sig, est.filter_spread_hz,
+                                             est.n0, equalizer::bb(config::band(spec.band)), est.slack);
     }
-    const auto t = modem::symbol_times(R);
-    auto [h, mse] = equalizer::refine(R.hp, t.pilots, z, w, t.rows, R.support, est.p_sig, est.filter_spread_hz, est.n0,
-                                      equalizer::bb(config::band(spec.band)), est.slack);
     auto out = std::make_shared<modem::DataEstimate>(est);
     for (std::size_t i = 0; i < h.data.size(); ++i) {
         out->h.data[i] = g * h.data[i];

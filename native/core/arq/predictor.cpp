@@ -1,26 +1,33 @@
 #include "arq/predictor.hpp"
 
+
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <utility>
 
+#include "arq/burst.hpp"
 #include "arq/modes.hpp"
+#include "arq/phy.hpp"
+#include "config/config.hpp"
 #include "cpm/cpm.hpp"
 #include "dsp/dsp.hpp"
+#include "modem/modem.hpp"
+#include "util/pool.hpp"
+#include "util/simd.hpp"
 #include "waveform/ofdm.hpp"
 
 namespace data2g::arq {
 
 namespace {
-
-// predictor.LOGIT_OFFSETS for the installed model.
-constexpr std::pair<std::string_view, double> LOGIT_OFFSETS[] = {{"w48-16qam-r1/2", -1.0}, {"n10-256l-r3/4", -0.5}};
 
 const tables::CapacityTable& table(std::string_view constellation) {
     const auto family = const_family(constellation);
@@ -83,8 +90,9 @@ double fm_mer_offset_db() {
 
 double peak_db(std::string_view mode, int cap) {
     if (cap < 0 || cap > 2) throw std::out_of_range("no bandwidth cap " + std::to_string(cap));
-    for (const auto& p : tables::MODE_PEAK_DB)
-        if (p.mode == mode) return p.db[cap];
+    for (auto table : {tables::MODE_PEAK_DB, tables::MODE_PEAK_DB_WIDE})
+        for (const auto& p : table)
+            if (p.mode == mode) return p.db[cap];
     throw std::out_of_range("no peak for mode " + std::string(mode));
 }
 
@@ -249,57 +257,138 @@ std::vector<double> outcome_inputs(const Measured& m, std::string_view band, dou
 
 namespace {
 
-// One dense layer over a batch: h (B, L.in) row-major -> (B, L.out), tanh if `act`.
-// W row by row, each row used for every input while it is in cache. numpy's
-// float32 matmul sums in another order: the parity tests allow float32
-// rounding (test_native_arq.LOGIT_TOL)
-std::vector<float> dense(const tables::MlpLayer& L, const std::vector<float>& h, std::size_t B, bool act) {
-    const std::size_t in = static_cast<std::size_t>(L.in), out = static_cast<std::size_t>(L.out);
-    std::vector<float> o(B * out, 0.0f);
+// Dense matmul accumulation: o[b, j] += sum_{i=0}^{in-1} h[b, i] * W[i, j].
+// Streams W once (i outer) and unrolls 4 batch rows per i so each W[i, j] load is reused 4x
+// while preserving the exact i = 0..in-1 accumulation order (0 ULP vs scalar).
+DATA2G_SIMD_CLONES void dense_accum(const float* __restrict W, const float* __restrict h, float* __restrict o,
+                                    std::size_t B, std::size_t in, std::size_t out) {
     for (std::size_t i = 0; i < in; ++i) {
-        const float* w = L.W.data() + i * out;
-        for (std::size_t b = 0; b < B; ++b) {
+        const float* __restrict w = W + i * out;
+        std::size_t b = 0;
+        for (; b + 4 <= B; b += 4) {
+            const float h0 = h[(b + 0) * in + i];
+            const float h1 = h[(b + 1) * in + i];
+            const float h2 = h[(b + 2) * in + i];
+            const float h3 = h[(b + 3) * in + i];
+            float* __restrict o0 = o + (b + 0) * out;
+            float* __restrict o1 = o + (b + 1) * out;
+            float* __restrict o2 = o + (b + 2) * out;
+            float* __restrict o3 = o + (b + 3) * out;
+            for (std::size_t j = 0; j < out; ++j) {
+                const float wj = w[j];
+                o0[j] += h0 * wj;
+                o1[j] += h1 * wj;
+                o2[j] += h2 * wj;
+                o3[j] += h3 * wj;
+            }
+        }
+        for (; b < B; ++b) {
             const float hi = h[b * in + i];
-            float* ob = o.data() + b * out;
+            float* __restrict ob = o + b * out;
             for (std::size_t j = 0; j < out; ++j) ob[j] += hi * w[j];
         }
     }
-    for (std::size_t b = 0; b < B; ++b)
-        for (std::size_t j = 0; j < out; ++j) {
-            float& v = o[b * out + j];
-            v += L.b[j];
-            if (act) v = std::tanh(v);
+}
+
+// Branch-free SIMD-vectorizable bias add + float32 tanh via Lambert's continued-fraction
+// Pade [13/12] approximant on [-8.5, 8.5] (max error 3.0e-7, well within LOGIT_TOL).
+DATA2G_SIMD_CLONES void bias_act(float* __restrict o, const float* __restrict bias, std::size_t B, std::size_t out,
+                                 bool act) {
+    if (!act) {
+        for (std::size_t b = 0; b < B; ++b) {
+            float* __restrict ob = o + b * out;
+            for (std::size_t j = 0; j < out; ++j) ob[j] += bias[j];
         }
+        return;
+    }
+    for (std::size_t b = 0; b < B; ++b) {
+        float* __restrict ob = o + b * out;
+        for (std::size_t j = 0; j < out; ++j) {
+            const float x = ob[j] + bias[j];
+            float xc = simd::pick(x < -8.5f, -8.5f, x);
+            xc = simd::pick(xc > 8.5f, 8.5f, xc);
+            const float u = xc * xc;
+            const float num =
+                1.0f + u * (1.466666667e-01f +
+                            u * (5.217391304e-03f +
+                                 u * (6.625258799e-05f +
+                                      u * (3.228683625e-07f +
+                                           u * (5.179706351e-10f + u * 1.264885556e-13f)))));
+            const float den =
+                1.0f + u * (4.800000000e-01f +
+                            u * (3.188405797e-02f +
+                                 u * (6.625258799e-04f +
+                                      u * (5.230467473e-06f +
+                                           u * (1.519380530e-08f + u * 1.151045856e-11f)))));
+            float y = (xc * num) / den;
+            y = simd::pick(y < -1.0f, -1.0f, y);
+            y = simd::pick(y > 1.0f, 1.0f, y);
+            ob[j] = y;
+        }
+    }
+}
+
+// One dense layer over a batch: h (B, L.in) row-major -> (B, L.out), tanh if `act`.
+std::vector<float> dense(const tables::MlpLayer& L, const std::vector<float>& h, std::size_t B, bool act) {
+    const std::size_t in = static_cast<std::size_t>(L.in), out = static_cast<std::size_t>(L.out);
+    std::vector<float> o(B * out, 0.0f);
+    dense_accum(L.W.data(), h.data(), o.data(), B, in, out);
+    bias_act(o.data(), L.b.data(), B, out, act);
     return o;
 }
 
-// The CNP's encoding of one input (with its log2(seconds) column, dropped here).
-std::vector<float> cnp_encode(std::span<const double> x) {
+// Batched CNP encoding of B inputs (each with its log2(seconds) column dropped here).
+std::vector<float> cnp_encode_batch(std::span<const std::vector<double>> xs) {
     const auto& C = tables::OUTCOME_CNP;
-    if (x.size() != C.mean.size() + 1) throw std::invalid_argument("outcome_logits: wrong input size");
-    std::vector<float> h;
-    h.reserve(C.mean.size());
-    for (std::size_t i = 0, k = 0; i < x.size(); ++i)
-        if (static_cast<int>(i) != C.secs_col) h.push_back(static_cast<float>((x[i] - C.mean[k]) / C.std[k])), ++k;
-    for (const auto& L : C.enc) h = dense(L, h, 1, true);
+    const std::size_t B = xs.size(), nin = C.mean.size();
+    std::vector<float> h(B * nin);
+    for (std::size_t b = 0; b < B; ++b) {
+        const auto& x = xs[b];
+        if (x.size() != nin + 1) throw std::invalid_argument("outcome_logits: wrong input size");
+        float* hb = h.data() + b * nin;
+        for (std::size_t i = 0, k = 0; i < x.size(); ++i)
+            if (static_cast<int>(i) != C.secs_col) hb[k] = static_cast<float>((x[i] - C.mean[k]) / C.std[k]), ++k;
+    }
+    for (const auto& L : C.enc) h = dense(L, h, B, true);
     return h;
 }
 
 // Head logits (P(usable), P(codeword)) per (mode, log2 seconds) query from one encoding.
-std::vector<std::array<double, 2>> cnp_heads(const std::vector<float>& z, const std::vector<std::pair<int, double>>& q) {
+// Hoists z @ W_head0[0:nz, :] once per encoding instead of repeating it B times, and splits
+// large query batches across the thread pool (each row is independent -> bit-exact).
+std::vector<std::array<double, 2>> cnp_heads(const float* z, std::size_t nz,
+                                             const std::vector<std::pair<int, double>>& q) {
     const auto& C = tables::OUTCOME_CNP;
-    const std::size_t nz = z.size(), nd = static_cast<std::size_t>(C.n_desc), w = nz + nd + 1, B = q.size();
-    std::vector<float> h(B * w);
-    for (std::size_t b = 0; b < B; ++b) {
-        float* r = h.data() + b * w;
-        std::copy(z.begin(), z.end(), r);
-        const float* d = C.desc.data() + static_cast<std::size_t>(q[b].first) * nd;
-        std::copy(d, d + nd, r + nz);
-        r[nz + nd] = static_cast<float>(q[b].second);
-    }
-    for (std::size_t l = 0; l < C.head.size(); ++l) h = dense(C.head[l], h, B, l + 1 < C.head.size());
+    const std::size_t nd = static_cast<std::size_t>(C.n_desc), nq = nd + 1, B = q.size();
+    if (B == 0) return {};
+    const auto& L0 = C.head[0];
+    const std::size_t out0 = static_cast<std::size_t>(L0.out);
+    std::vector<float> base(out0, 0.0f);
+    dense_accum(L0.W.data(), z, base.data(), 1, nz, out0);
     std::vector<std::array<double, 2>> out(B);
-    for (std::size_t b = 0; b < B; ++b) out[b] = {h[2 * b], h[2 * b + 1]};
+    const std::size_t n_chunks = B >= 32 ? std::min<std::size_t>(4, (B + 15) / 16) : 1;
+    const std::size_t chunk = (B + n_chunks - 1) / n_chunks;
+    auto run_chunk = [&](std::size_t ci) {
+        const std::size_t b0 = ci * chunk;
+        const std::size_t b1 = std::min(B, b0 + chunk);
+        if (b0 >= b1) return;
+        const std::size_t bc = b1 - b0;
+        std::vector<float> h_q(bc * nq);
+        for (std::size_t b = 0; b < bc; ++b) {
+            float* r = h_q.data() + b * nq;
+            const float* d = C.desc.data() + static_cast<std::size_t>(q[b0 + b].first) * nd;
+            std::copy(d, d + nd, r);
+            r[nd] = static_cast<float>(q[b0 + b].second);
+        }
+        std::vector<float> h(bc * out0);
+        for (std::size_t b = 0; b < bc; ++b) std::copy(base.begin(), base.end(), h.data() + b * out0);
+        dense_accum(L0.W.data() + nz * out0, h_q.data(), h.data(), bc, nq, out0);
+        bias_act(h.data(), L0.b.data(), bc, out0, C.head.size() > 1);
+        for (std::size_t l = 1; l < C.head.size(); ++l) h = dense(C.head[l], h, bc, l + 1 < C.head.size());
+        for (std::size_t b = 0; b < bc; ++b) out[b0 + b] = {h[2 * b], h[2 * b + 1]};
+    };
+    if (n_chunks == 1) run_chunk(0);
+    else pool::parallel_for(n_chunks, run_chunk);
     return out;
 }
 
@@ -313,11 +402,15 @@ std::vector<std::vector<double>> outcome_logits_batch(const std::vector<std::vec
                                        : tables::OUTCOME_MEMBERS;
     if (is_cnp(model)) {  // every mode at each input's own burst length
         const std::size_t n = tables::OUTCOME_MODES.size();
+        const std::size_t nz = static_cast<std::size_t>(tables::OUTCOME_CNP.enc.back().out);
+        const auto zs = cnp_encode_batch(xs);
         std::vector<std::vector<double>> out;
-        for (const auto& x : xs) {
+        out.reserve(xs.size());
+        for (std::size_t b = 0; b < xs.size(); ++b) {
             std::vector<std::pair<int, double>> q(n);
-            for (std::size_t k = 0; k < n; ++k) q[k] = {static_cast<int>(k), x[static_cast<std::size_t>(tables::OUTCOME_CNP.secs_col)]};
-            const auto z = cnp_heads(cnp_encode(x), q);
+            const double lsec = xs[b][static_cast<std::size_t>(tables::OUTCOME_CNP.secs_col)];
+            for (std::size_t k = 0; k < n; ++k) q[k] = {static_cast<int>(k), lsec};
+            const auto z = cnp_heads(zs.data() + b * nz, nz, q);
             std::vector<double> row(2 * n);
             for (std::size_t k = 0; k < n; ++k) row[k] = z[k][0], row[n + k] = z[k][1];
             out.push_back(std::move(row));
@@ -434,14 +527,25 @@ std::vector<std::vector<Outcome>> predict_outcomes(const std::vector<OutcomeQuer
     const std::size_t n = tables::OUTCOME_MODES.size();
     std::vector<std::vector<Outcome>> out(qs.size(), std::vector<Outcome>(n));
     for (std::size_t q = 0; q < qs.size(); ++q) {
-        auto& z = zs[q];
-        for (const auto& [name, off] : LOGIT_OFFSETS)
-            if (const int i = outcome_index(name); i >= 0) z[i] += off;
+        const auto& z = zs[q];
         for (std::size_t i = 0; i < n; ++i)
             out[q][i] = {sigmoid(std::clamp(z[i], -40.0, 40.0)), sigmoid(std::clamp(z[n + i], -40.0, 40.0))};
     }
     return out;
 }
+
+namespace {
+std::vector<Outcome> cnp_eval_queries(const float* enc, std::size_t nz, std::span<const ModeQuery> qs) {
+    std::vector<std::pair<int, double>> q;
+    q.reserve(qs.size());
+    for (const auto& mq : qs) q.push_back({mq.mode, std::log2(mq.seconds)});
+    const auto z = cnp_heads(enc, nz, q);
+    std::vector<Outcome> out(qs.size());
+    for (std::size_t i = 0; i < qs.size(); ++i)
+        out[i] = {sigmoid(std::clamp(z[i][0], -40.0, 40.0)), sigmoid(std::clamp(z[i][1], -40.0, 40.0))};
+    return out;
+}
+}  // namespace
 
 std::vector<Outcome> predict_queries(const Measured& m, std::string_view band, double gap, const Prev* prev, int model,
                                      const std::vector<ModeQuery>& qs) {
@@ -450,20 +554,11 @@ std::vector<Outcome> predict_queries(const Measured& m, std::string_view band, d
         for (std::size_t i = 0; i < qs.size(); ++i) out[i] = fm_outcome(m, qs[i].mode, band);
         return out;
     }
-    auto offset = [](int mode) {
-        double off = 0.0;
-        for (const auto& [name, o] : LOGIT_OFFSETS)
-            if (outcome_index(name) == mode) off += o;
-        return off;
-    };
     if (is_cnp(model)) {
-        const auto x = outcome_inputs(m, band, gap, 1.0, prev, tables::OUTCOME_BANDS, tables::OUTCOME_ENERGY);
-        std::vector<std::pair<int, double>> q;
-        for (const auto& mq : qs) q.push_back({mq.mode, std::log2(mq.seconds)});
-        const auto z = cnp_heads(cnp_encode(x), q);
-        for (std::size_t i = 0; i < qs.size(); ++i)
-            out[i] = {sigmoid(std::clamp(z[i][0] + offset(qs[i].mode), -40.0, 40.0)), sigmoid(std::clamp(z[i][1], -40.0, 40.0))};
-        return out;
+        const std::vector<std::vector<double>> xs = {
+            outcome_inputs(m, band, gap, 1.0, prev, tables::OUTCOME_BANDS, tables::OUTCOME_ENERGY)};
+        const auto enc = cnp_encode_batch(xs);
+        return cnp_eval_queries(enc.data(), enc.size(), qs);
     }
     std::vector<double> secs;
     for (const auto& mq : qs)
@@ -475,6 +570,28 @@ std::vector<Outcome> predict_queries(const Measured& m, std::string_view band, d
         const auto k = static_cast<std::size_t>(std::find(secs.begin(), secs.end(), qs[i].seconds) - secs.begin());
         out[i] = all[k][static_cast<std::size_t>(qs[i].mode)];
     }
+    return out;
+}
+
+std::vector<std::vector<Outcome>> predict_queries_batch(std::span<const Measured> ms, std::string_view band, double gap,
+                                                        const Prev* prev, int model,
+                                                        std::span<const std::vector<ModeQuery>> qss) {
+    const std::size_t B = ms.size();
+    std::vector<std::vector<Outcome>> out(B);
+    if (B == 0) return out;
+    if constexpr (!FM_THRESHOLD) {
+        if (is_cnp(model)) {
+            std::vector<std::vector<double>> xs;
+            xs.reserve(B);
+            for (std::size_t b = 0; b < B; ++b)
+                xs.push_back(outcome_inputs(ms[b], band, gap, 1.0, prev, tables::OUTCOME_BANDS, tables::OUTCOME_ENERGY));
+            const auto enc = cnp_encode_batch(xs);
+            const std::size_t nz = enc.size() / B;
+            for (std::size_t b = 0; b < B; ++b) out[b] = cnp_eval_queries(enc.data() + b * nz, nz, qss[b]);
+            return out;
+        }
+    }
+    for (std::size_t b = 0; b < B; ++b) out[b] = predict_queries(ms[b], band, gap, prev, model, qss[b]);
     return out;
 }
 

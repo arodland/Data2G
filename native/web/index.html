@@ -83,6 +83,8 @@ input[type=range] { flex: 1; min-width: 120px; }
 </style>
 </head>
 <body>
+<!-- Remove at the 1.0.0 release. -->
+<div style="background:#c00000;color:#fff;font-weight:bold;text-align:center;padding:4px">DEVELOPMENT RELEASE</div>
 <header>
   <h1>Data2G</h1>
   <nav role="tablist">
@@ -159,6 +161,8 @@ input[type=range] { flex: 1; min-width: 120px; }
 
     <fieldset><legend>Link</legend>
       <div class="check"><input type="checkbox" id="nods" data-kind="bool"><label for="nods" title="Short replies used in the slowest modes. Turn off if they keep going unheard. Unsteady audio timing at either station can cause that. Takes effect at the next session.">Nods</label></div>
+      <div class="check"><input type="checkbox" id="drop_fronts" data-kind="bool"><label for="drop_fronts" title="Lets the station you are connected to send its OFDM bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session.">Drop fronts in sessions</label></div>
+      <div class="check"><input type="checkbox" id="tx_const_env" data-kind="bool"><label for="tx_const_env" title="Transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis radios such as the QDX or QMX in DIGI mode. Still receives OFDM from the other station and asks it to recommend only constant-envelope modes. HF only. Takes effect at the next session.">Constant-envelope TX only (QDX / QMX DIGI)</label></div>
       <div class="row"><label for="noise_rule">Noise rule</label><span class="inline"><input type="range" id="noise_rule" data-kind="num" min="0" max="1.5" step="0.01" title="A mode whose band is noisier in the receiver's noise profile than the band last measured is predicted at a lower SNR. The weight is how much its often-loud moments count. 0: off; 1.00: the default."><span id="noise_rule-v"></span></span></div>
     </fieldset>
 

@@ -60,7 +60,7 @@ DD_BUDGET_S = 1.0
 # every length, one decode (scripts/ctl_prior_study.py --boundary). DATA2G_PIN_EST=0:
 # the fixed cuts, for A/B runs.
 PIN_CUTS = (16, 32)
-POLAR_PIN_CUTS = (12, 16)
+POLAR_PIN_CUTS = (6, 8, 12, 16)
 PIN_EST = os.environ.get("DATA2G_PIN_EST", "1") == "1"
 EST = 0  # an offset no cut gives: the estimated prior (codes.pad_prior) in place of a cut
 
@@ -116,7 +116,10 @@ def _peak_db(submode: str, cap: int) -> float:
     spec = MODES[submode]
     rng = np.random.default_rng(0)
     rand = lambda sp: bytes(rng.integers(0, 256, codes.payload_bytes(sp), dtype=np.uint8))  # noqa: E731
-    burst = TxBurst(submode, [Slot(ctl_mask(0, 0, 5), 0, rand(ctl_spec(spec))), Slot(data_mask(0, 1, 5), 0, rand(spec))], 0, cap)
+    # an OFDM burst without the universal front (data2g.front): the burst's own peak over average, which the
+    # energy reading over it (engine: the span from the burst, not its front) and its PEP SNR mean as today
+    burst = TxBurst(submode, [Slot(ctl_mask(0, 0, 5), 0, rand(ctl_spec(spec))), Slot(data_mask(0, 1, 5), 0, rand(spec))], 0, cap,
+                    front=False)
     x = tx_audio(burst)
     return round(float(10 * np.log10(np.max(dsp.envelope(x) ** 2) / 2 / dsp.active_power(x))), 3)
 
@@ -175,9 +178,21 @@ def tx_audio(burst, tx_path: str | None = None, level: float | None = None) -> n
         n_ctl = sum(1 for s in burst.slots if s.mask_id[2] >= 128)
         coded = [codes.encode(ctl_spec(spec) if i < n_ctl else spec, s.payload, s.rv, mask_value(s.mask_id), i)
                  for i, s in enumerate(burst.slots)]
-        return cpm.modulate(spec, coded, dup=n_ctl == 2, cap=burst.cap)
+        ch = None
+        if getattr(burst, "connect_callee", "") and n_ctl == 1 and len(burst.slots) == 1:
+            info = cpm.connect_header_for(spec.name)
+            if info is not None:
+                ch = config.connect_hash(burst.connect_callee, info[2])
+        return cpm.modulate(spec, coded, dup=n_ctl == 2, cap=burst.cap, connect_hash=ch)
     bits = np.stack([codes.encode(spec, s.payload, s.rv, mask_value(s.mask_id), i) for i, s in enumerate(burst.slots)])
-    x = modem.modulate_bits(codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec)), spec, tx_path)
+    ch = None
+    if getattr(burst, "connect_callee", "") and len(burst.slots) == 1:
+        info = modem.connect_header_for(spec.name)
+        if info is not None:
+            ch = config.connect_hash(burst.connect_callee, info[2])
+    x = modem.modulate_bits(codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec)), spec, tx_path,
+                            connect_hash=ch)
+    x = modem.with_front(x, spec) if getattr(burst, "front", True) else x
     g = getattr(burst, "level", 1.0) if level is None else level
     x = x if g == 1.0 else x * g
     if getattr(burst, "probe", False):
@@ -371,9 +386,12 @@ def _dd_estimate(r: modem.Received, post: dict) -> modem.DataEstimate:
         z = np.where(k, y / (g * x), 0)
     # modem.noise_var's with |h|^2 at its expectation g^2 p, plus the soft symbol's own variance
     w = np.where(k, g**2 * np.abs(x) ** 2 / (est.get("n0_k", est["n0"]) + est["clip_ratio"] * g**2 * p + g**2 * p * v), 0)
-    t_rows, t_pilot = modem.symbol_times(r)
-    h, mse = equalizer.refine(r["hp"], t_pilot, z.reshape(-1, nc), w.reshape(-1, nc), t_rows, r["support"], est,
-                              ofdm.band(spec.band).bb)
+    if "sc" in r:  # scattered pilots (config.SC_BANDS): the cells at their own symbols
+        h, mse = modem.sc_refine(r, z, w)
+    else:
+        t_rows, t_pilot = modem.symbol_times(r)
+        h, mse = equalizer.refine(r["hp"], t_pilot, z.reshape(-1, nc), w.reshape(-1, nc), t_rows, r["support"], est,
+                                  ofdm.band(spec.band).bb)
     out = dict(est)
     out["h"] = g * h.reshape(shape)
     out["mse"] = g**2 * mse.reshape(shape)

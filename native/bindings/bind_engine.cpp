@@ -131,6 +131,10 @@ void bind_engine(py::module_& m) {
         .def("abort", &PyEngine::abort)
         .def("connect", &PyEngine::connect, py::arg("peer"), py::arg("cap"), py::arg("tries") = py::none())
         .def("set_chat", &PyEngine::set_chat)
+        .def("set_nofront", &PyEngine::set_nofront)
+        .def_property_readonly("nofront", [](const PyEngine& e) { return e.nofront(); })
+        .def("set_tx_const_env", &PyEngine::set_tx_const_env)
+        .def_property_readonly("tx_const_env", [](const PyEngine& e) { return e.tx_const_env(); })
         .def("set_idle_close", &PyEngine::set_idle_close)
         .def_property_readonly("idle_close_s", &PyEngine::idle_close_s)
         .def("disconnect", &PyEngine::disconnect)
@@ -194,7 +198,7 @@ void bind_engine(py::module_& m) {
         })
         .def("take_kiss_rx", [](PyEngine& self) {
             py::list out;
-            for (const auto& [port, f] : self.take_kiss_rx()) out.append(py::make_tuple(port, pyb(f)));
+            for (const auto& [port, f, cmd] : self.take_kiss_rx()) out.append(py::make_tuple(port, pyb(f), cmd));
             return out;
         })
         .def_property_readonly("kiss", [](const PyEngine& self) { return self.kiss_obj; })

@@ -58,6 +58,9 @@ double clip_level(double clip_headroom_db);
 // cap (codes_data/tx_regrowth.json); nullopt for a mode not measured. tx_regrowth_db_of: required.
 std::optional<double> tx_regrowth_db(std::string_view mode, int cap = 0);
 double tx_regrowth_db_of(std::string_view mode, int cap = 0);
+// config.tx_front_db: a front's envelope peak over its burst's clip threshold, the median regrowth
+// (a typical burst's peak); throws for a mode not measured.
+double tx_front_db(std::string_view mode, int cap = 0);
 
 // Envelope (PEP) peak-to-average power ratio, dB.
 double papr_db(std::span<const double> x);

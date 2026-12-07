@@ -1,0 +1,17 @@
+# #374's cells, two equal paths the w band reads as one delay: mode chan ncw snr
+qpsk-r1/2 0.5:1.5 9 10
+16qam-r1/2 0.5:1.5 9 16
+qpsk-r1/2 0.5:1.5 1 10
+qpsk-r1/2 0.5:1.5 3 10
+16qam-r1/2 0.5:1.5 1 16
+16qam-r1/2 0.5:1.5 3 16
+16qam-r1/2 0.1:1.5 9 16
+qpsk-r1/2 0.1:1.5 9 10
+16qam-r1/2 0.5:1 9 16
+qpsk-r1/2 0.5:1 9 10
+16qam-r1/2 0.5:2 9 16
+qpsk-r1/2 0.5:2 9 10
+16qam-r1/2 0.25:1.5 9 16
+16qam-r1/2 1:1.5 9 16
+16qam-r1/2 0.5:1.25 9 16
+16qam-r1/2 0.5:1.75 9 16

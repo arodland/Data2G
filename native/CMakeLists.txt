@@ -30,7 +30,12 @@
 #                          PTT (docs/EMBEDDING.md). No Qt. HF profile only.
 
 cmake_minimum_required(VERSION 3.24)
-project(data2g_native VERSION 0.6.1 LANGUAGES CXX)
+# The release version (tools/bump_version.sh): x.y.z or x.y.z-(alpha|beta|rc)N.
+# project() takes only the x.y.z, which is what goes where a platform wants
+# numbers: the .exe's version block and the macOS bundle.
+set(DATA2G_VERSION "1.0.0-beta1")
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" _data2g_version_core "${DATA2G_VERSION}")
+project(data2g_native VERSION ${_data2g_version_core} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -113,9 +118,9 @@ if(NOT DATA2G_PROFILE STREQUAL "hf")
   target_include_directories(data2g_core BEFORE PUBLIC "${_profile_dir}")
 endif()
 target_include_directories(data2g_core PUBLIC core)
-# The release version (tools/bump_version.sh): the host's VERSION reply and the About box,
-# the same number as the .exe's version block and the macOS bundle's.
-target_compile_definitions(data2g_core PUBLIC DATA2G_VERSION="${PROJECT_VERSION}")
+# The release version, pre-release suffix included: the host's VERSION reply and the About
+# box. The .exe's version block and the macOS bundle get PROJECT_VERSION, its x.y.z.
+target_compile_definitions(data2g_core PUBLIC DATA2G_VERSION="${DATA2G_VERSION}")
 target_include_directories(data2g_core SYSTEM PUBLIC third_party/pocketfft)
 find_package(Threads REQUIRED)
 find_package(ZLIB)
@@ -134,12 +139,29 @@ if(NOT DATA2G_ATOMIC64_BUILTIN)
   target_link_libraries(data2g_core PUBLIC atomic)
 endif()
 set_target_properties(data2g_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
-# GCC's -O2 cost model leaves polar's f/g loops scalar (1.7x on a decode)
-# and the outcome model's layer loops too (2x on a Pi 4 shifter decision),
-# and the GF(M) decoder's per-symbol loops (1.3-1.8x on x86, a codeword);
+# GCC's -O2 cost model (-fvect-cost-model=very-cheap) leaves hot inner loops
+# scalar across FEC, DSP, equalization, acquisition and the outcome model;
 # Clang and MSVC vectorize them at -O2. Optimization never reassociates
 # without fast-math, so the results are the same bits.
-set_source_files_properties(core/polar/polar.cpp core/arq/predictor.cpp core/gfldpc/gfldpc.cpp PROPERTIES
+set_source_files_properties(
+  core/polar/polar.cpp
+  core/arq/predictor.cpp
+  core/arq/phy.cpp
+  core/gfldpc/gfldpc.cpp
+  core/ldpc/ldpc.cpp
+  core/constellation/constellation.cpp
+  core/cpm/cpm.cpp
+  core/front/front.cpp
+  core/modem/modem.cpp
+  core/modem/scattered.cpp
+  core/equalizer/equalizer.cpp
+  core/waveform/sync.cpp
+  core/waveform/ofdm.cpp
+  core/waveform/dsp.cpp
+  core/waveform/tx_stream.cpp
+  core/dsp/dsp.cpp
+  core/util/linalg.cpp
+  PROPERTIES
   COMPILE_OPTIONS "$<$<AND:$<CXX_COMPILER_ID:GNU>,$<NOT:$<CONFIG:Debug>>>:-O3>")
 
 # --- device backends -----------------------------------------------------------

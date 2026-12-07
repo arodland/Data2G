@@ -2,7 +2,8 @@
 #
 #   0. Do the chores in docs/releasing.md first (the user's guide every
 #      release); this workflow builds the guide PDF from the target branch.
-#   1. Create a draft release on GitHub for tag vX.Y.Z (the tag need not
+#   1. Create a draft release on GitHub for tag vX.Y.Z, or vX.Y.Z-betaN
+#      for a pre-release (also alphaN, rcN; tools/version_code.sh). The tag need not
 #      exist yet; GitHub creates it on publish) and write the notes.
 #   2. Run this workflow by hand with that tag. If the declared versions
 #      are not X.Y.Z it runs tools/bump_version.sh X.Y.Z and pushes the
@@ -26,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag of the draft release to build and publish, e.g. v0.2.0"
+        description: "Tag of the draft release to build and publish, e.g. v0.2.0 or v1.0.0-beta1"
         required: true
         type: string
 
@@ -69,8 +70,11 @@ jobs:
             v[0-9]*) VERSION="${TAG#v}" ;;
             *) echo "::error::'$TAG' is not a version tag (expected v1.2.3)"; exit 1 ;;
           esac
-          printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
-            || { echo "::error::'$VERSION' is not X.Y.Z"; exit 1; }
+          printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)[0-9]+)?$' \
+            && tools/version_code.sh "$VERSION" >/dev/null \
+            || { echo "::error::'$VERSION' is not X.Y.Z or X.Y.Z-(alpha|beta|rc)N"; exit 1; }
+          # pyproject.toml holds the PEP 440 spelling, as bump_version.sh writes it.
+          PY_WANT="$(sed -E 's/-alpha/a/; s/-beta/b/; s/-rc/rc/' <<<"$VERSION")"
 
           # The notes are written by hand on a draft, never generated here.
           TARGET="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish -q .targetCommitish)" \
@@ -99,14 +103,14 @@ jobs:
           # would ship a download named one version reporting another.
           # bump_version.sh reads with these same expressions.
           read_versions() {
-            CMAKE_V="$(sed -n 's/^project(data2g_native VERSION \([0-9.]*\).*/\1/p' native/CMakeLists.txt | head -1)"
-            PY_V="$(sed -n 's/^version = "\([0-9.]*\)".*/\1/p' pyproject.toml | head -1)"
+            CMAKE_V="$(sed -n 's/^set(DATA2G_VERSION "\([^"]*\)").*/\1/p' native/CMakeLists.txt | head -1)"
+            PY_V="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' pyproject.toml | head -1)"
           }
           read_versions
           # Not bumped already: commit the bump to the target branch and
           # build that commit. A push that is not a fast-forward (the
           # branch moved since the checkout) fails the run; re-run it.
-          if [ -n "$BRANCH" ] && { [ "$CMAKE_V" != "$VERSION" ] || [ "$PY_V" != "$VERSION" ]; }; then
+          if [ -n "$BRANCH" ] && { [ "$CMAKE_V" != "$VERSION" ] || [ "$PY_V" != "$PY_WANT" ]; }; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             tools/bump_version.sh "$VERSION"
@@ -117,7 +121,7 @@ jobs:
           echo "tag=$VERSION native/CMakeLists.txt=$CMAKE_V pyproject.toml=$PY_V"
           fail=0
           [ "$CMAKE_V" = "$VERSION" ] || { echo "::error::native/CMakeLists.txt says $CMAKE_V"; fail=1; }
-          [ "$PY_V" = "$VERSION" ]    || { echo "::error::pyproject.toml says $PY_V"; fail=1; }
+          [ "$PY_V" = "$PY_WANT" ]    || { echo "::error::pyproject.toml says $PY_V"; fail=1; }
           [ "$fail" -eq 0 ] || { echo "The tag or a SHA target cannot take a bump commit: run tools/bump_version.sh $VERSION, push, and re-run." >&2; exit 1; }
 
           { echo "tag=$TAG"; echo "version=$VERSION"; echo "sha=$SHA"; } >> "$GITHUB_OUTPUT"

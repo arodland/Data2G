@@ -17,6 +17,7 @@ from data2g.arq import phy as PHY
 from data2g.arq.link import Slot, TxBurst, ctl_mask, data_mask
 from data2g.config import FS, SUBMODES
 from data2g.hfchannel import FadingPreset
+from conftest import cpm_rx
 
 TOL = 1e-9  # audio, soft bits, buffers: relative to the largest value
 MEAS_TOL = 1e-6
@@ -137,7 +138,7 @@ def _cpm_received(seed=1, noise=0.05):
                 + [Slot(data_mask(0, i, 3), 0, bytes([i]) * codes.payload_bytes(spec)) for i in (1, 2)], 0)
     y = np.concatenate([np.zeros(2000), PHY.tx_audio(b), np.zeros(2000)])
     y += np.random.default_rng(seed).normal(0, noise, len(y))
-    return cpm.receive(y, cpm.find(cpm.GRIDS[spec.grid], y))
+    return cpm_rx(y, spec.grid)
 
 
 @pytest.mark.hf_only("built on test_dd's burst: a seed picked on HF mpd (a 4 ms echo, past FM's CP)")
@@ -208,9 +209,9 @@ def test_cpm_decodes_match(native, pure):
     assert [nat.decode(*p) for p in probes] == [py.decode(*p) for p in probes]
 
 
-# fsk16r25 at the floor: (noise sigma, seed) where the square law fails both data slots (one at 7.5) and coherent
-# DD (cpm.dd_metric) rescues them
-@pytest.mark.parametrize("sigma,seed", [(8.0, 0), (8.0, 3), (7.5, 2)])
+# fsk16r25 at the floor: (noise sigma, seed) where the square law fails both data slots and coherent DD
+# (cpm.dd_metric) rescues them, behind the universal front (picked again 2026-11-30: 15 of 40 seeds at 8.0, 3 at 7.5)
+@pytest.mark.parametrize("sigma,seed", [(8.0, 1), (8.0, 2), (7.5, 1)])
 def test_cpm_coherent_dd_match(native, pure, sigma, seed):
     """CPM's coherent DD: plain decodes, keyed decodes (the store), and with DD off, alike in both."""
     spec = cpm.SPECS["fsk16r25-r1/3"]
@@ -218,7 +219,7 @@ def test_cpm_coherent_dd_match(native, pure, sigma, seed):
     b = TxBurst(spec.name, [Slot(ctl_mask(0, 0, 3), 0, pl[0])] + [Slot(data_mask(0, i, 3), 0, pl[i]) for i in (1, 2)], 0)
     y = np.concatenate([np.zeros(2000), PHY.tx_audio(b), np.zeros(2000)])
     y += np.random.default_rng(seed).normal(0, sigma, len(y))
-    r = cpm.receive(y, cpm.find(cpm.GRIDS[spec.grid], y))
+    r = cpm_rx(y, spec.grid)
     masks = [ctl_mask(0, 0, 3), data_mask(0, 1, 3), data_mask(0, 2, 3)]
     for dd in (False, True):
         PHY.CPM_DD = dd
@@ -264,15 +265,24 @@ def test_data_framing(native, pure):
     rng = np.random.default_rng(0)
     for pb in (46, 9, 120):
         frames = [bytes(rng.integers(0, 256, int(n), dtype=np.uint8)) for n in rng.integers(1, 90, 5)]
-        payloads = native.kisslink.pack_frames(frames, pb)
-        assert payloads == KL.pack_frames(frames, pb)
-        for _ in range(10):
-            ok = list(rng.random(len(payloads)) > 0.3)
-            assert tuple(native.kisslink.unpack_frames(payloads, ok)) == KL.unpack_frames(payloads, ok)
-    for f in (b"", b"\0" * 3, b"\1" * 254, b"\1" * 255, bytes(rng.integers(0, 4, 600, dtype=np.uint8))):
-        assert native.kisslink.cobs(f) == KL.cobs(f) and native.kisslink.uncobs(KL.cobs(f)) == f
+        for cmds in (None, [0, 1, 2, 0, 15]):
+            payloads = native.kisslink.pack_frames(frames, pb, cmds)
+            assert payloads == KL.pack_frames(frames, pb, cmds)
+            for _ in range(10):
+                ok = list(rng.random(len(payloads)) > 0.3)
+                assert tuple(native.kisslink.unpack_frames(payloads, ok)) == KL.unpack_frames(payloads, ok)
+    for f in (b"", b"\0" * 3, b"\1" * 254, b"\1" * 255, b"\xff", bytes(rng.integers(0, 4, 600, dtype=np.uint8))):
+        c = KL.cobs(f)
+        assert native.kisslink.cobs(f) == c and native.kisslink.uncobs(c) == f
+        assert native.kisslink.uncobs_cmd(c) == KL.uncobs_cmd(c) == (f, 0)
+        for cmd in (1, 2, 15):
+            tagged = c + bytes([KL.CMD_TAG | cmd])
+            assert native.kisslink.uncobs_cmd(tagged) == KL.uncobs_cmd(tagged) == (f, cmd)
+            assert native.kisslink.framed_len(len(f), cmd) == KL.framed_len(len(f), cmd)
         assert native.kisslink.framed_len(len(f)) == KL.framed_len(len(f))
     assert native.kisslink.uncobs(b"\5ab") is None and native.kisslink.uncobs(b"\0") is None
+    for bad in (b"", b"\0", b"\5ab", b"\xf1", b"\x02a\x05", b"\x02a\xf0"):
+        assert native.kisslink.uncobs_cmd(bad) is None and KL.uncobs_cmd(bad) is None
 
 
 def test_kiss_links_match(native, pure):
@@ -285,12 +295,12 @@ def test_kiss_links_match(native, pure):
     py = [KL.KissLink(clock=clock), KL.KissLink(clock=clock)]
     nat = [native.kisslink.KissLink(clock=clock), native.kisslink.KissLink(clock=clock)]
     f = _frames()
-    script = [(0, f[0]), (1, f[1]), (0, f[2]), (0, f[3]), (1, f[4]), (0, f[5]), (0, f[2] + f[2])]
-    for k, (who, frame) in enumerate(script):
+    script = [(0, f[0], 0), (1, f[1], 0), (0, f[2], 1), (0, f[3], 2), (1, f[4], 0), (0, f[5], 15), (0, f[2] + f[2], 0)]
+    for k, (who, frame, cmd) in enumerate(script):
         out = []
         for a, b in (py, nat):
             src, dst = (a, b) if who == 0 else (b, a)
-            src.enqueue(frame)
+            src.enqueue(frame, cmd=cmd)
             burst = src.next_burst()
             x = PHY.tx_audio(burst)
             y = np.concatenate([np.zeros(FS // 2), x, np.zeros(FS // 2)])

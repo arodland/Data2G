@@ -22,7 +22,7 @@
 
 namespace data2g::arq {
 
-inline constexpr std::array<double, 4> SIZE_S = {1.0, 3.0, 6.0, 12.0};
+inline constexpr std::array<double, 4> SIZE_S = {1.0, 3.0, 6.0, 12.05};
 inline constexpr double TURN_S = 1.3;
 inline constexpr double TIMEOUT_S = 1.0 + 1.0 + 1.5;
 inline constexpr double PREV_MAX_S = 30.0;
@@ -56,8 +56,16 @@ inline constexpr int ROBUST_ESCALATION = 4;  // from here on ROBUST_CONNECT
 inline constexpr std::string_view ROBUST_CONNECT = config::PROFILE == "fm" ? "n10-qpsk-r1/5" : "fsk16r25-r1/2";
 // policy.py: in a session on fast fading; FM has no CPM modes, so its robust mode stays ROBUST_CONNECT
 inline constexpr std::string_view ROBUST_FAST = config::PROFILE == "fm" ? ROBUST_CONNECT : "fsk8r50-r1/3";
-inline constexpr int ROBUST_CONNECT_TRIES = 4;  // connect retries in ROBUST_CONNECT; the ones past them in ROBUST_FAST
+inline constexpr std::string_view ROBUST_WIDE = config::PROFILE == "fm" ? ROBUST_CONNECT : "fsk8w50-r1/2";
+inline constexpr int ROBUST_CONNECT_TRIES = 3;  // connect retries in ROBUST_CONNECT before ROBUST_WIDE ("RRRWW")
 inline constexpr double ROBUST_FAST_SPREAD_HZ = 6.0;
+struct Robust {
+    std::string_view connect, fast;  // policy.py's ROBUST_CONNECT and ROBUST_FAST
+    std::vector<std::string_view> connects;  // ROBUST_CONNECTS: the retries' modes ("RRRWW")
+    std::vector<std::string_view> modes;     // ROBUST_MODES: connect, fast and wide, each once
+};
+const Robust& robust();
+bool is_robust(std::string_view submode);  // in ROBUST_MODES
 // policy.py: a session connected by a robust retry starts at the robust floor only if the caller's
 // CONNECT_ACK read under this SNR or at least this spread (GearShifter::weak_path)
 inline constexpr double ROBUST_START_SNR_DB = -6.0;
@@ -69,9 +77,9 @@ inline constexpr double ROBUST_START_DATA_MARGIN_DB = 2.0;
 inline constexpr double HARQ_BOOST_STEP_DB = 0.25;
 
 std::string_view fallback(int cap);
-std::string_view connect_mode(int cap, int tries = 0, bool last = false);
+std::string_view connect_mode(int cap, int tries = 0, bool last = false, bool const_env = false);
 int ctl_slots(const Mode& m);
-int slots_for(const Mode& m, double seconds, bool data = true, bool dup = false);
+int slots_for(const Mode& m, double seconds, bool data = true, bool dup = false, bool front = true);
 
 // What the shifter reads from its link.Station (policy.py StationView, which
 // also carries the timeouts its Python-only link history reads).
@@ -113,11 +121,27 @@ public:
     std::optional<double> noise_rule = NOISE_RULE;  // nullopt: off (DATA2G_NOISE_RULE=off)
     double gap_s = 2.5;  // the gap input without a clock (StationView::tx_end nullopt: KISS, tests)
     bool use_cpm = true;
+    // this station can only transmit constant-envelope (CPM/FSK) modes (issue #211, HF only)
+    bool tx_const_env = false;
+    // the connected peer advertised REQ_TX_CONST_ENV: recommend only CPM/FSK modes to it (HF only)
+    bool peer_const_env = false;
+    // my link's OFDM bursts carry the universal front (front.hpp): false once my peer advertised CAP_NOFRONT
+    // (the session sets it, Policy::set_front)
+    bool front = true;
+    // the peer's OFDM bursts to me carry it: false once I advertised CAP_NOFRONT (Policy::set_rx_front;
+    // recommend() sizes and predicts the peer's bursts by it, my reply by `front`), as policy.py's
+    bool rx_front = true;
     double min_success = 0.0;
     std::optional<Measured> measured;  // the peer's last burst
     std::string measured_band = "w";
     double measured_at = 0.0;
     std::optional<std::string> heard;  // the submode of the peer's last burst
+    // policy.py robust_mode: in a session, the robust control mode: robust().fast if the peer's last measured
+    // spread_est says fast fading, else robust().connect
+    std::string_view robust_mode() const {
+        const bool fast = last_spread && *last_spread >= ROBUST_FAST_SPREAD_HZ;
+        return fast ? arq::robust().fast : arq::robust().connect;
+    }
     int data_lost = 0;  // bursts lost in a row in the data mode I recommended (LADDER_AFTER)
     std::optional<std::array<double, 4>> ceiling;  // the data ladder: per channel, the highest threshold data may have
     std::optional<std::array<double, 4>> ladder_top;  // the thresholds of the mode whose losses started it
@@ -195,10 +219,16 @@ public:
     std::optional<double> snr_est() override;
     std::string measured_extra() override;
     double airtime(const std::string& submode, int n_cw, bool dup) override;
+    void set_front(bool on) override { shifter.front = on; }
+    void set_rx_front(bool on) override { shifter.rx_front = on; }
+    std::optional<bool> front() const override { return shifter.front; }
+    void set_tx_const_env(bool on) override { shifter.tx_const_env = on; }
+    void set_peer_const_env(bool on) override { shifter.peer_const_env = on; }
     std::string connect_mode(int cap, int tries, bool last) override;
+    std::string peer_connect_mode(int cap) override;
     bool weak_path() override { return shifter.weak_path(); }
     void robust_started() override { shifter.start_bound = true; }
-    bool robust(const std::string& submode) override { return submode == ROBUST_CONNECT || submode == ROBUST_FAST; }
+    bool robust(const std::string& submode) override { return is_robust(submode); }
     std::optional<double> reply_hold(Station& st, const TxBurst& burst) override {
         return shifter.reply_hold(view(st), burst.submode);
     }

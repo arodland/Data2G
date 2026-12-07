@@ -1,6 +1,6 @@
 [project]
 name = "data2g"
-version = "0.6.1"
+version = "1.0.0b1"
 description = "HF data modem on the SSTVAE OFDM waveform, with ML-optimized submodes"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
@@ -33,5 +33,6 @@ include = ["data2g*"]
 [tool.pytest.ini_options]
 markers = ["slow: long-running Monte Carlo checks",
            "hf_only(reason): an HF calibration; skipped under another DATA2G_PROFILE (tests/conftest.py)",
-           "python_only(reason): a Python feature native has not got yet; skipped under --native (tests/conftest.py)"]
+           "python_only(reason): a Python feature native has not got yet; skipped under --native (tests/conftest.py)",
+           "own_sync(reason): the CPM receiver on a burst's own sync; skipped under the universal front (HF, tests/conftest.py)"]
 addopts = "-m 'not slow' -n auto --dist loadgroup"

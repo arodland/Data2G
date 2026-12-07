@@ -5,8 +5,10 @@ import numpy as np
 import pytest
 
 from data2g import codes, cpm
+from conftest import cpm_rx
 
 
+@pytest.mark.own_sync("cpm.find / detect on the burst's own front")
 def test_front_lock_and_mid_blocks_unlike_the_front():
     rng = np.random.default_rng(0)
     for name, spec in cpm.SPECS.items():
@@ -25,6 +27,7 @@ def test_front_lock_and_mid_blocks_unlike_the_front():
         assert lock is None or lock["n_data"] == 3 and lock["spec"].name == name, (name, lock)
 
 
+@pytest.mark.own_sync("cpm.find / detect on the burst's own front")
 def test_a_search_range_ending_before_the_front_does_not_lock_a_period_early():
     """A streaming search whose range ends a few symbols before a burst's
     start: c8r50's front, one Costas array four times before protocol 13,
@@ -75,7 +78,7 @@ def test_tx_filter_by_cap():
             assert 10 * np.log10(out / ref) < -37, (name, cap, 10 * np.log10(out / ref))
             peaks.append(PHY.peak_db(name, cap))
             y = np.concatenate([np.zeros(2000), x, np.zeros(2000)]) + rng.normal(0, 0.05, len(x) + 4000)
-            rx = PHY.ModemRx(cpm.receive(y, cpm.find(g, y)), {})
+            rx = PHY.ModemRx(cpm_rx(y, g.name), {})
             assert [rx.decode(i, s.mask_id, 0, None) for i, s in enumerate(slots)] == [s.payload for s in slots], (name, cap)
         assert peaks == sorted(peaks, reverse=True), (name, peaks)
 
@@ -93,7 +96,7 @@ def test_pair_probe_on_a_data_slot_is_a_miss():
     x = PHY.tx_audio(b)
     y = np.concatenate([np.zeros(2000), x, np.zeros(2000)])
     y += np.random.default_rng(1).normal(0, 0.05, len(y))
-    rx = PHY.ModemRx(cpm.receive(y, cpm.find(cpm.GRIDS[spec.grid], y)), {})
+    rx = PHY.ModemRx(cpm_rx(y, spec.grid), {})
     assert rx.decode(0, b.slots[0].mask_id, 0, None) == b.slots[0].payload
     # slot 0 failed alone (another burst's mask here), its soft bits stored:
     # the probe must not combine slot 1's data codeword into them
@@ -129,6 +132,7 @@ def test_a_strong_cpm_burst_is_not_lost_to_a_weak_ofdm_header():
         assert r is not None and r["spec"].name == "fsk8r50-r1/2", (seed, r and r["spec"].name)
 
 
+@pytest.mark.own_sync("cpm.find / detect on the burst's own front")
 def test_a_lock_before_the_buffer_is_a_miss(monkeypatch):
     """detect's fine timing (+-T/8) can move a coarse lock at sample 0 to a
     negative start. No tile alignment is then left to read, and find's max()
@@ -141,11 +145,13 @@ def test_a_lock_before_the_buffer_is_a_miss(monkeypatch):
 
 @pytest.mark.hf_only("seed-picked draws at an HF-calibrated SNR on HF channels; FM picks its own on fmchannel")
 def test_cpm_control_padding_is_known_when_it_fails(monkeypatch):
-    """CPM's control is a polar codeword: its payload enters the code
-    reversed (codes.polar_order), so a short control's padding sits on the
-    weakest positions. At -11 dB these draws fail plain and decode with the
+    """CPM's control is a polar codeword: its info bits enter by GA
+    reliability (codes.polar_order), so a short control's padding sits on the
+    weakest positions. At -12 dB these draws fail plain and decode with the
     padding known (phy.POLAR_PIN_CUTS). Square-law control soft bits
-    (cpm.COH_CTL off): the coherent ones decode these draws plain."""
+    (cpm.COH_CTL off): the coherent ones decode these draws plain. The draws
+    are the first three that fail plain (seeds 1, 2, 3 today; the universal
+    front's lock decodes one of them plain under --native)."""
     monkeypatch.setattr(cpm, "COH_CTL", False)
     from data2g import hfchannel
     from data2g.arq import frames as F
@@ -160,14 +166,20 @@ def test_cpm_control_padding_is_known_when_it_fails(monkeypatch):
     b = TxBurst(spec.name, [Slot(ctl_mask(0, 0, 7), 0, ctl), Slot(data_mask(0, 1, 7), 0, data)], 0)
     x = np.concatenate([np.zeros(4000), PHY.tx_audio(b), np.zeros(4000)])
     m = PHY.mask_value(ctl_mask(0, 0, 7))
-    for seed in (3, 7, 9):
-        y = hfchannel.apply_channel(x, snr_db=-11.0, seed=seed)
-        r = cpm.receive(y, cpm.find(cpm.GRIDS[spec.grid], y))
+    failed = 0
+    for seed in range(1, 41):
+        y = hfchannel.apply_channel(x, snr_db=-12.0, seed=seed)
+        r = cpm_rx(y, spec.grid)
         cands, usable = codes.decode_raw(cs, np.asarray(PHY.soft_bits(r)[0])[None], index=[0])
-        assert codes.check(cs, cands[0], usable[0], m) is None  # plain fails
+        if codes.check(cs, cands[0], usable[0], m) is not None:
+            continue  # plain decodes: not a draw for this test
+        failed += 1
         rx = PHY.ModemRx(r, {})
         assert ctl in rx.raw(0)
         assert rx.decode(0, ctl_mask(0, 0, 7), 0, None) == ctl
+        if failed == 3:
+            break
+    assert failed == 3, "fewer than three draws in 40 fail plain"
 
 
 def test_spread_tracks_doppler_through_symbol_jitter():
@@ -203,7 +215,9 @@ def _faded_control_energies(name, doppler, delay_ms, snr, seed):
     ctl = codes.encode(cpm.CTL[g.name], bytes(range(codes.payload_bytes(cpm.CTL[g.name]))), 0, 0)
     x = cpm.modulate(spec, [ctl], dup=False)
     y = H.awgn(H.fading(x, H.FadingPreset("p", doppler, delay_ms), seed=seed), snr, seed=seed + 1, s_power=H.active_power(x))
-    return g, cpm.soft(g, spec, y, 0, 0.0, 0, False)[1]
+    from data2g import front
+
+    return g, cpm.soft(g, spec, y, front.cpm_lead(g.name), 0.0, 0, False)[1]
 
 
 @pytest.mark.hf_only("CPM: FM has none")
@@ -225,20 +239,23 @@ def test_spread_on_slow_selective_fading():
             est.append(cpm.measure(g, E, len(E))["spread_est"])
         return sum(e == cpm.SPREAD_MAX_HZ for e in est), sum(e == cpm.UNMEASURED_SPREAD_HZ for e in est)
 
-    # (maxed, unmeasured) of 40; in the comments: as measured
-    assert count("fsk16r25-r1/2", 0.1, 2.0, 2)[0] <= 5  # 3
-    assert count("fsk16r25-r1/2", 1.0, 2.0, 2)[0] <= 5  # 2
-    assert count("fsk8r50-r1/3", 0.1, 2.0, 2)[0] <= 3  # 1
+    # (maxed, unmeasured) of 40; in the comments: as measured behind the universal front (2026-11-30; before it:
+    # 3, 2, 1; 35/2, 39/0, 40/0, 20/0, 37/3: the rates are the same at 200 seeds, 175/179, 191/184, 194/196,
+    # 89/79 front on/off, 2026-11-29)
+    assert count("fsk16r25-r1/2", 0.1, 2.0, 2)[0] <= 5  # 0
+    assert count("fsk16r25-r1/2", 1.0, 2.0, 2)[0] <= 5  # 1
+    assert count("fsk8r50-r1/3", 0.1, 2.0, 2)[0] <= 3  # 0
     for name, doppler, delay_ms, least, most_unmeasured in (
-            ("fsk16r25-r1/2", 10.0, 7.0, 37, 1),  # 38, 0 (38 without the check)
-            ("fsk16r25-r1/2", 10.0, 2.0, 38, 1),  # 39, 0 (39)
-            ("fsk16r25-r1/2", 30.0, 7.0, 39, 1),  # 40, 0 (40)
-            ("fsk8r50-r1/3", 10.0, 7.0, 19, 1),  # 20, 0 (20; the rest are fits)
-            ("fsk8r50-r1/3", 30.0, 7.0, 35, 4)):  # 37, 3 (40)
+            ("fsk16r25-r1/2", 10.0, 7.0, 34, 2),  # 38, 1
+            ("fsk16r25-r1/2", 10.0, 2.0, 30, 1),  # 32, 1
+            ("fsk16r25-r1/2", 30.0, 7.0, 37, 1),  # 39, 1
+            ("fsk8r50-r1/3", 10.0, 7.0, 19, 1),  # 20, 0 (the rest are fits)
+            ("fsk8r50-r1/3", 30.0, 7.0, 35, 4)):  # 37, 3
         maxed, unmeasured = count(name, doppler, delay_ms, 0)
         assert maxed >= least and unmeasured <= most_unmeasured, (name, doppler, delay_ms, maxed, unmeasured)
 
 
+@pytest.mark.own_sync("cpm.find / detect on the burst's own front")
 @pytest.mark.hf_only("CPM: FM has none")
 def test_coarse_track_is_a_fresh_transform_of_the_stream(pure):  # (native's: test_native_cpm's test_coarse_track)
     """A receiver's CoarseTrack, fed 20 ms at a time from a buffer trimmed
@@ -264,6 +281,37 @@ def test_coarse_track_is_a_fresh_transform_of_the_stream(pure):  # (native's: te
         kw = dict(front_only=True, fine=False)  # (the whole pattern is longer than the second held)
         got, ref = cpm.detect(g, x[a:b], track=track, x0=a, **kw), cpm.detect(g, x[a + ph:b], **kw)
         assert ref[0] > 0 and got[1:] == (ref[1] + ph, ref[2]) and got[0] == pytest.approx(ref[0], rel=1e-12), g.name
+
+
+def test_r23_announced_at_index_4_and_older_words_unchanged():
+    """fsk32r62-r2/3: its header words (index 4, 6 duplicated) are new ones,
+    the two older modes' words are what they were, the recommendation codes
+    of the older modes too, and a burst of it (control twice, two data
+    codewords) locks and decodes."""
+    from data2g.arq import modes
+    from data2g.arq import phy as PHY
+    from data2g.arq.link import Slot, TxBurst, ctl_mask, data_mask
+
+    spec = cpm.SPECS["fsk32r62-r2/3"]
+    g = cpm.GRIDS[spec.grid]
+    assert (spec.index, spec.k, spec.coded_bits, codes.payload_bytes(spec)) == (4, 640, 960, 76)
+    old = {cpm.header_word(i, n, d) for i in (0, 1) for d in (False, True) for n in range(cpm.MAX_DATA + 1)}
+    words = [cpm.header_word(s.index, n, d) for s, n, d, _ in cpm.valid_words(g.name)]
+    assert len(set(words)) == len(words) == 3 * 2 * (cpm.MAX_DATA + 1) and old < set(words)
+    if not modes.FM:
+        assert sorted(modes.encode(m) for m in cpm.SPECS) == list(range(len(cpm.SPECS)))
+        assert modes.decode(modes.encode(spec.name)) == spec.name
+    assert list(cpm.SPECS)[-1] == spec.name
+    rng = np.random.default_rng(5)
+    ctl = rng.bytes(codes.payload_bytes(cpm.CTL[g.name]))
+    slots = [Slot(ctl_mask(0, 0, 3), 0, ctl), Slot(ctl_mask(0, 0, 3), 1, ctl)]
+    slots += [Slot(data_mask(0, i, 3), 0, rng.bytes(codes.payload_bytes(spec))) for i in range(2, 4)]
+    x = PHY.tx_audio(TxBurst(spec.name, slots, 0, 2))
+    y = np.concatenate([np.zeros(2000), x, np.zeros(2000)]) + rng.normal(0, 0.05, len(x) + 4000)
+    r = cpm_rx(y, g.name)
+    assert r["spec"].name == spec.name and r["dup"] and r["n_cw"] == 4
+    rx = PHY.ModemRx(r, {})
+    assert [rx.decode(i, s.mask_id, 0, None) for i, s in enumerate(slots) if not s.rv] == [s.payload for s in slots if not s.rv]
 
 
 def _carrier_burst(seed, snr_db=-8.0, carrier_hz=1573.4, inr_db=12.0):
@@ -380,3 +428,115 @@ def test_cpm_presence_detects_bursts_and_rejects_carriers_and_colored_noise():
     for label, sig in negatives.items():
         for gn, g in cpm.GRIDS.items():
             assert not cpm.present(g, sig), (label, gn)
+
+
+def test_leak_metric_only_where_the_spill_is_significant():
+    """The leak model leaves a codeword on the square-law metric unless its
+    spill stands LEAK_Z standard errors out: AWGN codewords match lock's
+    square-law metric; a tone leaking a fifth of its energy into each
+    neighbour (c16r25 on 30 Hz) goes on leak_metric."""
+    g = cpm.GRIDS["c16r25"]
+    rng = np.random.default_rng(4)
+
+    def codeword(leak, esn0=8.0, n=240):
+        t = rng.integers(0, g.m, n)
+        h = np.sqrt(esn0 / 2) * (rng.normal(size=n) + 1j * rng.normal(size=n))
+        y = (rng.normal(size=(n, g.m)) + 1j * rng.normal(size=(n, g.m))) / np.sqrt(2)
+        y[np.arange(n), t] += h
+        for d in (-1, 1):
+            k = np.clip(t + d, 0, g.m - 1)
+            y[np.arange(n), k] += np.sqrt(leak) * np.sqrt(esn0 / 2) * (rng.normal(size=n) + 1j * rng.normal(size=n))
+        return np.abs(y) ** 2
+
+    awgn = [codeword(0.0, esn0) for esn0 in (0.5, 2.0, 8.0, 30.0) for _ in range(5)]
+    leaky = codeword(0.2)
+    today = [cpm.tone_metric(g, E, "lock") for E in awgn]
+    assert sum(cpm.spill_significant(E) for E in awgn) <= 1
+    assert sum(np.array_equal(cpm.tone_metric(g, E, "data"), t) for E, t in zip(awgn, today)) >= len(awgn) - 1
+    assert cpm.spill_significant(leaky)
+    assert np.array_equal(cpm.tone_metric(g, leaky, "data"), cpm.leak_metric(leaky, cpm.LEAK_K))
+
+
+def test_coh_metric_2d_slepian_selective_fading():
+    """2D Slepian coh_metric (#363) tracks frequency-selective multipath phase
+    across tones on slot windows (W > COH_HDR_W) and handles short windows
+    (12 <= n <= 2*W2) without crashing for all grid widths."""
+    rng = np.random.default_rng(77)
+    n, m = 120, 16
+    tones = rng.integers(0, m, n)
+    # 2-path frequency-selective channel: phase rotates ~1.4 turns across 16 tones
+    k = np.arange(m)
+    H_true = 0.7 * np.exp(1j * 0.2) + 0.7 * np.exp(-2j * np.pi * 0.08 * k)
+    Z = (rng.normal(0, 0.35, (n, m)) + 1j * rng.normal(0, 0.35, (n, m))) / np.sqrt(2)
+    Z[np.arange(n), tones] += H_true[tones]
+    P = np.full((n, m), 0.02 / (m - 1))
+    P[np.arange(n), tones] = 0.98
+    n0 = cpm._n0(np.abs(Z) ** 2)
+
+    M1 = cpm.coh_metric(Z, P, cpm.COH_W, n0)
+    m1 = float(np.mean(M1[np.arange(n), tones] - M1.mean(axis=1)))
+    if cpm.COH2D:
+        assert m1 > 10.0, m1  # flat boxcar scores ~3.5 on this channel
+
+    # Short windows (12 <= n <= 2*W2) must not crash in _loo_slepian for any grid width
+    for m_short in (8, 16, 32):
+        Zs = (rng.normal(0, 0.5, (12, m_short)) + 1j * rng.normal(0, 0.5, (12, m_short))) / np.sqrt(2)
+        Ps = rng.dirichlet(np.ones(m_short) * 0.3, 12)
+        Ms = cpm.coh_metric(Zs, Ps, cpm.COH_W, cpm._n0(np.abs(Zs) ** 2))
+        assert Ms.shape == (12, m_short) and np.all(np.isfinite(Ms))
+
+
+@pytest.mark.python_only("monkeypatches module-level cpm.COH2D; native caches DATA2G_CPM_COH2D once")
+def test_coh_metric_2d_slepian_vs_boxcar(monkeypatch):
+    """COH2D=True beats the flat boxcar on frequency-selective fading while
+    leaving header windows (W <= COH_HDR_W) bit-identical."""
+    rng = np.random.default_rng(77)
+    n, m = 120, 16
+    tones = rng.integers(0, m, n)
+    k = np.arange(m)
+    H_true = 0.7 * np.exp(1j * 0.2) + 0.7 * np.exp(-2j * np.pi * 0.08 * k)
+    Z = (rng.normal(0, 0.35, (n, m)) + 1j * rng.normal(0, 0.35, (n, m))) / np.sqrt(2)
+    Z[np.arange(n), tones] += H_true[tones]
+    P = np.full((n, m), 0.02 / (m - 1))
+    P[np.arange(n), tones] = 0.98
+    n0 = cpm._n0(np.abs(Z) ** 2)
+
+    monkeypatch.setattr(cpm, "COH2D", False)
+    M0 = cpm.coh_metric(Z, P, cpm.COH_W, n0)
+    H0 = cpm.coh_metric(Z[:24], P[:24], cpm.COH_HDR_W, n0)
+
+    monkeypatch.setattr(cpm, "COH2D", True)
+    M1 = cpm.coh_metric(Z, P, cpm.COH_W, n0)
+    H1 = cpm.coh_metric(Z[:24], P[:24], cpm.COH_HDR_W, n0)
+
+    np.testing.assert_array_equal(H1, H0)  # header window untouched
+    m0 = float(np.mean(M0[np.arange(n), tones] - M0.mean(axis=1)))
+    m1 = float(np.mean(M1[np.arange(n), tones] - M1.mean(axis=1)))
+    assert m1 > m0 + 2.0, (m0, m1)
+
+
+@pytest.mark.python_only("monkeypatches module-level cpm.COH2D; native caches DATA2G_CPM_COH2D once")
+def test_coh_metric_2d_slepian_wide_grid(monkeypatch):
+    """A wide grid (L = 2 sub-window rows a symbol) gets the 2D estimate too,
+    leaving out each row's whole symbol, and beats the boxcar on selective
+    fading."""
+    rng = np.random.default_rng(78)
+    n, m, L = 60, 8, 2
+    W = cpm.WIDE_COH_W["c8w50"][0]
+    tones = rng.integers(0, m, n)
+    H_true = 0.7 * np.exp(1j * 0.2) + 0.7 * np.exp(-2j * np.pi * 0.12 * np.arange(m))
+    Z = (rng.normal(0, 0.35, (n * L, m)) + 1j * rng.normal(0, 0.35, (n * L, m))) / np.sqrt(2)
+    Z[np.arange(n * L), np.repeat(tones, L)] += H_true[np.repeat(tones, L)] / np.sqrt(L)
+    P = np.full((n, m), 0.02 / (m - 1))
+    P[np.arange(n), tones] = 0.98
+    n0 = cpm._n0(np.abs(Z) ** 2, L)
+
+    monkeypatch.setattr(cpm, "COH2D", False)
+    M0 = cpm.coh_metric(Z, P, W, n0, L)
+    monkeypatch.setattr(cpm, "COH2D", True)
+    M1 = cpm.coh_metric(Z, P, W, n0, L)
+    assert M1.shape == (n, m)
+    m0 = float(np.mean(M0[np.arange(n), tones] - M0.mean(axis=1)))
+    m1 = float(np.mean(M1[np.arange(n), tones] - M1.mean(axis=1)))
+    assert m1 > m0 + 1.0, (m0, m1)
+

@@ -137,7 +137,7 @@ struct Station::Outbox {
     std::vector<std::pair<std::string, std::uint64_t>> cmd;  // (line, client it is for; 0: all)
     arq::Bytes data;
     std::vector<std::string> refs;  // REF lines for KISS REFS ON clients, ahead of kiss
-    std::vector<std::pair<int, arq::Bytes>> kiss;  // (port, frame) heard
+    std::vector<kisslink::RxFrame> kiss;  // (port, frame, cmd) heard
     std::vector<std::pair<int, std::int64_t>> acks;  // (port, ACKMODE id) gone out
     unsigned dial = 0;     // data goes to ACCEPT's connection of this dial generation (0: the data port)
     unsigned hang_up = 0;  // then that connection closes: its session is over
@@ -208,7 +208,7 @@ void Station::deliver(const Outbox& o) {
     if (o.hang_up && dialed_gen_ == o.hang_up) hang_up();
     if (kiss_) {
         for (const auto& line : o.refs) kiss_->send_ref(line);  // same socket, ahead of the frames
-        for (const auto& [port, f] : o.kiss) kiss_->broadcast(f, port);
+        for (const auto& [port, f, cmd] : o.kiss) kiss_->broadcast(f, port, cmd);
         for (const auto& [port, id] : o.acks) kiss_->send_ack(id, port);
     }
 }
@@ -330,6 +330,8 @@ bool Station::update(const Args& b) {
         e.cw_wpm = b.cw_wpm;
         modem::set_tx_path(b.tx_path);  // process-wide, read at each burst's modulation
         e.set_nods(b.nods);
+        e.set_nofront(b.drop_fronts);
+        e.set_tx_const_env(b.tx_const_env);
         if (b.mycall != a.mycall) {
             try {
                 e.set_call(b.mycall.value_or("NOCALL"), e.aliases());
@@ -489,6 +491,8 @@ void Station::start() {
         engine_->hand_round = a_.hand_decoder;
         engine_->pending = a_.pending;
         engine_->set_nods(a_.nods);
+        engine_->set_nofront(a_.drop_fronts);
+        engine_->set_tx_const_env(a_.tx_const_env);
         engine_->set_sense(a_.busy_sense);
         host_ = std::make_unique<host::Host>(*engine_, a_.buffer_credit < 0 ? std::nullopt : std::optional<int>(a_.buffer_credit));
         host_->output_volume = a_.output_volume;
@@ -588,8 +592,8 @@ void Station::start() {
         }
         kiss_ = std::make_unique<KissServer>(
             resolve(a_.listen), a_.kiss_port,
-            [this, post](int port, tnc::Bytes f, std::optional<std::int64_t> ack) {
-                post([this, port, ack, f = std::move(f)]() mutable { link_->enqueue(std::move(f), port, ack); });
+            [this, post](int port, tnc::Bytes f, std::optional<std::int64_t> ack, int cmd) {
+                post([this, port, ack, cmd, f = std::move(f)]() mutable { link_->enqueue(std::move(f), port, ack, cmd); });
             },
             [this, post](int cmd, tnc::Bytes p, int port) { post([this, cmd, port, p = std::move(p)] { link_->command(cmd, p, port); }); });
 

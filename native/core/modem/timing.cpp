@@ -1,5 +1,7 @@
 #include "modem/timing.hpp"
 
+#include "front/front.hpp"
+
 #include <algorithm>
 #include <stdexcept>
 #include <string>
@@ -10,6 +12,7 @@ namespace data2g::modem {
 using namespace config;
 
 bool hosts(std::string_view name) {
+    if (sc_band(name)) return true;  // frames without a pilot symbol (config.SC_BANDS): the header's own pilot
     return std::any_of(BANDS.begin(), BANDS.end(), [&](const Band& b) { return b.name != name && b.sync_band == name; });
 }
 
@@ -52,7 +55,7 @@ int head_samples(std::string_view name) {
 int receive_head(std::string_view name) { return head_samples(name) + NSYM + 3 * M; }
 
 double burst_seconds(const Submode& spec, int n_cw) {
-    const std::int64_t n = LEADIN_SAMPLES + preamble_samples(band(spec.sync_band)) + header_samples(spec.sync_band) +
+    const std::int64_t n = (front::enabled() ? front::ofdm_samples() : 0) + LEADIN_SAMPLES + preamble_samples(band(spec.sync_band)) + header_samples(spec.sync_band) +
                    static_cast<std::int64_t>(frames_on_air(spec, n_cw) * SYMS_PER_FRAME + 1) * NSYM + LEADOUT_SAMPLES;
     return static_cast<double>(n) / FS;
 }

@@ -131,6 +131,8 @@ app::Args persisted() {
     a.live_constellation = false;
     a.busy_sense = false;
     a.nods = false;
+    a.drop_fronts = false;
+    a.tx_const_env = true;
     a.noise_rule = 0.5;
     a.decoder_effort = 35;
     return a;
@@ -209,6 +211,8 @@ void test_restart_warning() {
     b.cw_id = "add";
     b.busy_sense = false;
     b.nods = false;
+    b.drop_fronts = false;
+    b.tx_const_env = true;
     b.ptt_on_delay_ms = 200;
     check::is_true(!app::needs_restart(a, b), "live settings: no restart");
     b.record = true;

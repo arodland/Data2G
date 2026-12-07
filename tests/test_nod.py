@@ -22,8 +22,9 @@ def test_codebook_and_family():
     assert a.shape == (N.M, N.L) and (a == N.family(1, 0, 2, 3)).all() and not (a == b).all()
     # splitmix64, as native nod::family (pinned: a change is a wire change)
     assert N.family(0x1234ABCD, 1, 5, 2)[0, :8].tolist() == FAMILY_PIN
-    # the threshold holds 1e-6 false accepts per slot over a wider window: THR at +-0.15 s, more beyond
-    assert N.thr(1) == N.thr(N.THR_POS) == N.THR and N.thr(31) == pytest.approx(39.82, abs=0.01)
+    # each score's threshold holds 0.5e-6 false accepts per slot over a wider window: at +-0.15 s, more beyond
+    assert N.thr(1) == N.thr(N.THR_POS) == N.THR and N.thr(31) == pytest.approx(41.26, abs=0.01)
+    assert N.sq_thr(1) == N.sq_thr(N.THR_POS) == N.SQ_THR and N.sq_thr(31) == pytest.approx(24.38, abs=0.01)
 
 
 FAMILY_PIN = [11, 12, 1, 8, 2, 11, 7, 3]
@@ -44,6 +45,23 @@ def test_detect():
     assert N.detect(x, 2700, 3300, 0.0, fam) is None
     for s in range(20):
         assert N.detect(np.random.default_rng(s).normal(size=12000), 2700, 3300, 0.0, fam) is None
+
+
+@pytest.mark.hf_only("seed-picked hilat-d draws at an HF-calibrated SNR")
+def test_detect_on_fast_fading():
+    """#400: on hilat-d at 0 dB the coherent score falls under its threshold
+    for nods the square law finds with a wide margin. They are accepted on
+    the square law's score."""
+    from data2g import hfchannel as H
+    fam = N.family(77, 1, 4, 6)
+    pad = np.zeros(6000)
+    for seed in (3, 7, 9):
+        x = np.concatenate([pad, N.waveform(fam[3]), pad])
+        y = H.apply_channel(x, 0.0, fading_preset=H.ITU_PRESETS["hilat-d"], seed=seed)
+        sq, coh, _, n_pos = N._scores(y, 5700, 6300, 0.0, fam)
+        assert N._accept(coh, N.thr(n_pos)) is None  # rejected on the coherent score alone
+        got = N.detect(y, 5700, 6300, 0.0, fam)
+        assert got is not None and got[0] == 3 and got[2] == pytest.approx(sq[3]), got
 
 
 class FullRx:
@@ -104,7 +122,7 @@ class AskingPolicy(L.Policy):
 
     def recommend(self, station):
         if self.rng.random() < 0.3:
-            self.idx = min(15, max(0, self.idx + self.rng.choice((-2, -1, 1, 2))))
+            self.idx = min(47, max(0, self.idx + self.rng.choice((-2, -1, 1, 2))))
         if self.rng.random() < self.p_kept:
             self.hint = self.rng.randrange(4)
         if self.rng.random() < self.p_kept:
@@ -120,12 +138,17 @@ def _ctl(burst):
     return F.Control.unpack([burst.slots[0].payload])
 
 
-def run(seed, a_nods=True, b_nods=True, max_turns=3000):
-    """Lockstep, 15% of bursts lost: -> (a, b, nods expanded, nods taken)."""
+def run(seed, a_nods=True, b_nods=True, max_turns=3000, truth=None, station=None, trace=None):
+    """Lockstep, 15% of bursts lost: -> (a, b, nods expanded, nods taken).
+    Peer nod capability (nod_peer) comes from CAP_NODS in CONNECT/CONNECT_ACK.
+    `truth`: filled with (sender, its bn) -> whether that nod was delivered.
+    `station`: the Station class (default link.Station). `trace`: filled
+    with (sender, its nod's meaning or None) per burst sent."""
+    station = station or L.Station
     rng = random.Random(seed)
     data_a, data_b = payload(rng, 1500, "mixed"), payload(rng, 100, "mixed")
-    a = L.Station(0, AskingPolicy(random.Random(seed + 1)), master=True, nod=a_nods)
-    b = L.Station(1, AskingPolicy(random.Random(seed + 2)), nod=b_nods)
+    a = station(0, AskingPolicy(random.Random(seed + 1)), master=True, nod=a_nods, nod_peer=b_nods)
+    b = station(1, AskingPolicy(random.Random(seed + 2)), nod=b_nods, nod_peer=a_nods)
     a.write(data_a)
     b.write(data_b)
     got_a, got_b, nods = bytearray(), bytearray(), [0, 0]
@@ -133,7 +156,12 @@ def run(seed, a_nods=True, b_nods=True, max_turns=3000):
     for _ in range(max_turns):
         receiver = b if sender is a else a
         ok = False
-        if rng.random() >= 0.15:
+        delivered = rng.random() >= 0.15
+        if trace is not None:
+            trace.append((sender.direction, None if burst.nod is None else burst.nod[0]))
+        if truth is not None and burst.nod is not None:
+            truth[(sender.direction, sender._latest)] = delivered
+        if delivered:
             if burst.nod is not None:
                 meaning, fam = burst.nod
                 assert fam == receiver.nod_family()
@@ -143,7 +171,12 @@ def run(seed, a_nods=True, b_nods=True, max_turns=3000):
                 assert want.core == have.core, (want.core, have.core)
                 for t in (F.T_DUPCTL, F.T_CHAT):
                     assert (t in want.ext) == (t in have.ext)
-                assert _reply(want.ext) == _reply(have.ext)
+                # T_REPLY is kept unconditionally across bursts: if omitted on a burst
+                # whose reply was unchanged, receiver's peer_reply_recommend holds it
+                if F.T_REPLY in want.ext:
+                    assert _reply(want.ext) == _reply(have.ext)
+                else:
+                    assert _reply(have.ext) == receiver.peer_reply_recommend
                 nods[0] += 1
                 ok = receiver.handle(receiver.nod_rx(meaning))
                 nods[1] += ok
@@ -168,42 +201,68 @@ def run(seed, a_nods=True, b_nods=True, max_turns=3000):
 def test_nods_stand_for_their_controls(nodding, seed):
     a, b, nods = run(seed)
     assert nods[1] >= 3 and nods[1] == nods[0], nods
-    assert a.nod_peer and b.nod_peer and a._nods_told and b._nods_told
+    assert a.nod_peer and b.nod_peer
+
+
+@pytest.mark.python_only("spies on link.Station._nod_fate")
+def test_a_nods_fate_is_settled_right(nodding, monkeypatch):
+    """#403: each nod's fate, settled on the peer's next decoded burst, is
+    the truth (15% of bursts lost: nods, the replies to them, repeats and
+    polls in every order), and a lost one holds the sender's nods."""
+    truth, verdicts, fate, n, n_lost = {}, [], L.Station._nod_fate, 0, 0
+
+    def spy(st, seq, acted):
+        out = st._nod_out
+        lost = st.stats["nod_lost"]
+        fate(st, seq, acted)
+        if out is not None:
+            verdicts.append(((st.direction, out[0]), st.stats["nod_lost"] == lost, st._nod_hold))
+            if st.stats["nod_lost"] > lost:
+                assert st._nod_hold == st._latest + 1 + min(2 ** (st._nod_lost - 1), L.NOD_HOLD_MAX)
+    monkeypatch.setattr(L.Station, "_nod_fate", spy)
+    for seed in range(12):
+        truth.clear()
+        verdicts.clear()
+        run(seed, truth=truth)
+        for k, heard, _ in verdicts:
+            assert truth[k] == heard, (seed, k, heard)
+        n_lost += sum(not heard for _, heard, _ in verdicts)
+        n += len(verdicts)
+    assert n > 100 and n_lost > 5, (n, n_lost)
+
+
+@pytest.mark.python_only("sets link.Station's nod state directly")
+def test_nods_held_after_a_lost_one(nodding):
+    """A lost nod holds my nods, longer for each lost in a row; a heard one
+    ends the run (the master: a skip in the callee's seq counts as heard)."""
+    st = L.Station(0, AskingPolicy(random.Random(1)), master=True, nod=True, nod_peer=True)
+    st._latest, st.peer_burst = 10, 3
+    st._nod_out = (10, 3)
+    st._nod_fate(3, 9)  # the peer repeats its burst 3, acting on my 9: lost
+    assert (st._nod_lost, st._nod_hold, st.stats["nod_lost"]) == (1, 12, 1)
+    st._nod_out = (12, 4)
+    st._latest = 12
+    st._nod_fate(5, 11)  # acts on my 11, its seq one on: lost again, a longer hold
+    assert (st._nod_lost, st._nod_hold) == (2, 15)
+    st._nod_out = (15, 5)
+    st._latest = 15
+    st._nod_fate(7, 16)  # the callee's seq skips one: it had answered the nod
+    assert (st._nod_lost, st.stats["nod_heard"]) == (0, 1)
 
 
 @pytest.mark.parametrize("seed", range(3))
-def test_no_nods_to_a_peer_that_never_said(nodding, seed):
-    """b without nods (a v5 peer, or DATA2G_NOD=0) never sends T_NODS: a
-    never nods to it (it stops telling once b acted on it, as with any
-    peer); b's own replies stay full."""
+def test_no_nods_to_a_peer_that_never_advertised(nodding, seed):
+    """b without nods (--no-nods / no CAP_NODS): a never nods to it; b's own replies stay full."""
     a, b, nods = run(seed, b_nods=False)
-    assert nods == [0, 0] and not a.nod_peer and a._nods_told and b.nod_peer
-
-
-def test_t_nods_until_acted_on(nodding):
-    modes = ("fsk16r25-r1/2",)
-    a = L.Station(0, AskingPolicy(random.Random(1), 0.0, modes, p_kept=0.0), master=True, nod=True)
-    b = L.Station(1, AskingPolicy(random.Random(2), 0.0, modes, p_kept=0.0), nod=True)
-    a.write(payload(random.Random(3), 2000, "mixed"))
-    x = a.build(nod=True)
-    assert F.T_NODS in _ctl(x).ext
-    a.on_timeout()  # lost: still unacknowledged
-    x = a.on_timeout(allow_repeat=False)
-    assert F.T_NODS in _ctl(x).ext and not a._nods_told
-    assert b.handle(FullRx(x)) and b.nod_peer
-    r = b.build(nod=True)
-    assert r.nod is None and F.T_NODS in _ctl(r).ext  # a has not told b yet: b sends in full
-    assert a.handle(FullRx(r)) and a._nods_told and a.nod_peer
-    x = a.build(nod=True)
-    assert F.T_NODS not in _ctl(x).ext
+    assert nods == [0, 0] and not a.nod_peer and b.nod_peer
 
 
 def test_a_kept_field_change_goes_in_full(nodding):
     """A control-only reply whose size_hint (or T_REPLY) differs from my
     previous burst's goes in full: a nod would leave the peer's old one."""
     modes = ("fsk16r25-r1/2",)
-    a = L.Station(0, AskingPolicy(random.Random(1), 0.0, modes, p_kept=0.0), master=True, nod=True)
-    b = L.Station(1, AskingPolicy(random.Random(2), 0.0, modes, p_kept=0.0), nod=True)
+    a = L.Station(0, AskingPolicy(random.Random(1), 0.0, modes, p_kept=0.0), master=True, nod=True, nod_peer=True)
+    b = L.Station(1, AskingPolicy(random.Random(2), 0.0, modes, p_kept=0.0), nod=True, nod_peer=True)
     a.write(payload(random.Random(3), 2000, "mixed"))
     for _ in range(3):  # a's data, b's control-only reply: nods once anchored
         assert b.handle(FullRx(a.build(nod=True)))
@@ -224,9 +283,74 @@ def test_a_kept_field_change_goes_in_full(nodding):
         assert a.handle(a.nod_rx(r.nod[0]))
 
 
+@pytest.mark.hf_only("HF flat recommendation table and CPM nods")
+def test_cross_band_nods_and_bounds(nodding):
+    """The flat 0..52 recommendation table has no band fence: cross-band steps
+    within +-2 (fsk8r50-r1/2 <-> fsk32r62-r1/2 <-> qpsk-r1/5, and n10-qpsk-r1/5
+    <-> n10-qpsk-r1/3) nod directly; steps past the table end are rejected."""
+    from data2g.arq import modes as M
+
+    class FixedRecPolicy(AskingPolicy):
+        def recommend(self, station):
+            return self.idx, self.hint, self.reply
+
+    for src, dst in (("fsk8r50-r1/2", "fsk32r62-r1/2"),
+                     ("fsk32r62-r1/2", "qpsk-r1/5"),
+                     ("qpsk-r1/5", "fsk32r62-r1/2"),
+                     ("fsk32r62-r1/2", "fsk32r62-r2/3"),
+                     ("n10-qpsk-r1/5", "n10-qpsk-r1/3")):
+        r0, r1 = M.encode(src), M.encode(dst)
+        assert (r1 - r0) in N.REPLY_STEPS, (src, dst, r0, r1)
+        pa = FixedRecPolicy(random.Random(1), 0.0, ("fsk16r25-r1/2",), p_kept=0.0)
+        pb = FixedRecPolicy(random.Random(2), 0.0, ("fsk16r25-r1/2",), p_kept=0.0)
+        pb.idx = r0
+        a = L.Station(0, pa, master=True, nod=True, nod_peer=True)
+        b = L.Station(1, pb, nod=True, nod_peer=True)
+        a.write(payload(random.Random(3), 2000, "mixed"))
+        for _ in range(3):
+            assert b.handle(FullRx(a.build(nod=True)))
+            r = b.build(nod=True)
+            assert a.handle(FullRx(r))
+        assert b.handle(FullRx(a.build(nod=True)))
+        pb.idx = r1
+        r = b.build(nod=True)
+        assert r.nod is not None, (src, dst, r0, r1)
+        p = a.nod_payload(r.nod[0])
+        assert p is not None and F.Control.unpack([p]).core.recommend == r1
+        assert a.handle(a.nod_rx(r.nod[0])) and a.peer_recommend == r1
+
+    # Out-of-table step (+1 past the last valid HF mode 52) is rejected by nod_payload
+    pa = FixedRecPolicy(random.Random(1), 0.0, ("fsk16r25-r1/2",), p_kept=0.0)
+    pb = FixedRecPolicy(random.Random(2), 0.0, ("fsk16r25-r1/2",), p_kept=0.0)
+    pb.idx = len(M.RECOMMEND_TABLE) - 1
+    a = L.Station(0, pa, master=True, nod=True, nod_peer=True)
+    b = L.Station(1, pb, nod=True, nod_peer=True)
+    a.write(payload(random.Random(3), 2000, "mixed"))
+    for _ in range(2):
+        assert b.handle(FullRx(a.build(nod=True)))
+        assert a.handle(FullRx(b.build(nod=True)))
+    assert a.nod_payload(N.INDEX[("unchanged", 1, 0)]) is None
+
+
+def test_cpp_holds_nods_as_python(nodding, native, pure):
+    """#403: the C++ Station settles nods and holds them as Python's: the same
+    nod (or none) on every burst of a lossy exchange, the same fate counts."""
+    held = 0
+    for seed in range(8):
+        tp, tc = [], []
+        ap, bp, _ = run(seed, trace=tp)
+        ac, bc, _ = run(seed, station=native.arq.Station, trace=tc)
+        assert tp == tc, seed
+        for p, c in ((ap, ac), (bp, bc)):
+            assert (p.stats["nod_lost"], p.stats["nod_heard"]) == (c.stats["nod_lost"], c.stats["nod_heard"]), seed
+            held += p.stats["nod_lost"]
+    assert held > 5
+
+
 def test_cpp_detects_as_python(native, reference):
     """The C++ family is the Python one, and its detector decides the same
     (meaning and start; the score to rounding) on clean, weak and absent nods."""
+    from data2g import hfchannel as H
     family, detect = reference(N, "family"), reference(N, "detect")
     for key in ((0x1234ABCD, 1, 5, 2), (7, 0, 0, 7)):
         assert (np.asarray(native.arq.nod_family(*key)) == family(*key)).all()
@@ -237,7 +361,10 @@ def test_cpp_detects_as_python(native, reference):
     for trial in range(24):
         m = trial % N.M  # reserved meanings too
         x = np.concatenate([pad, N.waveform(fam[m]) if trial % 6 else np.zeros(N.span()), pad])
-        x = x + rng.normal(0, [0.3, 1.5, 2.5][trial % 3], len(x))
+        if trial % 4 == 3:  # fast fading: accepted on the square law's score alone (#400)
+            x = H.apply_channel(x, 0.0, fading_preset=H.ITU_PRESETS["hilat-d"], seed=trial)
+        else:
+            x = x + rng.normal(0, [0.3, 1.5, 2.5][trial % 3], len(x))
         lo, hi = (5700, 6300) if trial % 2 else (1200, 10800)  # +-0.6 s: nod.thr raised
         want, got = detect(x, lo, hi, 1.5, fam), native.arq.nod_detect(x, lo, hi, 1.5, fam)
         assert (want is None) == (got is None), (trial, want, got)

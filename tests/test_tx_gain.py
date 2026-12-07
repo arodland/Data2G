@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from data2g import codes, config
+from data2g import codes, config, front
 from data2g.arq import phy
 from data2g.arq.burst import Slot, TxBurst, ctl_mask, data_mask
 from data2g.arq.modes import MODES, is_cpm
@@ -38,6 +38,18 @@ def test_full_scale_is_a_fixed_gain_under_full_scale(name):
         assert 20 * np.log10(env.max()) > -(config.tx_regrowth_db(name) + 0.5)
 
 
+@pytest.mark.parametrize("name", ["qpsk-r1/2", "w48-256l-r5/8"])
+def test_front_sits_at_a_typical_burst_peak(name):
+    if not front.ENABLED:
+        pytest.skip("no universal front")
+    b = burst(name, 3, 1)
+    y = phy.full_scale(phy.tx_audio(b), b)
+    lead = front.ofdm_lead()
+    want = 10 ** ((config.tx_front_db(name) - config.tx_regrowth_db(name)) / 20)
+    env = dsp.envelope(y)  # the whole burst's, read inside the front (a slice's own edges ring)
+    assert abs(np.max(env[200:lead - 400]) - want) < 0.01 * want
+
+
 @pytest.mark.parametrize("name", ["qpsk-r1/2", "w48-256l-r5/8", "fsk32r62-r1/2"])
 @pytest.mark.parametrize("over", [1.06, 1.5])
 def test_the_limiter_keeps_samples_at_full_scale(name, over):
@@ -61,6 +73,7 @@ def test_every_hf_mode_is_measured():
     for name, spec in MODES.items():
         for cap in (0, 1, 2) if is_cpm(spec) else (0,):
             assert config.tx_regrowth_db(name, cap) is not None, name
+            assert config.tx_front_db(name, cap) <= config.tx_regrowth_db(name, cap)
 
 
 def test_nod_and_no_burst_keep_their_own_peak():

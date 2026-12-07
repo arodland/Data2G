@@ -101,8 +101,14 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-android-${{ env.QT_VERSION }}
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ccache-android
+          max-size: 500M
+          save: ${{ github.event_name == 'push' }}
       # Play rejects a version code it has seen, so a release derives one
-      # that increases with the version: X.Y.Z -> X*1000000 + Y*1000 + Z.
+      # that increases with the version (tools/version_code.sh).
       # The APK is signed with a debug key committed in the repo (password
       # "android"), so it installs, and each CI build installs over the last
       # one. It is public on purpose: it marks a test build. Play builds are
@@ -115,15 +121,15 @@ jobs:
           set -euo pipefail
           extra=()
           if [ -n "$VERSION" ]; then
-            IFS=. read -r X Y Z <<< "$VERSION"
-            extra+=(--version-code $((X * 1000000 + Y * 1000 + Z)))
+            extra+=(--version-code "$(tools/version_code.sh "$VERSION")")
           fi
           QT_ANDROID="$RUNNER_TEMP/Qt/$QT_VERSION/android_arm64_v8a" \
           QT_HOST="$RUNNER_TEMP/Qt/$QT_VERSION/gcc_64" \
           BUILD_DIR="$PWD/native/build-android" JOBS="$(nproc)" \
           ANDROID_DEBUG_KEYSTORE=native/android-app/ci-debug.keystore \
             tools/build_android.sh ${{ inputs.release && '--aab' || '' }} "${extra[@]}" \
-            -- -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps"
+            -- -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps" \
+               -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           echo "pkg=data2g-tnc${VERSION:+-$VERSION}" >> "$GITHUB_ENV"
       - name: Name the APK
         run: mv native/build-android/data2g-tnc.apk "${{ env.pkg }}-debug.apk"

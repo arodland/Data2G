@@ -7,6 +7,10 @@
 // at load).
 #pragma once
 
+#include <bit>
+#include <cstdint>
+#include <type_traits>
+
 // -DDATA2G_NO_SIMD_CLONES: the baseline code only (SSE2 here, 2 doubles a vector like NEON), for profiling what
 // a machine without the wider ISAs runs.
 #if defined(__x86_64__) && defined(__linux__) && defined(__GNUC__) && !defined(__SANITIZE_THREAD__) && !defined(DATA2G_NO_SIMD_CLONES)
@@ -15,3 +19,16 @@
 #else
 #define DATA2G_SIMD_CLONES
 #endif
+
+namespace data2g::simd {
+
+// Branch-free bitwise select for float / double: GCC turns ?: into branches under
+// -ftrapping-math and stops auto-vectorizing, whereas an integer mask vectorizes cleanly.
+template <typename T>
+inline T pick(bool cond, T a, T b) {
+    using U = std::conditional_t<sizeof(T) == 8, std::uint64_t, std::uint32_t>;
+    const U mask = -static_cast<U>(cond);
+    return std::bit_cast<T>((std::bit_cast<U>(a) & mask) | (std::bit_cast<U>(b) & ~mask));
+}
+
+}  // namespace data2g::simd

@@ -108,7 +108,8 @@ Darwin)
         mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
         cp "$BUILD_DIR/$main" "$app/Contents/MacOS/"
         cp "$PKG/data2g.icns" "$app/Contents/Resources/"
-        version="$(sed -n 's/^project(data2g_native VERSION \([0-9.]*\).*/\1/p' "$ROOT/native/CMakeLists.txt")"
+        version="$(sed -n 's/^set(DATA2G_VERSION "\([^"]*\)").*/\1/p' "$ROOT/native/CMakeLists.txt")"
+        version="${version%%-*}"  # Apple's bundle versions are numbers only
         sed -e "s|@MACOSX_BUNDLE_EXECUTABLE_NAME@|$main|" \
             -e "s|@MACOSX_BUNDLE_GUI_IDENTIFIER@|org.cleverdomain.data2g|" \
             -e "s|@MACOSX_BUNDLE_BUNDLE_NAME@|Data2G|" \

@@ -29,7 +29,7 @@ import numpy as np
 from scipy import signal
 from scipy.io import wavfile
 
-from data2g import codes, cpm, cwid, modem
+from data2g import codes, cpm, cwid, front, modem
 from data2g.arq import burst as B
 from data2g.arq import phy as PHY
 from data2g.arq.engine import receive_accept
@@ -124,9 +124,11 @@ def sequence(call: str, seed: int = 0, reps: int = 2, modes=None) -> tuple[np.nd
             bursts.append(dict(n=n, round=r, submode=name, family=family(spec), n_cw=len(b.slots), cap=b.cap,
                                start_s=start / FS, end_s=(start + len(x)) / FS,
                                # where the receiver puts the burst's start: OFDM's preamble, past its lead-in
-                               sync_s=(start + (0 if is_cpm(spec) else LEADIN_SAMPLES)) / FS,
+                               # (and past the universal front's head or front, data2g.front, if on)
+                               sync_s=(start + (front.cpm_lead(spec.grid) if is_cpm(spec)
+                                                else front.ofdm_lead() + LEADIN_SAMPLES)) / FS,
                                tx=b, audio=x))
-            parts += [np.zeros(lead), PHY.full_scale(x), np.zeros(int(GAP_S * FS))]  # at its own peak (the engine: up to ~0.7 dB under, #412)
+            parts += [np.zeros(lead), PHY.full_scale(x), np.zeros(int(GAP_S * FS))]  # at its own peak (the engine: up to ~0.6 dB under, #412)
             t += lead + len(x) + int(GAP_S * FS)
     parts.append(cwid.audio(cwid.id_text(call) + " SK"))
     return np.concatenate(parts), bursts
@@ -273,11 +275,26 @@ def genie_ofdm(r: dict, b: dict) -> dict:
     - per carrier and per frame SNR (band edges; the burst's head and tail)."""
     spec = r["spec"]
     clean = b["audio"] + np.random.default_rng(0).normal(0, 1e-4, len(b["audio"]))
-    rc = modem.receive(clean, known=dict(start=LEADIN_SAMPLES, cfo=0.0, spec=spec, n_cw=r["n_cw"]))
+    rc = modem.receive(clean, known=dict(start=front.ofdm_lead() + LEADIN_SAMPLES, cfo=0.0, spec=spec, n_cw=r["n_cw"]))
     Y, X = r["raw"], rc["raw"]
     n_f, _, nc = Y.shape
     kc = r["kc"]
     air = np.arange(n_f) + (0 if kc is None else (np.arange(n_f) >= kc))
+    if r.get("sc") is not None:
+        # Scattered pilots pack each frame's pilots into row 0 and data cells into rows 1..5:
+        # unpack back onto the on-air (symbol, carrier) grid so adjacent carriers and symbols align.
+        intra = modem._sc_intra_spec(nc) is not None
+        def _unpack(raw):
+            out = np.empty_like(raw)
+            for f in range(n_f):
+                P, _, Dc = modem.sc_frame_cells(nc, int(air[f]))
+                p_idx = P if intra else modem.sc_cells(nc)[3]
+                flat = out[f].reshape(-1)
+                flat[p_idx] = raw[f, 0]
+                flat[Dc] = raw[f, 1:].reshape(-1)
+            return out
+
+        Y, X = _unpack(Y), _unpack(X)
     ti = (air[:, None] * SYMS_PER_FRAME + np.arange(SYMS_PER_FRAME)).ravel()  # symbol index on air
     Y, X = Y.reshape(-1, nc), X.reshape(-1, nc)
     H = Y / X

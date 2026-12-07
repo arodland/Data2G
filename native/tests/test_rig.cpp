@@ -276,6 +276,7 @@ void test_a_superseded_worker_does_not_publish() {
         }
         check::equal(pub.frequency_count(), std::size_t{0},
                      "rig/stale: a stopped session publishes nothing");
+        check::is_true(controller.wait_for_shutdown(5.0), "rig/stale: worker exited");
     }
 }
 
@@ -406,6 +407,7 @@ void test_polling_publishes_frequency_and_status() {
     check::is_true(pub.saw_status_containing("Fake Rig"),
                    "rig/poll: and the rig announces itself on connecting");
     controller.stop();
+    check::is_true(controller.wait_for_shutdown(5.0), "rig/poll: worker exited");
 }
 
 void test_a_rig_that_cannot_be_opened_reports_and_stops() {
@@ -435,6 +437,7 @@ void test_a_rig_that_cannot_be_opened_reports_and_stops() {
     check::equal(pub.frequency_count(), std::size_t{0},
                  "rig/open: nothing is published for a rig that never opened");
     controller.stop();
+    check::is_true(controller.wait_for_shutdown(5.0), "rig/open: worker exited");
     check::is_true(pub.saw_status_containing("/dev/nope"),
                    "rig/open: the operator is told which device failed");
 }
@@ -477,6 +480,7 @@ void test_polling_pauses_while_transmitting() {
     check::is_true(on_idx + 1 < calls.size() && calls[on_idx + 1] == "ptt-off",
                    "rig/pause: no poll slipped in between key and unkey");
     controller.stop();
+    check::is_true(controller.wait_for_shutdown(5.0), "rig/pause: worker exited");
 }
 
 void test_ptt_function_pauses_polling_while_keyed() {
@@ -507,6 +511,7 @@ void test_ptt_function_pauses_polling_while_keyed() {
     check::is_true(pub.wait_for_frequency_count(polls_after_over + 1),
                    "rig/interlock: polling resumes after the unkey");
     controller.stop();
+    check::is_true(controller.wait_for_shutdown(5.0), "rig/interlock: worker exited");
 }
 
 void test_destruction_stops_a_running_controller() {
@@ -578,6 +583,7 @@ void test_exit_releases_ptt_only_if_the_rig_was_keyed() {
         check::is_true(!c.keyed_since_open(), "exit/unopened: not keyed since open");
         check::is_true(offs(probe->call_log()) == 0, "exit/unopened: no PTT off sent");
         c.stop();
+        check::is_true(c.wait_for_shutdown(5.0), "exit/unopened: worker exited");
     }
     // (b) opens, never keyed: no PTT off
     {
@@ -594,6 +600,7 @@ void test_exit_releases_ptt_only_if_the_rig_was_keyed() {
         check::is_true(reports.empty() && probe->call_log() == std::vector<std::string>{"open"},
                        "exit/idle: opened, never keyed: no PTT off");
         c.stop();
+        check::is_true(c.wait_for_shutdown(5.0), "exit/idle: worker exited");
     }
     // (c) keyed at least once: PTT off on exit, mid-over or after it
     {
@@ -615,6 +622,7 @@ void test_exit_releases_ptt_only_if_the_rig_was_keyed() {
         check::is_true(offs(probe->call_log()) == 2, "exit/keyed: and after the over");
         check::is_true(reports.empty(), "exit/keyed: no warnings");
         c.stop();
+        check::is_true(c.wait_for_shutdown(5.0), "exit/keyed: worker exited");
     }
 }
 
