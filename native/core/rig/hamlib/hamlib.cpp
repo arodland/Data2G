@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -19,6 +20,7 @@
 #include <vector>
 
 #include "rig/cm108.hpp"
+#include "rig/ptt_switch.hpp"
 
 namespace data2g::rig {
 
@@ -149,10 +151,19 @@ public:
     void open() override {
         load_backends_once();
         if (rig_ != nullptr) return;
-        // Before rig_init: a CM108 that can't be found throws with nothing to clean up.
-        if (config_.ptt_method == PttMethod::Cm108) cm108_device_ = resolve_cm108_device(config_.ptt_device);
-        rig_ = rig_init(static_cast<rig_model_t>(config_.model));
-        if (rig_ == nullptr) throw RigError("Hamlib does not know rig model " + std::to_string(config_.model));
+        keying_ = keying(config_, cat_serial(config_.model));
+        // Before rig_init: a CM108 that can't be found, or a PTT line of our
+        // own that won't open, throws with nothing to clean up.
+        if (config_.ptt_method == PttMethod::Cm108 && keying_ == Keying::Hamlib)
+            cm108_device_ = resolve_cm108_device(config_.cm108_device);
+        if (keying_ == Keying::Own) switch_ = make_ptt_switch(config_);
+        // No CAT, and Hamlib keys (a CM108 on Linux): its dummy rig.
+        const int model = config_.model == MODEL_NONE ? MODEL_DUMMY : config_.model;
+        rig_ = rig_init(static_cast<rig_model_t>(model));
+        if (rig_ == nullptr) {
+            switch_.reset();
+            throw RigError("Hamlib does not know rig model " + std::to_string(config_.model));
+        }
         // Tokens, not the port structs: those are Hamlib internals (IN_HAMLIB).
         if (!config_.device.empty()) set_conf("rig_pathname", config_.device);
         if (config_.baud > 0) set_conf("serial_speed", std::to_string(config_.baud));
@@ -166,11 +177,12 @@ public:
         if (rc != RIG_OK) {
             std::string msg = hamlib_error("could not open the rig", rc);
             // Hamlib opens the PTT port last and says only "I/O error": name the likely cause.
-            if (config_.ptt_method == PttMethod::Cm108 && rc == -RIG_EIO)
+            if (config_.ptt_method == PttMethod::Cm108 && CM108_KEYED_BY_HAMLIB && rc == -RIG_EIO)
                 msg += "; if that is the CM108's " + cm108_device_ +
                        ", check that it can be opened for writing (a udev rule; see the User's Guide)";
             rig_cleanup(rig_);
             rig_ = nullptr;
+            switch_.reset();
             throw RigError(msg);
         }
         open_ = true;
@@ -179,6 +191,7 @@ public:
 
     void close() noexcept override {
         if (rig_ == nullptr) return;
+        switch_.reset();  // releases the line
         if (open_) rig_close(rig_);
         open_ = false;
         rig_cleanup(rig_);
@@ -187,6 +200,10 @@ public:
 
     void set_ptt(bool on) override {
         require_open();
+        if (switch_) {
+            switch_->set(on);
+            return;
+        }
         // RIG_PTT_ON, not ON_MIC: on a MICDATA rig they differ (TX vs TX0).
         const ptt_t key = config_.ptt_audio == PttAudio::Data && config_.ptt_method == PttMethod::Cat ? RIG_PTT_ON_DATA : RIG_PTT_ON;
         const int rc = reconnecting([&] { return rig_set_ptt(rig_, RIG_VFO_CURR, on ? key : RIG_PTT_OFF); });
@@ -195,6 +212,7 @@ public:
 
     double frequency_hz() override {
         require_open();
+        if (config_.model == MODEL_NONE) throw RigError("no CAT rig: the dial frequency is unknown");
         freq_t freq = 0;
         const int rc = reconnecting([&] { return rig_get_freq(rig_, RIG_VFO_CURR, &freq); });
         if (rc != RIG_OK) throw RigError(hamlib_error("could not read frequency", rc));
@@ -207,12 +225,19 @@ public:
         const auto model = static_cast<rig_model_t>(config_.model);
         const char* mfg = rig_get_caps_cptr(model, RIG_CAPS_MFG_NAME_CPTR);
         const char* name = rig_get_caps_cptr(model, RIG_CAPS_MODEL_NAME_CPTR);
-        std::string out = mfg && name ? std::string(mfg) + " " + name : "model " + std::to_string(config_.model);
-        if (!config_.device.empty()) out += " at " + config_.device;
-        if (config_.ptt_method == PttMethod::Cm108)
-            out += ", PTT on GPIO" + std::to_string(config_.ptt_gpio) + " of " +
-                   (cm108_device_.empty() ? std::string("a CM108") : cm108_device_);
-        return out;
+        std::string out;
+        if (config_.model != MODEL_NONE) {
+            out = mfg && name ? std::string(mfg) + " " + name : "model " + std::to_string(config_.model);
+            if (!config_.device.empty()) out += " at " + config_.device;
+        }
+        const auto ptt = [&](const std::string& what) { out += (out.empty() ? "PTT on " : ", PTT on ") + what; };
+        if (config_.ptt_method == PttMethod::Cm108) {
+            const std::string& dev = !cm108_device_.empty() ? cm108_device_ : config_.cm108_device;
+            ptt("GPIO" + std::to_string(config_.ptt_gpio) + " of " + (dev.empty() ? std::string("a CM108") : dev));
+        }
+        if (keying_ == Keying::Own && (config_.ptt_method == PttMethod::Dtr || config_.ptt_method == PttMethod::Rts))
+            ptt(std::string(config_.ptt_method == PttMethod::Dtr ? "DTR" : "RTS") + " of " + config_.ptt_device);
+        return out.empty() ? std::string("no CAT rig") : out;
     }
 
 private:
@@ -258,13 +283,23 @@ private:
             case Handshake::Hardware: set_conf("serial_handshake", "Hardware"); break;
             case Handshake::Default: break;
         }
-        for (const auto& [state, token] : {std::pair{config_.dtr, "dtr_state"}, std::pair{config_.rts, "rts_state"}}) {
+        // The holds are the PTT port's when we key DTR/RTS on a port of its
+        // own; on the CAT port Hamlib keys, the PTT's own line is its to set.
+        const bool serial_ptt = config_.ptt_method == PttMethod::Dtr || config_.ptt_method == PttMethod::Rts;
+        if (serial_ptt && keying_ == Keying::Own) return;
+        for (const auto& [state, token, line] : {std::tuple{config_.dtr, "dtr_state", PttMethod::Dtr},
+                                                 std::tuple{config_.rts, "rts_state", PttMethod::Rts}}) {
+            if (serial_ptt && config_.ptt_method == line) continue;
             if (state == LineState::High) set_conf(token, "ON");
             if (state == LineState::Low) set_conf(token, "OFF");
         }
     }
 
     void apply_ptt_settings() {
+        if (keying_ == Keying::Own) {  // open() keys it with switch_
+            set_conf("ptt_type", "None");
+            return;
+        }
         switch (config_.ptt_method) {
             case PttMethod::Vox: set_conf("ptt_type", "None"); break;
             // Always RIGMICDATA: "RIG" would downgrade ON_DATA to plain mic
@@ -320,7 +355,9 @@ private:
     }
 
     HamlibConfig config_;
-    std::string cm108_device_;  // PttMethod::Cm108: the hidraw device open() resolved
+    Keying keying_ = Keying::None;
+    std::string cm108_device_;  // PttMethod::Cm108 keyed by Hamlib: the HID device open() resolved
+    std::unique_ptr<PttSwitch> switch_;  // Keying::Own: a PTT line Hamlib doesn't key
     RIG* rig_ = nullptr;
     bool open_ = false;
 };
@@ -417,6 +454,20 @@ bool supports_ptt_audio_source(int model) {
 
 std::unique_ptr<RigBackend> make_hamlib_backend(const HamlibConfig& config) {
     return std::make_unique<HamlibBackend>(config);
+}
+
+bool cat_serial(int model) {
+    if (model == MODEL_NONE) return false;
+    load_backends_once();
+    return rig_get_caps_int(static_cast<rig_model_t>(model), RIG_CAPS_PORT_TYPE) == RIG_PORT_SERIAL;
+}
+
+std::unique_ptr<RigBackend> make_rig_backend(const HamlibConfig& config) {
+    if (config.model == MODEL_NONE) {
+        if (config.ptt_method == PttMethod::Vox) return nullptr;
+        if (keying(config, false) == Keying::Own) return make_ptt_only_backend(config);
+    }
+    return make_hamlib_backend(config);
 }
 
 std::string hamlib_version() {

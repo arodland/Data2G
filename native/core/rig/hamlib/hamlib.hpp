@@ -29,6 +29,16 @@ std::optional<RigModel> model_info(int model);
 
 std::unique_ptr<RigBackend> make_hamlib_backend(const HamlibConfig& config);
 
+// The backend for `config`: Hamlib for a CAT rig (with our own PTT line
+// beside it when keying() says so); with no CAT, our own PTT line alone, or
+// Hamlib's dummy rig for a CM108 Hamlib keys (Linux). nullptr: no CAT and
+// no PTT, nothing to open.
+std::unique_ptr<RigBackend> make_rig_backend(const HamlibConfig& config);
+
+// Whether `model`'s CAT port is serial (false for MODEL_NONE and models
+// Hamlib does not know), for keying().
+bool cat_serial(int model);
+
 // What the model's backend would configure a serial port with (struct
 // rig_caps; baud is serial_rate_max, as rig_init takes it), for the bridged
 // path (rig/bridged.hpp), where Hamlib never opens the port. 9600 8-N-1 for

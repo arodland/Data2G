@@ -13,6 +13,9 @@
 
 namespace data2g::rig {
 
+// No CAT rig: PTT only (DTR/RTS on a port of its own, a CM108) or none at
+// all. Hamlib's RIG_MODEL_NONE, which no backend answers to.
+inline constexpr int MODEL_NONE = 0;
 inline constexpr int MODEL_DUMMY = 1;
 inline constexpr int MODEL_NET_RIGCTL = 2;
 
@@ -44,7 +47,8 @@ struct RigModel {
 
 // Vox: do not key at all (the rig keys on its own audio). Cm108: a GPIO pin
 // of a CM108-family USB sound chip (the TOADs DI, the DRA series and many other
-// interfaces), through its HID device: Hamlib's RIG_PTT_CM108, Linux only.
+// interfaces), through its HID device: Hamlib's RIG_PTT_CM108 on Linux, our
+// own Cm108Gpio on Windows and macOS (rig/cm108.hpp). Not on Android.
 enum class PttMethod { Vox, Cat, Dtr, Rts, Cm108 };
 // Which input CAT keying selects on a rig with two (RIG_PTT_RIG_MICDATA).
 enum class PttAudio { Mic, Data };
@@ -104,8 +108,10 @@ static_assert(detail::distinct(DATA_BITS_NAMES) && detail::distinct(STOP_BITS_NA
               detail::distinct(HANDSHAKE_NAMES) && detail::distinct(LINE_STATE_NAMES) && detail::distinct(PTT_METHOD_NAMES) &&
               detail::distinct(PTT_AUDIO_NAMES) && detail::distinct(RIG_MODE_NAMES));
 
+// The radio's rig settings: the CAT rig (Hamlib), if any, and how PTT is
+// keyed. rig/ptt_switch.hpp's keying() says who keys.
 struct HamlibConfig {
-    int model = MODEL_NET_RIGCTL;
+    int model = MODEL_NET_RIGCTL;  // MODEL_NONE: no CAT
     // Serial device, or "host:port" for MODEL_NET_RIGCTL. Empty: Hamlib's default.
     std::string device = "localhost:4532";
     int baud = 0;  // 0: the backend's default
@@ -113,14 +119,18 @@ struct HamlibConfig {
     StopBits stop_bits = StopBits::Default;
     Parity parity = Parity::Default;
     Handshake handshake = Handshake::Default;
+    // Held for the session on the port the PTT line is on when PTT is DTR or
+    // RTS (the PTT's own line is left to the keying), else on the CAT port.
     LineState dtr = LineState::Default;
     LineState rts = LineState::Default;
 
     PttMethod ptt_method = PttMethod::Cat;
     PttAudio ptt_audio = PttAudio::Mic;
-    // DTR/RTS: keying on another port; empty: the CAT device.
-    // Cm108: the chip's HID device (/dev/hidraw3); empty: the only CM108 found.
+    // DTR/RTS: the port whose line keys; empty: the CAT device.
     std::string ptt_device;
+    // Cm108: the chip, by its Cm108Device::id (the USB port; a path also
+    // does); empty: the only CM108 found.
+    std::string cm108_device;
     // Cm108: the GPIO pin that keys, as the chip's datasheet numbers them
     // (GPIO1..GPIO8). 3 is the one nearly every interface wires to PTT.
     int ptt_gpio = DEFAULT_CM108_GPIO;

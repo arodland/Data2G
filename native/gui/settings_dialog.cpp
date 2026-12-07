@@ -1,17 +1,22 @@
 #include "settings_dialog.hpp"
 
 #include <QCheckBox>
+#include <QAbstractItemView>
 #include <QComboBox>
 #include <QCompleter>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFileDialog>
+#include <QFocusEvent>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -19,6 +24,7 @@
 #include <QSettings>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStandardItemModel>
 #include <QTabWidget>
 #include <QThread>
 #include <QVBoxLayout>
@@ -93,6 +99,8 @@ QWidget* row(std::initializer_list<QWidget*> ws) {
 
 // A tab page that scrolls, so the dialog fits a short screen (768 pixels, #170).
 // QScrollArea's own hint is capped well short of the page; this one asks for all of it.
+// It scrolls only vertically: rows come and go, so it keeps its minimum width at
+// the page's, and the dialog's layout widens the window to suit.
 class Scroll : public QScrollArea {
 public:
     explicit Scroll(QWidget* page) {
@@ -101,7 +109,24 @@ public:
         setFrameShape(QFrame::NoFrame);
     }
     QSize sizeHint() const override { return widget()->sizeHint() + QSize(verticalScrollBar()->sizeHint().width(), 0); }
+
+protected:
+    bool eventFilter(QObject* o, QEvent* e) override {  // QScrollArea filters its widget's events already
+        const bool out = QScrollArea::eventFilter(o, e);
+        if (o == widget() && (e->type() == QEvent::LayoutRequest || e->type() == QEvent::Show || e->type() == QEvent::StyleChange))
+            setMinimumWidth(widget()->minimumSizeHint().width() + verticalScrollBar()->sizeHint().width());
+        return out;
+    }
 };
+
+// A list of names from elsewhere (devices, radios): it takes the width there
+// is and cuts a long one short, where by default the longest would set the window's.
+void elide(QComboBox* c) {
+    constexpr int MIN_CHARS = 24;
+    c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    c->setMinimumContentsLength(MIN_CHARS);
+    c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
 
 void set_row_visible(QFormLayout* form, QWidget* field, bool visible) {
     field->setVisible(visible);
@@ -351,7 +376,7 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     top->addLayout(choose);
     interface_ = new QComboBox;
     interface_->setObjectName(QStringLiteral("interface"));
-    interface_->addItem(tr("Sound card + Hamlib"), false);
+    interface_->addItem(tr("Sound card"), false);
     interface_->addItem(tr("TCI"), true);
     interface_->setCurrentIndex(a.tci ? 1 : 0);
     choose->addRow(tr("Radio interface"), interface_);
@@ -369,9 +394,11 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     auto* audio = audio_form_ = new QFormLayout(audio_box);
     input_ = new QComboBox;
     fill_devices(input_, inputs, a.input_device);
+    elide(input_);
     audio->addRow(tr("Input"), input_);
     output_ = new QComboBox;
     fill_devices(output_, outputs, a.output_device);
+    elide(output_);
     audio->addRow(tr("Output"), output_);
     rate_ = new QComboBox;
     for (int r : {8000, 16000, 24000, 32000, 48000, 96000}) rate_->addItem(QString::number(r), r);
@@ -390,27 +417,36 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     if (!a.audio_io.empty())
         audio->addRow(new QLabel(tr("Audio is --audio-io %1 for this run.").arg(qs(a.audio_io))));
 
-    hamlib_box_ = box(tr("Hamlib"));
+    hamlib_box_ = box(tr("Rig control (CAT)"));
     hamlib_box_->setObjectName(QStringLiteral("hamlib"));
     auto* form = rig_form_ = new QFormLayout(hamlib_box_);
-    rig_on_ = new QCheckBox(tr("Use rig control (PTT through Hamlib)"));
-    rig_on_->setChecked(a.rig);
-    form->addRow(rig_on_);
 
     // Editable: the list may be missing (no Hamlib) or lack a saved model,
     // and the number must still be typeable and survive a round trip.
+    // "None" first: PTT only (a serial line or a CM108), or VOX.
     rig_model_ = new QComboBox;
+    rig_model_->setObjectName(QStringLiteral("rig_model"));
     rig_model_->setEditable(true);
     rig_model_->setInsertPolicy(QComboBox::NoInsert);
+    rig_model_->addItem(tr("None (no CAT)"), rig::MODEL_NONE);
 #ifdef DATA2G_HAVE_RIG
     for (const rig::RigModel& m : rig::list_models())
         rig_model_->addItem(tr("%1 (%2)").arg(qs(m.label())).arg(m.model), m.model);
 #endif
     // 300-odd "<mfg> <model>" entries: match what is typed anywhere ("7300").
+    // Entering the box empties it and lists them all (open_rig_search).
+    constexpr int SEARCH_ROWS = 15;
+    rig_model_->completer()->setCompletionMode(QCompleter::PopupCompletion);
+    rig_model_->completer()->setMaxVisibleItems(SEARCH_ROWS);
+    rig_model_->completer()->popup()->installEventFilter(this);
+    rig_model_->lineEdit()->installEventFilter(this);
+    rig_model_->installEventFilter(this);  // the line edit's focus and keys come through here
     rig_model_->completer()->setCaseSensitivity(Qt::CaseInsensitive);
     rig_model_->completer()->setFilterMode(Qt::MatchContains);
-    if (const int i = rig_model_->findData(a.rig_model); i >= 0) rig_model_->setCurrentIndex(i);
-    else rig_model_->setEditText(QString::number(a.rig_model));
+    picked_model_ = a.rig ? a.rig_model : rig::MODEL_NONE;  // no rig at all: no CAT and no PTT
+    if (const int i = rig_model_->findData(picked_model_); i >= 0) rig_model_->setCurrentIndex(i);
+    else rig_model_->setEditText(QString::number(picked_model_));
+    elide(rig_model_);
     form->addRow(tr("Rig"), rig_model_);
 
     rig_device_ = new QLineEdit(qs(a.rig_device));
@@ -425,34 +461,14 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     stop_bits_ = choice("rig_stop_bits", a.rig_stop_bits, {tr("Default")});
     parity_ = choice("rig_parity", a.rig_parity, {tr("Default"), tr("None"), tr("Odd"), tr("Even")});
     handshake_ = choice("rig_handshake", a.rig_handshake, {tr("Default"), tr("None"), tr("XON/XOFF"), tr("Hardware")});
-    const QStringList levels = {tr("Default"), tr("High"), tr("Low")};
-    dtr_ = choice("rig_dtr", a.rig_dtr, levels);
-    rts_ = choice("rig_rts", a.rig_rts, levels);
     serial_row_ = row({new QLabel(tr("Baud")), baud_, new QLabel(tr("Data")), data_bits_, new QLabel(tr("Stop")), stop_bits_});
     form->addRow(tr("Serial"), serial_row_);
     serial_row2_ = row({new QLabel(tr("Parity")), parity_, new QLabel(tr("Handshake")), handshake_});
     form->addRow(QString(), serial_row2_);
-    lines_row_ = row({new QLabel(tr("DTR")), dtr_, new QLabel(tr("RTS")), rts_});
-    lines_row_->setToolTip(tr("Held for the whole session: how an interface powered from the control lines stays fed"));
-    form->addRow(tr("Control lines"), lines_row_);
-
-    ptt_method_ = choice("ptt_method", a.ptt_method, {tr("VOX"), tr("CAT"), tr("DTR"), tr("RTS"), tr("CM108 GPIO")});
-    ptt_device_ = new QLineEdit(qs(a.ptt_device));
-    ptt_gpio_ = spin(1, rig::MAX_CM108_GPIO, a.ptt_gpio);
-    ptt_gpio_->setPrefix(tr("GPIO"));
-    ptt_gpio_->setToolTip(tr("The CM108's pin that keys the radio: GPIO3 on the TOADs DI and most interfaces"));
-    form->addRow(tr("PTT"), row({ptt_method_, new QLabel(tr("Port")), ptt_device_, ptt_gpio_}));
-    ptt_audio_ = choice("ptt_audio", a.ptt_audio, {tr("Mic / front"), tr("Data / rear")});
-    form->addRow(tr("Transmit audio"), ptt_audio_);
-    auto* note = new QLabel(tr("VOX: never key (the rig keys on the audio). DTR and RTS may use another port. "
-                               "CM108 GPIO: a pin of a CM108 USB sound interface such as the TOADs DI (Linux); "
-                               "the port is its /dev/hidrawN, found by itself when only one is plugged in. "
-                               "Transmit audio: the input CAT keying selects, on rigs with two."));
-    note->setWordWrap(true);
-    form->addRow(note);
     timeout_ = spin(1, 60000, a.rig_timeout_ms, tr(" ms"));
     retries_ = spin(0, 10, a.rig_retries);
-    form->addRow(tr("Hamlib"), row({new QLabel(tr("Timeout")), timeout_, new QLabel(tr("Retries")), retries_}));
+    hamlib_row_ = row({new QLabel(tr("Timeout")), timeout_, new QLabel(tr("Retries")), retries_});
+    form->addRow(tr("Hamlib"), hamlib_row_);
     poll_ = new QDoubleSpinBox;
     poll_->setRange(0.0, 3600.0);
     poll_->setDecimals(1);
@@ -464,24 +480,63 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     rig_debug_ = new QCheckBox(tr("Hamlib's trace in the log"));
     rig_debug_->setChecked(a.rig_debug);
     form->addRow(rig_debug_);
-
-#ifdef DATA2G_HAVE_RIG
     // They act at once, on a radio that may be on an antenna. The running
     // station holds the rig, so a serial one may report busy here.
     test_cat_ = new QPushButton(tr("Test CAT"));
-    test_ptt_ = new QPushButton(tr("Test PTT (0.5 s)"));
     connect(test_cat_, &QPushButton::clicked, this, [this] { test_rig(false); });
+    form->addRow(test_cat_);
+
+    ptt_box_ = box(tr("PTT"));
+    ptt_box_->setObjectName(QStringLiteral("ptt"));
+    auto* pf = ptt_form_ = new QFormLayout(ptt_box_);
+    ptt_method_ = choice("ptt_method", a.rig ? a.ptt_method : "vox", {tr("None (VOX)"), tr("CAT"), tr("DTR"), tr("RTS"), tr("CM108")});
+    ptt_method_->setObjectName(QStringLiteral("ptt_method"));
+    ptt_method_->setToolTip(tr("None: never key (the rig keys on the audio). CAT: a command to the rig above. "
+                               "DTR, RTS: a serial port's control line. CM108: a GPIO pin of a CM108 USB sound "
+                               "interface (DRA, AIOC, TOADs DI...)"));
+    pf->addRow(tr("Keyed by"), ptt_method_);
+    ptt_device_ = new QLineEdit(qs(a.ptt_device));
+    ptt_device_->setObjectName(QStringLiteral("ptt_device"));
+    pf->addRow(tr("Port"), ptt_device_);
+    const QStringList levels = {tr("Neither"), tr("High"), tr("Low")};
+    dtr_ = choice("rig_dtr", a.rig_dtr, levels);
+    rts_ = choice("rig_rts", a.rig_rts, levels);
+    dtr_label_ = new QLabel(tr("DTR"));
+    rts_label_ = new QLabel(tr("RTS"));
+    lines_row_ = row({dtr_label_, dtr_, rts_label_, rts_});
+    lines_row_->setToolTip(tr("Held for the whole session, on the PTT port (DTR/RTS PTT) or else the CAT port: "
+                              "how an interface powered from the control lines stays fed"));
+    pf->addRow(tr("Hold"), lines_row_);
+    cm108_ = new QComboBox;
+    cm108_->setObjectName(QStringLiteral("cm108_device"));
+    cm108_->setToolTip(tr("Saved by the USB port it is plugged into"));
+    fill_cm108(qs(a.cm108_device));
+    auto* rescan = new QPushButton(tr("Refresh"));
+    rescan->setObjectName(QStringLiteral("cm108_refresh"));
+    rescan->setToolTip(tr("List the CM108 interfaces plugged in now"));
+    connect(rescan, &QPushButton::clicked, this, [this] { fill_cm108(cm108_->currentData().toString()); });
+    cm108_row_ = row({cm108_, rescan});
+    elide(cm108_);
+    static_cast<QHBoxLayout*>(cm108_row_->layout())->setStretchFactor(cm108_, 1);
+    pf->addRow(tr("Interface"), cm108_row_);
+    ptt_gpio_ = spin(1, rig::MAX_CM108_GPIO, a.ptt_gpio);
+    ptt_gpio_->setPrefix(tr("GPIO"));
+    ptt_gpio_->setToolTip(tr("The CM108's pin that keys the radio: GPIO3 on nearly every interface"));
+    pf->addRow(tr("Pin"), ptt_gpio_);
+    ptt_audio_ = choice("ptt_audio", a.ptt_audio, {tr("Mic / front"), tr("Data / rear")});
+    ptt_audio_->setToolTip(tr("The input CAT keying selects, on rigs with two"));
+    pf->addRow(tr("Transmit audio"), ptt_audio_);
+    test_ptt_ = new QPushButton(tr("Test PTT (0.5 s)"));
     connect(test_ptt_, &QPushButton::clicked, this, [this] { test_rig(true); });
-    auto* tests = new QHBoxLayout;
-    tests->addStretch();
-    tests->addWidget(test_cat_);
-    tests->addWidget(test_ptt_);
-    tests->addStretch();
-    form->addRow(tests);
+    pf->addRow(test_ptt_);
+#ifndef DATA2G_HAVE_RIG
+    test_cat_->setEnabled(false);
+    test_ptt_->setEnabled(false);
 #endif
+    had_cat_ = rig_model() != rig::MODEL_NONE;
 
     // both interfaces
-    auto* tx = new QFormLayout(box(tr("Transmit")));
+    auto* tx = tx_form_ = new QFormLayout(box(tr("Transmit")));
     rig_mode_ = choice("rig_mode", a.rig_mode, {tr("None"), tr("USB"), tr("Data/Pkt")});
     tx->addRow(tr("Mode on connect"), rig_mode_);
     ptt_on_ = spin(0, 2000, a.ptt_on_delay_ms, tr(" ms"));
@@ -496,35 +551,93 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
 
     connect(interface_, &QComboBox::currentIndexChanged, this, [this] { sync_interface(); });
     sync_interface();
-    connect(rig_model_, &QComboBox::currentTextChanged, this, [this] { sync_rig(); });
+    // Picks, not what is typed on the way to one. activated too: picking the
+    // current item again (over a half-typed search) doesn't change the index.
+    const auto picked = [this](int i) {
+        if (i >= 0) picked_model_ = rig_model_->itemData(i).toInt();
+        sync_rig();
+    };
+    connect(rig_model_, &QComboBox::currentIndexChanged, this, picked);
+    connect(rig_model_, &QComboBox::activated, this, picked);
     connect(ptt_method_, &QComboBox::currentIndexChanged, this, [this] { sync_rig(); });
     sync_rig();
     return page;
 }
 
 int SettingsDialog::rig_model() const {
-    // An item carries its number; typed text is a label, a bare number, or a
-    // label ending "(N)".
+    // An item carries its number; typed text is a label, a bare number (one
+    // Hamlib knows, if it's here to ask: "7300" is a search), or a label ending
+    // "(N)". Anything else is a search: the rig is still the last one picked.
     const QString text = rig_model_->currentText().trimmed();
-    if (const int i = rig_model_->findText(text); i >= 0) return rig_model_->itemData(i).toInt();
+    if (const int i = rig_model_->findText(text, Qt::MatchFixedString); i >= 0) return rig_model_->itemData(i).toInt();
     bool ok = false;
-    if (const int n = text.toInt(&ok); ok) return n;
+    const bool listed = rig_model_->count() > 1;  // more than "None"
+    if (const int n = text.toInt(&ok); ok) return !listed || rig_model_->findData(n) >= 0 ? n : picked_model_;
     const int open = text.lastIndexOf(QLatin1Char('(')), close = text.lastIndexOf(QLatin1Char(')'));
     if (open >= 0 && close > open)
         if (const int n = text.mid(open + 1, close - open - 1).toInt(&ok); ok) return n;
-    return base_.rig_model;
+    return picked_model_;
+}
+
+QString SettingsDialog::picked_label() const {
+    const int i = rig_model_->findData(picked_model_);
+    return i >= 0 ? rig_model_->itemText(i) : QString::number(picked_model_);
+}
+
+// The rig box, entered: emptied, with the rig as its placeholder and every rig
+// listed under it. Not over a search under way.
+void SettingsDialog::open_rig_search() {
+    const QString text = rig_model_->currentText();
+    if (!text.isEmpty() && text != picked_label()) return;
+    rig_model_->lineEdit()->setPlaceholderText(picked_label());
+    rig_model_->clearEditText();
+    rig_model_->completer()->setCompletionPrefix(QString());
+    rig_model_->completer()->complete();
+}
+
+// ...and left: the rig picked, or the one there was.
+void SettingsDialog::close_rig_search(bool take_typed) {
+    if (take_typed) picked_model_ = rig_model();
+    rig_model_->setEditText(picked_label());
+    rig_model_->lineEdit()->setPlaceholderText(QString());
+    sync_rig();
+}
+
+bool SettingsDialog::eventFilter(QObject* o, QEvent* e) {
+    const auto escape = [e] { return e->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape; };
+    if (o == rig_model_->lineEdit() && e->type() == QEvent::MouseButtonRelease) {
+        if (static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton)
+            QMetaObject::invokeMethod(this, &SettingsDialog::open_rig_search, Qt::QueuedConnection);
+    } else if (o == rig_model_ && e->type() == QEvent::FocusIn) {
+        const auto why = static_cast<QFocusEvent*>(e)->reason();  // a click opens it on release, above
+        if (why == Qt::TabFocusReason || why == Qt::BacktabFocusReason || why == Qt::ShortcutFocusReason)
+            QMetaObject::invokeMethod(this, &SettingsDialog::open_rig_search, Qt::QueuedConnection);
+    } else if (o == rig_model_ && e->type() == QEvent::FocusOut) {
+        const auto why = static_cast<QFocusEvent*>(e)->reason();  // its own list, or another window: not left
+        if (why != Qt::PopupFocusReason && why != Qt::ActiveWindowFocusReason) close_rig_search(true);
+    } else if (o == rig_model_ && escape() && rig_model_->currentText() != picked_label()) {
+        close_rig_search(false);
+        return true;  // the next one closes the dialog
+    } else if (o == rig_model_->completer()->popup() && escape()) {
+        close_rig_search(false);  // the completer hides its list
+    }
+    return QDialog::eventFilter(o, e);
 }
 
 void SettingsDialog::sync_interface() {
     const bool tci = interface_->currentData().toBool();
     tci_box_->setVisible(tci);
     hamlib_box_->setVisible(!tci);
+    ptt_box_->setVisible(!tci);
     set_row_visible(audio_form_, input_, !tci);
     set_row_visible(audio_form_, output_, !tci);
+    sync_rig();
 }
 
+// CAT and PTT are separate choices; each shows only what it needs.
 void SettingsDialog::sync_rig() {
     const int model = rig_model();
+    const bool cat = model != rig::MODEL_NONE;
     // Without Hamlib to ask: model 2 is a network client, anything else may be serial.
     rig::PortType port = model == rig::MODEL_NET_RIGCTL ? rig::PortType::Network : rig::PortType::Serial;
     bool micdata = false;
@@ -532,30 +645,51 @@ void SettingsDialog::sync_rig() {
     if (const auto info = rig::model_info(model)) port = info->port;
     micdata = rig::supports_ptt_audio_source(model);
 #endif
-    const bool serial = port == rig::PortType::Serial;
-    set_row_visible(rig_form_, rig_device_, port != rig::PortType::None);
+    const bool serial = cat && port == rig::PortType::Serial;
+    set_row_visible(rig_form_, rig_device_, cat && port != rig::PortType::None);
     rig_device_->setPlaceholderText(serial                               ? tr("/dev/ttyUSB0 or COM5")
                                     : model == rig::MODEL_NET_RIGCTL ? tr("localhost:4532")
                                     : port == rig::PortType::Network ? tr("host:port")
                                                                      : tr("(Hamlib's default)"));
-    for (QWidget* w : {serial_row_, serial_row2_, lines_row_}) set_row_visible(rig_form_, w, serial);
-    const std::string method = chosen(ptt_method_);
-    const bool cm108 = method == "cm108";
-    ptt_device_->setEnabled(method == "dtr" || method == "rts" || cm108);
-    ptt_gpio_->setVisible(cm108);
-    if (cm108) {
-        const auto found = rig::find_cm108_devices();
-        ptt_device_->setPlaceholderText(found.size() == 1 ? tr("(auto: %1)").arg(qs(found.front().path))
-                                        : found.empty()   ? tr("(none found: /dev/hidrawN)")
-                                                          : tr("(%1 found: choose one)").arg(found.size()));
-        QStringList list;
-        for (const auto& d : found) list << tr("%1: %2").arg(qs(d.path), qs(d.name));
-        ptt_device_->setToolTip(list.isEmpty() ? tr("No CM108 sound interface is plugged in") : list.join(QLatin1Char('\n')));
-    } else {
-        ptt_device_->setPlaceholderText(tr("(the device above)"));
-        ptt_device_->setToolTip(QString());
+    for (QWidget* w : {serial_row_, serial_row2_}) set_row_visible(rig_form_, w, serial);
+    for (QWidget* w : std::initializer_list<QWidget*>{hamlib_row_, poll_, rig_debug_, test_cat_}) set_row_visible(rig_form_, w, cat);
+
+    // Picking a rig makes CAT the PTT if nothing keyed; dropping it, the reverse.
+    const int cat_index = ptt_method_->findData(QStringLiteral("cat"));
+    if (cat != had_cat_) {
+        had_cat_ = cat;
+        const std::string m = chosen(ptt_method_);
+        if (cat && m == "vox") ptt_method_->setCurrentIndex(cat_index);
+        if (!cat && m == "cat") ptt_method_->setCurrentIndex(ptt_method_->findData(QStringLiteral("vox")));
     }
-    ptt_audio_->setEnabled(method == "cat" && micdata);
+    if (auto* items = qobject_cast<QStandardItemModel*>(ptt_method_->model()))
+        if (QStandardItem* item = items->item(cat_index)) item->setEnabled(cat);
+
+    const std::string method = chosen(ptt_method_);
+    const bool line = method == "dtr" || method == "rts", cm108 = method == "cm108";
+    set_row_visible(ptt_form_, ptt_device_, line);
+    ptt_device_->setPlaceholderText(serial ? tr("(the CAT port)") : tr("/dev/ttyUSB0 or COM5"));
+    // The PTT line is the keying's; the other is held on its port. With no
+    // serial PTT, both are held on a serial CAT port.
+    set_row_visible(ptt_form_, lines_row_, line || serial);
+    dtr_label_->setVisible(method != "dtr");
+    dtr_->setVisible(method != "dtr");
+    rts_label_->setVisible(method != "rts");
+    rts_->setVisible(method != "rts");
+    set_row_visible(ptt_form_, cm108_row_, cm108);
+    set_row_visible(ptt_form_, ptt_gpio_, cm108);
+    set_row_visible(ptt_form_, ptt_audio_, method == "cat" && micdata);
+    set_row_visible(ptt_form_, test_ptt_, method != "vox");
+    set_row_visible(tx_form_, rig_mode_, cat || interface_->currentData().toBool());  // TCI sets the mode too
+}
+
+// The CM108s plugged in now, keeping `current` chosen (marked if it isn't).
+void SettingsDialog::fill_cm108(const QString& current) {
+    cm108_->clear();
+    cm108_->addItem(tr("(the only one plugged in)"), QString());
+    for (const auto& d : rig::find_cm108_devices()) cm108_->addItem(qs(d.label()), qs(d.id));
+    if (cm108_->findData(current) < 0) cm108_->addItem(tr("%1 (not found)").arg(current), current);
+    cm108_->setCurrentIndex(cm108_->findData(current));
 }
 
 void SettingsDialog::test_rig(bool key_ptt) {
@@ -575,7 +709,8 @@ void SettingsDialog::test_rig(bool key_ptt) {
     auto result = std::make_shared<std::pair<bool, QString>>();
     QThread* t = QThread::create([config, key_ptt, result] {
         try {
-            auto backend = rig::make_hamlib_backend(config);
+            auto backend = rig::make_rig_backend(config);
+            if (!backend) throw rig::RigError("no CAT rig and no PTT: nothing to test");
             backend->open();
             if (key_ptt) {
                 backend->set_ptt(true);
@@ -613,8 +748,16 @@ void SettingsDialog::apply_to(app::Args& a) const {
     a.output_device = opt(output_->currentData().toString());
     a.sample_rate = rate_->currentData().toInt();
     a.output_volume = volume_->value();
-    a.rig = rig_on_->isChecked();
     a.rig_model = rig_model();
+    a.ptt_method = chosen(ptt_method_);
+    const auto unused = [](const app::Args& x) { return !x.rig || (x.rig_model == rig::MODEL_NONE && x.ptt_method == "vox"); };
+    a.rig = true;
+    a.rig = !unused(a);  // neither: no rig at all
+    if (!a.rig && unused(base_)) {  // nor was there: kept as it was spelled, not a change (needs_restart)
+        a.rig = base_.rig;
+        a.rig_model = base_.rig_model;
+        a.ptt_method = base_.ptt_method;
+    }
     a.rig_device = rig_device_->text().trimmed().toStdString();
     a.rig_baud = baud_->currentData().toInt();
     a.rig_data_bits = chosen(data_bits_);
@@ -623,8 +766,8 @@ void SettingsDialog::apply_to(app::Args& a) const {
     a.rig_handshake = chosen(handshake_);
     a.rig_dtr = chosen(dtr_);
     a.rig_rts = chosen(rts_);
-    a.ptt_method = chosen(ptt_method_);
     a.ptt_device = ptt_device_->text().trimmed().toStdString();
+    a.cm108_device = cm108_->currentData().toString().toStdString();
     a.ptt_gpio = ptt_gpio_->value();
     a.ptt_audio = chosen(ptt_audio_);
     a.rig_mode = chosen(rig_mode_);

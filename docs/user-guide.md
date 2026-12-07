@@ -198,7 +198,15 @@ Data2G needs three connections to the radio: audio from the receiver, audio to t
 
 ![The Rig tab of the settings dialog](user-guide-img/gui-settings-rig.png)
 
-Start with **Radio interface**. The most common configuration is **Sound card + Hamlib**. **TCI** is for SDR radios whose software offers a TCI server (see below).
+Start with **Radio interface**. The most common configuration is **Sound card**. **TCI** is for SDR radios whose software offers a TCI server (see below). With a sound card, the tab asks two more questions: which rig Data2G talks to over CAT, if any, and what keys the transmitter. Each shows only the fields its answer needs.
+
+| Your setup | Rig | PTT |
+|---|---|---|
+| A radio with CAT (USB cable or rigctld) | your model | CAT |
+| CAT, keyed by DTR or RTS on the same cable | your model | DTR or RTS, Port empty |
+| An interface keyed by a serial line (Digirig and the like), no CAT | None | DTR or RTS, and its Port |
+| A CM108 interface (DRA, AIOC, TOADs DI...), no CAT | None | CM108 |
+| A radio or interface that keys on audio (VOX, SignaLink) | None, or your model | None (VOX) |
 
 ### Audio
 
@@ -213,17 +221,22 @@ For a radio with a built-in USB sound card, both devices usually have "USB Audio
 
 Data2G uses the Hamlib library, which is built in, to control the radio. You don't need to install anything else.
 
-- **Use rig control**: untick this if Data2G should never key the radio. That suits a receive-only monitoring station. It also suits the less common setup where the client application keys the radio itself: Data2G tells the application when to key and unkey, and the application does it.
-- **Rig**: your radio model. Start typing the model number ("7300") to search the list.
+**Rig control (CAT)**
+
+- **Rig**: your radio model. Start typing the model number ("7300") to search the list. **None** means no CAT: Data2G only keys the transmitter, or doesn't key at all. Picking a rig makes CAT the PTT if PTT was None; picking None does the reverse.
 - **Device**: the serial port the radio's CAT interface appears as (`COM5`, `/dev/ttyUSB0`), or `host:port` for a networked rig.
 - **Serial**: baud rate and line settings. "Default" uses the usual values for the model. If CAT doesn't respond, set the baud rate to match the radio's menu.
-- **PTT**: how to key the transmitter.
-  - **CAT**: a command over the CAT link. The usual choice for modern radios.
-  - **DTR** or **RTS**: a serial control line, as used by many interface boxes. If the line is on a different serial port from CAT, enter it under **Port**.
-  - **CM108 GPIO**: a pin of the USB sound chip in a CM108-based interface, such as the TOADs Digital Interface and its daughterboards, the DRA series, or a home-built CM108 board. Linux only for now. **Port** is the chip's `/dev/hidrawN`; leave it empty and Data2G finds it, as long as only one CM108 is plugged in (hover over the field to see the ones it found). **GPIO** is the pin that keys: 3 on almost every interface. The rig can still be your radio's model for CAT, or Hamlib's Dummy if there is no CAT cable. See "CM108 interfaces on Linux" below for the one-time permission setup.
-  - **VOX**: Data2G never keys. The radio (or an interface such as a SignaLink) keys itself when it hears transmit audio.
-- **Transmit audio**: on radios with both a microphone input and a rear data input, which one a CAT key-up selects.
 - **Frequency poll**: if set above zero, Data2G reads the dial frequency this often and shows it in the main window. It is only for display.
+
+**PTT**
+
+- **Keyed by**: how to key the transmitter.
+  - **None (VOX)**: Data2G never keys. The radio (or an interface such as a SignaLink) keys itself when it hears transmit audio. With the rig also None, Data2G uses no rig control at all. That suits a receive-only monitoring station, or a client application that keys the radio itself.
+  - **CAT**: a command over the CAT link. The usual choice for modern radios. Offered only when a rig is chosen.
+  - **DTR** or **RTS**: a serial control line, as used by many interface boxes. **Port** is the serial port whose line keys. Leave it empty to use the CAT rig's own port.
+  - **CM108**: a pin of the USB sound chip in a CM108-based interface, such as the TOADs Digital Interface and its daughterboards, the DRA series, the AIOC, or a home-built CM108 board. **Interface** lists the ones plugged in, by product name, sound card and USB port. Data2G remembers the USB port, so keep the interface in the same socket. "(the only one plugged in)" works whenever there is just one. **Refresh** lists them again after you plug one in. **Pin** is the GPIO that keys: 3 on almost every interface. On Linux, see "CM108 interfaces on Linux" below for the one-time permission setup. Windows and macOS need no setup.
+- **Hold**: a control line held high or low for the whole session, for an interface powered from it. With DTR or RTS PTT it is the other line on the PTT port. Otherwise both lines on a serial CAT port. "Neither" leaves the line as the system opened the port.
+- **Transmit audio**: on radios with both a microphone input and a rear data input, which one a CAT key-up selects.
 
 If another program already controls the radio, there are two ways to share it. Run `rigctld` (Hamlib's network daemon) and choose the rig **Hamlib NET rigctl** (model 2) in Data2G, with the device left empty for `localhost:4532`. This is the default rig on a fresh install. Or let the other program own the radio and set Data2G's PTT to VOX.
 
@@ -239,7 +252,7 @@ echo 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0d8c", GROUP="dialout", MODE="0660"
 sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
 
-Then unplug the interface and plug it back in. (`0d8c` is C-Media's vendor id; Direwolf users may already have a rule like this.) On the headless host the same settings are `--ptt-method cm108`, with `--ptt-device /dev/hidrawN` and `--ptt-gpio N` if the defaults don't fit. For example, a Xiegu G90 with a TOADs DI8 and the G90's CAT cable:
+Then unplug the interface and plug it back in. (`0d8c` is C-Media's vendor id; Direwolf users may already have a rule like this.) On the headless host the same settings are `--ptt-method cm108`, with `--cm108-device` (the USB port the settings list, such as `1-1.4`, or a `/dev/hidrawN`) and `--ptt-gpio N` if the defaults don't fit, and `--rig-model 0` for no CAT. For example, a Xiegu G90 with a TOADs DI8 and the G90's CAT cable:
 
 ```
 data2g-host --mycall W1AW --input-device "USB Audio" --output-device "USB Audio" \
@@ -256,7 +269,7 @@ data2g-host --mycall W1AW --input-device "USB Audio" --output-device "USB Audio"
 
 Software-defined radios driven by ExpertSDR, Thetis, AetherSDR and similar programs can offer a TCI server. TCI carries audio, PTT and the dial frequency over one network connection, so no sound card or CAT setup is needed. Choose **TCI** as the radio interface and enter the server's address (the default is `localhost:50001`). The sample rate must be 8000, 24000 or 48000.
 
-On the headless host, a sound card or radio flag on the command line (`--input-device`, `--output-device`, `--audio-io`, `--rig-model`, `--rig-device`, `--ptt-method`, `--ptt-device`) turns TCI off even when the saved settings have it on.
+On the headless host, a sound card or radio flag on the command line (`--input-device`, `--output-device`, `--audio-io`, `--rig-model`, `--rig-device`, `--ptt-method`, `--ptt-device`, `--cm108-device`) turns TCI off even when the saved settings have it on.
 
 ### Setting up the radio itself
 
@@ -597,7 +610,7 @@ There are two ways to monitor.
 - **On a working station**, tick **Monitor** in the GUI or **Monitor packets** in the web UI (section 7). Your station carries on as normal, and the monitor shows both sides of your own sessions as well as everyone else's.
 - **On a receive-only setup**, run `data2g-monitor`. It has no transmitter, no rig control and no network ports. It listens to a sound card and prints what it decodes. It is the safe choice for a spare receiver or an SDR.
 
-You can also make the full GUI receive-only by unticking **Use rig control**. It then can't key a radio, and you keep the waterfall and burst log.
+You can also make the full GUI receive-only by setting both **Rig** and **PTT** to None. It then can't key a radio, and you keep the waterfall and burst log.
 
 ### data2g-monitor
 
@@ -749,7 +762,8 @@ The receive audio is too hot. Lower the radio's data output level or the sound c
 
 - Use **Test CAT** first. If it fails, the model, serial port or baud rate is wrong, or another program has the serial port open. Only one program can use a serial port at a time.
 - If Test CAT works but **Test PTT** doesn't key, the PTT method is wrong for your setup. Try CAT, then RTS or DTR.
-- With **CM108 GPIO**, "IO error" when the rig opens means the `/dev/hidrawN` device can't be written: add the udev rule in section 4. "No CM108 sound interface found" means the interface isn't plugged in, or its chip isn't one Hamlib knows. With more than one CM108 plugged in, Data2G names them all and asks you to choose one as the **Port**.
+- With **CM108** on Linux, "IO error" when the rig opens means the `/dev/hidrawN` device can't be written: add the udev rule in section 4. On macOS, "not permitted" means the system refused access to the interface: check **Privacy & Security** in System Settings for a request from Data2G. "Not plugged in" names the USB port Data2G remembered: plug the interface back into that socket, or choose it again under **Interface**. "No CM108 sound interface found" means the interface isn't plugged in, or its chip isn't one Hamlib knows. With more than one CM108 plugged in, Data2G names them all and asks you to choose one.
+- With **DTR** or **RTS** on a port of its own, "could not set DTR" (or RTS) means the port has no control lines, such as a Bluetooth or virtual port.
 - On Linux, "permission denied" on the serial port means your user isn't in the `dialout` group (section 2).
 - If the rig is still set to **Hamlib NET rigctl**, the default, Data2G expects `rigctld` to be running. Choose your actual radio instead.
 - Rig errors are written to the log as lines starting `rig:`. Run Data2G from a terminal to see them. Ticking **Hamlib's trace in the log** adds the full conversation with the radio.

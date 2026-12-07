@@ -38,6 +38,7 @@ const RigString RIG_STRINGS[] = {
     {"rig_handshake", &Args::rig_handshake}, {"rig_dtr", &Args::rig_dtr},
     {"rig_rts", &Args::rig_rts},             {"ptt_method", &Args::ptt_method},
     {"ptt_device", &Args::ptt_device},       {"ptt_audio", &Args::ptt_audio},
+    {"cm108_device", &Args::cm108_device},
     {"rig_mode", &Args::rig_mode},
 };
 

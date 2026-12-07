@@ -29,12 +29,13 @@ struct Args {
     // lowercase spellings; "default": leave the backend's own. See
     // rig_choices().
     bool rig = true;  // false: no rig (so no PTT)
-    int rig_model = 2;
+    int rig_model = 2;  // rig::MODEL_NONE (0): no CAT rig, PTT only
     std::string rig_device;  // serial device or host:port; empty: Hamlib's (model 2: localhost:4532)
     int rig_baud = 0;        // 0: the backend's
     std::string rig_data_bits = "default", rig_stop_bits = "default", rig_parity = "default",
                 rig_handshake = "default", rig_dtr = "default", rig_rts = "default";
-    std::string ptt_method = "cat", ptt_device, ptt_audio = "mic";
+    std::string ptt_method = "cat", ptt_device, ptt_audio = "mic";  // ptt_device: the DTR/RTS port; empty: the CAT port
+    std::string cm108_device;  // --ptt-method cm108: rig::Cm108Device::id (or a path); empty: the only one
     int ptt_gpio = rig::DEFAULT_CM108_GPIO;  // --ptt-method cm108: the GPIO pin that keys
     std::string rig_mode = "none";
     int rig_timeout_ms = 1000, rig_retries = 1;

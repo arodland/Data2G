@@ -603,17 +603,19 @@ void Station::start() {
         if (a_.rig && !a_.tci) {
 #ifdef DATA2G_HAVE_RIG
             if (a_.rig_debug) rig::set_debug_sink([](const std::string& line) { log_line(INFO, "hamlib: " + line); });
-            const bool polling = a_.rig_poll_interval > 0;
+            const bool polling = a_.rig_poll_interval > 0 && a_.rig_model != rig::MODEL_NONE;  // no CAT: no dial
             rig_ = std::make_unique<rig::RigController>(nullptr, [polling](const std::string& text, bool error) {
                 // a healthy poll's readout ("Rig: 14.1000 MHz") is shown, not logged
                 if (error || !polling || text.find(" MHz") == std::string::npos) log_line(error ? ERROR : INFO, "rig: " + text);
             });
             const rig::HamlibConfig hc = hamlib_config(a_);
             rig::RigConfig rc;
-            rc.poll_interval_s = a_.rig_poll_interval;  // 0: key only, as tnc.Rigctld
-            rig_->start(rig_factory_ ? rig_factory_(hc) : rig::make_hamlib_backend(hc), rc);
+            rc.poll_interval_s = polling ? a_.rig_poll_interval : 0.0;  // 0: key only, as tnc.Rigctld
+            auto backend = rig_factory_ ? rig_factory_(hc) : rig::make_rig_backend(hc);
+            if (backend) rig_->start(std::move(backend), rc);
+            else rig_.reset();  // no CAT and no PTT: nothing to open
             rig::RigController* r = rig_.get();
-            if (hc.ptt_method != rig::PttMethod::Vox) {
+            if (r && hc.ptt_method != rig::PttMethod::Vox) {
                 ptt = [set = r->ptt_function()](bool on) {  // no polls while keyed
                     logf(DEBUG, "PTT %s", on ? "on" : "off");
                     set(on);
