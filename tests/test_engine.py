@@ -9,6 +9,7 @@ from data2g.arq import phy as PHY
 from data2g.arq import session as S
 from data2g.arq.engine import Engine
 from data2g.arq.modes import BW_NAME
+from data2g.arq.policy import ROBUST_MODES
 from data2g.config import FM_TX_PEAK, FS, PROFILE, SNR_REF_BW_HZ
 
 NARROW_BCAST = "n10-qpsk-r1/3" if PROFILE == "fm" else "n4-qpsk-r1/3"  # a 500 Hz broadcast mode (FM has no n4)
@@ -126,6 +127,68 @@ def test_id_frames_during_and_after_a_session(tmp_path):
     is_id = lambda e: bytes.fromhex(e["slots"][0]["payload"])[4:5] == bytes([F.T_ID])  # noqa: E731 (first TLV's type)
     pairs = [(p, q) for p, q in zip(tx, tx[1:]) if is_id(p) and q["slots"][0]["mask"][0]]
     assert pairs and all(abs(q["t"] - (p["t"] + p["seconds"])) < 1e-9 for p, q in pairs)
+
+
+def _tx_spans(path) -> list:
+    """A recorded station's bursts: (start, end, submode, is an ID frame)."""
+    import json
+
+    return [(e["t"], e["t"] + e["seconds"], e["submode"],
+             bool(e["slots"]) and bytes.fromhex(e["slots"][0]["payload"])[4:5] == bytes([F.T_ID]))
+            for e in map(json.loads, open(path / "events.jsonl")) if e["kind"] == "tx"]
+
+
+@pytest.mark.parametrize("who, wait_s, cw", [
+    ("a", 0.0, "off"),  # A's old ID went over the CONNECT_ACK
+    ("b", 0.0, "off"),  # ...in the new session, over B's first burst
+    ("b", 2.0, "off"),  # ...over B's CONNECT, heard too late
+    ("b", 3.0, "off"),  # B's CONNECT over A's ID
+    ("b", 0.0, "add"),  # B's CONNECT over the CW after A's ID frame
+    ("c", 0.0, "off"),  # a third station, which can't know that A owes an ID
+    pytest.param("c", 0.0, "only", marks=pytest.mark.hf_only(
+        "FM locks on a CW ID's dash now and then, and misses the CONNECT_ACK after it")),
+])
+def test_a_call_right_after_a_session_and_its_last_id(tmp_path, who, wait_s, cw):
+    """#438: A disconnects from B, then one of them (or C, which heard none of
+    it) calls `wait_s` after B's last burst (A: at once). A's last ID goes
+    before anything else of A's and nobody keys over anyone: the first
+    CONNECT is answered."""
+    e = {k: Engine(call, seed=40 + i, record_dir=tmp_path / k)
+         for i, (k, call) in enumerate({"a": "W1AW", "b": "K2XYZ", "c": "N3ABC"}.items())}
+    a, b = e["a"], e["b"]
+    b.listen()
+    a.connect("K2XYZ", 2)
+    assert link(a, b, 20, 60, lambda: a.session.state == S.CONNECTED and b.session.state == S.CONNECTED)
+    for x in e.values():
+        x.cw_id = cw  # (after the connect: no CW ID planned by it)
+    a.session.disconnect()
+    assert link(a, b, 20, 60, lambda: a.session.state == S.CLOSED and b.session.state == S.CLOSED, seed=1)
+    closed = a.now
+    if who == "a":
+        a.connect("K2XYZ", 2)
+    else:
+        a.listen()
+    assert link(a, b, 20, 20, lambda: b.tx_samples == 0, seed=2)  # its ID is out
+    if who == "a":
+        b.listen()
+    else:
+        link(a, b, 20, wait_s, lambda: False, seed=3)
+        rng = np.random.default_rng(6)
+        while who == "c" and e["c"].now < a.now:
+            e["c"].step(rng.normal(0, 0.1, BLOCK))
+        e[who].connect("W1AW", 2)
+    caller, other = e[who], b if who == "a" else a
+    peer = e["c"] if who == "c" else b
+    assert link(a, peer, 20, 60, lambda: caller.session.state == S.CONNECTED and other.session.state == S.CONNECTED, seed=4)
+    link(a, peer, 20, 8, lambda: False, seed=5)
+    spans = {k: [s for s in _tx_spans(tmp_path / k) if s[1] > closed] for k in e}
+    for x in spans["a"]:
+        for y in spans["b"] + spans["c"]:
+            assert min(x[1], y[1]) - max(x[0], y[0]) < 0.15, (x, y)  # (event t: a block late)
+    first = spans["a"][0]
+    assert first[2] == "cw" if cw == "only" else first[3]  # A's last ID, before anything else
+    assert sum(s[3] or s[2] == "cw" for s in spans["a"]) == (2 if cw == "add" else 1)
+    assert not [s for s in spans[who] if s[2] in ROBUST_MODES]  # no second try
 
 
 def test_dd_budget_is_what_the_turnaround_leaves(monkeypatch, pure):
