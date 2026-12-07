@@ -378,8 +378,7 @@ void MainWindow::poll() {
         QStringList on;
         on << tr("VARA %1:%2").arg(qs(a.listen)).arg(a.command_port);
         on << tr("KISS %1:%2").arg(qs(a.listen)).arg(a.kiss_port);
-        on << (a.audio_io.empty() ? tr("audio %1 / %2").arg(qs(a.input_device.value_or("default")), qs(a.output_device.value_or("default")))
-                                  : tr("audio %1").arg(qs(a.audio_io)));
+        on << qs(app::audio_text(a));
         const std::string trouble = s.audio_trouble();
         status_->setText(trouble.empty() ? tr("%1 on %2").arg(call, on.join(QStringLiteral(", "))) : tr("%1: %2").arg(call, qs(trouble)));
     }
