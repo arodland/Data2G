@@ -744,8 +744,10 @@ def serve(a, pa, stop: threading.Event | None = None):
             for line in host.out_kiss_refs:  # same socket, ahead of the frames: no race with the command port
                 kiss.send_ref(line)
             host.out_kiss_refs.clear()
-            for port, f, kcmd in engine.take_kiss_rx():
-                kiss.broadcast(f, port, kcmd)
+            for mode, frames in engine.take_kiss_bursts():
+                kiss.send_rxmode(mode)  # to its RXMODE ON clients, ahead of the burst's frames
+                for port, f, kcmd in frames:
+                    kiss.broadcast(f, port, kcmd)
             for port, ack in link.take_acks():
                 kiss.send_ack(ack, port)
     finally:

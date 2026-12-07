@@ -20,8 +20,10 @@ FEND, FESC, TFEND, TFESC = 0xC0, 0xDB, 0xDC, 0xDD
 DATA, ACKMODE = 0x00, 0x0C  # KISS commands (low nibble; the port is the high one)
 SETHARDWARE = 0x06
 # Data2G's extensions ride SETHARDWARE with a subcommand byte first (docs/broadcast.md §5;
-# 0x20-0x7E is the text range, MODE and REFS): REF, host to app, a heard burst's reference.
+# 0x20-0x7E is the text range, MODE, REFS and RXMODE): REF, host to app, a heard burst's
+# reference; RXMODE, host to app, the mode of the burst whose frames follow.
 SUB_REF = 0x11
+SUB_RXMODE = 0x12
 
 
 def is_data(cmd: int, payload: bytes) -> bool:
@@ -32,14 +34,26 @@ def is_data(cmd: int, payload: bytes) -> bool:
     return cmd & 0x0F == DATA or (cmd & 0x0F in (1, 2) and len(payload) > 1)
 
 
+def _on_off(payload: bytes, word: str) -> bool | None:
+    """SETHARDWARE "`word` ON" / "`word` OFF" -> True / False; None for
+    anything else. The payload splits on NUL/HT/LF/CR/space only, so the
+    0x1c-0x1f file separators poison a token instead of separating it;
+    tokens are upper-cased; exactly two count."""
+    words = [w.upper() for w in payload.translate(bytes.maketrans(b"\0\t\n\r ", b"     ")).decode("ascii", "replace").split(" ") if w]
+    return {(word, "ON"): True, (word, "OFF"): False}.get(tuple(words))
+
+
 def refs_command(payload: bytes) -> bool | None:
     """SETHARDWARE "REFS ON" / "REFS OFF" (per connection: this client gets
-    REF frames) -> True / False; None for anything else. The payload splits
-    on NUL/HT/LF/CR/space only, so the 0x1c-0x1f file separators poison a
-    token instead of separating it; tokens are upper-cased; exactly two,
-    "REFS ON" or "REFS OFF", count."""
-    words = [w.upper() for w in payload.translate(bytes.maketrans(b"\0\t\n\r ", b"     ")).decode("ascii", "replace").split(" ") if w]
-    return {("REFS", "ON"): True, ("REFS", "OFF"): False}.get(tuple(words))
+    REF frames) -> True / False; None for anything else (_on_off)."""
+    return _on_off(payload, "REFS")
+
+
+def rxmode_command(payload: bytes) -> bool | None:
+    """SETHARDWARE "RXMODE ON" / "RXMODE OFF" (per connection: this client
+    gets RXMODE frames, docs/broadcast.md §5) -> True / False; None for
+    anything else (_on_off)."""
+    return _on_off(payload, "RXMODE")
 
 
 def kiss_encode(data: bytes, port: int = 0, cmd: int = DATA) -> bytes:
@@ -137,6 +151,7 @@ class KissServer(socketserver.ThreadingTCPServer):
         payload, port)`: KISS commands other than those."""
         self.clients, self.lock, self.on_packet, self.on_command = set(), threading.Lock(), on_packet, on_command
         self.refs = set()  # clients that sent REFS ON
+        self.rxmodes = set()  # clients that sent RXMODE ON
         self.acks, self._n_acks = {}, 0  # ACKMODE id -> (client, tag)
         super().__init__(addr, _KissHandler)
 
@@ -153,9 +168,19 @@ class KissServer(socketserver.ThreadingTCPServer):
     def send_ref(self, line: str):
         """A heard burst's REF line (docs/arq.md §9), to the clients that asked,
         ahead of that burst's frames (call it before their broadcast())."""
-        frame = kiss_encode(bytes([SUB_REF]) + line.encode("ascii"), 0, SETHARDWARE)
+        self._send_sub(self.refs, SUB_REF, line)
+
+    def send_rxmode(self, mode: str):
+        """The submode a burst was received in, as "RXMODE mode" to the
+        clients that asked (docs/broadcast.md §5): the frames broadcast()
+        next, until the next call, are that burst's."""
+        self._send_sub(self.rxmodes, SUB_RXMODE, f"RXMODE {mode}")
+
+    def _send_sub(self, asked: set, sub: int, text: str):
+        """A SETHARDWARE subcommand frame (port 0) to the clients in `asked`."""
+        frame = kiss_encode(bytes([sub]) + text.encode("ascii"), 0, SETHARDWARE)
         with self.lock:
-            for c in list(self.refs & self.clients):
+            for c in list(asked & self.clients):
                 try:
                     c.sendall(frame)
                 except OSError:
@@ -202,6 +227,10 @@ class _KissHandler(socketserver.BaseRequestHandler):
                         with srv.lock:
                             (srv.refs.add if on else srv.refs.discard)(self.request)
                         log.info("KISS client %s: REFS %s", peer, "ON" if on else "OFF")
+                    elif cmd & 0x0F == SETHARDWARE and (on := rxmode_command(payload)) is not None:
+                        with srv.lock:
+                            (srv.rxmodes.add if on else srv.rxmodes.discard)(self.request)
+                        log.info("KISS client %s: RXMODE %s", peer, "ON" if on else "OFF")
                     elif srv.on_command is not None:
                         srv.on_command(cmd & 0x0F, payload, cmd >> 4)
         except OSError:
@@ -210,6 +239,7 @@ class _KissHandler(socketserver.BaseRequestHandler):
             with srv.lock:
                 srv.clients.discard(self.request)
                 srv.refs.discard(self.request)
+                srv.rxmodes.discard(self.request)
                 srv.acks = {k: v for k, v in srv.acks.items() if v[0] is not self.request}
             log.info("KISS client %s disconnected", peer)
 

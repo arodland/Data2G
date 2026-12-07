@@ -167,7 +167,7 @@ struct Station::Outbox {
     std::vector<std::pair<std::string, std::uint64_t>> cmd;  // (line, client it is for; 0: all)
     arq::Bytes data;
     std::vector<std::string> refs;  // REF lines for KISS REFS ON clients, ahead of kiss
-    std::vector<kisslink::RxFrame> kiss;  // (port, frame, cmd) heard
+    std::vector<kisslink::RxBurst> kiss;  // (port, frame, cmd)s heard, by burst with its mode
     std::vector<std::pair<int, std::int64_t>> acks;  // (port, ACKMODE id) gone out
     unsigned dial = 0;     // data goes to ACCEPT's connection of this dial generation (0: the data port)
     unsigned hang_up = 0;  // then that connection closes: its session is over
@@ -199,7 +199,7 @@ void Station::flush(std::uint64_t asker) {
     host_->out_cmd.clear();
     o.data.swap(host_->out_data);
     o.refs.swap(host_->out_kiss_refs);
-    o.kiss = engine_->take_kiss_rx();
+    o.kiss = engine_->take_kiss_bursts();
     o.acks = link_->take_acks();
     o.dial = dial_live_;
     if (const auto st = engine_->session().state;
@@ -238,7 +238,10 @@ void Station::deliver(const Outbox& o) {
     if (o.hang_up && dialed_gen_ == o.hang_up) hang_up();
     if (kiss_) {
         for (const auto& line : o.refs) kiss_->send_ref(line);  // same socket, ahead of the frames
-        for (const auto& [port, f, cmd] : o.kiss) kiss_->broadcast(f, port, cmd);
+        for (const auto& [mode, frames] : o.kiss) {
+            kiss_->send_rxmode(mode);  // to its RXMODE ON clients, ahead of the burst's frames
+            for (const auto& [port, f, cmd] : frames) kiss_->broadcast(f, port, cmd);
+        }
         for (const auto& [port, id] : o.acks) kiss_->send_ack(id, port);
     }
 }

@@ -247,9 +247,10 @@ SetHardware (command `0x06`). The payload's first byte says which kind it is:
 
 | first byte | direction | contents |
 |---|---|---|
-| `0x20-0x7E` | app to host | ASCII text, a command line: `MODE ...` and `REFS ON` / `REFS OFF`, below. Never assigned as a subcommand, so another TNC's text dialect is logged and ignored |
+| `0x20-0x7E` | app to host | ASCII text, a command line: `MODE ...`, `REFS ON` / `REFS OFF` and `RXMODE ON` / `RXMODE OFF`, below. Never assigned as a subcommand, so another TNC's text dialect is logged and ignored |
 | `0x11` REF | host to app | a heard burst's Hand reference: the ASCII text `REF id end offset snr` follows, below |
-| the rest | | unassigned. A new binary subcommand takes the next free byte from `0x12` up, and a row here |
+| `0x12` RXMODE | host to app | the mode of the burst whose frames follow: the ASCII text `RXMODE mode` follows, below |
+| the rest | | unassigned. A new binary subcommand takes the next free byte from `0x13` up, and a row here |
 
 The host logs and ignores a SetHardware frame it doesn't know. Host-to-app subcommands go
 only to clients that asked for them, so a client that never asks sees none.
@@ -271,6 +272,28 @@ end offset snr` as the command port's REF line has it. It comes ahead of the bur
 that follow it until the next REF are that burst's. Bursts with no frames for KISS
 (ARQ, CQ) get a REF frame too. Clients that never send `REFS ON` see nothing new.
 As hex: `C0 06 52 45 46 53 20 4F 4E C0`.
+
+A KISS client can learn the mode each frame was received in (issue #454): SetHardware
+`RXMODE ON` (any port; `RXMODE OFF` stops it), per connection, read as `REFS ON` is:
+exactly the two words. Each burst that has a frame for a KISS port then sends that
+client an RXMODE frame ahead of those frames: SetHardware (`0x06`) on port 0,
+subcommand byte `0x12`, then the ASCII text `RXMODE mode`, the mode named as in a
+`MODE` line (`RXMODE qpsk-r1/5`).
+
+- **Which frames:** a data frame's mode is that of the last RXMODE frame before it.
+  All of a burst's frames follow its one RXMODE frame, whatever their ports.
+- **Which bursts:** only those with a frame to deliver. ARQ, CQ and other groups'
+  bursts, and bursts whose frames were all lost, send none.
+- **With `REFS ON` too:** the burst's REF frame, then its RXMODE frame, then its
+  frames.
+- **More words may follow the mode** in a later version: a client reads the second
+  word and ignores the rest.
+- KISS has no reply, and a host without this logs `RXMODE ON` as a bad SetHardware:
+  its client just never gets an RXMODE frame. Clients that never send `RXMODE ON`
+  see nothing new.
+
+As hex: `C0 06 52 58 4D 4F 44 45 20 4F 4E C0`; a frame heard in `qpsk-r1/5` then
+arrives as `C0 06 12 52 58 4D 4F 44 45 20 71 70 73 6B 2D 72 31 2F 35 C0`, then the frame.
 
 Apps learn when their frames went out through KISS ACKMODE (command `0x0C`, as in BPQ32
 and QtSoundModem):
