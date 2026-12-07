@@ -19,7 +19,7 @@ log = logging.getLogger("data2g.tnc")
 FEND, FESC, TFEND, TFESC = 0xC0, 0xDB, 0xDC, 0xDD
 DATA, ACKMODE = 0x00, 0x0C  # KISS commands (low nibble; the port is the high one)
 SETHARDWARE = 0x06
-# Data2G's extensions ride SETHARDWARE with a subcommand byte first (docs/app-soft-plan.md §4;
+# Data2G's extensions ride SETHARDWARE with a subcommand byte first (docs/broadcast.md §5;
 # 0x20-0x7E is the text range, MODE and REFS): REF, host to app, a heard burst's reference.
 SUB_REF = 0x11
 

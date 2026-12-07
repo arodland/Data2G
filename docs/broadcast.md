@@ -242,6 +242,18 @@ fits but on the ACK modes (§3).
   start). Receiver AGC can pull it low under strong signals. Only outside an ARQ session: during one, a lost burst is
   most likely the peer's.
 
+**SetHardware.** KISS has only 4 bits of command, so Data2G's own KISS extensions share
+SetHardware (command `0x06`). The payload's first byte says which kind it is:
+
+| first byte | direction | contents |
+|---|---|---|
+| `0x20-0x7E` | app to host | ASCII text, a command line: `MODE ...` and `REFS ON` / `REFS OFF`, below. Never assigned as a subcommand, so another TNC's text dialect is logged and ignored |
+| `0x11` REF | host to app | a heard burst's Hand reference: the ASCII text `REF id end offset snr` follows, below |
+| the rest | | unassigned. A new binary subcommand takes the next free byte from `0x12` up, and a row here |
+
+The host logs and ignores a SetHardware frame it doesn't know. Host-to-app subcommands go
+only to clients that asked for them, so a client that never asks sees none.
+
 A KISS client can set its port's mode itself, e.g. as a TNC init command: KISS
 SetHardware (command `0x06`, the port in the high nibble) with the ASCII text `MODE
 [AUTO] [DUP] mode`, as `BCAST MODE n` takes it (case-insensitive, trailing CR/LF/NUL
@@ -255,8 +267,7 @@ stops it), per connection. The payload splits on NUL, HT, LF, CR and space only,
 upper-cased, and must be exactly two words: `REFS ON` or `REFS OFF`; extra words and
 a 0x1c-0x1f inside a word match nothing. Each decoded burst then sends that client a REF frame:
 SetHardware (`0x06`) on port 0, subcommand byte `0x11`, then the ASCII text `REF id
-end offset snr` as the command port's REF line has it (subcommands:
-`docs/app-soft-plan.md` §4; a first byte in `0x20-0x7E` is text, as `MODE` and `REFS`). It comes ahead of the burst's own data frames, so the frames
+end offset snr` as the command port's REF line has it. It comes ahead of the burst's own data frames, so the frames
 that follow it until the next REF are that burst's. Bursts with no frames for KISS
 (ARQ, CQ) get a REF frame too. Clients that never send `REFS ON` see nothing new.
 As hex: `C0 06 52 45 46 53 20 4F 4E C0`.
