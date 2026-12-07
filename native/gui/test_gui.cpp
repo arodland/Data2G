@@ -19,6 +19,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMenuBar>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -31,11 +32,13 @@
 #include <QTcpSocket>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QTimer>
 
 #include <algorithm>
 #include <cmath>
@@ -741,6 +744,18 @@ void test_window(const QTemporaryDir& dir) {
     check::current_step = "window: resize";
     w.resize(w.width(), 620);
     check::is_true(wait_for([&] { return saved_height() == 620; }, 3000), "a resize is saved without closing the window");
+    check::current_step = "window: settings with no working audio";
+    qputenv("DATA2G_AUDIO_BACKEND", "no-such-backend");  // miniaudio's device list throws (the Qt backend ignores it)
+    bool opened = false;
+    QTimer::singleShot(200, [&] {
+        if (auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+            opened = true;
+            d->reject();
+        }
+    });
+    w.menuBar()->actions().first()->menu()->actions().first()->trigger();  // File > Settings...
+    qunsetenv("DATA2G_AUDIO_BACKEND");
+    check::is_true(opened, "the settings dialog opens when the audio devices can't be listed");
     check::current_step = "window: close";
 }
 

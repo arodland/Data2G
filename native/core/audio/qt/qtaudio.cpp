@@ -36,7 +36,7 @@ double capture_buffer_s() {
 
 std::vector<DeviceInfo> infos(const QList<QAudioDevice>& devices) {
     std::vector<DeviceInfo> out;
-    for (const QAudioDevice& d : devices) out.push_back({d.description().toStdString(), d.maximumChannelCount()});
+    for (const QAudioDevice& d : devices) out.push_back({d.description().toStdString(), d.maximumChannelCount(), d.id().toStdString()});
     return out;
 }
 
