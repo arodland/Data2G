@@ -543,7 +543,7 @@ Remember that connected sessions aren't private. Anyone running Data2G can read 
 
 ### Status bar
 
-The bottom line of the GUI window (the top bar in the web UI) shows your callsign, the ports Data2G is listening on, and the audio devices in use. If the modem couldn't start, it says "stopped" and why. The web UI also shows a red badge when the browser has lost contact with `data2g-web`.
+The bottom line of the GUI window (the top bar in the web UI) shows your callsign, the ports Data2G is listening on, and the audio devices in use (with TCI, the TCI server instead). If the modem couldn't start, it says "stopped" and why. The web UI also shows a red badge when the browser has lost contact with `data2g-web`.
 
 ## 8. Settings reference
 

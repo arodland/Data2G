@@ -86,6 +86,9 @@ std::optional<std::string> check(const Args& a);
 int kiss_cap(int hz);
 // --tci-host's HOST[:PORT] (port 50001, ExpertSDR3's default); nullopt: not one.
 std::optional<std::pair<std::string, int>> tci_address(const std::string& s);
+
+// Where the station's audio goes, for a status line: the TCI server, --audio-io's pipe or the sound devices.
+std::string audio_text(const Args& a);
 // The rig settings' allowed values, by Args field name ("rig_parity", ...).
 const std::vector<std::string>& rig_choices(std::string_view field);
 // Where a run that starts now records: record_dir/YYYYmmdd-HHMMSS, with

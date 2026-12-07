@@ -90,6 +90,12 @@ void test_tci() {
     check::is_true(!app::check(parse({"--sample-rate", "16000"})), "16 kHz without --tci: fine");
     check::is_true(app::check(parse({"--tci", "--audio-io", "pipe:a,b"})).has_value(), "--tci with --audio-io");
     check::is_true(app::check(parse({"--tci-host", "sdr:x"})).has_value(), "--tci-host with a bad port");
+    app::Args text = parse({"--input-device", "in", "--output-device", "out"});
+    check::equal(app::audio_text(text), std::string("audio in / out"), "status text: the sound devices");
+    text.tci = true;  // the devices saved from before
+    check::equal(app::audio_text(text), std::string("TCI localhost:50001"), "...with TCI, its server and no devices");
+    check::equal(app::audio_text(parse({})), std::string("audio default / default"), "...no devices given");
+    check::equal(app::audio_text(parse({"--audio-io", "pipe:a,b"})), std::string("audio pipe:a,b"), "...--audio-io");
 }
 
 void test_record() {
