@@ -17,8 +17,10 @@
 #include <QMenuBar>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -338,6 +340,31 @@ void test_settings(const QTemporaryDir& dir) {
             pick(model, 3073);
             rd.apply_to(f);
             check::is_true(f.rig && f.rig_model == 3073 && f.ptt_method == "cat", "a rig picked: CAT PTT");
+        }
+    }
+    // rows that appear after it opens, and long device names: the window
+    // widens, so no page scrolls sideways (it hid the dropdowns' arrows)
+    {
+        const QString name = QString(120, QLatin1Char('W'));
+        app::Args w;
+        w.rig = false;
+        w.cm108_device = name.toStdString();
+        gui::SettingsDialog rd(w, {name}, {name});
+        auto* model = rd.findChild<QComboBox*>(QStringLiteral("rig_model"));
+        auto* method = rd.findChild<QComboBox*>(QStringLiteral("ptt_method"));
+        auto* tabs = rd.findChild<QTabWidget*>();
+        check::is_true(model && method && tabs, "rig, PTT method and tabs found");
+        if (model && method && tabs) {
+            rd.show();
+            tabs->setCurrentIndex(1);
+            for (const char* m : {"vox", "rts", "cm108"}) {
+                model->setCurrentIndex(model->findData(m == std::string("vox") ? rig::MODEL_NONE : 3073));
+                method->setCurrentIndex(method->findData(QString::fromLatin1(m)));
+                for (int i = 0; i < 5; ++i) QApplication::processEvents();
+                auto* area = qobject_cast<QScrollArea*>(tabs->currentWidget());
+                check::is_true(area && area->horizontalScrollBar()->maximum() == 0, std::string(m) + ": the Rig tab fits its width");
+                check::is_true(rd.width() < 1000, std::string(m) + ": a long name doesn't stretch the window");
+            }
         }
     }
     // older settings: rigctld's address apart, "host" for --listen

@@ -5,6 +5,7 @@
 #include <QCompleter>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QEvent>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -94,6 +95,8 @@ QWidget* row(std::initializer_list<QWidget*> ws) {
 
 // A tab page that scrolls, so the dialog fits a short screen (768 pixels, #170).
 // QScrollArea's own hint is capped well short of the page; this one asks for all of it.
+// It scrolls only vertically: rows come and go, so it keeps its minimum width at
+// the page's, and the dialog's layout widens the window to suit.
 class Scroll : public QScrollArea {
 public:
     explicit Scroll(QWidget* page) {
@@ -102,7 +105,24 @@ public:
         setFrameShape(QFrame::NoFrame);
     }
     QSize sizeHint() const override { return widget()->sizeHint() + QSize(verticalScrollBar()->sizeHint().width(), 0); }
+
+protected:
+    bool eventFilter(QObject* o, QEvent* e) override {  // QScrollArea filters its widget's events already
+        const bool out = QScrollArea::eventFilter(o, e);
+        if (o == widget() && (e->type() == QEvent::LayoutRequest || e->type() == QEvent::Show || e->type() == QEvent::StyleChange))
+            setMinimumWidth(widget()->minimumSizeHint().width() + verticalScrollBar()->sizeHint().width());
+        return out;
+    }
 };
+
+// A list of names from elsewhere (devices, radios): it takes the width there
+// is and cuts a long one short, where by default the longest would set the window's.
+void elide(QComboBox* c) {
+    constexpr int MIN_CHARS = 24;
+    c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    c->setMinimumContentsLength(MIN_CHARS);
+    c->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+}
 
 void set_row_visible(QFormLayout* form, QWidget* field, bool visible) {
     field->setVisible(visible);
@@ -370,9 +390,11 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     auto* audio = audio_form_ = new QFormLayout(audio_box);
     input_ = new QComboBox;
     fill_devices(input_, inputs, a.input_device);
+    elide(input_);
     audio->addRow(tr("Input"), input_);
     output_ = new QComboBox;
     fill_devices(output_, outputs, a.output_device);
+    elide(output_);
     audio->addRow(tr("Output"), output_);
     rate_ = new QComboBox;
     for (int r : {8000, 16000, 24000, 32000, 48000, 96000}) rate_->addItem(QString::number(r), r);
@@ -413,6 +435,7 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     const int shown_model = a.rig ? a.rig_model : rig::MODEL_NONE;  // no rig at all: no CAT and no PTT
     if (const int i = rig_model_->findData(shown_model); i >= 0) rig_model_->setCurrentIndex(i);
     else rig_model_->setEditText(QString::number(shown_model));
+    elide(rig_model_);
     form->addRow(tr("Rig"), rig_model_);
 
     rig_device_ = new QLineEdit(qs(a.rig_device));
@@ -482,6 +505,8 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     rescan->setToolTip(tr("List the CM108 interfaces plugged in now"));
     connect(rescan, &QPushButton::clicked, this, [this] { fill_cm108(cm108_->currentData().toString()); });
     cm108_row_ = row({cm108_, rescan});
+    elide(cm108_);
+    static_cast<QHBoxLayout*>(cm108_row_->layout())->setStretchFactor(cm108_, 1);
     pf->addRow(tr("Interface"), cm108_row_);
     ptt_gpio_ = spin(1, rig::MAX_CM108_GPIO, a.ptt_gpio);
     ptt_gpio_->setPrefix(tr("GPIO"));

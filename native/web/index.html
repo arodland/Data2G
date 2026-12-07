@@ -467,6 +467,7 @@ const LABELS = {  // in app::rig_choices' order, as the dialog's
 };
 const PORT = {NONE: 0, SERIAL: 1, NETWORK: 2, OTHER: 3};
 let cfg = null, models = new Map();  // number -> [number, label, port, micdata]
+let rigModel = 0;  // the rig last picked: what a half-typed search in its box still means
 let hadCat = false;  // sync: the rig was None, or not, last time
 const dirty = new Set();
 const fields = () => document.querySelectorAll("#settings [data-kind]");
@@ -481,7 +482,7 @@ function modelText(n) { const m = models.get(n); return m ? `${m[1]} (${m[0]})` 
 function modelNumber(text) {  // a label ending "(N)", or a bare number
   text = text.trim();
   const m = text.match(/\((\d+)\)\s*$/) || text.match(/^(\d+)$/);
-  return m ? Number(m[1]) : cfg.values.rig_model;
+  return m ? Number(m[1]) : rigModel;
 }
 
 function read(el) {
@@ -494,7 +495,7 @@ function read(el) {
 }
 function write(el, v) {
   if (el.type === "checkbox") el.checked = v;
-  else if (el.dataset.kind === "model") el.value = modelText(v);
+  else if (el.dataset.kind === "model") el.value = modelText(rigModel = v);
   else el.value = String(v);
 }
 
@@ -503,6 +504,7 @@ function sync() {  // what shows, as the dialog's sync_interface and sync_rig
   for (const el of document.querySelectorAll("[data-show]")) el.hidden = (el.dataset.show === "tci") !== tci;
   // CAT and PTT are separate choices; each shows only what it needs (gui/settings_dialog.cpp sync_rig)
   const n = modelNumber($("rig_model").value), m = models.get(n), cat = n !== 0;
+  rigModel = n;
   const port = m ? m[2] : n === 2 ? PORT.NETWORK : PORT.SERIAL;  // without Hamlib to ask: 2 is rigctld
   const serial = cat && port === PORT.SERIAL;
   for (const el of document.querySelectorAll("[data-port=serial]")) el.hidden = !serial;
@@ -592,6 +594,14 @@ $("settings").onsubmit = async e => {
   }
 };
 
+{  // The rig list offers only what matches the box's text, so entering the box empties it: the whole
+   // list, and a search. Leaving puts back the rig picked, or the one there was.
+  const el = $("rig_model"), hint = el.placeholder;
+  const open = () => { if (el.value === modelText(rigModel)) { el.placeholder = el.value; el.value = ""; } };
+  el.addEventListener("focus", open);
+  el.addEventListener("mousedown", open);  // again, after a pick: it still has the focus
+  el.addEventListener("blur", () => { el.value = modelText(rigModel); el.placeholder = hint; });
+}
 $("cm108-refresh").onclick = async () => {  // re-list, keeping the choice (marked if it's gone)
   const r = await fetch("/api/cm108");
   if (!r.ok) return;
