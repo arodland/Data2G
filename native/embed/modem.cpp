@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <mutex>
 #include <stdexcept>
@@ -11,6 +12,7 @@
 #include "arq/modes.hpp"
 #include "arq/nod.hpp"
 #include "arq/policy.hpp"
+#include "arq/tx_buffer.hpp"
 #include "codes/codes.hpp"
 #include "generated/config.hpp"
 #include "util/pool.hpp"
@@ -61,6 +63,7 @@ const Config& checked(const Config& c) {
 arq::EngineConfig engine_config(const Config& c) {
     arq::EngineConfig e;
     e.ptt_delay_s = c.ptt_on_delay_s;
+    e.tx_prebuffer_s = 0.0;  // every burst built whole before it is keyed (Sink::tx_audio's): no builder thread
     e.dd_budget_s = c.dd_budget_s;
     e.seed = c.seed;
     e.worker = false;  // everything on the caller's thread
@@ -238,7 +241,13 @@ void Modem::block() {
         flush();
         unkey();
     }
-    if (out.tx_burst) start_tx(*out.tx_burst, n0);
+    if (out.tx_burst) {
+        // handed over whole (Sink::tx_audio): engine_config leaves streaming TX off, so all of it is built
+        // already; the wait is for a caller who turned it on through engine() (samples past ready() are not final)
+        const arq::TxBuffer& b = *out.tx_burst;
+        while (!b.wait(b.size(), std::chrono::seconds(1))) {}  // it always ends: the builder publishes all
+        start_tx(b.view(), n0);
+    }
     deliver();
 }
 
@@ -248,7 +257,7 @@ std::uint64_t Modem::consumed() const { return std::min(played_ + flushed_, queu
 
 // The engine keyed a transmission in the block that began at its sample n0: the whole of it to the
 // application, the radio keyed first. One that comes while the last is still out follows it on the same key.
-void Modem::start_tx(const std::vector<double>& burst, std::int64_t n0) {
+void Modem::start_tx(std::span<const double> burst, std::int64_t n0) {
     if (!keyed_) {
         keyed_ = true;
         sink_.ptt(true);

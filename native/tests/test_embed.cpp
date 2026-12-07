@@ -15,6 +15,7 @@
 
 #include "CData2G/data2g.h"
 #include "arq/modes.hpp"
+#include "arq/phy.hpp"
 #include "check.hpp"
 #include "embed/modem.hpp"
 
@@ -578,6 +579,50 @@ void direct() {
     m.command("ABORT");
 }
 
+// Streaming TX (#412) turned on through engine(): the engine keys with the burst still being built, and the
+// application is still handed all of it, the same audio as a burst built whole (test_engine's streamed_tx,
+// through embed::Modem). Read as it arrives, what the builder has not reached yet is silence.
+void streamed_whole() {
+    check::current_step = "streaming TX on";
+    struct Radio : embed::Sink {
+        embed::Modem* m = nullptr;
+        std::vector<float> audio;
+        int bursts = 0;
+        bool streams = false;
+        void tx_audio(std::span<const float> s) override {
+            ++bursts;
+            audio.assign(s.begin(), s.end());
+            const auto& tx = m->engine().tx();
+            streams = tx && arq::tx_stream(*tx->burst) != nullptr;  // this burst's path
+        }
+        void tx_flush() override {}
+        void ptt(bool) override {}
+        void host_line(const std::string&) override {}
+        void host_data(std::span<const std::uint8_t>) override {}
+    };
+    const auto send = [](double prebuffer) {
+        Radio radio;
+        embed::Config cfg;
+        cfg.sample_rate = 8000;  // no resampling: the engine's samples, as floats
+        cfg.seed = 3;
+        cfg.log = false;
+        embed::Modem m(cfg, radio);
+        radio.m = &m;
+        m.engine().set_tx_prebuffer(prebuffer);
+        m.engine().send_cq("W1AW", 2);
+        for (int i = 0; i < 400 && radio.bursts == 0; ++i) m.advance(800);
+        check::equal(radio.bursts, 1, "a transmission");
+        return std::make_pair(radio.audio, radio.streams);
+    };
+    const auto [batch, ignored] = send(0.0);
+    const auto [stream, streams] = send(0.2);
+    check::is_true(streams, "the CQ burst takes the streaming path");
+    check::equal(stream.size(), batch.size(), "the same length");
+    float worst = 0;
+    for (std::size_t i = 0; i < std::min(stream.size(), batch.size()); ++i) worst = std::max(worst, std::abs(stream[i] - batch[i]));
+    check::is_true(!batch.empty() && worst < 1e-6f, "the same audio as built whole (" + std::to_string(worst) + ")");
+}
+
 void refused() {
     check::current_step = "refused";
     App a;
@@ -626,5 +671,6 @@ int main() {
     free_inside();
     free_keyed_and_fault();
     direct();
+    streamed_whole();
     return check::report("test_embed");
 }

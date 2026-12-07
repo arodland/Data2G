@@ -6,7 +6,8 @@
 // the modem does (decoding, the session's timers, keying and releasing the radio) happens inside those two
 // calls, with the Sink called back before they return. A burst to send is handed over whole (Sink::tx_audio);
 // the application plays it and says how far it has got (tx_played), and the radio is released once all of it
-// went out and the off delay has passed on the sample clock.
+// went out and the off delay has passed on the sample clock. Streaming TX (EngineConfig::tx_prebuffer_s, #412)
+// is left off: a burst is built whole before it is keyed, so there is no builder thread and one tx_audio a burst.
 //
 // One call at a time, all from one thread or serial queue. A Sink method may call tx_played(); nothing else
 // (embed/data2g_c.cpp queues what an application asks for from inside a callback). Process-wide settings
@@ -124,7 +125,7 @@ public:
 private:
     void feed(const float* x, std::size_t n);  // x null: silence
     void block();
-    void start_tx(const std::vector<double>& burst, std::int64_t n0);
+    void start_tx(std::span<const double> burst, std::int64_t n0);
     void service_tx();
     void flush();
     void unkey();
