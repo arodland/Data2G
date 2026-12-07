@@ -420,6 +420,7 @@ bool eventually(const std::function<bool()>& f, std::chrono::milliseconds t = 50
     return true;
 }
 
+constexpr std::size_t PERIOD = config::FS / 100;  // FlakyDevice's 10 ms
 constexpr audio::KeeperTiming FAST{0.3, 0.1, 0.5, 0.3};
 
 void test_find_again() {
@@ -444,10 +445,10 @@ void test_keeper_capture() {
     std::mutex m;
     std::vector<std::string> said;
     std::thread engine([&] {
-        while (const auto x = fifo.read(80)) ++((*x)[0] == 1.0 ? ones : zeros);
+        while (const auto x = fifo.read(PERIOD)) ++((*x)[0] == 1.0 ? ones : zeros);
     });
     const auto open = [card](audio::CaptureFifo& f) {
-        auto d = std::make_shared<FlakyDevice>(card, [&f] { f.write(std::vector<double>(80, 1.0)); });
+        auto d = std::make_shared<FlakyDevice>(card, [&f] { f.write(std::vector<double>(PERIOD, 1.0)); });
         return audio::CaptureKeeper::Opened{d, "flaky"};
     };
     const auto log = [&](bool, const std::string& s) {
@@ -528,7 +529,7 @@ void test_keeper_playback() {
     const auto open = [card](audio::PlaybackFifo& f) {
         f.set_output_latency(0.07);
         auto d = std::make_shared<FlakyDevice>(card, [&f] {
-            std::vector<float> x(80);
+            std::vector<float> x(PERIOD);
             f.pull(x);
         });
         return audio::PlaybackKeeper::Opened{d, "flaky"};
