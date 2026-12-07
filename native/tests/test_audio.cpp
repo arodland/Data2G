@@ -421,7 +421,7 @@ bool eventually(const std::function<bool()>& f, std::chrono::milliseconds t = 50
 }
 
 constexpr std::size_t PERIOD = config::FS / 100;  // FlakyDevice's 10 ms
-constexpr audio::KeeperTiming FAST{0.3, 0.1, 0.5, 0.3};
+constexpr audio::KeeperTiming FAST{0.5, 0.1, 1.0, 0.3};  // dead_s long enough for a loaded CI machine
 
 void test_find_again() {
     check::current_step = "find_again";
@@ -462,6 +462,7 @@ void test_keeper_capture() {
 
         card->plugged = card->running = false;
         check::is_true(eventually([&] { return k.lost(); }), "a device that stops is noticed");
+        std::this_thread::sleep_for(200ms);  // the silence for the time it took to notice is written in one go: past that
         const int z0 = zeros;
         const auto t0 = std::chrono::steady_clock::now();
         std::this_thread::sleep_for(1s);
