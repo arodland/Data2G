@@ -479,9 +479,10 @@ function options(sel, list, current) {  // [[value, label]...]; a current value 
 }
 
 function modelText(n) { const m = models.get(n); return m ? `${m[1]} (${m[0]})` : String(n); }
-function modelNumber(text) {  // a label ending "(N)", or a bare number
+function modelNumber(text) {  // a label ending "(N)", or the number of a listed rig; else (a search) the rig last picked
   text = text.trim();
   const m = text.match(/\((\d+)\)\s*$/) || text.match(/^(\d+)$/);
+  if (m && text === m[1] && models.size > 1 && !models.has(Number(m[1]))) return rigModel;  // "7300"
   return m ? Number(m[1]) : rigModel;
 }
 
@@ -503,8 +504,9 @@ function sync() {  // what shows, as the dialog's sync_interface and sync_rig
   const tci = $("tci").value === "true";
   for (const el of document.querySelectorAll("[data-show]")) el.hidden = (el.dataset.show === "tci") !== tci;
   // CAT and PTT are separate choices; each shows only what it needs (gui/settings_dialog.cpp sync_rig)
-  const n = modelNumber($("rig_model").value), m = models.get(n), cat = n !== 0;
-  rigModel = n;
+  const typed = $("rig_model").value;
+  if (typed === modelText(modelNumber(typed))) rigModel = modelNumber(typed);  // a pick, not a number on the way to one
+  const n = rigModel, m = models.get(n), cat = n !== 0;
   const port = m ? m[2] : n === 2 ? PORT.NETWORK : PORT.SERIAL;  // without Hamlib to ask: 2 is rigctld
   const serial = cat && port === PORT.SERIAL;
   for (const el of document.querySelectorAll("[data-port=serial]")) el.hidden = !serial;
@@ -579,7 +581,8 @@ $("settings").onsubmit = async e => {
   const changes = {};  // only what was edited: a command line's value stays unless changed here
   for (const id of dirty) changes[id] = read($(id));
   const rig = !(read($("rig_model")) === 0 && read($("ptt_method")) === "vox");  // neither: no rig at all
-  if (rig !== cfg.values.rig) Object.assign(changes, {rig, rig_model: read($("rig_model")), ptt_method: read($("ptt_method"))});
+  const v = cfg.values, had = v.rig && !(v.rig_model === 0 && v.ptt_method === "vox");
+  if (rig !== had) Object.assign(changes, {rig, rig_model: read($("rig_model")), ptt_method: read($("ptt_method"))});
   $("save").disabled = true;
   $("save-msg").className = ""; $("save-msg").textContent = "Saving...";
   try {
@@ -600,7 +603,7 @@ $("settings").onsubmit = async e => {
   const open = () => { if (el.value === modelText(rigModel)) { el.placeholder = el.value; el.value = ""; } };
   el.addEventListener("focus", open);
   el.addEventListener("mousedown", open);  // again, after a pick: it still has the focus
-  el.addEventListener("blur", () => { el.value = modelText(rigModel); el.placeholder = hint; });
+  el.addEventListener("blur", () => { el.value = modelText(rigModel = modelNumber(el.value)); el.placeholder = hint; sync(); });
 }
 $("cm108-refresh").onclick = async () => {  // re-list, keeping the choice (marked if it's gone)
   const r = await fetch("/api/cm108");

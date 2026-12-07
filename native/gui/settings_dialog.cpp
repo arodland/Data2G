@@ -1,18 +1,22 @@
 #include "settings_dialog.hpp"
 
 #include <QCheckBox>
+#include <QAbstractItemView>
 #include <QComboBox>
 #include <QCompleter>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QEvent>
 #include <QFileDialog>
+#include <QFocusEvent>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -430,11 +434,18 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
         rig_model_->addItem(tr("%1 (%2)").arg(qs(m.label())).arg(m.model), m.model);
 #endif
     // 300-odd "<mfg> <model>" entries: match what is typed anywhere ("7300").
+    // Entering the box empties it and lists them all (open_rig_search).
+    constexpr int SEARCH_ROWS = 15;
+    rig_model_->completer()->setCompletionMode(QCompleter::PopupCompletion);
+    rig_model_->completer()->setMaxVisibleItems(SEARCH_ROWS);
+    rig_model_->completer()->popup()->installEventFilter(this);
+    rig_model_->lineEdit()->installEventFilter(this);
+    rig_model_->installEventFilter(this);  // the line edit's focus and keys come through here
     rig_model_->completer()->setCaseSensitivity(Qt::CaseInsensitive);
     rig_model_->completer()->setFilterMode(Qt::MatchContains);
-    const int shown_model = a.rig ? a.rig_model : rig::MODEL_NONE;  // no rig at all: no CAT and no PTT
-    if (const int i = rig_model_->findData(shown_model); i >= 0) rig_model_->setCurrentIndex(i);
-    else rig_model_->setEditText(QString::number(shown_model));
+    picked_model_ = a.rig ? a.rig_model : rig::MODEL_NONE;  // no rig at all: no CAT and no PTT
+    if (const int i = rig_model_->findData(picked_model_); i >= 0) rig_model_->setCurrentIndex(i);
+    else rig_model_->setEditText(QString::number(picked_model_));
     elide(rig_model_);
     form->addRow(tr("Rig"), rig_model_);
 
@@ -540,23 +551,77 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
 
     connect(interface_, &QComboBox::currentIndexChanged, this, [this] { sync_interface(); });
     sync_interface();
-    connect(rig_model_, &QComboBox::currentTextChanged, this, [this] { sync_rig(); });
+    // Picks, not what is typed on the way to one. activated too: picking the
+    // current item again (over a half-typed search) doesn't change the index.
+    const auto picked = [this](int i) {
+        if (i >= 0) picked_model_ = rig_model_->itemData(i).toInt();
+        sync_rig();
+    };
+    connect(rig_model_, &QComboBox::currentIndexChanged, this, picked);
+    connect(rig_model_, &QComboBox::activated, this, picked);
     connect(ptt_method_, &QComboBox::currentIndexChanged, this, [this] { sync_rig(); });
     sync_rig();
     return page;
 }
 
 int SettingsDialog::rig_model() const {
-    // An item carries its number; typed text is a label, a bare number, or a
-    // label ending "(N)".
+    // An item carries its number; typed text is a label, a bare number (one
+    // Hamlib knows, if it's here to ask: "7300" is a search), or a label ending
+    // "(N)". Anything else is a search: the rig is still the last one picked.
     const QString text = rig_model_->currentText().trimmed();
-    if (const int i = rig_model_->findText(text); i >= 0) return rig_model_->itemData(i).toInt();
+    if (const int i = rig_model_->findText(text, Qt::MatchFixedString); i >= 0) return rig_model_->itemData(i).toInt();
     bool ok = false;
-    if (const int n = text.toInt(&ok); ok) return n;
+    const bool listed = rig_model_->count() > 1;  // more than "None"
+    if (const int n = text.toInt(&ok); ok) return !listed || rig_model_->findData(n) >= 0 ? n : picked_model_;
     const int open = text.lastIndexOf(QLatin1Char('(')), close = text.lastIndexOf(QLatin1Char(')'));
     if (open >= 0 && close > open)
         if (const int n = text.mid(open + 1, close - open - 1).toInt(&ok); ok) return n;
-    return base_.rig_model;
+    return picked_model_;
+}
+
+QString SettingsDialog::picked_label() const {
+    const int i = rig_model_->findData(picked_model_);
+    return i >= 0 ? rig_model_->itemText(i) : QString::number(picked_model_);
+}
+
+// The rig box, entered: emptied, with the rig as its placeholder and every rig
+// listed under it. Not over a search under way.
+void SettingsDialog::open_rig_search() {
+    const QString text = rig_model_->currentText();
+    if (!text.isEmpty() && text != picked_label()) return;
+    rig_model_->lineEdit()->setPlaceholderText(picked_label());
+    rig_model_->clearEditText();
+    rig_model_->completer()->setCompletionPrefix(QString());
+    rig_model_->completer()->complete();
+}
+
+// ...and left: the rig picked, or the one there was.
+void SettingsDialog::close_rig_search(bool take_typed) {
+    if (take_typed) picked_model_ = rig_model();
+    rig_model_->setEditText(picked_label());
+    rig_model_->lineEdit()->setPlaceholderText(QString());
+    sync_rig();
+}
+
+bool SettingsDialog::eventFilter(QObject* o, QEvent* e) {
+    const auto escape = [e] { return e->type() == QEvent::KeyPress && static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape; };
+    if (o == rig_model_->lineEdit() && e->type() == QEvent::MouseButtonRelease) {
+        if (static_cast<QMouseEvent*>(e)->button() == Qt::LeftButton)
+            QMetaObject::invokeMethod(this, &SettingsDialog::open_rig_search, Qt::QueuedConnection);
+    } else if (o == rig_model_ && e->type() == QEvent::FocusIn) {
+        const auto why = static_cast<QFocusEvent*>(e)->reason();  // a click opens it on release, above
+        if (why == Qt::TabFocusReason || why == Qt::BacktabFocusReason || why == Qt::ShortcutFocusReason)
+            QMetaObject::invokeMethod(this, &SettingsDialog::open_rig_search, Qt::QueuedConnection);
+    } else if (o == rig_model_ && e->type() == QEvent::FocusOut) {
+        const auto why = static_cast<QFocusEvent*>(e)->reason();  // its own list, or another window: not left
+        if (why != Qt::PopupFocusReason && why != Qt::ActiveWindowFocusReason) close_rig_search(true);
+    } else if (o == rig_model_ && escape() && rig_model_->currentText() != picked_label()) {
+        close_rig_search(false);
+        return true;  // the next one closes the dialog
+    } else if (o == rig_model_->completer()->popup() && escape()) {
+        close_rig_search(false);  // the completer hides its list
+    }
+    return QDialog::eventFilter(o, e);
 }
 
 void SettingsDialog::sync_interface() {
@@ -685,7 +750,14 @@ void SettingsDialog::apply_to(app::Args& a) const {
     a.output_volume = volume_->value();
     a.rig_model = rig_model();
     a.ptt_method = chosen(ptt_method_);
-    a.rig = !(a.rig_model == rig::MODEL_NONE && a.ptt_method == "vox");  // neither: no rig at all
+    const auto unused = [](const app::Args& x) { return !x.rig || (x.rig_model == rig::MODEL_NONE && x.ptt_method == "vox"); };
+    a.rig = true;
+    a.rig = !unused(a);  // neither: no rig at all
+    if (!a.rig && unused(base_)) {  // nor was there: kept as it was spelled, not a change (needs_restart)
+        a.rig = base_.rig;
+        a.rig_model = base_.rig_model;
+        a.ptt_method = base_.ptt_method;
+    }
     a.rig_device = rig_device_->text().trimmed().toStdString();
     a.rig_baud = baud_->currentData().toInt();
     a.rig_data_bits = chosen(data_bits_);

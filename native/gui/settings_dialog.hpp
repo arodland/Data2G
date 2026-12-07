@@ -56,6 +56,10 @@ public:
 private:
     QWidget* rig_tab(const app::Args& a, const QStringList& inputs, const QStringList& outputs);
     int rig_model() const;
+    QString picked_label() const;
+    void open_rig_search();
+    void close_rig_search(bool take_typed);  // take_typed: a whole name or number typed is a pick
+    bool eventFilter(QObject* o, QEvent* e) override;  // the rig box: when to do those
     void sync_rig();  // which rig fields show (model's port type) and are enabled (PTT method)
     void sync_interface();  // TCI or sound card + Hamlib: which boxes and audio rows show
     void test_rig(bool key_ptt);
@@ -64,6 +68,7 @@ private:
     app::Args base_;  // what apply_to keeps for fields the dialog doesn't show
     QWidget *serial_row_, *serial_row2_, *lines_row_, *hamlib_row_, *cm108_row_;
     QLabel *dtr_label_, *rts_label_;
+    int picked_model_ = 0;  // the rig box's last pick: what a search in it still means
     bool had_cat_ = false;  // sync_rig: the rig was None, or not, last time
     QLineEdit* mycall_;
     QComboBox* interface_;  // sound card + Hamlib (false) or TCI (true)

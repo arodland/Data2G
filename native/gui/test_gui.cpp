@@ -9,7 +9,12 @@
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QSlider>
+#include <QAbstractItemView>
 #include <QComboBox>
+#include <QCompleter>
+#include <QFocusEvent>
+#include <QKeyEvent>
+#include <QMouseEvent>
 #include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -303,7 +308,14 @@ void test_settings(const QTemporaryDir& dir) {
         gui::SettingsDialog rd(r, {}, {});
         app::Args f;
         rd.apply_to(f);
-        check::is_true(!f.rig && f.rig_model == rig::MODEL_NONE && f.ptt_method == "vox", "rig off: no CAT, no PTT, still off");
+        check::is_true(f == r, "rig off round trips");
+        app::Args n;  // the same thing, as flags spell it
+        n.rig_model = rig::MODEL_NONE;
+        n.ptt_method = "vox";
+        gui::SettingsDialog nd(n, {}, {}, true);
+        nd.apply_to(f);
+        check::is_true(f == n, "no CAT and no PTT round trips");
+        check::is_true(nd.findChild<QLabel*>(QStringLiteral("restart_warning"))->isHidden(), "...and is no change to restart for");
         r.rig = true;
     }
     // CAT and PTT: picking a rig makes CAT the PTT, dropping it the reverse;
@@ -365,6 +377,76 @@ void test_settings(const QTemporaryDir& dir) {
                 check::is_true(area && area->horizontalScrollBar()->maximum() == 0, std::string(m) + ": the Rig tab fits its width");
                 check::is_true(rd.width() < 1000, std::string(m) + ": a long name doesn't stretch the window");
             }
+        }
+    }
+    // the rig box: a click empties it and lists every rig; a search that picks
+    // nothing is still the rig there was, and one picked after that isn't lost
+    {
+        gui::SettingsDialog rd(r, {}, {});
+        auto* model = rd.findChild<QComboBox*>(QStringLiteral("rig_model"));
+        auto* tabs = rd.findChild<QTabWidget*>();
+        check::is_true(model && tabs, "rig and tabs found");
+        if (model && tabs) {
+            rd.show();
+            tabs->setCurrentIndex(1);
+            rd.activateWindow();
+            model->setFocus();
+            const auto settle = [] { for (int i = 0; i < 5; ++i) QApplication::processEvents(); };
+            settle();
+            auto* edit = model->lineEdit();
+            auto* list = model->completer()->popup();
+            const auto click = [&] {
+                const QPointF at = edit->rect().center();
+                QMouseEvent down(QEvent::MouseButtonPress, at, edit->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, {});
+                QMouseEvent up(QEvent::MouseButtonRelease, at, edit->mapToGlobal(at), Qt::LeftButton, Qt::NoButton, {});
+                QApplication::sendEvent(edit, &down);
+                QApplication::sendEvent(edit, &up);
+                settle();
+            };
+            const auto key = [&](QWidget* w, int k, const QString& text = {}) {
+                QKeyEvent down(QEvent::KeyPress, k, Qt::NoModifier, text);
+                QApplication::sendEvent(w, &down);
+                settle();
+            };
+            const auto type = [&](const char* s) { for (; *s; ++s) key(model, 0, QString(QLatin1Char(*s))); };
+            const auto leave = [&](Qt::FocusReason why) {
+                list->hide();
+                QFocusEvent out(QEvent::FocusOut, why);
+                QApplication::sendEvent(model, &out);
+                settle();
+            };
+            const auto chosen = [&] { app::Args f; rd.apply_to(f); return f.rig_model; };
+            const QString rigctld = model->itemText(model->findData(2)), icom = model->itemText(model->findData(3073));
+            click();
+            check::is_true(edit->text().isEmpty() && edit->placeholderText() == rigctld, "a click empties it, the rig its placeholder");
+            check::is_true(list->isVisible() && list->model()->rowCount() == model->count(), "...and lists every rig");
+            check::equal(chosen(), 2, "emptied: still the rig there was");
+            type("7300");
+            check::is_true(list->isVisible() && list->model()->rowCount() > 0 && list->model()->rowCount() < 20, "typing narrows the list");
+            check::equal(chosen(), 2, "a search, not model 7300");
+            leave(Qt::PopupFocusReason);
+            check::is_true(edit->text() == QStringLiteral("7300"), "its own list opening isn't leaving");
+            leave(Qt::TabFocusReason);
+            check::is_true(edit->text() == rigctld && edit->placeholderText().isEmpty(), "left: the rig there was");
+            click();
+            type("IC-7300");
+            key(list, Qt::Key_Down);
+            key(list, Qt::Key_Return);
+            check::is_true(edit->text() == icom && chosen() == 3073, "picked from the list");
+            click();
+            check::is_true(edit->text().isEmpty() && edit->placeholderText() == icom, "a click after a pick: empty again");
+            type("zzz");
+            check::equal(chosen(), 3073, "a search after a pick: the pick");
+            key(model, Qt::Key_Escape);
+            check::is_true(rd.isVisible() && edit->text() == icom, "Esc: the pick back, the dialog still open");
+            click();
+            key(list, Qt::Key_Down);
+            key(list, Qt::Key_Escape);
+            check::is_true(!list->isVisible() && edit->text() == icom && chosen() == 3073, "Esc in the list: the pick back");
+            click();
+            type("1");
+            leave(Qt::TabFocusReason);
+            check::equal(chosen(), 1, "a whole model number typed is a pick");
         }
     }
     // older settings: rigctld's address apart, "host" for --listen
