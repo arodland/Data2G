@@ -88,8 +88,20 @@ void Transmitter::run() {
             const std::uint64_t under0 = play_.underruns();
             int build_waits = 0;
             double build_wait_s = 0.0, least_ahead_s = INFINITY;
+            bool stalled = false;  // the card stopped pulling: the radio must not stay keyed waiting for it
             for (std::size_t pos = 0; pos < a.size() && !stopped(); pos += block) {
-                while (play_.queued() > ahead && !stopped()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                auto moved = std::chrono::steady_clock::now();
+                for (std::size_t left = play_.queued(); left > ahead && !stopped() && !stalled;) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    const std::size_t now = play_.queued();
+                    if (now < left) moved = std::chrono::steady_clock::now();
+                    else stalled = std::chrono::steady_clock::now() - moved > std::chrono::duration<double>(audio::PlaybackFifo::STALL_S);
+                    left = now;
+                }
+                if (stalled) {
+                    logf(ERROR, "transmit: the audio output stopped %.1f s into a burst: PTT off", static_cast<double>(pos) / config::FS);
+                    break;
+                }
                 // streaming TX (#412): the build is far ahead of the air; a wait here is what an underrun would be
                 const std::size_t end = std::min(a.size(), pos + block);
                 if (buf.ready() < end) {
@@ -109,7 +121,7 @@ void Transmitter::run() {
                 for (auto& v : y) v = std::clamp(v * gain, -1.0, 1.0);
                 play_.write(y);
             }
-            if (stopped()) play_.flush();
+            if (stopped() || stalled) play_.flush();
             keyer_.unkey([this] { active_ = false; });  // drain, off delay, unmute, PTT off
             const auto under = play_.underruns() - under0;
             const double least_ms = std::isfinite(least_ahead_s) ? 1000 * least_ahead_s : 0.0;

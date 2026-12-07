@@ -125,15 +125,19 @@ public:
     // Writer's thread. Key-up: queue the lead, then count short pulls as
     // underruns.
     void start();
-    // Waits for room rather than dropping TX audio.
+    // Waits for room rather than dropping TX audio, unless the device stops: the rest is dropped after STALL_S
+    // with nothing pulled.
     void write(std::span<const double> y);
     // Throws away what is queued but not yet pulled (an abort), done by the device thread on its next pull();
     // waits for that, up to 0.2 s (a stopped device never pulls).
     void flush();
     // Waits until everything queued has left the sound card (FIFO empty,
     // then the backend's output latency), so PTT can drop without clipping.
-    // Gives up after 1 s with nothing pulled (a stopped device).
+    // Gives up after STALL_S with nothing pulled (a stopped device).
     void drain();
+    // A device that pulls nothing for this long has stopped (unplugged, its driver reset); a working one pulls
+    // every ~40 ms. Whoever waits on it with the radio keyed gives up.
+    static constexpr double STALL_S = 1.0;
 
     // Device thread: fills `out` (mono), zero-padding a shortfall. Returns
     // the samples that were real audio.

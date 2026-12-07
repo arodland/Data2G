@@ -308,6 +308,13 @@ void test_playback() {
         check::is_true(f.queued() < static_cast<std::size_t>(rate) / 10, "flush: the queued second is gone");
     }
 
+    {  // a stopped device and a full FIFO: write() gives up rather than hold PTT on
+        audio::PlaybackFifo full(rate, 0.0, 1.0);
+        const auto w0 = std::chrono::steady_clock::now();
+        full.write(std::vector<double>(2 * rate, 0.0));
+        check::is_true(std::chrono::steady_clock::now() - w0 < 3s, "write: gives up on a stopped device");
+    }
+
     // Starved while keyed: counted.
     audio::PlaybackFifo starved(rate, 0.0);
     starved.start();

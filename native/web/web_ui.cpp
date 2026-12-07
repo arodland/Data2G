@@ -345,8 +345,12 @@ QJsonObject WebUi::settings() const {
     o["choices"] = choices;
     QJsonArray inputs, outputs;
 #ifdef DATA2G_HAVE_AUDIO
-    for (const auto& d : audio::card::input_devices()) inputs.append(qs(d.name));
-    for (const auto& d : audio::card::output_devices()) outputs.append(qs(d.name));
+    try {
+        for (const auto& d : audio::card::input_devices()) inputs.append(qs(d.name));
+        for (const auto& d : audio::card::output_devices()) outputs.append(qs(d.name));
+    } catch (const std::exception& e) {  // the sound server gone: the settings still open
+        app::log_line(app::ERROR, e.what());
+    }
 #endif
     o["inputs"] = inputs;
     o["outputs"] = outputs;

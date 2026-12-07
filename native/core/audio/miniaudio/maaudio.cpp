@@ -159,7 +159,11 @@ public:
     void close() {
         if (!inited_) return;
         stopping_.store(true, std::memory_order_relaxed);
-        ma_device_uninit(&dev_);  // stops first; no callback runs after this returns
+        // ma_device_uninit() joins the device thread without waking it: with no audio flowing (a sound server
+        // gone, a stalled card) it would wait forever, and ma_device_stop() is what wakes it. Not on the backends
+        // with no such thread (Core Audio, JACK), where a stop can itself wait forever on a device that is gone.
+        if (!ma_context_is_backend_asynchronous(dev_.pContext)) ma_device_stop(&dev_);
+        ma_device_uninit(&dev_);  // no callback runs after this returns
         inited_ = false;
     }
 

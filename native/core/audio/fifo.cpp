@@ -59,9 +59,14 @@ void PlaybackFifo::write(std::span<const double> y) {
     scratch_.assign(y.begin(), y.end());
     std::span<const float> left(scratch_);
     // ponytail: polls for room; it only waits if the writer runs capacity_s ahead of the card
+    auto moved = std::chrono::steady_clock::now();
     while (!left.empty()) {
-        left = left.subspan(ring_.write(left));
-        if (!left.empty()) sleep_s(0.002);
+        const std::size_t n = ring_.write(left);
+        left = left.subspan(n);
+        if (left.empty()) break;
+        if (n) moved = std::chrono::steady_clock::now();
+        else if (std::chrono::steady_clock::now() - moved > std::chrono::duration<double>(STALL_S)) break;
+        sleep_s(0.002);
     }
 }
 
@@ -73,7 +78,7 @@ void PlaybackFifo::drain() {
         sleep_s(static_cast<double>(left) / rate_ + 0.002);
         const std::size_t now = ring_.size();
         if (now < left) moved = std::chrono::steady_clock::now();
-        else if (std::chrono::steady_clock::now() - moved > std::chrono::seconds(1)) break;
+        else if (std::chrono::steady_clock::now() - moved > std::chrono::duration<double>(STALL_S)) break;
         left = now;
     }
     sleep_s(output_latency());

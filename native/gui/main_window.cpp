@@ -479,8 +479,14 @@ void MainWindow::open_monitor() {
 }
 
 void MainWindow::open_settings() {
-    SettingsDialog d(station_->args(), names(audio::card::input_devices()), names(audio::card::output_devices()), station_->running(),
-                     this);
+    QStringList inputs, outputs;
+    try {
+        inputs = names(audio::card::input_devices());
+        outputs = names(audio::card::output_devices());
+    } catch (const std::exception& e) {  // the sound server gone: the dialog still opens, the saved devices "(not found)"
+        app::log_line(app::ERROR, e.what());
+    }
+    SettingsDialog d(station_->args(), inputs, outputs, station_->running(), this);
     if (d.exec() != QDialog::Accepted) return;
     app::Args a = station_->args();
     d.apply_to(a);
