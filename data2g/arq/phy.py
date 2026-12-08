@@ -207,7 +207,7 @@ def measure(r: dict) -> dict:
     burst (modem.receive's Received, or cpm.receive's dict, family "cpm"):
     the modem's measurements plus effective MI per constellation."""
     if r.get("family") == "cpm":
-        out = cpm.measure(cpm.GRIDS[r["band"]], r["E"], len(r["E"]))
+        out = cpm.measure(cpm.GRIDS[r["band"]], r["E"], len(r["E"]), r.get("Z"))
         snr = out.pop("snr")
         for c in P.CONSTS:
             out[f"mi_{c}"] = P.effective_mi(np.sqrt(snr), np.ones_like(snr), c)

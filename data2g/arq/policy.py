@@ -189,6 +189,18 @@ SPREAD_CARRY = os.environ.get("DATA2G_SPREAD_CARRY", "1") == "1"
 # e.g. QPSK overrated at the CPM floor's edge on fast fading).
 COND_OFFSETS = [(float(a), float(b), m, float(o)) for a, b, m, o in
                 (e.split(":") for e in os.environ.get("DATA2G_COND_OFFSETS", "").split(";") if e)]
+# OFDM data (LDPC) modes' P(usable) logit shifted by FAST_OFDM_LOGIT while the
+# peer's median spread_est is at least FAST_OFDM_SPREAD_HZ (#368): past it no
+# OFDM codeword decodes (the #427 sessions, true 25+ Hz: 0 of 765), but the
+# fast region's model rated w48-qpsk-r1/3 0.19 there, from too few rows at
+# such readings, and lost hilat-d +20 -23%; with the rule -2..-6%
+# (runs/r427/paired_route6_*). Keyed on the median, not the burst's own
+# reading, which has a low tail at 20-30 Hz (baked into the model's targets on
+# the burst's own reading it lost -14..-19%: #432). DATA2G_FAST_OFDM_LOGIT
+# (studies): another logit, 0 for none.
+FAST_OFDM_SPREAD_HZ = 20.0
+FAST_OFDM_LOGIT = float(os.environ.get("DATA2G_FAST_OFDM_LOGIT", "-4.0"))
+FAST_OFDM_MODES = frozenset(n for n, s in MODES.items() if not is_cpm(s) and s.code == "ldpc")
 UNMEASURED_SPREAD_HZ = DEFAULT_SPREAD_HZ  # what the equalizer reports unmeasured (config, per profile)
 BIAS_MAX = 6.0 if BIAS_FIX else 3.0
 # The noise rule (recommend(): candidates whose band is noisier in the
@@ -709,6 +721,7 @@ class GearShifter(L.Policy):
         if COND_OFFSETS and self.spreads:
             med = float(np.median(self.spreads))
             cond = {mo: o for a, b, mo, o in COND_OFFSETS if med >= a and self.measured["snr_est"] < b} or None
+        fast_ofdm = bool(self.spreads) and float(np.median(self.spreads)) >= FAST_OFDM_SPREAD_HZ
         if P.outcome_model() is None:
             raise RuntimeError(f"no outcome model: {P.DATA / 'outcome_predictor.npz'} (scripts/train_outcome.py)")
         omemo = {}
@@ -738,7 +751,8 @@ class GearShifter(L.Policy):
 
         def q_burst(s, n_cw):
             """P(a burst of s, n_cw long, is usable: synced, header, control)."""
-            return logit_shift(predicted(s, n_cw)[0], self.bias_burst.get(s.name, 0.0))
+            off = FAST_OFDM_LOGIT if fast_ofdm and s.name in FAST_OFDM_MODES else 0.0
+            return logit_shift(predicted(s, n_cw)[0], self.bias_burst.get(s.name, 0.0) + off)
 
         def q_cw(s, n_cw, boost_db=0.0):
             """P(one of its data codewords decodes | the burst is usable)."""

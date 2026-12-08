@@ -44,6 +44,9 @@ extern const int OUTCOME_GATE_HIST;
 // The fast region's model (predictor.FAST_MODEL), in OUTCOME_MODES' order: median
 // spread_est at least FAST_SPREAD_HZ and snr_est in [FAST_SNR_LO_DB, FAST_SNR_HI_DB).
 extern const std::span<const OutcomeMember> OUTCOME_FAST_MEMBERS;
+// or a CNP (OUTCOME_FAST_MEMBERS then empty), its descriptor rows in OUTCOME_MODES' order
+extern const bool OUTCOME_FAST_IS_CNP;
+extern const CnpModel OUTCOME_FAST_CNP;
 extern const double OUTCOME_FAST_SPREAD_HZ, OUTCOME_FAST_SNR_LO_DB, OUTCOME_FAST_SNR_HI_DB;
 // whether each model takes the energy inputs (predictor.N_ENERGY)
 extern const bool OUTCOME_ENERGY, OUTCOME_GATE_ENERGY, OUTCOME_FAST_ENERGY;

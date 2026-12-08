@@ -183,8 +183,9 @@ def test_shifter_decisions_match(A, pure, seed):
     Every decision identical; probabilities and biases to LOGIT_TOL. Seeds 6-8:
     flat, under 12 dB, so the gate's model (predictor.GATE) decides; 9-10:
     under -4 dB, the CPM floor (policy.CPM_FLOOR) holding while the spread is
-    at least its 1 Hz; 11-12: fast fading
-    at 0-8 dB, the fast region's model (predictor.FAST); energy readings throughout."""
+    at least its 1 Hz; 11-12: fast fading, the fast region's model
+    (predictor.FAST, 6 Hz and up) and, at 25 Hz, policy.FAST_OFDM_*; energy
+    readings throughout."""
     rng = random.Random(seed)
     nrng = np.random.default_rng(seed)
     kw = dict(gap_s=rng.choice([2.5, 1.5, 4.0]), use_cpm=seed % 3 != 2, min_success=rng.choice([0.0, 0.0, 0.5]))
@@ -203,7 +204,7 @@ def test_shifter_decisions_match(A, pure, seed):
         if 9 <= seed <= 10:
             m = dict(m, snr_est=min(m["snr_est"], -5.0), spread_est=rng.choice([0.3, 1.5]))
         if seed >= 11:
-            m = dict(m, spread_est=2.0, snr_est=float(rng.uniform(0.0, 7.9)))
+            m = dict(m, spread_est=8.0 if seed == 11 else 25.0, snr_est=float(rng.uniform(-2.0, 20.0)))
         elif step % 4 == 3:  # a defaulted reading (short or weak burst): the shifter carries the last measured one
             m = dict(m, spread_est=2.0)
         now += rng.choice([1.0, 5.0, 12.0, 35.0])
