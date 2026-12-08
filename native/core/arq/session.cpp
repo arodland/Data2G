@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <utility>
 
 namespace data2g::arq {
 
@@ -175,7 +174,7 @@ void Session::write(ByteView data) {
     }
     if (build_at) {
         const double at = coalesce_until ? *coalesce_until : -INF;  // an idle poll due: send it now (or at the hold's end), with the data
-        build_at = hold ? std::min(at, *build_at) : at;  // a held reply: never later than it was due
+        build_at = hold ? std::min(at, *build_at) : at;  // a held reply: never later
         idle_wait = 0.0;
     }
 }
@@ -209,10 +208,9 @@ TxBurstPtr Session::poll(double now) {
     }
     if (build_at && now >= *build_at && state == SessionState::CONNECTED) {
         build_at.reset();
-        const bool held = std::exchange(hold, false);
+        const bool held = hold;
+        hold = false;
         if (!disc(now)) {
-            // a held reply is still a direct reply: the peer's nod search reaches REPLY_HOLD_S further for
-            // it (Engine::watch_nods), and with no answer from the host it nods
             queue(station->build(true, held), now);
             station->answered();
         }
@@ -358,37 +356,33 @@ void Session::on_rx(RxBurst& rx, double now) {
     const bool settled = limbo && !st->tx.limbo;
     if (!st->rx.out.empty() || st->last_rx_data || st->tx.pending()) last_data = now;
     if (disc(now)) return;
-    // the reply hold, either station's (REPLY_HOLD_S): this burst brought my host data and ended the peer's,
-    // and I have nothing to send, so my host's answer may ride the reply
-    const bool answer_due = st->rx.out.size() > undrained && st->peer_drained && !st->tx.pending() && pending_write.empty();
-    const std::optional<double> held_until = hold ? build_at : std::nullopt;
-    hold = false;
+    const bool recovery = st->peer_reply_lost || st->peer_abandon || st->recovering();
+    const bool answer_due = st->rx.out.size() > undrained && st->peer_drained && !st->tx.pending()
+                            && pending_write.empty() && !recovery;  // REPLY_HOLD_S
+    if (hold && !(answer_due || settled || recovery)) return;  // another burst while I hold a reply: the hold stands
     if (!master()) {
         if (settled || answer_due) {
             build_at = now + REPLY_HOLD_S;  // poll() builds it; write() brings it forward
             hold = true;
         } else {
             build_at.reset();
+            hold = false;
             queue(st->build(true, true), now);  // a direct reply: where the peer looks for a nod
             st->answered();
         }
         return;
     }
     // the caller: go on now, or after an idle backoff when neither side has data
-    const bool woke = build_at.has_value() && !held_until;
+    const bool woke = build_at.has_value() && !hold;
     build_at.reset();
+    hold = false;
     // the peer's reply was lost: it may hold data I never heard of. An
     // abandon re-sliced data the peer holds, maybe in a control-only
     // (escalated) burst: idling would leave it to wake me ~5 s later. The same in a recovery (link.Station.recovering)
-    const bool recovery = st->peer_reply_lost || st->peer_abandon || st->recovering();
     const bool busy = st->tx.pending() || st->last_rx_data || !pending_write.empty() || woke || recovery;
-    // the hold as the callee's, but not in a recovery: that is answered at once
-    if ((answer_due && !recovery) || (busy && settled)) {
+    if (answer_due || (busy && settled)) {
         idle_wait = 0.0;
         build_at = now + REPLY_HOLD_S;  // poll() builds it; write() brings it forward
-        hold = true;
-    } else if (held_until && !recovery) {
-        build_at = held_until;  // another burst while I hold a reply: the hold stands
         hold = true;
     } else if (busy) {
         idle_wait = 0.0;

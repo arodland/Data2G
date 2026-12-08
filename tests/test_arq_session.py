@@ -613,6 +613,7 @@ def test_reply_is_held_for_the_hosts_answer(who, answer):
     t = step(asks, holds, t)
     assert holds._out is None and holds._build_at == t + S.REPLY_HOLD_S and holds._hold and not holds.idle()
     assert holds.read() == b"LIST"
+    assert asks.reply_late() == S.REPLY_HOLD_S  # its burst said `drained`: its slot looks that much later
     wait = S.REPLY_HOLD_S
     if answer is not None:
         assert holds.poll(t + answer) is None  # the session's clock, as its host's write finds it
@@ -637,6 +638,7 @@ def test_caller_in_a_recovery_answers_at_once():
     t = step(a, b, t)  # the caller's repeat
     t = step(b, a, t)
     assert a.station.peer_reply_lost and a.read() == b"LIST"
+    assert a.reply_late() == 0.0  # the idle poll said nothing of `drained`
     assert a._out is not None and a._build_at is None and not a._hold
 
 

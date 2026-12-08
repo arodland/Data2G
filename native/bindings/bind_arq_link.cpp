@@ -738,6 +738,7 @@ void bind_arq_link(py::module_& m) {
         .def_readonly("_build_at", &Session::build_at)
         .def_readonly("_hold", &Session::hold)
         .def("idle", &Session::idle_connected)
+        .def("reply_late", &Session::reply_late)
         .def_property_readonly("master", &Session::master)
         .def("expecting", &Session::expecting)
         .def_property_readonly("_pending_write", [](const Session& s) { return pyb(s.pending_write); })

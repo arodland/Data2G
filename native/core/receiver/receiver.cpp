@@ -382,9 +382,9 @@ std::optional<cpm::Lock> Receiver::primed() {
     return cpm::prime_lock(g, buf_, std::max<std::int64_t>(0, lo - off_), hi - off_, cfo);  // (receiver.py logs it)
 }
 
-void ReplySlot::heard(std::optional<double> gap_s, std::optional<double> c, double late) {
+void ReplySlot::heard(std::optional<double> gap_s, std::optional<double> c) {
     if (gap_s && *gap_s >= 0.0 && *gap_s < MAX_GAP_S) {
-        const bool held = late != 0.0 && !gaps_.empty() && *gap_s - median() > late / 2;
+        const bool held = late > 0.0 && !gaps_.empty() && *gap_s - median() > late / 2;
         gaps_.push_back(held ? *gap_s - late : *gap_s);
         if (gaps_.size() > GAPS) gaps_.pop_front();
     }
@@ -398,13 +398,13 @@ double ReplySlot::median() const {
     return n % 2 ? v[n / 2] : (v[n / 2 - 1] + v[n / 2]) / 2;  // np.median
 }
 
-std::optional<std::pair<double, double>> ReplySlot::window(double tx_end, double late) const {
+std::optional<std::pair<double, double>> ReplySlot::window(double tx_end) const {
     if (gaps_.empty() || !cfo) return std::nullopt;
     const double g = median();
     return std::make_pair(tx_end + g - TOL_S, tx_end + g + TOL_S + late);
 }
 
-std::optional<std::pair<double, double>> ReplySlot::nod_window(double tx_end, double late) const {
+std::optional<std::pair<double, double>> ReplySlot::nod_window(double tx_end) const {
     if (gaps_.empty() || !cfo) return std::nullopt;
     const double g = median();
     return std::make_pair(tx_end + g - NOD_HALF_S, tx_end + g + NOD_HALF_S + late);
