@@ -203,6 +203,7 @@ def test_spread_on_selective_fading_matches(native, reference, name):
 
 
 @pytest.mark.parametrize("name", ["fsk32r62-r2/3", "fsk8r50-r1/3"])
+@pytest.mark.hf_only("CPM: FM has none")
 def test_fast_spread_from_the_bins_matches(native, reference, name):
     """cpm.fast_spread (#427): measure with receive's Z reads alike in both, and reads past SPREAD_MAX_HZ."""
     from test_cpm import _faded_burst
