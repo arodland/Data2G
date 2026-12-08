@@ -223,6 +223,8 @@ void bind_arq(py::module_& m) {
         .def_readwrite("min_success", &Shifter::min_success)
         .def_readwrite("measured_band", &Shifter::measured_band)
         .def_readwrite("measured_at", &Shifter::measured_at)
+        .def_readwrite("nod_run", &Shifter::nod_run)
+        .def_readwrite("probe_next", &Shifter::probe_next)
         .def_readwrite("want_dup", &Shifter::want_dup)
         .def_readwrite("peer_had_data", &Shifter::peer_had_data)
         .def_readwrite("heard", &Shifter::heard)
@@ -241,6 +243,7 @@ void bind_arq(py::module_& m) {
         .def_readwrite("snrs", &Shifter::snrs)
         .def("cpm_floor", &Shifter::cpm_floor)
         .def("observe_energy", &Shifter::observe_energy)
+        .def("observe_nod", &Shifter::observe_nod)
         .def("energy_features", &Shifter::energy_features)
         .def("expected_reply", &Shifter::expected_reply)
         .def_property("measured",

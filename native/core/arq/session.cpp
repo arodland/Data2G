@@ -338,6 +338,7 @@ void Session::on_rx(RxBurst& rx, double now) {
     const size_t undrained = st->rx.out.size();
     const bool limbo = st->tx.limbo.has_value();
     if (!st->handle(rx)) return;  // not ours, or unreadable: stay silent (§3)
+    if (rx.is_nod()) policy->observe_nod(now);  // the engine measures every other burst (Policy::observe)
     rx_mode = rx.submode();
     if (follow_start) {  // the callee, connected in the robust mode: as the caller started (robust_start)
         follow_start = false;
