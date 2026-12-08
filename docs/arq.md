@@ -684,11 +684,18 @@ without). So the last codeword of a write rides in the control's padding when it
     gained nothing over 0.25 s.
   - The caller holds its reply the same way: otherwise its host's answer waits for
     the callee's control-only reply and another turn (in B2F, every proposal). Neither
-    station holds in a recovery (`reply lost`, an abandon, `recovering`). Measured in
-    #228 on 8bf2162, not since: chat_probe winlink, shift+cpm, 16 paired seeds, 900 s,
-    PEP 5. The caller's answers came 1.7-4.1 s sooner (median) in every cell; per-seed
-    mean latency of all messages -0.52 +-0.11 s at awgn 10, -1.90 +-0.70 s at awgn -10,
-    within noise on mpp -3 and mpd -3.
+    station holds in a recovery (`reply lost`, an abandon, `recovering`). chat_probe
+    winlink, shift+cpm, 16 paired seeds (0-15), 900 s, PEP 5, against cc9c841: the
+    caller's answers to the callee's messages came 1.8 s sooner (median) on awgn 10,
+    -4 and mpp 0, 2.0 s on awgn -10, 2.6 s on mpp -3 and mpd -3. Every message, per-seed
+    mean +- SE: awgn 10 +0.21 +-0.22 s (6 seeds better, 10 worse), awgn -4 -0.73 +-0.15
+    (16/0), awgn -10 +2.83 +-0.94 (4/11), mpp 0 +0.48 +-0.54 (8/8), mpp -3 +0.31 +-1.25
+    (7/9), mpd -3 -0.69 +-0.89 (9/7). What it costs: data that rides a held reply goes
+    without the control-only exchange that came first, so the shifter measures and asks
+    for other modes (awgn -10: the callee then acks a long transfer in 2.6 s CPM nods
+    instead of 1.1 s n10-ack-4f; awgn 10: the data goes in a rate that loses codewords),
+    and a resend burst carries no `drained`, so the callee's own hold misses its host's
+    answer, which then waits ~5 s for a wake.
   - While a reply is held (`Session._hold`) the air is not free (`idle()`: no
     broadcast burst goes ahead of it), a host write brings it forward but never later
     than the hold's end, and another burst heard leaves the hold standing. With no
