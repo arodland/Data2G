@@ -78,6 +78,12 @@ struct RxFrame {
     int cmd = 0;  // KISS command nibble (0..15)
     bool operator==(const RxFrame&) const = default;
 };
+// One burst's frames for KISS clients and the submode it was received in (engine.take_kiss_bursts).
+struct RxBurst {
+    std::string mode;
+    std::vector<RxFrame> frames;
+    bool operator==(const RxBurst&) const = default;
+};
 // cobs() undone, with optional trailing command byte (0xF1..0xFF for cmd 1..15); nullopt if malformed.
 std::optional<Frame> uncobs_cmd(ByteView b);
 // A broadcast data codeword's identity: its slot, and the slot its burst's data starts at.

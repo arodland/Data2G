@@ -117,3 +117,69 @@ def test_kiss_server_preserves_command_nibble():
         srv.shutdown()
         srv.close_clients()
         srv.server_close()
+
+
+def test_kiss_rxmode_frames_go_only_to_clients_that_asked():
+    """SETHARDWARE "RXMODE ON" (issue #454, docs/broadcast.md §5): that client
+    gets a SETHARDWARE frame, subcommand 0x12, "RXMODE mode", ahead of the
+    burst's frames, after its REF frame if it asked for those too. A client
+    that never asked gets byte for byte what it did before; RXMODE OFF and
+    the connection dropping both stop them."""
+    import socket
+    import threading
+    import time
+
+    for p, want in ((b"RXMODE ON\r", True), (b"rxmode off\0", False), (b"MODE qpsk-r1/2", None), (b"REFS ON", None),
+                    (b"RXMODE ON X", None), (b"RXMODE", None), (b"RXMODE\x1fON", None)):
+        assert tnc.rxmode_command(p) is want, p
+    assert tnc.refs_command(b"RXMODE ON") is None
+    srv = tnc.KissServer(("127.0.0.1", 0), lambda *a: None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def readn(s, fend):
+        """fend FEND-delimited bytes of frames, as they arrived (as test_hand's)."""
+        buf, end = b"", time.monotonic() + 5
+        while buf.count(0xC0) < fend or not buf.endswith(b"\xc0"):
+            assert time.monotonic() < end, buf
+            buf += s.recv(4096)
+        return buf
+
+    def wait_until(f):
+        end = time.monotonic() + 5
+        while not f():
+            assert time.monotonic() < end
+            time.sleep(0.01)
+
+    try:
+        a, b = (socket.create_connection(srv.server_address, timeout=5) for _ in range(2))
+        a.sendall(b"\xc0\x06RXMODE ON\xc0")  # the documented command, byte for byte
+        wait_until(lambda: len(srv.rxmodes) == 1 and len(srv.clients) == 2)
+        srv.send_rxmode("qpsk-r1/5")
+        srv.broadcast(b"one", 1)
+        srv.broadcast(b"two", 2)
+        assert readn(a, 6) == b"\xc0\x06\x12RXMODE qpsk-r1/5\xc0" + b"\xc0\x10one\xc0" + b"\xc0\x20two\xc0"
+        assert readn(b, 4) == b"\xc0\x10one\xc0" + b"\xc0\x20two\xc0"  # nothing new for the client that never asked
+        a.sendall(b"\xc0\x06REFS ON\xc0")  # both: REF, then RXMODE, then the frames
+        wait_until(lambda: len(srv.refs) == 1)
+        srv.send_ref("REF 2 4.10 -1.5 11.2")
+        srv.send_rxmode("n10-qpsk-r1/5")
+        srv.broadcast(b"three")
+        assert readn(a, 6) == b"\xc0\x06\x11REF 2 4.10 -1.5 11.2\xc0" + b"\xc0\x06\x12RXMODE n10-qpsk-r1/5\xc0" + b"\xc0\x00three\xc0"
+        assert readn(b, 2) == b"\xc0\x00three\xc0"
+        a.sendall(b"\xc0\x06RXMODE OFF\xc0")  # off again, on the same connection; REFS stays
+        b.sendall(b"\xc0\x06RXMODE ON\xc0")
+        wait_until(lambda: srv.rxmodes == {next(c for c in srv.clients if c.getpeername() == b.getsockname())})
+        srv.send_ref("REF 3 5.00 2.0 10.0")
+        srv.send_rxmode("qpsk-r1/2")
+        srv.broadcast(b"four")
+        assert readn(a, 4) == b"\xc0\x06\x11REF 3 5.00 2.0 10.0\xc0" + b"\xc0\x00four\xc0"
+        assert readn(b, 4) == b"\xc0\x06\x12RXMODE qpsk-r1/2\xc0" + b"\xc0\x00four\xc0"
+        b.close()  # leaving drops the socket from rxmodes
+        wait_until(lambda: len(srv.clients) == 1 and not srv.rxmodes)
+        srv.send_rxmode("qpsk-r1/2")
+        srv.broadcast(b"five")
+        assert readn(a, 2) == b"\xc0\x00five\xc0"
+    finally:
+        srv.shutdown()
+        srv.close_clients()
+        srv.server_close()

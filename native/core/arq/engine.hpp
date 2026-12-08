@@ -354,7 +354,13 @@ public:
     void set_noise_rule(double w) { cfg_.noise_rule = w; }
     const std::deque<TxBurstPtr>& extra() const { return extra_; }
     // (port, frame, cmd)s heard for KISS clients since the last call
-    std::vector<kisslink::RxFrame> take_kiss_rx() { return std::exchange(kiss_rx_, {}); }
+    std::vector<kisslink::RxFrame> take_kiss_rx() {
+        kiss_rx_modes_.clear();
+        return std::exchange(kiss_rx_, {});
+    }
+    // take_kiss_rx's frames by the burst they came in, with the submode it was received in: only
+    // bursts with a frame for a KISS port. For the KISS port's RXMODE ON clients (docs/broadcast.md §5).
+    std::vector<kisslink::RxBurst> take_kiss_bursts();
     kisslink::KissLink* kiss() const { return cfg_.kiss; }
 
     // -- Hand bursts (the D2G net's show of hands: hand/hand.hpp, docs/arq.md §9), session stage.
@@ -492,6 +498,8 @@ private:
     std::optional<Pend> pend_;  // PENDING raised
     void pending_resolve();
     std::vector<kisslink::RxFrame> kiss_rx_;
+    // each burst's share of kiss_rx_: (the index of its first frame, its submode), for take_kiss_bursts
+    std::vector<std::pair<std::size_t, std::string>> kiss_rx_modes_;
     bool tx_kiss_ = false;  // the burst on air is a KISS one
     std::int64_t kiss_busy_ = 0;  // samples of unbroken BUSY a queued KISS burst has waited
     bool kiss_deferred_ = false;  // ... and it has waited on BUSY

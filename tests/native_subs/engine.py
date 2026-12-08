@@ -62,7 +62,7 @@ def substitutions(native):
                                stats_interval_s, rng=random.Random(seed), tx_audio=lambda b: PHY.tx_audio(b),
                                dd=bool(PHY.DD))
             self.accept = E.receive_accept(min_header_score)
-            self._kiss_rx = []
+            self._kiss_rx, self._kiss_rx_modes = [], []
 
         def __getattr__(self, name):  # step, session, connect, events, tx, _extra, ...
             return getattr(self._n, name)
@@ -95,12 +95,21 @@ def substitutions(native):
 
         @property
         def kiss_rx(self):
-            self._kiss_rx += self._n.take_kiss_rx()
+            for mode, frames in self._n.take_kiss_bursts():  # engine.py's kiss_rx and kiss_rx_modes
+                self._kiss_rx_modes.append((len(self._kiss_rx), mode))
+                self._kiss_rx += frames
             return self._kiss_rx
 
+        kiss_rx_modes = property(lambda s: (s.kiss_rx, s._kiss_rx_modes)[1])
+
         def take_kiss_rx(self):
-            out, self._kiss_rx = self.kiss_rx, []
+            out, self._kiss_rx, self._kiss_rx_modes = self.kiss_rx, [], []
             return out
+
+        def take_kiss_bursts(self):
+            starts, frames = self.kiss_rx_modes, self.take_kiss_rx()
+            ends = [i for i, _ in starts[1:]] + [len(frames)]
+            return [(mode, frames[i:j]) for (i, mode), j in zip(starts, ends)]
 
         # None while the C++ receiver is the engine's own; a test may set a Python one
         receiver = property(lambda s: s._n.receiver, lambda s, r: setattr(s._n, "receiver", r))

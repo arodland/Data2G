@@ -1314,6 +1314,18 @@ std::optional<std::pair<std::int64_t, int>> Engine::hand_tx() const {
     return std::make_pair(hand_tx_->first, hand_tx_->channel);
 }
 
+std::vector<kisslink::RxBurst> Engine::take_kiss_bursts() {
+    const auto starts = std::exchange(kiss_rx_modes_, {});
+    auto frames = take_kiss_rx();
+    std::vector<kisslink::RxBurst> out;
+    for (std::size_t k = 0; k < starts.size(); ++k) {
+        const auto first = frames.begin() + static_cast<std::ptrdiff_t>(starts[k].first);
+        const auto last = k + 1 < starts.size() ? frames.begin() + static_cast<std::ptrdiff_t>(starts[k + 1].first) : frames.end();
+        out.push_back({starts[k].second, {std::make_move_iterator(first), std::make_move_iterator(last)}});
+    }
+    return out;
+}
+
 std::vector<std::string> Engine::take_hand_events() {
     std::lock_guard lock(hand_mu_);
     return std::exchange(hand_out_, {});
@@ -1593,6 +1605,7 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     }
     if (cfg_.kiss && !ours) {
         if (auto frames = cfg_.kiss->on_burst(*r, rx)) {  // a broadcast burst: not the session's
+            if (!frames->empty()) kiss_rx_modes_.emplace_back(kiss_rx_.size(), std::string(r->mode().name));
             kiss_rx_.insert(kiss_rx_.end(), std::make_move_iterator(frames->begin()), std::make_move_iterator(frames->end()));
             return;
         }

@@ -1059,7 +1059,8 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
       tell which KISS frames a REF line belongs to. A KISS client that needs
       the pairing asks for the same line on the KISS port instead
       (SETHARDWARE `REFS ON`, docs/broadcast.md §5): it arrives there as a
-      REF frame ahead of that burst's frames.
+      REF frame ahead of that burst's frames. (`RXMODE ON`, there too, adds
+      the mode those frames were received in.)
     - **HAND SEND ref tag d channel hex16**: send a Hand (63 payload bits as
       16 hex digits, the top one ignored) in `channel` (40 channels, 6.25 Hz
       8-FSK, 60 Hz apart around 1500 Hz, numbered from the centre out: 0 at
