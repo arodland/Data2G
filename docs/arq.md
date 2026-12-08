@@ -296,6 +296,10 @@ everywhere (Python too) for A/B runs.
   nod. The callee can't use a skip: the master's polls take new seqs unanswered. After a
   lost nod my next 2^(n-1) bursts go in full (n nods lost in a row, at most
   `NOD_HOLD_MAX` 8); a heard one resets n. Stats `nod_heard`, `nod_lost`.
+- **What the listener learns.** A nod carries no receiver measurements: the engine has nothing
+  to give `policy.observe`, and the session calls `policy.observe_nod` instead. The gear
+  shifter's gap input keeps running from the last measured burst, as in its training rows.
+  Measured replies come back by the probe (§8, `NOD_PROBE_AFTER`).
 - **Why not polls.** A poll restates a burst its peer may not have heard, and then the
   peer cannot expand it (nor looks for it): at mpg -12, 35 of 66 poll nods went where
   the callee had missed that burst (each a further timeout), 30 were heard, 1 scored
@@ -982,6 +986,22 @@ As built (data2g/arq/policy.py):
     (1.4, 18/5), `mpg +4` +3.7% (1.1, 20/4), `mpp -4` +3.1% (0.9, 18/2), `mpp -6` +2.7%
     (1.5, 7/2); `mpd -6/0/+8` +1.2..+1.5%; steady `awgn -8..+8` and floor `mpp/mpd -10`
     +0.0% (no cell negative).
+
+- **Nod probe (`NOD_PROBE_AFTER`, issue #460).** A CPM reply recommendation the peer nods
+  in brings back no measurement to revisit it. Measured in a CPM band, the shifter recommends
+  the fsk32r62 reply where the same reading in an OFDM band gives ack-4f. One CPM data burst
+  measured before a long burst of mine could set nods (2.9 s a turn against 1.4 s) for the
+  rest of the session, with the gap input growing to 105-374 s. After `NOD_PROBE_AFTER` (3)
+  nods since the last measured burst, a CPM reply recommendation becomes the cheapest
+  non-CPM one. A nod after that (the probe brought no measurement) doubles the count before
+  the next probe, and a measured burst resets it.
+  - Measured: `scripts/chat_probe.py` winlink, `shift+cpm`, PEP 5, 16 paired seeds × 900 s,
+    six cells (awgn +10/−4/−10, mpp 0/−3, mpd −3), mean per-message latency change ± SE over
+    seeds.
+  - On master: awgn −10 −0.18 ± 0.18 s (1 seed better, 0 worse); the other cells are
+    bit-identical.
+  - On #458's held reply, which enters the state more often: awgn −10 −2.35 ± 0.71 s
+    (12/0), from +2.83 ± 0.94 s against master to +0.47 ± 0.57 s (8/7).
 
 ## 8a. T_REPLY only on change (2026-11)
 
