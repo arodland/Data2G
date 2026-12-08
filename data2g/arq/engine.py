@@ -359,6 +359,8 @@ class Engine:
         return len(self.tx[1]) if self.tx else 0
 
     def _new_session(self):
+        if self.tx is not None:
+            self._tx_kiss = True  # the old session's burst (its DISC_ACK): its end starts no reply timer of the new one's
         self.session = S.Session(self.call, self.policy_factory(), rng=random.Random(self.rng.random()),
                                  aliases=self.aliases, stats_interval_s=self.stats_interval_s,
                                  accept_connect=self.accept_connect)
@@ -754,12 +756,15 @@ class Engine:
     def _with_id(self, burst: B.TxBurst, t: float) -> tuple[list, B.TxBurst]:
         """A session's burst -> (the bursts to send back to back, the session's
         among them): an ID first when one is due, or the pending last ID after
-        a closed session's final burst (its DISC_ACK). A nod behind an ID
+        a closed session's final burst (its DISC_ACK; a CONNECT_NAK goes after
+        it). A nod behind an ID
         would miss its slot (on air 2026-11-15: 3.1 s past the peer's burst,
         its window ended at 1.8): it goes as the control it stands for."""
         s = self.session
         if s.state == S.CLOSED and self._id_pending is not None:
             self._id_pending = None
+            if burst is s._nak:  # not listening since: a refusal goes after the ID, as any answer
+                return [*self._ids(s, True), burst], burst
             self._closing = burst
             return [burst, *self._ids(s, False)], burst
         if s is self._id_for and self._id_due is not None and t >= self._id_due:
@@ -851,8 +856,8 @@ class Engine:
             self._cw_heard = cw
             self._id_check(t)
             bursts = main = None
-            held = t < self._hold and self.session.state != S.CLOSED  # a closed session's DISC_ACK goes
-            held = held or (t < self._peer_id_hold and self.session.state == S.CONNECTING)  # (an answer goes)
+            # my own call (an answer, and a closed session's DISC_ACK, go)
+            held = (t < self._hold or t < self._peer_id_hold) and self.session.state == S.CONNECTING
             # for anything outside a session; a waiting Hand holds them all, so none runs into its slot
             # (ponytail: up to HAND_ARM_EXPIRE_S of hold; from the slot minus the longest burst if that bites)
             hand_free = t >= self._hand_hold and self._hand_tx is None
@@ -872,6 +877,7 @@ class Engine:
                     burst = self.session.poll(t)
                     self._missed_energy()
                     self._id_check(t)
+                    free = free and self._id_pending is None  # poll closed the session: its ID goes first
                 if burst is not None:
                     bursts, main = self._with_id(burst, t)
                 elif self._id_pending is not None and ((t >= self._id_pending[1] and hand_free)

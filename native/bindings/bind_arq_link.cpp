@@ -731,6 +731,7 @@ void bind_arq_link(py::module_& m) {
         .def_readwrite("stats_interval_s", &Session::stats_interval_s)
         .def_readwrite("accept_connect", &Session::accept_connect)
         .def_property_readonly("_out", [](Session& s) { return burst_of(s, s.out); })
+        .def_property_readonly("_nak", [](Session& s) { return burst_of(s, s.nak); })
         .def_readonly("_due", &Session::due)
         .def_readonly("_deadline", &Session::deadline)
         .def_readonly("_build_at", &Session::build_at)

@@ -380,6 +380,7 @@ bool Engine::idle() const {
 }
 
 void Engine::new_session() {
+    if (tx_) tx_kiss_ = true;  // the old session's burst (its DISC_ACK): its end starts no reply timer of the new one's
     std::shared_ptr<Policy> policy;
     if (hooks_.policy) {
         policy = hooks_.policy();
@@ -627,11 +628,16 @@ TxBurstPtr Engine::cw_burst(const std::string& call) const {
 }
 
 // A session's burst -> (the bursts to send back to back, the session's among them): an ID first when one
-// is due, or the pending last ID after a closed session's final burst (its DISC_ACK). A nod behind an ID
-// would miss its slot (engine.py _with_id): it goes as the control it stands for.
+// is due, or the pending last ID after a closed session's final burst (its DISC_ACK; a CONNECT_NAK goes after
+// it). A nod behind an ID would miss its slot (engine.py _with_id): it goes as the control it stands for.
 std::pair<std::vector<TxBurstPtr>, TxBurstPtr> Engine::with_id(TxBurstPtr burst, double t) {
     if (session_->state == SessionState::CLOSED && id_pending_) {
         id_pending_.reset();
+        if (burst == session_->nak) {  // not listening since: a refusal goes after the ID, as any answer
+            auto out = ids(*session_, true);
+            out.push_back(burst);
+            return {out, burst};
+        }
         closing_ = burst;
         auto out = ids(*session_, false);
         out.insert(out.begin(), burst);
@@ -911,12 +917,12 @@ Engine::Done Engine::process(Block& b) {
         if (busy && id_pending_) id_pending_t_ = std::max(id_pending_t_, t + ID_GUARD_S);
         std::vector<TxBurstPtr> bursts;
         TxBurstPtr main;
-        const bool held = (t < hold_ && session_->state != SessionState::CLOSED)  // a closed session's DISC_ACK goes
-                          || (t < peer_id_hold_ && session_->state == SessionState::CONNECTING);  // (an answer goes)
+        // my own call (an answer, and a closed session's DISC_ACK, go)
+        const bool held = (t < hold_ || t < peer_id_hold_) && session_->state == SessionState::CONNECTING;
         // for anything outside a session; a waiting Hand holds them all, so none runs into its slot
         // (ponytail: up to HAND_ARM_EXPIRE_S of hold; from the slot minus the longest burst if that bites)
         const bool hand_free = t >= hand_hold_ && !hand_tx_;
-        const bool free = t >= hold_ && t >= cw_until_ && hand_free && t >= peer_id_hold_ && !id_pending_;
+        bool free = t >= hold_ && t >= cw_until_ && hand_free && t >= peer_id_hold_ && !id_pending_;
         if (!busy && !held) {  // a burst still arriving holds any reply (half duplex)
             // an ID owed for an earlier session ends that one's transmissions: nothing of a new session goes first
             const bool owed = id_pending_ && id_pending_ != session_;
@@ -926,6 +932,7 @@ Engine::Done Engine::process(Block& b) {
                 burst = session_->poll(t);
                 missed_energy();
                 id_check(t);
+                free = free && !id_pending_;  // poll closed the session: its ID goes first
             }
             if (burst) {
                 std::tie(bursts, main) = with_id(burst, t);

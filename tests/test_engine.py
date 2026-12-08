@@ -191,6 +191,103 @@ def test_a_call_right_after_a_session_and_its_last_id(tmp_path, who, wait_s, cw)
     assert not [s for s in spans[who] if s[2] in ROBUST_MODES]  # no second try
 
 
+def _connected_pair(tmp_path, **kw):
+    """A and B in a session, C idle; `kw`: A's."""
+    a, b, c = (Engine(call, seed=40 + i, record_dir=tmp_path / call, **(kw if call == "W1AW" else {}))
+               for i, call in enumerate(("W1AW", "K2XYZ", "N3ABC")))
+    b.listen()
+    a.connect("K2XYZ", 2)
+    assert link(a, b, 20, 60, lambda: a.session.state == S.CONNECTED and b.session.state == S.CONNECTED)
+    return a, b, c
+
+
+def _catch_up(e: Engine, t: float):
+    rng = np.random.default_rng(6)
+    while e.now < t:
+        e.step(rng.normal(0, 0.1, BLOCK))
+
+
+@pytest.mark.parametrize("cw, heard", [("add", True), ("only", True), ("off", False)])
+def test_a_call_made_under_the_closing_burst_keeps_its_first_try(tmp_path, cw, heard):
+    """B's host sees DISCONNECTED, and calls, while B's DISC_ACK and ID are on
+    air. Their end armed the new session's reply timer, which ran out while the
+    CONNECT was held for A's ID: the first one sent was the second try, in FSK."""
+    a, b, c = _connected_pair(tmp_path)
+    a.cw_id = b.cw_id = cw
+    a.session.disconnect()
+    assert link(a, b, 20, 60, lambda: b.session.state == S.CLOSED, seed=1)
+    assert b.tx_samples
+    t0 = b.now
+    b.connect("W1AW" if heard else "N3ABC", 2)
+    if not heard:
+        _catch_up(c, b.now)
+        c.listen()
+    peer, listening = a if heard else c, []
+
+    def done():
+        if heard and not listening and a.session.state == S.CLOSED:
+            a.listen()
+            listening.append(True)
+        return b.session.state == S.CONNECTED and peer.session.state == S.CONNECTED
+    assert link(peer, b, 20, 60, done, seed=2)
+    sent = [s for s in _tx_spans(tmp_path / "K2XYZ") if s[0] > t0 + 1]
+    assert not [s for s in sent if s[2] in ROBUST_MODES]
+
+
+@pytest.mark.python_only("sets ID_GUARD_S, a constant in the C++")
+def test_an_answer_due_inside_the_guard_brings_the_id_forward(tmp_path, monkeypatch):
+    """A CONNECT heard within ID_GUARD_S of a session's end (lengthened here,
+    to outlast it by far): the ID goes at once, and the answer after it."""
+    from data2g.arq import engine as E
+
+    a, b, c = _connected_pair(tmp_path)
+    monkeypatch.setattr(E, "ID_GUARD_S", 8.0)
+    a.session.disconnect()
+    assert link(a, b, 20, 60, lambda: a.session.state == S.CLOSED, seed=1)
+    a.listen()
+    closed = a.now
+    _catch_up(c, a.now)
+    c.connect("W1AW", 2)
+    assert link(a, c, 20, 30, lambda: a.session.state == S.CONNECTED, seed=2)
+    heard = a.now
+    assert link(a, c, 20, 30, lambda: c.session.state == S.CONNECTED, seed=3)
+    first = next(s for s in _tx_spans(tmp_path / "W1AW") if s[0] > closed)
+    assert first[3] and first[0] < heard + 0.5
+    assert not [s for s in _tx_spans(tmp_path / "N3ABC") if s[2] in ROBUST_MODES]
+
+
+def test_a_refusal_goes_after_the_last_id(tmp_path):
+    """A CONNECT to a station that owes its ID and no longer listens."""
+    a, b, c = _connected_pair(tmp_path)
+    a.session.disconnect()
+    assert link(a, b, 20, 60, lambda: a.session.state == S.CLOSED, seed=1)
+    closed = a.now
+    _catch_up(c, a.now)
+    c.connect("W1AW", 2)
+    assert link(a, c, 20, 30, lambda: c.session.state == S.CLOSED, seed=2)
+    assert "DISCONNECTED NOT_LISTENING" in c.events()
+    sent = [s for s in _tx_spans(tmp_path / "W1AW") if s[0] > closed]
+    assert [s[3] for s in sent] == [True, False]
+
+
+def test_kiss_waits_for_the_id_of_a_session_that_times_out(tmp_path):
+    """A DISC never answered: the poll that gives up on the session doesn't
+    let a queued KISS frame out ahead of its last ID."""
+    from data2g.kisslink import KissLink
+
+    a, b, c = _connected_pair(tmp_path, kiss=KissLink(persist=255, slot_s=0.1))
+    link(a, b, 20, 12, lambda: False, seed=3)  # the first turns, so it ends on an unanswered DISC, well after A's last burst
+    a.session.disconnect()
+    a.kiss.enqueue(b"queued as the session ends")
+    _catch_up(c, a.now)
+    assert link(a, c, 20, 120, lambda: a.session.state == S.CLOSED, seed=1)
+    assert any("unconfirmed" in ev for ev in a.events())
+    closed = a.now
+    link(a, c, 20, 12, lambda: False, seed=2)
+    sent = [s for s in _tx_spans(tmp_path / "W1AW") if s[0] > closed - 0.15]
+    assert [s[3] for s in sent] == [True, False]
+
+
 def test_dd_budget_is_what_the_turnaround_leaves(monkeypatch, pure):
     """In a session DD stops at my reply's latest start: my own t_turn (the
     one I advertise; the peer's, 3.0 here, is for my reply timers) past the
