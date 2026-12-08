@@ -1348,16 +1348,18 @@ SPREAD_FAST_MAX_HZ = 40.0
 def fast_spread(g: Grid, Z: np.ndarray) -> float:
     """Doppler spread (2 sigma, Hz) from each row's winning-tone bin of Z (rows x tones, complex):
     a fit of log |c(k)| = -b k^2 through the origin over the lags whose correlation holds up."""
+    n = len(Z)
+    if n < SPREAD_MIN_SYMS or Z.shape[1] < 2:
+        return SPREAD_FAST_MAX_HZ
     P = np.abs(Z) ** 2
     w = P.argmax(axis=1)
-    h = Z[np.arange(len(Z)), w]
-    n = len(h)
-    if n >= 2:  # each bin's phase also turns with its tone (coh_metric's timing ramp, delta): taken out
-        h = h * np.exp(2j * np.pi * _tone_delta(w, P[np.arange(n), w], h)[0] * w)
+    h = Z[np.arange(n), w]
+    # each bin's phase also turns with its tone (coh_metric's timing ramp, delta): taken out
+    h = h * np.exp(2j * np.pi * _tone_delta(w, P[np.arange(n), w], h)[0] * w)
     n0 = np.median(np.sort(P, axis=1)[:, :-1]) / _noise_median(1)
     p = float(np.mean(np.abs(h) ** 2))
     s = p - n0
-    if n < SPREAD_MIN_SYMS or s <= 0:
+    if s <= 0:
         return SPREAD_FAST_MAX_HZ
     c = np.array([abs(np.mean(h[k:] * np.conj(h[:n - k]))) for k in range(1, SPREAD_FAST_LAGS + 1)])
     m = 0
