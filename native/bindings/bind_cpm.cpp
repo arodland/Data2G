@@ -325,8 +325,10 @@ void bind_cpm(py::module_& m) {
     });
     c.def("measure", [](const std::string& g, const In<double>& E, int n_sym,
                         const std::optional<In<std::complex<double>>>& Z) {
-        const auto z = Z ? mat(*Z) : Mat<std::complex<double>>{};
-        const auto r = cpm::measure(grid(g), mat(E), n_sym, Z ? &z : nullptr);
+        const auto& gr = grid(g);
+        const bool use_z = Z && cpm::kept(gr) == 1;  // wide grids' Z is 3-D sub-windows and ignored by cpm::measure
+        const auto z = use_z ? mat(*Z) : Mat<std::complex<double>>{};
+        const auto r = cpm::measure(gr, mat(E), n_sym, use_z ? &z : nullptr);
         py::dict d;
         d["snr_est"] = r.snr_est;
         d["spread_est"] = r.spread_est;

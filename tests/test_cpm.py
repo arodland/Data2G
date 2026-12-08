@@ -291,6 +291,18 @@ def test_fast_fading_reads_past_spread_max_from_the_bins(name):
         assert cpm.measure(g, r["E"], len(r["E"]), r["Z"])["spread_est"] == cpm.measure(g, r["E"], len(r["E"]))["spread_est"]
 
 
+def test_fast_spread_short_or_empty_bins():
+    """fast_spread guards n < SPREAD_MIN_SYMS and cols < 2 up front without warnings."""
+    import warnings
+
+    g = cpm.GRIDS["c8r50"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert cpm.fast_spread(g, np.empty((0, g.m), dtype=complex)) == cpm.SPREAD_FAST_MAX_HZ
+        assert cpm.fast_spread(g, np.ones((cpm.SPREAD_MIN_SYMS - 1, g.m), dtype=complex)) == cpm.SPREAD_FAST_MAX_HZ
+        assert cpm.fast_spread(g, np.ones((cpm.SPREAD_MIN_SYMS, 1), dtype=complex)) == cpm.SPREAD_FAST_MAX_HZ
+
+
 @pytest.mark.own_sync("cpm.find / detect on the burst's own front")
 @pytest.mark.hf_only("CPM: FM has none")
 def test_coarse_track_is_a_fresh_transform_of_the_stream(pure):  # (native's: test_native_cpm's test_coarse_track)

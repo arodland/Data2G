@@ -1606,6 +1606,7 @@ static double fast_spread(const Grid& g, const Mat<std::complex<double>>& Z) {
     constexpr double SIG = 2.5, MIN_HZ = 6.0, MAX_HZ = 40.0;
     constexpr std::size_t MIN_SYMS = 16;
     const std::size_t n = Z.rows;
+    if (n < MIN_SYMS || Z.cols < 2) return MAX_HZ;
     Mat<double> P(Z.rows, Z.cols);
     std::vector<std::complex<double>> h(n);
     std::vector<double> ph(n);
@@ -1620,17 +1621,15 @@ static double fast_spread(const Grid& g, const Mat<std::complex<double>>& Z) {
         h[r] = Z[r][t];
         ph[r] = P[r][t];
     }
-    if (n >= 2) {  // each bin's phase also turns with its tone (coh_metric's timing ramp, delta): taken out
-        std::vector<int> d(n - 1);
-        std::vector<cdouble> p(n - 1);
-        for (std::size_t i = 0; i + 1 < n; ++i) {
-            d[i] = w[i + 1] - w[i];
-            p[i] = h[i + 1] * std::conj(h[i]) * ph[i + 1] * ph[i];
-        }
-        const double delta = tone_delta(d, p, Z.cols).second;
-        for (std::size_t r = 0; r < n; ++r) h[r] *= std::polar(1.0, 2 * PI * delta * w[r]);
+    // each bin's phase also turns with its tone (coh_metric's timing ramp, delta): taken out
+    std::vector<int> d(n - 1);
+    std::vector<cdouble> p_pair(n - 1);
+    for (std::size_t i = 0; i + 1 < n; ++i) {
+        d[i] = w[i + 1] - w[i];
+        p_pair[i] = h[i + 1] * std::conj(h[i]) * ph[i + 1] * ph[i];
     }
-    if (n < MIN_SYMS) return MAX_HZ;
+    const double delta = tone_delta(d, p_pair, Z.cols).second;
+    for (std::size_t r = 0; r < n; ++r) h[r] *= std::polar(1.0, 2 * PI * delta * w[r]);
     const double n0 = median_rest(P) / std::numbers::ln2;
     const double p = np_mean(ph), s = p - n0;
     if (s <= 0) return MAX_HZ;
