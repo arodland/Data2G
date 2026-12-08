@@ -98,6 +98,8 @@ private:
         std::condition_variable cv;
         State state = State::OPENING;  // m, as the rest
         bool close = false;
+        // Handed over, never shared: the Keeper takes it out, so only one thread ever holds it. TSan can't see
+        // exception_ptr's reference count (it is inside libstdc++), and calls freeing a shared one a race.
         std::exception_ptr error;
         std::string description;
     };

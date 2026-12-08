@@ -65,7 +65,7 @@ Keeper<Gate>::Keeper(Fifo& fifo, std::string what, Open open, Log log, KeeperTim
     {
         std::unique_lock lock(session_->m);
         session_->cv.wait_for(lock, secs(t_.open_s), [&] { return session_->state != State::OPENING; });
-        if (session_->error) std::rethrow_exception(session_->error);
+        if (session_->error) std::rethrow_exception(std::exchange(session_->error, nullptr));
         if (session_->state == State::OPENING) {
             session_->close = true;  // at once, if it ever opens
             throw std::runtime_error("timed out opening the " + what_);
@@ -108,17 +108,18 @@ void Keeper<Gate>::begin() {
         } catch (...) {
             error = std::current_exception();
         }
+        const bool failed = error != nullptr;
         {
             std::unique_lock lock(s->m);
-            s->error = error;
+            s->error = std::exchange(error, nullptr);
             s->description = dev.description;
-            s->state = error ? State::FAILED : State::OPEN;
+            s->state = failed ? State::FAILED : State::OPEN;
             s->cv.notify_all();
-            if (!error) s->cv.wait(lock, [&] { return s->close; });
+            if (!failed) s->cv.wait(lock, [&] { return s->close; });
         }
         dev.device.reset();
         --*live;
-        if (error) return;
+        if (failed) return;
         std::lock_guard lock(s->m);
         s->state = State::CLOSED;
         s->cv.notify_all();
@@ -163,7 +164,7 @@ void Keeper<Gate>::watch(Clock::time_point now) {
     {
         std::lock_guard lock(session_->m);
         state = session_->state;
-        error = session_->error;
+        error = std::exchange(session_->error, nullptr);
     }
     if (state == State::FAILED) {
         const std::string e = text(error);
