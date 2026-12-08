@@ -691,14 +691,14 @@ without). So the last codeword of a write rides in the control's padding when it
     winlink, shift+cpm, 16 paired seeds (0-15), 900 s, PEP 5, against cc9c841: the
     caller's answers to the callee's messages came 1.8 s sooner (median) on awgn 10,
     -4 and mpp 0, 2.0 s on awgn -10, 2.6 s on mpp -3 and mpd -3. Every message, per-seed
-    mean +- SE: awgn 10 +0.21 +-0.22 s (6 seeds better, 10 worse), awgn -4 -0.73 +-0.15
-    (16/0), awgn -10 +2.83 +-0.94 (4/11), mpp 0 +0.48 +-0.54 (8/8), mpp -3 +0.31 +-1.25
-    (7/9), mpd -3 -0.69 +-0.89 (9/7). What it costs: data that rides a held reply goes
-    without the control-only exchange that came first, so the shifter measures and asks
-    for other modes (awgn -10: the callee then acks a long transfer in 2.6 s CPM nods
-    instead of 1.1 s n10-ack-4f; awgn 10: the data goes in a rate that loses codewords),
-    and a resend burst carries no `drained`, so the callee's own hold misses its host's
-    answer, which then waits ~5 s for a wake.
+    mean +- SE: awgn 10 +0.03 +-0.18 s (6 seeds better, 10 worse), awgn -4 -0.73 +-0.15
+    (16/0), awgn -10 +2.83 +-0.94 (4/11), mpp 0 +0.05 +-0.62 (9/7), mpp -3 -0.33 +-1.27
+    (7/9), mpd -3 -2.30 +-0.65 (13/3; sessions done 15.7 +-4.1 s sooner, 11/1). Waiting
+    for the drained end (above) was worth 0.2-1.4 s a message on awgn 10 and the fading
+    cells. What still costs: data that rides a held reply goes without the control-only
+    exchange that came first, and the shifter then settles on other modes (awgn -10:
+    the callee acks a long transfer in 2.6 s CPM nods instead of 1.1 s n10-ack-4f;
+    awgn 10: the data goes in a rate that loses codewords).
   - While a reply is held (`Session._hold`) the air is not free (`idle()`: no
     broadcast burst goes ahead of it), a host write brings it forward but never later
     than the hold's end, and another burst heard leaves the hold standing. With no
