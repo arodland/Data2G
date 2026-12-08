@@ -796,6 +796,19 @@ Station identification, readable by anyone listening (data2g/arq/engine.py).
   - Nothing new goes out in that guard (KISS, CQ, a new session), so the peer's
     trailing ID is heard and not keyed over. A KISS frame queued during a session was
     lost that way.
+  - **It goes before anything new:** while a station owes this ID, it sends nothing else
+    (KISS, CQ, or a new session's CONNECT, CONNECT_ACK or CONNECT_NAK), so the ID ends
+    the old session's transmissions and never lands in the new session (#438).
+    - An answer due brings the ID forward, guard or not: the caller has stopped sending.
+      The ID then delays the answer as one ahead of a turn does. (A DISC_ACK is the old
+      session's: its ID follows it.)
+    - A CONNECT of its own waits for the ID at its usual time; on a channel that stays
+      busy, at most `ID_WAIT_S` (20 s) past the guard, then the first gap.
+  - **The DISC_ACK's sender holds its own next call**, CQ and KISS (not an answer) for the
+    peer's ID, which the peer would be deaf under: until `PEER_ID_HOLD_S` (5 s: the
+    guard, and `REPLY_START_S` to hear its header) past its own ID, or once it hears the
+    peer's ID frame, `PEER_ID_TAIL_S` (2.5 s) past that, when a CW ID following it would
+    be heard, and as long past the CW ID.
 
 ## 7b. CW ID (session version 5)
 

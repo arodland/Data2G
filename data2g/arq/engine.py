@@ -86,6 +86,18 @@ PENDING_MODES = {"off": frozenset(), "fsk": frozenset(ROBUST_MODES), "ofdm": fro
                  "all": frozenset({*ROBUST_MODES, *CONNECT.values()})}
 PENDING_SLACK_S = 3.0
 ID_GUARD_S = S.REPLY_START_S
+# after my DISC_ACK and ID, the peer still owes its ID: a call of mine would go
+# over it, unheard (#438). It starts ID_GUARD_S past mine; its header is heard
+# within REPLY_START_S of that.
+PEER_ID_HOLD_S = ID_GUARD_S + S.REPLY_START_S
+# ...once heard, this past the peer's ID frame (CwSense hears a CW ID after it in
+# ~1 s, at most 2.2 s: 15-40 wpm, 0-20 dB, 15 seeds each) or CW ID (CwSense drops
+# out in it, under 1.3 s but one at 2.1)
+PEER_ID_TAIL_S = ID_GUARD_S
+# a call of mine waits for an ID I owe (_id_first), which waits for a quiet
+# channel; on one that stays busy, no longer than this past _hold (the peer's
+# ID frame and CW ID: ~7 s at 20 wpm, under 15 at 15 wpm)
+ID_WAIT_S = 20.0
 # CW ID (docs/arq.md §7b), Engine.cw_id: "off", ID frames only; "add", a CW
 # ID with each (ahead of a turn: CW, ID frame, burst; after a session: ID
 # frame, CW); "only", a CW ID in their place. With it on, a transmission no
@@ -252,7 +264,7 @@ class Engine:
         self.kiss_rx: list[tuple[int, bytes, int]] = []  # (port, frame, cmd) heard for KISS clients
         # each burst's share of kiss_rx: (the index of its first frame, its submode), for take_kiss_bursts
         self.kiss_rx_modes: list[tuple[int, str]] = []
-        self._tx_kiss = False  # the burst on air is a KISS one
+        self._tx_kiss = False  # the burst on air is not the session's: KISS, a Hand, an ID after a session
         self._carrier_for = None  # the burst end (_tx_end) a carrier hold was logged for
         self._kiss_busy = 0  # samples of unbroken BUSY a queued KISS burst has waited
         self._kiss_deferred = False  # the queued KISS burst has waited on BUSY
@@ -261,6 +273,8 @@ class Engine:
         self._id_for = None  # the session ID frames are being sent for
         self._id_due: float | None = None  # its next ID (None: closed, its last ID pending or sent)
         self._id_pending: list | None = None  # [session, earliest time]: its last ID, after it closed
+        self._closing: B.TxBurst | None = None  # my DISC_ACK with my last ID after it: at its end, _peer_id_hold
+        self._peer_id_hold = 0.0  # no call, CQ or KISS before this: the peer's last ID is due (PEER_ID_HOLD_S)
         self._hold = 0.0  # nothing new goes before this (the peer's last ID may follow its DISC_ACK)
         self.cw_id = "off"  # CW_ID_MODES
         self.pending = "all"  # PENDING_MODES' key
@@ -345,6 +359,8 @@ class Engine:
         return len(self.tx[1]) if self.tx else 0
 
     def _new_session(self):
+        if self.tx is not None:
+            self._tx_kiss = True  # the old session's burst (its DISC_ACK): its end starts no reply timer of the new one's
         self.session = S.Session(self.call, self.policy_factory(), rng=random.Random(self.rng.random()),
                                  aliases=self.aliases, stats_interval_s=self.stats_interval_s,
                                  accept_connect=self.accept_connect)
@@ -718,6 +734,14 @@ class Engine:
             self._id_pending = [s, t + ID_GUARD_S]
             self._hold = t + ID_GUARD_S
 
+    def _id_first(self, t: float) -> bool:
+        """An earlier session's ID is owed and my new session has a burst to
+        send, which waits for it: whether the ID goes now, guard or not. An
+        answer (CONNECT_ACK, CONNECT_NAK): yes, its caller has stopped sending
+        and waits for it. My own CONNECT: only once ID_WAIT_S has passed."""
+        due = self.session.next_event()
+        return due is not None and t >= due and (self.session.state != S.CONNECTING or t >= self._hold + ID_WAIT_S)
+
     def _ids(self, s: S.Session, ahead: bool) -> list:
         """Session `s`'s ID as cw_id has it: an ID frame, a CW ID, or both
         (`ahead` of a turn: the CW first, so it opens the transmission)."""
@@ -732,12 +756,16 @@ class Engine:
     def _with_id(self, burst: B.TxBurst, t: float) -> tuple[list, B.TxBurst]:
         """A session's burst -> (the bursts to send back to back, the session's
         among them): an ID first when one is due, or the pending last ID after
-        a closed session's final burst (its DISC_ACK). A nod behind an ID
+        a closed session's final burst (its DISC_ACK; a CONNECT_NAK goes after
+        it). A nod behind an ID
         would miss its slot (on air 2026-11-15: 3.1 s past the peer's burst,
         its window ended at 1.8): it goes as the control it stands for."""
         s = self.session
         if s.state == S.CLOSED and self._id_pending is not None:
             self._id_pending = None
+            if burst is s._nak:  # not listening since: a refusal goes after the ID, as any answer
+                return [*self._ids(s, True), burst], burst
+            self._closing = burst
             return [burst, *self._ids(s, False)], burst
         if s is self._id_for and self._id_due is not None and t >= self._id_due:
             self._id_due = t + self.id_interval_s
@@ -795,6 +823,8 @@ class Engine:
             log.info("CW ID heard: holding")
         self.session.on_cw(t)
         self._cw_until = t + ID_GUARD_S
+        if t < self._peer_id_hold:  # the peer's last ID: past its word gaps, where CwSense drops out
+            self._peer_id_hold = max(self._peer_id_hold, t + PEER_ID_TAIL_S)
         if self._id_pending is not None:
             self._id_pending[1] = max(self._id_pending[1], self._cw_until)
 
@@ -826,25 +856,34 @@ class Engine:
             self._cw_heard = cw
             self._id_check(t)
             bursts = main = None
-            held = t < self._hold and self.session.state != S.CLOSED  # a closed session's DISC_ACK goes
+            # my own call (an answer, and a closed session's DISC_ACK, go)
+            held = (t < self._hold or t < self._peer_id_hold) and self.session.state == S.CONNECTING
             # for anything outside a session; a waiting Hand holds them all, so none runs into its slot
             # (ponytail: up to HAND_ARM_EXPIRE_S of hold; from the slot minus the longest burst if that bites)
             hand_free = t >= self._hand_hold and self._hand_tx is None
-            free = t >= self._hold and t >= self._cw_until and hand_free
+            free = (t >= self._hold and t >= self._cw_until and hand_free
+                    and t >= self._peer_id_hold and self._id_pending is None)
             busy = self.receiver.busy or cw
             if busy and self._id_pending is not None:
                 # the peer's trailing ID runs past ID_GUARD_S: its CW after its ID frame
                 # (cw_id "add"), which CwSense needs ~1 s to hear, so a gap opened there
                 self._id_pending[1] = max(self._id_pending[1], t + ID_GUARD_S)
             if not busy and not held:  # a burst still arriving holds any reply (half duplex)
-                self._carrier_hold(t)
-                burst = self.session.poll(t)
-                self._missed_energy()
-                self._id_check(t)
+                # an ID owed for an earlier session ends that one's transmissions: nothing of a new session goes first
+                owed = self._id_pending is not None and self._id_pending[0] is not self.session
+                burst = None
+                if not owed:
+                    self._carrier_hold(t)
+                    burst = self.session.poll(t)
+                    self._missed_energy()
+                    self._id_check(t)
+                    free = free and self._id_pending is None  # poll closed the session: its ID goes first
                 if burst is not None:
                     bursts, main = self._with_id(burst, t)
-                elif self._id_pending is not None and t >= self._id_pending[1] and hand_free:
+                elif self._id_pending is not None and ((t >= self._id_pending[1] and hand_free)
+                                                       or (owed and self._id_first(t))):
                     bursts, self._id_pending = self._ids(self._id_pending[0], False), None
+                    self._tx_kiss = True  # not the current session's: no reply timer
                 elif self._extra and free:
                     main = self._extra.pop(0)
                     bursts = self._cw_ahead([main], t)
@@ -901,6 +940,9 @@ class Engine:
                               lo=a + hl["d"] - hand.SEARCH_SAMPLES,
                               hi=a + hl["d"] + hand.SEARCH_SAMPLES + hand.LEN_SAMPLES + hand.slot_offset(max(hl["channels"])))
                     self._hand_hold = hl["hi"] / FS
+                if burst is self._closing:
+                    self._closing = None
+                    self._peer_id_hold = self.now + n / FS + PEER_ID_HOLD_S
                 if not self._tx_kiss:  # a Hand or broadcast burst is not the session's: no reply timer, no _tx_end
                     self._tx_end = self.now + n / FS  # the expected-reply/missed-burst accounting's
                     self.session.on_tx_end(burst, self.now + n / FS)
@@ -1197,6 +1239,8 @@ class Engine:
             if F.T_ID in ext:
                 call, key = F.unpack_id(ext[F.T_ID])
                 log.info("RX ID %s (session %04x)", call, key)
+                if self._id_for is not None and self._id_due is None and key == self._id_for.station.key:
+                    self._peer_id_hold = self.now + PEER_ID_TAIL_S  # the closed session's last (sooner, or later)
                 self._events.append(f"ID {call} {key}")
                 return True
             if F.T_CQ not in ext:
