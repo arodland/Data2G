@@ -357,7 +357,7 @@ void Session::on_rx(RxBurst& rx, double now) {
     if (!st->rx.out.empty() || st->last_rx_data || st->tx.pending()) last_data = now;
     if (disc(now)) return;
     const bool recovery = st->peer_reply_lost || st->peer_abandon || st->recovering();
-    const bool answer_due = st->rx.out.size() > undrained && st->peer_drained && !st->tx.pending()
+    const bool answer_due = st->rx.out.size() > undrained && st->peer_drained() && !st->tx.pending()
                             && pending_write.empty() && !recovery;  // REPLY_HOLD_S
     if (hold && !(answer_due || settled || recovery)) return;  // another burst while I hold a reply: the hold stands
     if (!master()) {

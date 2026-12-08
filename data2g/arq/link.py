@@ -508,8 +508,12 @@ class Station:
     chat: bool = False  # my host's CHAT ON
     peer_chat: bool = False  # the peer's, from its last burst
     peer_queued: int = 0  # bytes the peer had queued at its last burst (T_BUFFER, chat only)
-    peer_drained: bool = False  # the peer's last burst ended its queued data (T_DRAINED)
-    sent_drained: bool = False  # so did my latest built: the peer may hold its reply (session.REPLY_HOLD_S)
+    # the reply hold (session.REPLY_HOLD_S) and its mirror: where the peer's queued data ended (the new data end
+    # of its last burst with T_DRAINED; None once new data goes past it), and where mine did. The hold waits for
+    # delivery to reach that end, whichever burst completes it (a resend says no T_DRAINED)
+    _peer_drained_at: int | None = None
+    _drained_at: int | None = None
+    sent_drained: bool = False  # my latest built carried data toward my drained end: the peer may hold its reply
     peer_wants_dup: bool = False  # the peer asked for duplicated control (T_DUPCTL)
     peer_reply_lost: bool = False  # the peer's last burst said its previous reply was lost
     peer_abandon: bool = False  # the peer's last burst carried T_ABANDON: it holds re-sliced data
@@ -693,11 +697,13 @@ class Station:
         ctl = F.Control(core, ext).pack(cpb)
         assert core.n_ctl <= n_ctl, (core.n_ctl, n_ctl)  # T_COMP stayed in the padding
         self._asked_dup = F.T_DUPCTL in ext
-        self.sent_drained = F.T_DRAINED in ext
 
         burst = TxBurst(submode, self._slots(ctl, dup, resend, rvs, new), self.bursts_sent, self.cap,
                         front=not (self.nofront_peer and (m := MODES.get(submode)) is not None and not is_cpm(m)))
         news = [c.seq for c in new] + ([inline.seq] if inline else [])
+        if news:
+            self._drained_at = max(news) + 1 if F.T_DRAINED in ext else None
+        self.sent_drained = self._drained_at is not None and bool(resend or news)
         if nod and fresh and not (resend or news) and dup == 1 and len(ctl) == 1:
             burst.nod = self._nod_of(bn, submode, core, said, ext)
         self._sent_ctl[bn] = (self.rx.cum, core.recommend, core.acted_on, max(news) + 1 if news else None,
@@ -786,6 +792,7 @@ class Station:
         """Abandon outstanding codewords at tx.base and bump the epoch (docs/arq.md §10):
         the peer drops its soft bits on any new epoch."""
         a = self.tx.abandon()
+        self._drained_at = None  # re-sliced: a new end is said with the data
         self._abandon_epoch = (self._abandon_epoch + 1) % 256
         self._abandon = bytes([a % SEQ_MOD, self._abandon_epoch])
         self._abandon_bursts = set()
@@ -1080,6 +1087,11 @@ class Station:
         c = self.tx.cws[seq]
         return c.comp and not c.comp_known
 
+    @property
+    def peer_drained(self) -> bool:
+        """The peer's queued data has all been delivered here (its T_DRAINED end reached)."""
+        return self._peer_drained_at is not None and self.rx.cum >= self._peer_drained_at
+
     def new_available(self) -> int:
         """Bytes my next new codewords can take (TxSide.unsent)."""
         return self.tx.unsent()
@@ -1157,6 +1169,8 @@ class Station:
         except ProtocolError as e:
             self._fail(f"protocol: {e}")
             return True
+        if self._rx_new_end is not None:  # new data: its end is the peer's drained end if it said so
+            self._peer_drained_at = self._rx_new_end if F.T_DRAINED in ext else None
         self._nod_fate(core.burst_seq, acted)
         self._refine_measured(rx)
         self._note_harq(rx.submode, bool(slots) or F.T_INLINE in ext)
@@ -1441,7 +1455,6 @@ class Station:
         self.peer_size_hint = core.size_hint
         self.peer_reply_recommend = ext[F.T_REPLY][0] if F.T_REPLY in ext and ext[F.T_REPLY] else None
         self.peer_chat = F.T_CHAT in ext
-        self.peer_drained = F.T_DRAINED in ext
         self.peer_wants_dup = F.T_DUPCTL in ext
         self.peer_reply_lost = core.reply_lost
         self.peer_abandon = F.T_ABANDON in ext
@@ -1517,6 +1530,7 @@ class Station:
             raise ProtocolError(f"abandon at {a}, cumulative {self.rx.cum}")  # only sent against an exact ACK
         self._peer_epoch = ext[F.T_ABANDON][1]
         self.rx.abandon(a)
+        self._peer_drained_at = None  # re-sliced: its end comes again with the data
         # every seq from a on is re-sliced: soft bits held for any of
         # them (the failed ones, not only the decoded ones) belong to
         # the old codewords (scripts/phy_session.py found them combined into new ones)

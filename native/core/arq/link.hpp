@@ -251,8 +251,12 @@ public:
     bool chat;
     bool peer_chat = false;
     int peer_queued = 0;
-    bool peer_drained = false;  // the peer's last burst ended its queued data (T_DRAINED)
-    bool sent_drained = false;  // so did my latest built: the peer may hold its reply (session REPLY_HOLD_S)
+    // the reply hold (session REPLY_HOLD_S) and its mirror (link.py _peer_drained_at, _drained_at): where the
+    // peer's queued data ended, and where mine did; the hold waits for delivery to reach that end
+    std::optional<std::int64_t> peer_drained_at, drained_at;
+    // the peer's queued data has all been delivered here (its T_DRAINED end reached)
+    bool peer_drained() const { return peer_drained_at && rx.cum >= *peer_drained_at; }
+    bool sent_drained = false;  // my latest built carried data toward my drained end: the peer may hold its reply
     bool peer_wants_dup = false;
     bool peer_reply_lost = false;  // the peer's last burst said its previous reply was lost
     bool peer_abandon = false;  // the peer's last burst carried T_ABANDON: it holds re-sliced data

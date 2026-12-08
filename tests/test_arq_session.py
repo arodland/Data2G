@@ -562,21 +562,21 @@ def test_short_write_coalesces(chat):
     assert a._build_at == float("-inf")
 
 
-def _idle_link():
+def _idle_link(hint=1):
     """A connected pair, the caller idling: -> (caller, callee, now, step). step(src, dst, t)
     sends src's next burst (1 s on air, heard 0.5 s after) and returns the time dst heard it."""
     from data2g.arq import policy as G
 
     class Good(G.GearShifter):  # recommends a real data mode, not the fallback's 4 B
         def recommend(self, station):
-            return G.encode("qpsk-r1/2"), 1, G.encode("qpsk-r1/2")
+            return G.encode("qpsk-r1/2"), hint, G.encode("qpsk-r1/2")
 
     a = S.Session("W1AW", Good(), rng=random.Random(1))
     b = S.Session("K2XYZ", Good(), rng=random.Random(2))
     b.listen()
     a.connect("K2XYZ", 2, 0.0)
 
-    def step(src, dst, t, drop=False):
+    def step(src, dst, t, drop=False, lose_last=False):
         burst = src.poll(t)
         while burst is None:
             assert t < 60
@@ -585,7 +585,9 @@ def _idle_link():
         src.on_tx_end(burst, t + 1.0)
         t += 1.5
         if not drop:
-            dst.on_rx(FakeRx(burst, random.Random(3), 0.0, {}, {"mismatch": 0}), t)
+            rx = FakeRx(burst, random.Random(3), 0.0, {}, {"mismatch": 0})
+            rx.good[-1] = not lose_last  # its last codeword lost
+            dst.on_rx(rx, t)
         step.last = burst
         return t
 
@@ -640,6 +642,26 @@ def test_caller_in_a_recovery_answers_at_once():
     assert a.station.peer_reply_lost and a.read() == b"LIST"
     assert a.reply_late() == 0.0  # the idle poll said nothing of `drained`
     assert a._out is not None and a._build_at is None and not a._hold
+
+
+def test_the_hold_waits_for_the_drained_end():
+    """The hold waits for delivery to reach where the peer said its data
+    ended (T_DRAINED), whichever burst completes it: not at the drained
+    burst that lost its last codeword, but at the resend that completes
+    it, which says no T_DRAINED."""
+    a, b, t, step = _idle_link(hint=2)  # bursts of 2 data codewords
+    msg = bytes(range(256)) * 3
+    a.write(msg)
+    t = step(a, b, t, lose_last=True)
+    first = F.Control.unpack([step.last.slots[0].payload])
+    assert F.T_DRAINED in first.ext and len(step.last.slots) > 2
+    assert not b._hold and b._out is not None  # short of it: answered at once
+    t = step(b, a, t)  # its ack: the last codeword missing
+    t = step(a, b, t)  # the resend
+    assert F.T_DRAINED not in F.Control.unpack([step.last.slots[0].payload]).ext
+    assert a.reply_late() == S.REPLY_HOLD_S  # it completes my drained data: the reply may be held
+    assert b.read() == msg
+    assert b._hold and b._build_at == t + S.REPLY_HOLD_S
 
 
 def test_a_second_burst_leaves_the_callers_hold_standing():

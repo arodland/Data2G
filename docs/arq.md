@@ -673,9 +673,12 @@ without). So the last codeword of a write rides in the control's padding when it
     backoff that doubles with each send (0-1, 0-2, 0-4 s, ...: CSMA-like). At most 2
     sends per idle period, 6 with chat on. After that the caller's keepalive
     collects the data. Any burst from the caller cancels a wake.
-  - Reply hold: when a burst brings the callee's host data, carries `drained` (the
-    caller's buffer is empty), and the callee has nothing to send, the callee holds its
-    reply 250 ms (REPLY_HOLD_S). An interactive host's answer
+  - Reply hold: when a burst brings the callee's host data and its delivery reaches
+    where the caller said its queued data ended (the new data end of its last burst
+    with `drained`, `Station.peer_drained`), and the callee has nothing to send, the
+    callee holds its reply 250 ms (REPLY_HOLD_S). The burst that completes it may be a
+    resend, which says no `drained`; a `drained` burst that lost codewords is not
+    held for. An interactive host's answer
     (a BBS prompt) then rides the reply instead of waiting for a wake. A host write
     ends the hold (or starts the 100 ms coalesce, CHAT OFF). The reply stays a fresh
     build: the callee's receive state changes only on the caller's next burst. Bulk
@@ -700,8 +703,8 @@ without). So the last codeword of a write rides in the control's padding when it
     broadcast burst goes ahead of it), a host write brings it forward but never later
     than the hold's end, and another burst heard leaves the hold standing. With no
     write it goes as a direct reply would: a nod where it can.
-  - After a burst that said `drained` (`Station.sent_drained`, while connected) its
-    sender looks 250 ms further for the reply (`ReplySlot.late`: the expected slot,
+  - After a burst that carried data toward its own drained end (`Station.sent_drained`,
+    while connected), its sender looks 250 ms further for the reply (`ReplySlot.late`: the expected slot,
     §3a, and the nod search, §3b), and learns a start nearer the median plus 250 ms
     than the median less those 250 ms.
   - Otherwise the caller answers a burst that arrives while its idle poll waits at
