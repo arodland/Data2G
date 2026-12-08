@@ -486,6 +486,7 @@ TxBurstPtr Station::build(bool fresh, bool nod_ok) {
     core.n_ctl = control.core.n_ctl;
     if (core.n_ctl > n_ctl) throw std::logic_error("T_COMP outgrew the control's padding");
     asked_dup_ = ext.count(T_DUPCTL) > 0;
+    sent_drained = ext.count(T_DRAINED) > 0;
 
     auto burst = std::make_shared<TxBurst>();
     burst->submode = submode;

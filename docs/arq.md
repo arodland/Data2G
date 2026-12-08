@@ -277,9 +277,10 @@ everywhere (Python too) for A/B runs.
   keeps the peer's last values, so a control nods only if they equal my previous
   burst's (all three are absolute: a nod leaving an old size hint in force shrank every
   data burst at awgn -18 to one codeword). `T_DUPCTL` is carried as an absolute bit.
-- **Where.** Only as the session's direct reply, in the peer's expected slot (§3a
-  `ReplySlot.nod_window`: ±0.6 s about the last 8 gaps' median); the listener searches
-  there after each of its bursts. On air (2026-11-12, KC2G -> K2CR) one station's TX lag
+- **Where.** Only as the session's direct reply (a held reply included, §6a), in the
+  peer's expected slot (§3a `ReplySlot.nod_window`: ±0.6 s about the last 8 gaps'
+  median, its late side 0.25 s further after a burst that said `drained`); the listener
+  searches there after each of its bursts. On air (2026-11-12, KC2G -> K2CR) one station's TX lag
   (its burst's end to its rig back on receive) varied 0.2-1.3 s, its peer's reply gaps
   1.35-2.22 s: 11 of 21 nods fell outside the median ±0.15 s and 6 or more were missed,
   though every one scored 89-176. 2026-11-15: the gaps' spread ±0.15 s (capped ±0.6 s)
@@ -681,8 +682,34 @@ without). So the last codeword of a write rides in the control's padding when it
     bursts don't carry `drained`, so they are answered at once. linksim winlink
     (40 paired seeds): sessions 11% shorter on awgn 10 and mpp 10, 4% on mpg 5; 0.5 s
     gained nothing over 0.25 s.
-  - The caller answers a burst that arrives while its idle poll waits at once, data
-    or not. It stays the only station that retries on a timeout, except for DISC.
+  - The caller holds its reply the same way: a burst that brought its host data and
+    carried `drained`, with nothing to send, is answered 250 ms later, and a host write
+    ends the hold. Without it the caller acks at once, and its host's answer waits for the
+    callee's control-only reply and another turn (in B2F the caller answers every
+    proposal). Not in a recovery (the peer's reply lost, an abandon, `recovering`:
+    answered at once, as below). Measured in PR #228 on 8bf2162 (before 416 later
+    commits; not re-measured since): linksim winlink, shift+cpm, 16 paired seeds,
+    900 s, PEP 5. A caller's answer to a callee's message came 1.7 s sooner (median)
+    on awgn 10 and mpp 0, 2.6 s on awgn -4, mpp -3 and mpd -3, 4.1 s on awgn -10. Per-seed
+    mean latency of every message: awgn 10 -0.52 +-0.11 s (14 seeds better, 1 worse),
+    awgn -4 -0.86 +-0.29 (14/2), awgn -10 -1.90 +-0.70 (12/3); mpp 0 -0.83 +-0.74
+    (10/6), mpp -3 -0.66 +-1.88 (7/8), mpd -3 -0.28 +-0.91 (7/8) (the last two within
+    noise: once timing differs a fading session diverges). A hold no write ends costs
+    its 250 ms.
+  - A held reply, either station's (`Session._hold`): the air is not free meanwhile
+    (`Session.idle`, so no broadcast burst is keyed ahead of it); with no answer from
+    the host it is built as a direct reply is (`nod=True`); a host write brings it
+    forward and never puts it off (the coalesce ends with the hold); and another burst
+    heard while the caller holds leaves the hold standing. A DISC's reply is never
+    held for.
+  - After a link burst that said `drained` (`Station.sent_drained`), while connected,
+    its sender looks 250 ms further for the reply, in the expected slot (§3a) and in
+    the nod search (§3b), and its `ReplySlot` learns a start nearer the median plus
+    250 ms than the median less those 250 ms (the first start as it is), so held
+    replies neither miss the slot nor drag its median late.
+  - Otherwise the caller answers a burst that arrives while its idle poll waits at
+    once, data or not. It stays the only station that retries on a timeout, except
+    for DISC.
   - The caller also answers at once a burst carrying `reply lost` or an abandon. The
     callee holds data either way, and an escalated answer can be control only: idling
     would leave it to a wake about 5 s later.
