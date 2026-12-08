@@ -18,6 +18,7 @@
 // The transmit, capture and playback threads ask for real-time scheduling
 // (--realtime, app/realtime.hpp): they do a little work and block. The
 // engine and decode threads compute for long stretches and are left alone.
+// - the sound card's keepers (audio/keeper.hpp), one each way: they reopen a device that stops;
 // - the rig controller's worker (Hamlib), or the TCI client's (app/tci.hpp).
 // The Host (VARA semantics) lives on the session stage: the owner reaches it
 // with Engine::post(); what it says comes back as queued calls.
@@ -54,6 +55,7 @@ class QTcpSocket;
 #include "app/log.hpp"
 #include "app/options.hpp"
 #include "app/rx_plot.hpp"
+#include "audio/audio.hpp"
 
 namespace data2g {
 namespace arq {
@@ -117,6 +119,13 @@ struct AudioCounters {
     std::uint64_t decode_dropped = 0;  // samples the decode worker's queue dropped (Engine::decode_dropped)
 };
 
+// The sound cards, for a settings dialog (built with audio). Throws if they can't be listed, or take too long to be:
+// a frozen sound server must not freeze the owner.
+struct AudioDevices {
+    std::vector<audio::DeviceInfo> inputs, outputs;
+};
+AudioDevices audio_devices();
+
 class Station {
 public:
     explicit Station(Args a);
@@ -149,6 +158,7 @@ public:
     bool ptt() const;  // the rig keyed (or, with no rig, would be)
     bool busy() const;  // the host's BUSY
     AudioCounters counters() const;
+    std::string audio_trouble() const;  // "audio input stopped, reopening", or empty: for the status line
     // The newest `n` samples (FS) the engine read, and how many it has read
     // in all (unchanged: nothing new).
     // `tx`: the newest block is our own TX audio (8 kHz, peak 1.0), not input.

@@ -69,7 +69,7 @@ def test_round_trip(name):
     assert not hasattr(rx, "_dd") or rx._dd(spec)  # Python's: DD on for the data slot
     assert codes.decode_many(ctl, np.asarray(r["soft"][0])[None], index=[0])[0] == (pay[0], True)
     assert codes.decode_many(spec, np.asarray(r["soft"][1])[None], index=[1])[0] == (pay[1], True)
-    m = cpm.measure(g, r["E"], len(r["E"]))
+    m = cpm.measure(g, r["E"], len(r["E"]), r["Z"])
     assert abs(m["snr_est"] - (-4.0)) < 1.5
     mid = cpm.find_mid(g, y)
     assert mid is not None and mid["spec"] == spec and abs(mid["start"] - lead) <= g.T // 8

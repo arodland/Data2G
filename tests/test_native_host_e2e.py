@@ -19,7 +19,7 @@ from data2g import config
 
 import native_subs
 
-from data2g import host, tnc
+from data2g import host, kisslink, tnc
 from data2g.arq.modes import BW_NAME
 
 # this profile's build; another profile's programs carry its name (data2g-host-fm)
@@ -142,6 +142,17 @@ def kiss_wait(sock, dec, seconds, want):
         if want in dec.feed(d):
             return True
     return False
+
+
+def kiss_until(sock, seconds, want):
+    """Every KISS frame (command byte, payload) that arrives, up to and including `want`."""
+    dec, got, deadline = tnc.KissDecoder(), [], time.monotonic() + seconds
+    while want not in got and time.monotonic() < deadline:
+        try:
+            got += dec.feed(sock.recv(65536))
+        except socket.timeout:
+            pass
+    return got
 
 
 def ui_frame(dst, src, info):
@@ -272,10 +283,19 @@ def test_two_hosts_over_named_pipes(tmp_path, request, worker):
         a.send("BCAST OPEN CHAT FROM A")
         b.send("BCAST OPEN CHAT")
         wait([a, b], lambda: "BCAST PORT 1" in a.lines and "BCAST PORT 1" in b.lines, 30, "BCAST PORT")
+        # B's KISS client asks for each burst's mode (RXMODE ON, issue #454): it comes as a
+        # SETHARDWARE frame just ahead of the burst's frame; A's, which never asked, sees none
+        kb.sendall(b"\xc0\x06RXMODE ON\xc0")
+        time.sleep(0.3)
         ka.sendall(tnc.kiss_encode(b"\x00\x07" + b"group hello", 1, tnc.ACKMODE))
-        assert kiss_wait(kb, tnc.KissDecoder(), 30, (1 << 4 | tnc.DATA, b"group hello"))
+        rxmode = (tnc.SETHARDWARE, bytes([tnc.SUB_RXMODE]) + b"RXMODE " + kisslink.BROADCAST[2].encode())
+        hello = (1 << 4 | tnc.DATA, b"group hello")
+        assert kiss_until(kb, 30, hello) == [rxmode, hello]
         assert kiss_wait(ka, tnc.KissDecoder(), 30, (1 << 4 | tnc.ACKMODE, b"\x00\x07"))
         wait([a, b], lambda: any(ln.startswith("BCAST 1 HEARD A ") for ln in b.lines), 30, "BCAST 1 HEARD A")
+        back = (tnc.DATA, ui_frame("APRS", "B", b"and back"))
+        kb.sendall(tnc.kiss_encode(back[1]))
+        assert kiss_until(ka, 30, back) == [back]
         ka.close()
         kb.close()
     finally:

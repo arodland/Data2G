@@ -731,6 +731,44 @@ def test_a_session_in_cpm_modes():
     assert sent.count("fsk32r62-r1/2") >= 2, sent
 
 
+def test_kiss_bursts_carry_the_mode_they_were_received_in():
+    """take_kiss_bursts (issue #454): each burst's frames with the submode it
+    was received in, in order, for the KISS port's RXMODE clients. A burst's
+    frames stay together under one mode, on every port its group is open on;
+    a burst with no frame for a port here (another group's) isn't one; and
+    take_kiss_rx still hands out the same frames flat."""
+    import sys
+    from pathlib import Path
+
+    from data2g.kisslink import BROADCAST, KissLink
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_kiss import frame
+
+    a = Engine("W1AW", seed=21, kiss=KissLink())
+    b = Engine("K2XYZ", seed=22, kiss=KissLink())
+    chat = a.kiss.open("CHAT")
+    other = a.kiss.open("OTHER")  # not open on b
+    b1, b2 = b.kiss.open("CHAT"), b.kiss.open("CHAT")  # opened twice: both ports get its frames
+    assert b.take_kiss_bursts() == []
+    f1, f2, f3, f4 = (frame("APRS", "W1AW", 0x03, b"!%d" % i) for i in range(4))
+    a.kiss.enqueue(f1)  # port 0, its default mode
+    assert link(a, b, 12, 30, lambda: (0, f1, 0) in b.kiss_rx)
+    a.kiss.enqueue(f2, other)
+    a.kiss.set_mode(chat, NARROW_BCAST)
+    a.kiss.enqueue(f3, chat)  # two frames, one burst
+    a.kiss.enqueue(f4, chat)
+    assert link(a, b, 12, 60, lambda: (b2, f4, 0) in b.kiss_rx, seed=1)
+    flat = list(b.kiss_rx)
+    assert b.take_kiss_bursts() == [(BROADCAST[2], [(0, f1, 0)]),
+                                    (NARROW_BCAST, [(b1, f3, 0), (b1, f4, 0), (b2, f3, 0), (b2, f4, 0)])]
+    assert flat == [(0, f1, 0), (b1, f3, 0), (b1, f4, 0), (b2, f3, 0), (b2, f4, 0)]
+    assert b.take_kiss_bursts() == [] and b.take_kiss_rx() == []  # taken
+    a.kiss.enqueue(f1)
+    assert link(a, b, 12, 30, lambda: (0, f1, 0) in b.kiss_rx, seed=2)
+    assert b.take_kiss_rx() == [(0, f1, 0)] and b.take_kiss_bursts() == []  # either take empties both
+
+
 def test_kiss_and_vara_personalities_share_one_engine():
     """One engine serves both: a KISS frame crosses; an ARQ session still
     connects and delivers; a KISS frame queued during it waits for the

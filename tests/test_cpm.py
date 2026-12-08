@@ -255,6 +255,54 @@ def test_spread_on_slow_selective_fading():
         assert maxed >= least and unmeasured <= most_unmeasured, (name, doppler, delay_ms, maxed, unmeasured)
 
 
+def _faded_burst(name, doppler, delay_ms, snr, seed, n_data=2):
+    """A burst of control and n_data data codewords through two-path fading, received at genie timing."""
+    from data2g import front
+    from data2g import hfchannel as H
+
+    spec = cpm.SPECS[name]
+    g, ctl = cpm.GRIDS[spec.grid], cpm.CTL[spec.grid]
+    rng = np.random.default_rng(seed)
+    coded = [codes.encode(ctl, rng.bytes(codes.payload_bytes(ctl)), 0, 0)]
+    coded += [codes.encode(spec, rng.bytes(codes.payload_bytes(spec)), i + 1) for i in range(n_data)]
+    x = cpm.modulate(spec, coded, dup=False)
+    y = H.awgn(H.fading(x, H.FadingPreset("p", doppler, delay_ms), seed=seed), snr, seed=seed + 1, s_power=H.active_power(x))
+    lock = dict(spec=spec, n_data=n_data, dup=False, start=front.cpm_lead(g.name), cfo=0.0, band=g.name)
+    return g, cpm.receive(y, lock)
+
+
+@pytest.mark.hf_only("CPM: FM has none")
+@pytest.mark.parametrize("name", ["fsk32r62-r2/3", "fsk8r50-r1/3"])
+def test_fast_fading_reads_past_spread_max_from_the_bins(name):
+    """Past what the energies resolve they read SPREAD_MAX_HZ, 15 Hz and 30 Hz alike; receive's complex bins
+    (fast_spread, #427) read on. 7 ms two paths, 10 dB, these 8 seeds: every burst that read SPREAD_MAX_HZ reads
+    13.9-22.2 at 15 Hz and 26.6-30.5 at 30 Hz with Z; at 5 Hz the energies' fit stands, Z or not."""
+    for doppler, lo, hi, least in ((15.0, 13.0, 24.0, 6), (30.0, 24.0, 34.0, 7)):
+        maxed = 0
+        for seed in range(8):
+            g, r = _faded_burst(name, doppler, 7.0, 10, seed)
+            if cpm.measure(g, r["E"], len(r["E"]))["spread_est"] != cpm.SPREAD_MAX_HZ:
+                continue
+            maxed += 1
+            assert lo <= cpm.measure(g, r["E"], len(r["E"]), r["Z"])["spread_est"] <= hi, (doppler, seed)
+        assert maxed >= least, (doppler, maxed)
+    for seed in range(8):
+        g, r = _faded_burst(name, 5.0, 7.0, 10, seed)
+        assert cpm.measure(g, r["E"], len(r["E"]), r["Z"])["spread_est"] == cpm.measure(g, r["E"], len(r["E"]))["spread_est"]
+
+
+def test_fast_spread_short_or_empty_bins():
+    """fast_spread guards n < SPREAD_MIN_SYMS and cols < 2 up front without warnings."""
+    import warnings
+
+    g = cpm.GRIDS["c8r50"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert cpm.fast_spread(g, np.empty((0, g.m), dtype=complex)) == cpm.SPREAD_FAST_MAX_HZ
+        assert cpm.fast_spread(g, np.ones((cpm.SPREAD_MIN_SYMS - 1, g.m), dtype=complex)) == cpm.SPREAD_FAST_MAX_HZ
+        assert cpm.fast_spread(g, np.ones((cpm.SPREAD_MIN_SYMS, 1), dtype=complex)) == cpm.SPREAD_FAST_MAX_HZ
+
+
 @pytest.mark.own_sync("cpm.find / detect on the burst's own front")
 @pytest.mark.hf_only("CPM: FM has none")
 def test_coarse_track_is_a_fresh_transform_of_the_stream(pure):  # (native's: test_native_cpm's test_coarse_track)

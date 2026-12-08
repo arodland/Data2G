@@ -201,6 +201,15 @@ void bind_engine(py::module_& m) {
             for (const auto& [port, f, cmd] : self.take_kiss_rx()) out.append(py::make_tuple(port, pyb(f), cmd));
             return out;
         })
+        .def("take_kiss_bursts", [](PyEngine& self) {
+            py::list out;
+            for (const auto& [mode, frames] : self.take_kiss_bursts()) {
+                py::list fs;
+                for (const auto& [port, f, cmd] : frames) fs.append(py::make_tuple(port, pyb(f), cmd));
+                out.append(py::make_tuple(mode, fs));
+            }
+            return out;
+        })
         .def_property_readonly("kiss", [](const PyEngine& self) { return self.kiss_obj; })
         .def_property_readonly("busy", &PyEngine::busy)
         .def_property_readonly("channel_busy", &PyEngine::channel_busy)

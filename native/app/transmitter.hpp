@@ -49,6 +49,7 @@ public:
     // `burst` may still be building (streaming TX, #412): fed as its samples come ready.
     void submit(std::shared_ptr<const arq::TxBuffer> burst, double behind_s = 0.0);
     // ABORT, or the engine dying: what is playing stops (the FIFO is flushed, PTT drops) and what is queued is dropped.
+    // (A card that stops pulling mid-burst, PlaybackFifo::STALL_S, ends that burst with no abort().)
     void abort();
     // The thread joined; PTT is off when it returns. Idempotent.
     void stop();

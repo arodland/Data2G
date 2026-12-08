@@ -296,7 +296,7 @@ Measured measure(const Heard& r) {
     Measured out;
     if (r.cpm) {
         const auto& g = cpm::grid_of(*r.cpm->spec);
-        const auto m = cpm::measure(g, r.cpm->E, static_cast<int>(r.cpm->E.rows));
+        const auto m = cpm::measure(g, r.cpm->E, static_cast<int>(r.cpm->E.rows), r.cpm->Z.rows ? &r.cpm->Z : nullptr);
         out.snr_est = m.snr_est;
         out.spread_est = m.spread_est;
         out.frames = m.frames;

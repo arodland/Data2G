@@ -99,6 +99,7 @@ QString Tnc::frequency() const {
 QString Tnc::counters() const {
     auto* s = Modem::instance().station();
     if (!s) return {};
+    if (const auto trouble = s->audio_trouble(); !trouble.empty()) return QString::fromStdString(trouble);
     const auto c = s->counters();
     if (!(c.overflows || c.dropped || c.late || c.underruns || c.decode_dropped)) return {};
     return tr("Audio trouble: %1 overflows, %2 dropped, %3 late, %4 underruns")

@@ -2,11 +2,15 @@
 
 #include <cctype>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace data2g::tnc {
 
-std::optional<bool> refs_command(std::span<const std::uint8_t> payload) {
+namespace {
+
+// tnc.py's _on_off: "`word` ON" / "`word` OFF" -> true / false; nullopt for anything else
+std::optional<bool> on_off(std::span<const std::uint8_t> payload, std::string_view word) {
     // the payload splits on NUL/HT/LF/CR/space only, so the 0x1c-0x1f file separators poison a token instead of separating it
     std::vector<std::string> words;
     std::string w;
@@ -18,11 +22,17 @@ std::optional<bool> refs_command(std::span<const std::uint8_t> payload) {
         }
     }
     if (!w.empty()) words.push_back(w);
-    if (words.size() != 2 || words[0] != "REFS") return std::nullopt;
+    if (words.size() != 2 || words[0] != word) return std::nullopt;
     if (words[1] == "ON") return true;
     if (words[1] == "OFF") return false;
     return std::nullopt;
 }
+
+}  // namespace
+
+std::optional<bool> refs_command(std::span<const std::uint8_t> payload) { return on_off(payload, "REFS"); }
+
+std::optional<bool> rxmode_command(std::span<const std::uint8_t> payload) { return on_off(payload, "RXMODE"); }
 
 Bytes kiss_encode(std::span<const std::uint8_t> data, int port, int cmd) {
     Bytes out{FEND};

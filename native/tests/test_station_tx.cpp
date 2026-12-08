@@ -10,13 +10,18 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "app/station.hpp"
+#include "app/transmitter.hpp"
+#include "arq/tx_buffer.hpp"
+#include "audio/fifo.hpp"
 #include "check.hpp"
 #include "generated/config.hpp"
 
@@ -184,6 +189,31 @@ void volume() {
     check::is_true(std::abs(p2 - p0 + 6) < 0.5, "TXPOWER -6 puts the peak 6 dB down");
 }
 
+// The sound card goes away mid-burst (unplugged, its driver reset) and the engine, clocked by the same card, can't
+// abort: PTT must drop all the same, not stay up for good; and the bursts after it must not wedge either.
+void card_stops() {
+    check::current_step = "the card stops mid-burst";
+    const int rate = 48000;
+    audio::PlaybackFifo play(rate, 0.1);
+    std::atomic<int> on{0}, off{0};
+    app::Transmitter tx(play, rate, 1.0, [&](bool k) { ++(k ? on : off); }, {}, 0.0, [](bool) {});
+    const auto burst = [] { return std::make_shared<const arq::TxBuffer>(std::vector<double>(20 * config::FS, 0.1)); };
+    tx.submit(burst());
+    std::vector<float> period(2048);
+    for (int i = 0; i < 10; ++i) {  // the card plays 0.4 s, then nothing
+        play.pull(period);
+        QThread::msleep(43);
+    }
+    check::is_true(on == 1 && off == 0, "keyed while the card plays");
+    check::is_true(wait_for([&] { return off >= 1 && !tx.ptt(); }, 5000), "PTT off within 5 s of the card stopping");
+    tx.submit(burst());
+    check::is_true(wait_for([&] { return off >= 2 && !tx.ptt(); }, 8000), "the next burst gives up too");
+    play.set_stopped(true);  // the keeper has noticed (audio/keeper.hpp)
+    tx.submit(burst());
+    wait_for([] { return false; }, 300);
+    check::is_true(on == 2 && !tx.ptt(), "and once it is known to be gone, the radio isn't keyed at all");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -192,5 +222,6 @@ int main(int argc, char** argv) {
     run(false);
     run(true);
     volume();
+    card_stops();
     return check::report("test_station_tx");
 }

@@ -543,7 +543,7 @@ Remember that connected sessions aren't private. Anyone running Data2G can read 
 
 ### Status bar
 
-The bottom line of the GUI window (the top bar in the web UI) shows your callsign, the ports Data2G is listening on, and the audio devices in use. If the modem couldn't start, it says "stopped" and why. The web UI also shows a red badge when the browser has lost contact with `data2g-web`.
+The bottom line of the GUI window (the top bar in the web UI) shows your callsign, the ports Data2G is listening on, and the audio devices in use (with TCI, the TCI server instead). If the modem couldn't start, it says "stopped" and why. The web UI also shows a red badge when the browser has lost contact with `data2g-web`.
 
 ## 8. Settings reference
 
@@ -747,6 +747,10 @@ The status bar (or the host's log) gives the reason.
 - **An audio device wasn't found.** The device was unplugged or renamed. Choose it again in the settings. Saved devices that are missing are marked "(not found)".
 
 A radio that can't be reached doesn't stop the modem. Data2G runs, receives, and logs the rig error, but can't key. See "The radio doesn't key" below.
+
+### "Audio input stopped, reopening" (or output)
+
+The sound device went away while Data2G was running: unplugged, reset by its driver, or the computer's sound system restarted. Data2G keeps trying to open the same device and picks up where it left off when it comes back. Meanwhile it hears nothing, and doesn't transmit if the output is gone. If it happens when you transmit, RF is probably getting into the USB cable: try ferrites, a shorter cable or less power.
 
 ### The waterfall is black, or the level meter doesn't move
 

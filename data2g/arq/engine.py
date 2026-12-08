@@ -262,6 +262,8 @@ class Engine:
         self.receiver.sense = True  # data2g_on_air: BUSY (channel_busy) and the KISS hold (_kiss_burst)
         self.stats_interval_s = stats_interval_s
         self.kiss_rx: list[tuple[int, bytes, int]] = []  # (port, frame, cmd) heard for KISS clients
+        # each burst's share of kiss_rx: (the index of its first frame, its submode), for take_kiss_bursts
+        self.kiss_rx_modes: list[tuple[int, str]] = []
         self._tx_kiss = False  # the burst on air is not the session's: KISS, a Hand, an ID after a session
         self._carrier_for = None  # the burst end (_tx_end) a carrier hold was logged for
         self._kiss_busy = 0  # samples of unbroken BUSY a queued KISS burst has waited
@@ -303,7 +305,7 @@ class Engine:
     # -- host side ---------------------------------------------------------------------
     # What data2g/host.py (and native core/host) drives: the session through
     # listen/connect/disconnect/abort, events() for its notifications, and
-    # channel_busy, tx_submode and take_kiss_rx for what it reports. The host
+    # channel_busy, tx_submode and take_kiss_bursts for what it reports. The host
     # still reads the session itself for its state, call, cap and bytes.
 
     @property
@@ -334,8 +336,17 @@ class Engine:
 
     def take_kiss_rx(self) -> list[tuple[int, bytes, int]]:
         """(port, frame, cmd)s heard for KISS clients since the last call."""
-        out, self.kiss_rx = self.kiss_rx, []
+        out, self.kiss_rx, self.kiss_rx_modes = self.kiss_rx, [], []
         return out
+
+    def take_kiss_bursts(self) -> list[tuple[str, list[tuple[int, bytes, int]]]]:
+        """take_kiss_rx's frames by the burst they came in: (the submode it
+        was received in, its (port, frame, cmd)s), in order. Only bursts with
+        a frame for a KISS port. The host's, for the KISS port's RXMODE ON
+        clients (docs/broadcast.md §5)."""
+        starts, frames = self.kiss_rx_modes, self.take_kiss_rx()
+        ends = [i for i, _ in starts[1:]] + [len(frames)]
+        return [(mode, frames[i:j]) for (i, mode), j in zip(starts, ends)]
 
     def set_accept_connect(self, f):
         """`f(caller, callee) -> bool` answers each incoming CONNECT (the
@@ -1074,6 +1085,8 @@ class Engine:
             if self.kiss is not None and not ours:
                 frames = self.kiss.on_burst(r, rx)
                 if frames is not None:  # a broadcast burst: not the session's
+                    if frames:
+                        self.kiss_rx_modes.append((len(self.kiss_rx), r["spec"].name))
                     self.kiss_rx += frames
                     continue
             if self._cq(rx, ev):
