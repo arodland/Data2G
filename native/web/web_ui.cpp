@@ -276,8 +276,7 @@ QJsonObject WebUi::status(Seqs& seq, bool hex) const {
         QStringList on;
         on << QStringLiteral("VARA %1:%2").arg(qs(a.listen)).arg(a.command_port);
         on << QStringLiteral("KISS %1:%2").arg(qs(a.listen)).arg(a.kiss_port);
-        on << (a.audio_io.empty() ? QStringLiteral("audio %1 / %2").arg(qs(a.input_device.value_or("default")), qs(a.output_device.value_or("default")))
-                                  : QStringLiteral("audio %1").arg(qs(a.audio_io)));
+        on << qs(app::audio_text(a));
         o["station"] = QStringLiteral("%1 on %2").arg(call, on.join(QStringLiteral(", ")));
     }
     o["running"] = s.running();

@@ -369,6 +369,12 @@ std::optional<std::pair<std::string, int>> tci_address(const std::string& s) {
     return std::pair{host, p};
 }
 
+std::string audio_text(const Args& a) {
+    if (a.tci) return "TCI " + a.tci_host;
+    if (!a.audio_io.empty()) return "audio " + a.audio_io;
+    return "audio " + a.input_device.value_or("default") + " / " + a.output_device.value_or("default");
+}
+
 namespace {
 
 template <typename E, std::size_t N>
