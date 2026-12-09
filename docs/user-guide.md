@@ -665,6 +665,7 @@ The first line of each entry is the time, the submode, the number of codewords, 
 | `ID call` | A station identifying. |
 | `CQ call` | A station calling CQ. |
 | `BCAST "group"` | Broadcast packets, with the group they were sent to and how many arrived. |
+| `BCAST "group": a newer format, not read` | Broadcast packets for that group from a newer version of Data2G than this one. This version can tell who they are for, but not read them. |
 | `unidentified` | Nothing in the burst could be checked. Either none of it decoded, or it belongs to a session whose start the monitor didn't hear. |
 | `header only: burst lost` | The start of a burst was detected and the rest was not received. |
 
