@@ -35,6 +35,29 @@ with diversity), AWGN and Rayleigh.
     python -m scripts.floor_code_study mc --codes ub=runs/floor_code/ub.npy gf16=runs/floor_code/gf16.npy \\
         dmin=runs/floor_code/dmin.npy --trials 10000 --out runs/floor_code/mc.npz
     python -m scripts.floor_code_study report runs/floor_code/mc.npz
+
+Found (2026-12-09, at 5d60677; searches 4 workers x 420 s each, 11000-13000 evaluations a worker; Monte Carlo
+8000 trials a point, seeds 394000..401999): no code beats the seed's. Nothing to install.
+- The union bound is flat. Log bound at the 10% points / 1% points (AWGN 4.1, Rayleigh 5.7 dB), and d_min:
+  seed 4.9254 / -1.9752, 14; bin/ub 4.9243 / -1.9789, 16; gf16/ub 4.9238 / -1.9813, 17; bin/dmin 4.9247 /
+  -1.9775, 16. The best is 0.2% of the bounded error rate under the seed: the bulk of the spectrum (weights
+  21-24, which every code shares) sets it, not the few words at the bottom.
+- Monte Carlo, [10% point, 1% point] dB Es/N0:
+              awgn            ray             slow
+    seed    [3.11, 4.19]   [4.12, 5.75]   [7.11, 11.64]
+    ub      [3.09, 4.16]   [4.10, 5.77]   [7.06, 11.60]
+    gf16    [3.11, 4.16]   [4.11, 5.69]   [7.09, 11.57]
+    dmin    [3.10, 4.17]   [4.11, 5.77]   [7.09, 11.58]
+    ctl22   [3.39, -]      [4.50, 6.17]   [7.62, 12.37]
+  Every candidate is within 0.05 dB of the seed at the 10% points and 0.08 dB at the 1% points. Paired
+  differences in failure rate from the seed, over all 13 points and 3 candidates: the largest is 1.9 SE
+  (dmin, ray 5 dB, +0.0029 +- 0.0015, the seed ahead), 1.5 SE the other way (ub, awgn 2.5 dB, -0.0047 +-
+  0.0031); what 39 comparisons of equal codes give. The control lost at every point where the seed fails at
+  all, by 0.28-0.51 dB at the 10% points (awgn 3 dB +0.0570 +- 0.0031), so 0.1 dB would have shown.
+- Undetected (a wrong word whose CRC passed), summed over a channel's points: 2-21 of 8000 x points for every
+  code alike, about failures / 256.
+- Not run: the candidates through the modem (scripts/front_floor.py). With nothing ahead on ideal energies
+  there is no candidate to take there.
 """
 
 from data2g import threads
