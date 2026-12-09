@@ -164,7 +164,9 @@ Floor header, 12 info bits + CRC-8 on 24 symbols of the 16-tone grid:
 - Header bits are expensive: each 8 bits cost 0.4-1.5 dB, and CRC-8 beat
   CRC-12 and CRC-16 everywhere. So 12 bits.
 - The code is the seeded random one (`front.FLOOR_CODE_SEED`, 375 + 20:
-  `front_floor._lin_tones`'s), frozen with the 1.0 format on 2026-12-09.
+  `front_floor._lin_tones`'s), frozen with the 1.0 format on 2026-12-09
+  as `codes_data/floor_header_code.npy` (a file, since numpy does not
+  promise the seed's stream to later versions).
   It began as a placeholder for a searched code. Two searches found none
   ahead of it:
   - `scripts/design_floor_header.py` on minimum symbol weight (16 against

@@ -86,8 +86,8 @@ SEED0 = 394000  # trial k: SEED0 + k
 
 
 def seed_code() -> np.ndarray:
-    """The installed generator, as front._book builds it."""
-    return np.random.default_rng(front.FLOOR_CODE_SEED).integers(0, 2, (K, N_SYM * B)).astype(np.uint8)
+    """The installed generator (the seeded draw, a committed file since the freeze)."""
+    return front.floor_code().copy()
 
 
 # --- the spectrum and the union bound ------------------------------------------------------------------------

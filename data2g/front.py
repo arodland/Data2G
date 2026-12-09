@@ -63,15 +63,16 @@ FLOOR_MID_AT = 12800 + 11 * 640  # 19840, 2.48 s
 
 # The floor header: 12 bits + CRC-8 on FLOOR_HDR_SYMS of FLOOR_GRID's tones, a binary linear code read by
 # exhaustive ML (front_floor.py: the random-codebook bound exactly; polar SCL lost 0.5-1.5 dB).
-# The generator is the seeded random one (FLOOR_CODE_SEED; symbol d_min 14), frozen with the 1.0 format
-# (2026-12-09): changing it is an incompatible on-air change. scripts/floor_code_study.py searched binary and
+# The generator is codes_data/floor_header_code.npy (floor_code), frozen with the 1.0 format (2026-12-09): changing
+# it is an incompatible on-air change. It is a random one (symbol d_min 14), drawn as
+# np.random.default_rng(FLOOR_CODE_SEED).integers(0, 2, (20, 96)) under numpy 2.5.3 and committed as a file because
+# numpy does not promise that stream to later versions. scripts/floor_code_study.py searched binary and
 # GF(16)-linear codes on the union bound and on d_min (up to 17) and found none ahead: within 0.05 dB at the 10%
 # points and 0.08 dB at the 1% points, 8000 paired trials a point, where a 22-symbol control lost 0.28-0.51 dB.
-# codes_data/floor_header_code.npy, if present, would replace it (design_floor_header.py's --out); none is installed.
 FLOOR_HDR_SYMS = 24
 HDR_K, HDR_CRC = 12, 8
 CRC8_POLY, CRC8_INIT = 0x07, 0xFF
-FLOOR_CODE_SEED = 375 + 20
+FLOOR_CODE_SEED = 375 + 20  # how the file was drawn; nothing reads it at run time
 FLOOR_MODES = tuple(cpm.SPECS)  # mode field 0..8; 15 is CONNECT; the rest reserved
 MODE_CONNECT = 15
 # Under MODE_CONNECT the n_data field is (CONNECT_GRIDS index << 3) | the callee hash (cpm.CONNECT_HASH_BITS)
@@ -145,13 +146,20 @@ def crc8(bits: np.ndarray) -> np.ndarray:
     return ((reg >> np.arange(7, -1, -1)) & 1).astype(np.uint8)
 
 
+def floor_code() -> np.ndarray:
+    """The floor header's generator, (HDR_K + HDR_CRC, FLOOR_HDR_SYMS * 4) uint8: row i is word bit i's codeword
+    bits, MSB first, 4 a symbol."""
+    G = np.load(config.data_path("floor_header_code.npy"))
+    if G.shape != (HDR_K + HDR_CRC, FLOOR_HDR_SYMS * FLOOR_GRID.bits) or G.dtype != np.uint8:
+        raise ValueError(f"floor_header_code.npy: {G.dtype} {G.shape}, not the floor header's generator")
+    return G
+
+
 @lru_cache(maxsize=1)
 def _book() -> np.ndarray:
     """(2^20, FLOOR_HDR_SYMS) uint8: every word's tones (Gray, as cpm.to_tones), word index = info bits | CRC."""
     k, b = HDR_K + HDR_CRC, FLOOR_GRID.bits
-    path = config.data_path("floor_header_code.npy")
-    G = (np.load(path) if path.exists()
-         else np.random.default_rng(FLOOR_CODE_SEED).integers(0, 2, (k, FLOOR_HDR_SYMS * b)).astype(np.uint8))
+    G = floor_code()
     words = ((np.arange(1 << k)[:, None] >> np.arange(k - 1, -1, -1)) & 1).astype(np.uint8)
     cw = np.zeros((1 << k, FLOOR_HDR_SYMS * b), np.uint8)
     for i in range(k):
