@@ -41,6 +41,12 @@ jobs:
   # arm64 one. Inside one `docker run`, because JavaScript actions (checkout,
   # cache, upload) cannot run in a 32-bit container: they stay on the host.
   #
+  # The container normally runs natively (the arm64 kernel executes 32-bit ARM
+  # code itself). Some hosted arm64 machines cannot: the job then died in
+  # `docker run` with "exec format error" (3 of 11 master runs, 2026-12-07 to
+  # 12-09, same runner image as the passing ones). The probe step finds those
+  # hosts and registers QEMU user emulation for them: slower, but it runs.
+  #
   # Differs from the main matrix, deliberately:
   # - Debian trixie's Qt (6.8), not aqt's 6.11: aqt has no armhf Qt. Trixie
   #   is Raspberry Pi OS's base, and its glibc is the floor (Pi OS 13+).
@@ -69,6 +75,17 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: echo "pkg=data2g${VERSION:+-$VERSION}-linux-armhf" >> "$GITHUB_ENV"
+      - name: Probe 32-bit ARM execution (QEMU if the host has none)
+        run: |
+          # Logged so a failure can be tied to the host CPU.
+          lscpu | grep -E "Model name|CPU op-mode|Vendor ID" || true
+          if docker run --rm --platform linux/arm/v7 debian:trixie true; then
+            echo "armhf runs natively on this host"
+          else
+            echo "::warning::host cannot run 32-bit ARM natively; using QEMU (slow)"
+            docker run --rm --privileged tonistiigi/binfmt --install arm
+            docker run --rm --platform linux/arm/v7 debian:trixie true
+          fi
       - name: Build, test, package (armhf container)
         env:
           FM_DIR: ${{ inputs.fm && 'native/build-fm' || '' }}
@@ -112,7 +129,7 @@ jobs:
             fi
             tar czf "$pkg.tar.gz" -C dist .
             tools/make_installer.sh dist "$pkg"
-            # uname says aarch64 in here; check what was actually built.
+            # uname says aarch64 in here (armv7l under QEMU); check what was actually built.
             for f in "$pkg.AppImage" dist/data2g/bin/data2g-host; do
               file -L "$f" | tee /dev/stderr | grep -q "ELF 32-bit LSB.*ARM"
             done
