@@ -139,9 +139,11 @@ if(NOT DATA2G_ATOMIC64_BUILTIN)
   target_link_libraries(data2g_core PUBLIC atomic)
 endif()
 # CM108 PTT off Linux keys through the OS's HID API (core/rig/cm108_win.cpp, cm108_mac.cpp).
+# IOHIDDevice is macOS. The iOS SDK's IOKit framework has no hid/ headers, so the
+# embedding build (packaging/apple, CMAKE_SYSTEM_NAME=iOS) does not link it.
 if(WIN32)
   target_link_libraries(data2g_core PUBLIC setupapi hid)
-elseif(APPLE)
+elseif(APPLE AND NOT IOS)
   target_link_libraries(data2g_core PUBLIC "-framework IOKit" "-framework CoreFoundation")
 endif()
 set_target_properties(data2g_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
