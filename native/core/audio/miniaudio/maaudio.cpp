@@ -34,8 +34,11 @@ std::string lowered(std::string s) {
     return s;
 }
 
-// One context for the process, so the lists and the devices opened from
-// them come from the same backend.
+// One for each listing and each stream: a context is a connection to the sound server, and one whose server has
+// gone stays dead. They all use the first one's backend: with the sound server down, miniaudio would otherwise fall
+// back to the next (ALSA, in the end its Null), and a reopened device would be another one, or none.
+std::atomic<int> g_backend{-1};
+
 struct Context {
     ma_context ctx;
 
@@ -49,7 +52,13 @@ struct Context {
         c.jack.pClientName = "Data2G";
         const char* want = std::getenv("DATA2G_AUDIO_BACKEND");
         if (want == nullptr || *want == '\0') {
+            if (const int b = g_backend; b >= 0) {
+                const auto same = static_cast<ma_backend>(b);
+                check(ma_context_init(&same, 1, &c, &ctx), std::string("audio backend ") + ma_get_backend_name(same));
+                return;
+            }
             check(ma_context_init(nullptr, 0, &c, &ctx), "no working audio backend");
+            if (ctx.backend != ma_backend_null) g_backend = ctx.backend;
             return;
         }
         std::string names;
@@ -63,25 +72,23 @@ struct Context {
         throw std::runtime_error(std::string("DATA2G_AUDIO_BACKEND=") + want + ": not one of " + names);
     }
     ~Context() { ma_context_uninit(&ctx); }
+    Context(const Context&) = delete;
+    Context& operator=(const Context&) = delete;
 };
-
-ma_context& context() {
-    static Context c;
-    return c.ctx;
-}
 
 using Listed = std::vector<std::pair<DeviceInfo, ma_device_id>>;
 
-// ma_context_enumerate_devices holds the context's lock through the
-// callbacks; ma_context_get_devices' buffer would not survive a second
-// caller on another thread (the GUI lists while the station opens).
+// The id's bytes: miniaudio zeroes them before it fills one in.
+std::string id_text(const ma_device_id& id) { return {reinterpret_cast<const char*>(&id), sizeof id}; }
+
 Listed list(ma_device_type type) {
     struct Want {
         ma_device_type type;
         Listed out, monitors;
     } l{type, {}, {}};
+    const auto c = std::make_unique<Context>();
     check(ma_context_enumerate_devices(
-              &context(),
+              &c->ctx,
               [](ma_context* ctx, ma_device_type t, const ma_device_info* d, void* user) -> ma_bool32 {
                   auto& l = *static_cast<Want*>(user);
                   if (t != l.type) return MA_TRUE;
@@ -94,7 +101,7 @@ Listed list(ma_device_type type) {
                   // the codec rather than its monitor (Qt doesn't list them).
                   const bool monitor = ctx->backend == ma_backend_pulseaudio &&
                                        std::string_view(d->id.pulse).ends_with(".monitor");
-                  (monitor ? l.monitors : l.out).push_back({{d->name, ch > 0 ? ch : 2}, d->id});
+                  (monitor ? l.monitors : l.out).push_back({{d->name, ch > 0 ? ch : 2, id_text(d->id)}, d->id});
                   return MA_TRUE;
               },
               &l),
@@ -148,9 +155,13 @@ public:
             static_cast<Stream*>(n->pDevice->pUserData)->notify(n->type);
         };
         c.pUserData = this;
+        // Windows: no following the default device around, which audio/keeper.hpp's reopening does as far as it is
+        // wanted; miniaudio's own can deadlock against closing the device, and moves a radio's audio to a headset.
+        c.wasapi.noAutoStreamRouting = MA_TRUE;
         c.pulse.pStreamNameCapture = "Receive";
         c.pulse.pStreamNamePlayback = "Transmit";
-        check(ma_device_init(&context(), &c, &dev_), std::string("could not open audio ") + dir_);
+        ctx_ = std::make_unique<Context>();
+        check(ma_device_init(&ctx_->ctx, &c, &dev_), std::string("could not open audio ") + dir_);
         inited_ = true;
         prepare();
         check(ma_device_start(&dev_), "could not start audio " + std::string(dir_) + " on \"" + name() + "\"");
@@ -159,7 +170,11 @@ public:
     void close() {
         if (!inited_) return;
         stopping_.store(true, std::memory_order_relaxed);
-        ma_device_uninit(&dev_);  // stops first; no callback runs after this returns
+        // ma_device_uninit() joins the device thread without waking it: with no audio flowing (a sound server
+        // gone, a stalled card) it would wait forever, and ma_device_stop() is what wakes it. Not on the backends
+        // with no such thread (Core Audio, JACK), where a stop can itself wait forever on a device that is gone.
+        if (!ma_context_is_backend_asynchronous(dev_.pContext)) ma_device_stop(&dev_);
+        ma_device_uninit(&dev_);  // no callback runs after this returns
         inited_ = false;
     }
 
@@ -172,7 +187,7 @@ public:
     std::string description() {
         if (!inited_) return "";
         const auto describe = [&](const auto& s) {
-            std::string d = name() + " [" + ma_get_backend_name(context().backend) + ": " +
+            std::string d = name() + " [" + ma_get_backend_name(ctx_->ctx.backend) + ": " +
                             ma_get_format_name(s.internalFormat) + " " + std::to_string(s.internalChannels) + " ch " +
                             std::to_string(s.internalSampleRate) + " Hz, period " +
                             std::to_string(s.internalPeriodSizeInFrames) + " x " + std::to_string(s.internalPeriods);
@@ -191,6 +206,7 @@ protected:
     virtual void prepare() = 0;  // after init, before start: the format is known
     virtual void data(void* out, const void* in, ma_uint32 frames) = 0;
 
+    std::unique_ptr<Context> ctx_;  // dev_'s
     ma_device dev_{};
 
 private:

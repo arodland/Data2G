@@ -27,6 +27,7 @@ namespace data2g::audio {
 struct DeviceInfo {
     std::string name;
     int channels;  // the most this device offers in its direction
+    std::string id{};  // the backend's own, opaque: the same device in a later listing. Empty: the backend has none
 };
 
 // audio.find_device: an all-digit `want` is an index; otherwise the first device
@@ -35,6 +36,11 @@ struct DeviceInfo {
 // matches or the index is out of range.
 std::optional<std::size_t> select_device(std::span<const DeviceInfo> devices, std::string_view want,
                                          std::string_view kind);
+
+// Which of `now` is the device that was `was` in an earlier listing, `then`: the one with its id, or else the only
+// one of its name, if it was the only one then too. One picked by a loose match could be another radio's.
+std::optional<std::size_t> find_again(std::span<const DeviceInfo> now, const DeviceInfo& was,
+                                      std::span<const DeviceInfo> then);
 
 // --list-audio-devices' lines (the apps'): index, channels, name, to stdout.
 void print_devices(std::span<const DeviceInfo> devices);

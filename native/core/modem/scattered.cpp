@@ -1892,7 +1892,7 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
         }
     }
     const bool sep = loo_rule && *spread <= SC_SEP_HZ;
-    est.spread_hz = std::min(*spread, sep ? SC_SEP_REPORT_HZ : 4.0);
+    est.spread_hz = sep ? std::min(*spread, SC_SEP_REPORT_HZ) : *spread;  // modem._sc_estimate (#427)
     est.filter_spread_hz = *spread;
     auto est_fn = [&](std::span<const double> w, bool reuse_prep = false) {
         if (slep_all || (slep && !sep)) {

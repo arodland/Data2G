@@ -112,6 +112,10 @@ KissServer::KissServer(const QHostAddress& addr, quint16 port,
                         if (*on) refs_.insert(c);
                         else refs_.erase(c);
                         logf(INFO, "KISS client: REFS %s", *on ? "ON" : "OFF");
+                    } else if (const auto on = (cmd & 0x0F) == tnc::KISS_SETHARDWARE ? tnc::rxmode_command(payload) : std::nullopt) {
+                        if (*on) rxmodes_.insert(c);
+                        else rxmodes_.erase(c);
+                        logf(INFO, "KISS client: RXMODE %s", *on ? "ON" : "OFF");
                     } else {
                         on_command_(cmd & 0x0F, std::move(payload), cmd >> 4);
                     }
@@ -120,6 +124,7 @@ KissServer::KissServer(const QHostAddress& addr, quint16 port,
             connect(c, &QTcpSocket::disconnected, this, [this, c, peer] {
                 clients_.erase(c);
                 refs_.erase(c);
+                rxmodes_.erase(c);
                 std::erase_if(acks_, [c](const auto& kv) { return kv.second.first == c; });
                 c->deleteLater();
                 logf(INFO, "KISS client %s disconnected", peer.c_str());
@@ -138,12 +143,16 @@ void KissServer::broadcast(const tnc::Bytes& data, int port, int cmd) {
     for (auto& [c, _] : clients_) c->write(b);
 }
 
-void KissServer::send_ref(const std::string& line) {
-    tnc::Bytes body{tnc::KISS_SUB_REF};
-    body.insert(body.end(), line.begin(), line.end());
+void KissServer::send_ref(const std::string& line) { send_sub(refs_, tnc::KISS_SUB_REF, line); }
+
+void KissServer::send_rxmode(const std::string& mode) { send_sub(rxmodes_, tnc::KISS_SUB_RXMODE, "RXMODE " + mode); }
+
+void KissServer::send_sub(const std::set<QTcpSocket*>& asked, std::uint8_t sub, const std::string& text) {
+    tnc::Bytes body{sub};
+    body.insert(body.end(), text.begin(), text.end());
     const auto f = tnc::kiss_encode(body, 0, tnc::KISS_SETHARDWARE);
     const QByteArray b(reinterpret_cast<const char*>(f.data()), static_cast<qsizetype>(f.size()));
-    for (auto* c : refs_) c->write(b);
+    for (auto* c : asked) c->write(b);
 }
 
 void KissServer::send_ack(std::int64_t id, int port) {

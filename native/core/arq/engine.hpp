@@ -78,6 +78,9 @@ inline constexpr double ID_INTERVAL_S = 600.0;
 // "ofdm" (the caps' first-try connect modes), "all"; a raised PENDING's burst read, or this past its end: resolved
 inline constexpr double PENDING_SLACK_S = 3.0;
 inline constexpr double ID_GUARD_S = REPLY_START_S;
+inline constexpr double PEER_ID_HOLD_S = ID_GUARD_S + REPLY_START_S;  // my calls wait this past my DISC_ACK and ID (engine.py)
+inline constexpr double PEER_ID_TAIL_S = ID_GUARD_S;  // ... once heard, this past the peer's ID frame (a CW ID may follow it) or CW ID
+inline constexpr double ID_WAIT_S = 20.0;  // my call waits for an ID I owe, on a busy channel this past hold_ (engine.py)
 // Hand refs and rounds (docs/arq.md §9): heard bursts kept addressable, and
 // how long an armed HAND LISTEN waits for the burst that anchors its window.
 inline constexpr std::size_t HAND_REFS_KEPT = 64;
@@ -354,7 +357,13 @@ public:
     void set_noise_rule(double w) { cfg_.noise_rule = w; }
     const std::deque<TxBurstPtr>& extra() const { return extra_; }
     // (port, frame, cmd)s heard for KISS clients since the last call
-    std::vector<kisslink::RxFrame> take_kiss_rx() { return std::exchange(kiss_rx_, {}); }
+    std::vector<kisslink::RxFrame> take_kiss_rx() {
+        kiss_rx_modes_.clear();
+        return std::exchange(kiss_rx_, {});
+    }
+    // take_kiss_rx's frames by the burst they came in, with the submode it was received in: only
+    // bursts with a frame for a KISS port. For the KISS port's RXMODE ON clients (docs/broadcast.md §5).
+    std::vector<kisslink::RxBurst> take_kiss_bursts();
     kisslink::KissLink* kiss() const { return cfg_.kiss; }
 
     // -- Hand bursts (the D2G net's show of hands: hand/hand.hpp, docs/arq.md §9), session stage.
@@ -437,6 +446,7 @@ private:
     void probe_check(double t);
     TxBurstPtr id_frame(const Session& s) const;
     void id_check(double t);
+    bool id_first(double t);
     std::pair<std::vector<TxBurstPtr>, TxBurstPtr> with_id(TxBurstPtr burst, double t);
     std::vector<TxBurstPtr> ids(const Session& s, bool ahead) const;  // its ID as cw_id has it
     TxBurstPtr cw_burst(const std::string& call) const;
@@ -492,7 +502,9 @@ private:
     std::optional<Pend> pend_;  // PENDING raised
     void pending_resolve();
     std::vector<kisslink::RxFrame> kiss_rx_;
-    bool tx_kiss_ = false;  // the burst on air is a KISS one
+    // each burst's share of kiss_rx_: (the index of its first frame, its submode), for take_kiss_bursts
+    std::vector<std::pair<std::size_t, std::string>> kiss_rx_modes_;
+    bool tx_kiss_ = false;  // the burst on air is not the session's: KISS, a Hand, an ID after a session
     std::int64_t kiss_busy_ = 0;  // samples of unbroken BUSY a queued KISS burst has waited
     bool kiss_deferred_ = false;  // ... and it has waited on BUSY
     std::int64_t kiss_slot_ = 0;  // next p-persistence slot, samples
@@ -500,6 +512,8 @@ private:
     std::optional<double> id_due_;         // its next ID (nullopt: closed, its last ID pending or sent)
     std::shared_ptr<Session> id_pending_;  // its last ID, after it closed, from id_pending_t_
     double id_pending_t_ = 0.0;
+    TxBurstPtr closing_;  // my DISC_ACK with my last ID after it: at its end, peer_id_hold_
+    double peer_id_hold_ = 0.0;  // no call, CQ or KISS before this: the peer's last ID is due (PEER_ID_HOLD_S)
     double hold_ = 0.0;  // nothing new goes before this (the peer's last ID may follow its DISC_ACK)
     cwid::CwSense cw_;  // the receiver stage's
     bool cw_heard_ = false;  // the last block's (logged once per ID)

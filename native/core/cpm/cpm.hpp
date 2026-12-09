@@ -279,12 +279,13 @@ inline constexpr double PRIME_CFO[] = {-1.0 / 16, 0.0, 1.0 / 16};
 std::optional<Lock> prime_lock(const Grid& g, std::span<const double> x, std::int64_t lo, std::int64_t hi, double cfo);
 
 // cpm.measure: arq/phy's measure makes the effective-MI features (arq/predictor's)
-// of `snr`, per symbol.
+// of `snr`, per symbol. `Z`: receive's complex bins, which read the spread
+// past what the energies resolve (cpm.fast_spread); without, SPREAD_MAX_HZ there.
 struct Measure {
     double snr_est, spread_est, frames;
     std::vector<double> snr;
 };
-Measure measure(const Grid& g, const Mat<double>& E, int n_sym);
+Measure measure(const Grid& g, const Mat<double>& E, int n_sym, const Mat<std::complex<double>>* Z = nullptr);
 
 // cpm.receive: an early lock's burst, whole in x (same sample origin) ->
 // the per-slot soft bits and tone energies data2g.arq.phy reads.

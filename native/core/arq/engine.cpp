@@ -380,6 +380,7 @@ bool Engine::idle() const {
 }
 
 void Engine::new_session() {
+    if (tx_) tx_kiss_ = true;  // the old session's burst (its DISC_ACK): its end starts no reply timer of the new one's
     std::shared_ptr<Policy> policy;
     if (hooks_.policy) {
         policy = hooks_.policy();
@@ -602,6 +603,13 @@ void Engine::id_check(double t) {
     }
 }
 
+// An earlier session's ID is owed and my new session has a burst to send, which waits for it: whether the
+// ID goes now, guard or not (engine.py _id_first).
+bool Engine::id_first(double t) {
+    const auto due = session_->next_event();
+    return due && t >= *due && (session_->state != SessionState::CONNECTING || t >= hold_ + ID_WAIT_S);
+}
+
 // Session s's ID as cw_id has it: an ID frame, a CW ID, or both (ahead of a turn: the CW first).
 std::vector<TxBurstPtr> Engine::ids(const Session& s, bool ahead) const {
     std::vector<TxBurstPtr> out;
@@ -620,11 +628,17 @@ TxBurstPtr Engine::cw_burst(const std::string& call) const {
 }
 
 // A session's burst -> (the bursts to send back to back, the session's among them): an ID first when one
-// is due, or the pending last ID after a closed session's final burst (its DISC_ACK). A nod behind an ID
-// would miss its slot (engine.py _with_id): it goes as the control it stands for.
+// is due, or the pending last ID after a closed session's final burst (its DISC_ACK; a CONNECT_NAK goes after
+// it). A nod behind an ID would miss its slot (engine.py _with_id): it goes as the control it stands for.
 std::pair<std::vector<TxBurstPtr>, TxBurstPtr> Engine::with_id(TxBurstPtr burst, double t) {
     if (session_->state == SessionState::CLOSED && id_pending_) {
         id_pending_.reset();
+        if (burst == session_->nak) {  // not listening since: a refusal goes after the ID, as any answer
+            auto out = ids(*session_, true);
+            out.push_back(burst);
+            return {out, burst};
+        }
+        closing_ = burst;
         auto out = ids(*session_, false);
         out.insert(out.begin(), burst);
         return {out, burst};
@@ -678,6 +692,7 @@ void Engine::cw_hold(double t) {
     if (!cw_heard_) log_write(LOG, INFO, "CW ID heard: holding");
     session_->on_cw(t);
     cw_until_ = t + ID_GUARD_S;
+    if (t < peer_id_hold_) peer_id_hold_ = std::max(peer_id_hold_, t + PEER_ID_TAIL_S);  // the peer's last ID: past its word gaps
     if (id_pending_) id_pending_t_ = std::max(id_pending_t_, cw_until_);
 }
 
@@ -902,21 +917,29 @@ Engine::Done Engine::process(Block& b) {
         if (busy && id_pending_) id_pending_t_ = std::max(id_pending_t_, t + ID_GUARD_S);
         std::vector<TxBurstPtr> bursts;
         TxBurstPtr main;
-        const bool held = t < hold_ && session_->state != SessionState::CLOSED;  // a closed session's DISC_ACK goes
+        // my own call (an answer, and a closed session's DISC_ACK, go)
+        const bool held = (t < hold_ || t < peer_id_hold_) && session_->state == SessionState::CONNECTING;
         // for anything outside a session; a waiting Hand holds them all, so none runs into its slot
         // (ponytail: up to HAND_ARM_EXPIRE_S of hold; from the slot minus the longest burst if that bites)
         const bool hand_free = t >= hand_hold_ && !hand_tx_;
-        const bool free = t >= hold_ && t >= cw_until_ && hand_free;
+        bool free = t >= hold_ && t >= cw_until_ && hand_free && t >= peer_id_hold_ && !id_pending_;
         if (!busy && !held) {  // a burst still arriving holds any reply (half duplex)
-            carrier_hold(t);
-            auto burst = session_->poll(t);
-            missed_energy();
-            id_check(t);
+            // an ID owed for an earlier session ends that one's transmissions: nothing of a new session goes first
+            const bool owed = id_pending_ && id_pending_ != session_;
+            TxBurstPtr burst;
+            if (!owed) {
+                carrier_hold(t);
+                burst = session_->poll(t);
+                missed_energy();
+                id_check(t);
+                free = free && !id_pending_;  // poll closed the session: its ID goes first
+            }
             if (burst) {
                 std::tie(bursts, main) = with_id(burst, t);
-            } else if (id_pending_ && t >= id_pending_t_ && hand_free) {
+            } else if (id_pending_ && ((t >= id_pending_t_ && hand_free) || (owed && id_first(t)))) {
                 bursts = ids(*id_pending_, false);
                 id_pending_.reset();
+                tx_kiss_ = true;  // not the current session's: no reply timer
             } else if (!extra_.empty() && free) {
                 main = extra_.front();
                 extra_.pop_front();
@@ -986,6 +1009,10 @@ Engine::Done Engine::process(Block& b) {
                 hl.hi = a + hl.d + hand::SEARCH_SAMPLES + hand::LEN_SAMPLES
                         + hand::slot_offset(*std::max_element(hl.channels.begin(), hl.channels.end()));
                 hand_hold_ = static_cast<double>(hl.hi) / config::FS;
+            }
+            if (closing_ && sent == closing_) {
+                closing_.reset();
+                peer_id_hold_ = now() + static_cast<double>(n) / config::FS + PEER_ID_HOLD_S;
             }
             if (!tx_kiss_) {  // a Hand or broadcast burst is not the session's: no reply timer, no tx_end_
                 tx_end_ = now() + static_cast<double>(n) / config::FS;  // the reply/missed-burst accounting's
@@ -1314,6 +1341,18 @@ std::optional<std::pair<std::int64_t, int>> Engine::hand_tx() const {
     return std::make_pair(hand_tx_->first, hand_tx_->channel);
 }
 
+std::vector<kisslink::RxBurst> Engine::take_kiss_bursts() {
+    const auto starts = std::exchange(kiss_rx_modes_, {});
+    auto frames = take_kiss_rx();
+    std::vector<kisslink::RxBurst> out;
+    for (std::size_t k = 0; k < starts.size(); ++k) {
+        const auto first = frames.begin() + static_cast<std::ptrdiff_t>(starts[k].first);
+        const auto last = k + 1 < starts.size() ? frames.begin() + static_cast<std::ptrdiff_t>(starts[k + 1].first) : frames.end();
+        out.push_back({starts[k].second, {std::make_move_iterator(first), std::make_move_iterator(last)}});
+    }
+    return out;
+}
+
 std::vector<std::string> Engine::take_hand_events() {
     std::lock_guard lock(hand_mu_);
     return std::exchange(hand_out_, {});
@@ -1593,6 +1632,7 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     }
     if (cfg_.kiss && !ours) {
         if (auto frames = cfg_.kiss->on_burst(*r, rx)) {  // a broadcast burst: not the session's
+            if (!frames->empty()) kiss_rx_modes_.emplace_back(kiss_rx_.size(), std::string(r->mode().name));
             kiss_rx_.insert(kiss_rx_.end(), std::make_move_iterator(frames->begin()), std::make_move_iterator(frames->end()));
             return;
         }
@@ -1670,6 +1710,7 @@ bool Engine::cq(ModemRx& rx, const receiver::BurstEvent* ev) {
         if (const auto it = ext.find(T_ID); it != ext.end()) {
             const auto [call, key] = unpack_id(it->second);
             if (log_enabled(LOG, INFO)) log_write(LOG, INFO, format("RX ID %s (session %04x)", call.c_str(), key));
+            if (id_for_ && !id_due_ && key == id_for_->station->key) peer_id_hold_ = now() + PEER_ID_TAIL_S;  // the closed session's last
             events_.push_back("ID " + call + " " + std::to_string(key));
             return true;
         }

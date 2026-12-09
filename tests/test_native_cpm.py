@@ -202,6 +202,41 @@ def test_spread_on_selective_fading_matches(native, reference, name):
     assert seen == {cpm.UNMEASURED_SPREAD_HZ, cpm.SPREAD_MAX_HZ, "fit"}
 
 
+@pytest.mark.parametrize("name", ["fsk32r62-r2/3", "fsk8r50-r1/3"])
+@pytest.mark.hf_only("CPM: FM has none")
+def test_fast_spread_from_the_bins_matches(native, reference, name):
+    """cpm.fast_spread (#427): measure with receive's Z reads alike in both, and reads past SPREAD_MAX_HZ."""
+    from test_cpm import _faded_burst
+
+    past = 0
+    for doppler in (5.0, 15.0, 30.0):
+        for seed in range(6):
+            g, r = _faded_burst(name, doppler, 7.0, 10, seed)
+            E, Z = r["E"], r["Z"]
+            m, m_ref = native.cpm.measure(g.name, E, len(E), Z), ref(reference, "measure")(g, E, len(E), Z)
+            assert m["spread_est"] == pytest.approx(m_ref["spread_est"], rel=1e-9, abs=1e-12), (doppler, seed)
+            past += m_ref["spread_est"] > cpm.SPREAD_MAX_HZ
+    assert past >= 8
+
+
+def test_measure_ignores_3d_z_on_wide_grid_and_handles_empty_z(native, reference):
+    """Wide grids pass 3-D sub-window Z (n, L, m) from receive(); native measure ignores it like Python does,
+    and empty/short Z returns SPREAD_FAST_MAX_HZ in both without failing."""
+    rng = np.random.default_rng(0)
+    gw = cpm.GRIDS["c8w50"]
+    Ew = rng.exponential(1.0, (40, gw.m))
+    Zw = rng.normal(size=(50, gw.L, gw.m)) + 1j * rng.normal(size=(50, gw.L, gw.m))
+    m, m_ref = native.cpm.measure(gw.name, Ew, len(Ew), Zw), ref(reference, "measure")(gw, Ew, len(Ew), Zw)
+    assert m["spread_est"] == pytest.approx(m_ref["spread_est"], rel=1e-9, abs=1e-12)
+
+    g = cpm.GRIDS["c8r50"]
+    E = np.full((64, g.m), 0.1)
+    E[np.arange(64), rng.integers(0, g.m, 64)] = 0.1 + rng.exponential(5.0, 64)
+    for Z in (np.empty((0, g.m), dtype=complex), np.ones((4, g.m), dtype=complex)):
+        m, m_ref = native.cpm.measure(g.name, E, len(E), Z), ref(reference, "measure")(g, E, len(E), Z)
+        assert m["spread_est"] == m_ref["spread_est"] == cpm.SPREAD_FAST_MAX_HZ
+
+
 @pytest.mark.parametrize("name,n_data", [(s.name, n) for s in DATA_SPECS.values() if s.name.endswith("r1/2")
                                          for n in (0, 3)])
 @pytest.mark.own_sync("native against Python on today's own-sync CPM receiver")

@@ -24,6 +24,15 @@ public:
     explicit RigError(const std::string& what) : std::runtime_error(what) {}
 };
 
+// A PTT line we key ourselves, not through Hamlib: a CM108's GPIO pin
+// (rig/cm108.hpp) or a serial port's DTR or RTS (rig/ptt_switch.hpp).
+// Opening one releases it; destroying it releases it and closes.
+class PttSwitch {
+public:
+    virtual ~PttSwitch() = default;
+    virtual void set(bool on) = 0;
+};
+
 class RigBackend {
 public:
     virtual ~RigBackend() = default;

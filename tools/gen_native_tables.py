@@ -434,30 +434,42 @@ def predictor_cpp() -> str:
     rows = emit("", members)
     # the gate's model (predictor.GATE_MODEL), its outputs in the installed model's order
     # (none shipped: an empty span, and GearShifter::gate never picks it)
-    regions = {}
+    def emit_cnp(pre, m):
+        """A CNP's layers (torch Linear: weight (out, in), so W = weight.T) and its descriptor table, its rows
+        in the installed model's mode order; returns the CnpModel initializer."""
+        assert not (m.noise or m.link or m.hist) and m.bands == model.bands and set(m.modes) == set(model.modes)
+        out.append(f"constexpr double {pre}_mean[] = {{\n{doubles(m.p['mean'])}}};\n")
+        out.append(f"constexpr double {pre}_std[] = {{\n{doubles(m.p['std'])}}};\n")
+        for part in ("enc", "head"):
+            layers = []
+            for j in (0, 2, 4):
+                w, b = m.p[f"{part}.{j}.weight"].T, m.p[f"{part}.{j}.bias"]
+                out.append(f"constexpr float w_{pre}_{part}{j}[] = {{\n{floats(w.reshape(-1))}}};\n")
+                out.append(f"constexpr float b_{pre}_{part}{j}[] = {{\n{floats(b)}}};\n")
+                layers.append(f"{{{w.shape[0]}, {w.shape[1]}, w_{pre}_{part}{j}, b_{pre}_{part}{j}}}")
+            out.append(f"constexpr MlpLayer {pre}_{part}[] = {{{', '.join(layers)}}};\n")
+        desc = np.asarray(m.desc)[[list(m.modes).index(x) for x in model.modes]]
+        out.append(f"constexpr float {pre}_desc[] = {{\n{floats(desc.reshape(-1))}}};\n\n")
+        return f"{{{pre}_mean, {pre}_std, {pre}_enc, {pre}_head, {pre}_desc, {desc.shape[1]}, {m.secs_col}}}"
+
+    regions, fast_cnp = {}, None
     for tag, name, cfg in (("g", "gate", P.GATE), ("f", "fast", P.FAST)):  # as the runtime has them
         reg = P.outcome_model(cfg[0]) if cfg and not MODEL else None
         regions[name] = reg
         if reg is None:
             continue
+        if isinstance(reg, P.OutcomeCNP):  # the fast region may be a CNP (native: OUTCOME_FAST_CNP)
+            assert name == "fast", "a CNP gate model is not ported"
+            fast_cnp = emit_cnp("fcnp", reg)
+            continue
         rm = reg.members if isinstance(reg, P.OutcomeEnsemble) else [reg]
         assert all(set(r.modes) == set(model.modes) for r in rm), f"the {name} model knows other modes"
         rows_r = emit(tag, rm, model.modes)
         out.append(f"constexpr OutcomeMember {name}_members[] = {{\n{''.join(rows_r)}}};\n")
-    span = lambda name: f"{name}_members" if regions[name] is not None else "{}"  # noqa: E731
-    if cnp:  # the CNP's layers (torch Linear: weight (out, in), so W = weight.T) and its descriptor table
-        assert not (model.noise or model.link or model.hist)
-        out.append(f"constexpr double cnp_mean[] = {{\n{doubles(model.p['mean'])}}};\n")
-        out.append(f"constexpr double cnp_std[] = {{\n{doubles(model.p['std'])}}};\n")
-        for part in ("enc", "head"):
-            layers = []
-            for j in (0, 2, 4):
-                w, b = model.p[f"{part}.{j}.weight"].T, model.p[f"{part}.{j}.bias"]
-                out.append(f"constexpr float w_{part}{j}[] = {{\n{floats(w.reshape(-1))}}};\n")
-                out.append(f"constexpr float b_{part}{j}[] = {{\n{floats(b)}}};\n")
-                layers.append(f"{{{w.shape[0]}, {w.shape[1]}, w_{part}{j}, b_{part}{j}}}")
-            out.append(f"constexpr MlpLayer cnp_{part}[] = {{{', '.join(layers)}}};\n")
-        out.append(f"constexpr float cnp_desc[] = {{\n{floats(np.asarray(model.desc).reshape(-1))}}};\n\n")
+    span = lambda name: (f"{name}_members" if regions[name] is not None  # noqa: E731
+                         and not isinstance(regions[name], P.OutcomeCNP) else "{}")
+    if cnp:
+        cnp_init = emit_cnp("cnp", model)
     else:
         out.append(f"constexpr OutcomeMember members[] = {{\n{''.join(rows)}}};\n")
     out.append(f"constexpr std::string_view modes[] = {{{', '.join(cxx(m) for m in model.modes)}}};\n")
@@ -471,10 +483,10 @@ def predictor_cpp() -> str:
     out.append(f"constexpr CapacityTable caps[] = {{{caps}}};\n")
     thr = ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(float(v)) for v in t)}}}}}" for m, t in G.MODE_THRESHOLDS.items())
     out.append(f"constexpr ModeThreshold thresholds[] = {{\n{thr}}};\n\n}}  // namespace\n\n")
-    cnp_def = (f"const bool OUTCOME_IS_CNP = true;\nconst CnpModel OUTCOME_CNP = {{cnp_mean, cnp_std, cnp_enc, cnp_head, cnp_desc, "
-               f"{np.asarray(model.desc).shape[1]}, {model.secs_col}}};\n" if cnp else
+    out.append(f"const bool OUTCOME_IS_CNP = true;\nconst CnpModel OUTCOME_CNP = {cnp_init};\n" if cnp else
                "const bool OUTCOME_IS_CNP = false;\nconst CnpModel OUTCOME_CNP = {};\n")
-    out.append(cnp_def)
+    out.append(f"const bool OUTCOME_FAST_IS_CNP = true;\nconst CnpModel OUTCOME_FAST_CNP = {fast_cnp};\n" if fast_cnp else
+               "const bool OUTCOME_FAST_IS_CNP = false;\nconst CnpModel OUTCOME_FAST_CNP = {};\n")
     out.append("const std::span<const OutcomeMember> OUTCOME_MEMBERS = {};\n" if cnp else
                "const std::span<const OutcomeMember> OUTCOME_MEMBERS = members;\n")
     out.append(f"const std::span<const OutcomeMember> OUTCOME_GATE_MEMBERS = {span('gate')};\n"

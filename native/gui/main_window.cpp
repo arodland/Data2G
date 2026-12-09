@@ -29,7 +29,6 @@
 #include "arq/modes.hpp"
 #include "generated/config.hpp"
 #include "arq/session.hpp"
-#include "audio/card.hpp"
 #include "monitor/monitor.hpp"
 #ifdef DATA2G_HAVE_RIG
 #include "rig/hamlib/hamlib.hpp"  // hamlib_version
@@ -379,9 +378,9 @@ void MainWindow::poll() {
         QStringList on;
         on << tr("VARA %1:%2").arg(qs(a.listen)).arg(a.command_port);
         on << tr("KISS %1:%2").arg(qs(a.listen)).arg(a.kiss_port);
-        on << (a.audio_io.empty() ? tr("audio %1 / %2").arg(qs(a.input_device.value_or("default")), qs(a.output_device.value_or("default")))
-                                  : tr("audio %1").arg(qs(a.audio_io)));
-        status_->setText(tr("%1 on %2").arg(call, on.join(QStringLiteral(", "))));
+        on << qs(app::audio_text(a));
+        const std::string trouble = s.audio_trouble();
+        status_->setText(trouble.empty() ? tr("%1 on %2").arg(call, on.join(QStringLiteral(", "))) : tr("%1: %2").arg(call, qs(trouble)));
     }
 
     const app::LinkStatus l = s.link();
@@ -395,7 +394,7 @@ void MainWindow::poll() {
     } else {
         mode_->setText(qs(l.mode));
     }
-    const bool polled = s.running() && (a.rig_poll_interval > 0 || a.tci);  // TCI reports the dial unasked
+    const bool polled = s.running() && ((a.rig_poll_interval > 0 && a.rig_model != rig::MODEL_NONE) || a.tci);  // TCI reports the dial unasked
     dial_label_->setVisible(polled);
     dial_->setVisible(polled);
     if (polled) {
@@ -479,8 +478,15 @@ void MainWindow::open_monitor() {
 }
 
 void MainWindow::open_settings() {
-    SettingsDialog d(station_->args(), names(audio::card::input_devices()), names(audio::card::output_devices()), station_->running(),
-                     this);
+    QStringList inputs, outputs;
+    try {
+        const auto devices = app::audio_devices();
+        inputs = names(devices.inputs);
+        outputs = names(devices.outputs);
+    } catch (const std::exception& e) {  // the sound server gone: the dialog still opens, the saved devices "(not found)"
+        app::log_line(app::ERROR, e.what());
+    }
+    SettingsDialog d(station_->args(), inputs, outputs, station_->running(), this);
     if (d.exec() != QDialog::Accepted) return;
     app::Args a = station_->args();
     d.apply_to(a);

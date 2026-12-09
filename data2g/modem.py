@@ -2401,7 +2401,9 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
         else:
             spread = pick(fast_est, cand)
     sep = loo_rule and spread <= SC_SEP_HZ
-    est.update(spread_hz=min(spread, SC_SEP_REPORT_HZ if sep else 4.0), filter_spread_hz=spread)
+    # reported: the spread the filter chose (#427: a 4.0 Hz cap read every burst from 5 to 25 Hz as 4.0, where
+    # w48 codewords go from decoding to none; w48 2 ms 15 dB, 30 seeds: 4 / 7 / 10 / 15 Hz chose 4.5 / 7 / 10 / 15)
+    est.update(spread_hz=min(spread, SC_SEP_REPORT_HZ) if sep else spread, filter_spread_hz=spread)
 
     def joint(kw=None):
         est_fn = _sc_slepian if slep_all else (_sc_separable if sep else fast_est)
