@@ -63,9 +63,11 @@ FLOOR_MID_AT = 12800 + 11 * 640  # 19840, 2.48 s
 
 # The floor header: 12 bits + CRC-8 on FLOOR_HDR_SYMS of FLOOR_GRID's tones, a binary linear code read by
 # exhaustive ML (front_floor.py: the random-codebook bound exactly; polar SCL lost 0.5-1.5 dB).
-# The generator: codes_data/floor_header_code.npy if present, else a seeded random one (FLOOR_CODE_SEED; symbol
-# d_min 14). scripts/design_floor_header.py found d_min 16 but no gain in failure rate (its docstring), so none is
-# installed; the seed is the code until a search on the right figure beats it.
+# The generator is the seeded random one (FLOOR_CODE_SEED; symbol d_min 14), frozen with the 1.0 format
+# (2026-12-09): changing it is an incompatible on-air change. scripts/floor_code_study.py searched binary and
+# GF(16)-linear codes on the union bound and on d_min (up to 17) and found none ahead: within 0.05 dB at the 10%
+# points and 0.08 dB at the 1% points, 8000 paired trials a point, where a 22-symbol control lost 0.28-0.51 dB.
+# codes_data/floor_header_code.npy, if present, would replace it (design_floor_header.py's --out); none is installed.
 FLOOR_HDR_SYMS = 24
 HDR_K, HDR_CRC = 12, 8
 CRC8_POLY, CRC8_INIT = 0x07, 0xFF

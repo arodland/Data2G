@@ -163,9 +163,19 @@ Floor header, 12 info bits + CRC-8 on 24 symbols of the 16-tone grid:
   - Cost: about 24M additions a read; noise prompts 0.003 reads/s.
 - Header bits are expensive: each 8 bits cost 0.4-1.5 dB, and CRC-8 beat
   CRC-12 and CRC-16 everywhere. So 12 bits.
-- The code itself is a placeholder (`front_floor._lin_tones`, seed 375 +
-  20). The real one comes from a search such as `scripts/design_header.py`
-  and is frozen with the format.
+- The code is the seeded random one (`front.FLOOR_CODE_SEED`, 375 + 20:
+  `front_floor._lin_tones`'s), frozen with the 1.0 format on 2026-12-09.
+  It began as a placeholder for a searched code. Two searches found none
+  ahead of it:
+  - `scripts/design_floor_header.py` on minimum symbol weight (16 against
+    the seed's 14): no gain at 3000 words a point.
+  - `scripts/floor_code_study.py` on the union bound at the header's 10%
+    points, binary linear and GF(16)-linear (d_min up to 17): the bound
+    moved 0.2%. Paired Monte Carlo on synthetic tone energies (8000
+    trials a point, seeds 394000..401999; AWGN, Rayleigh per symbol, 1 Hz
+    Rayleigh): every candidate within 0.05 dB of the seed at the 10%
+    points and 0.08 dB at the 1% points, no paired difference past 1.9 SE
+    in 39. A control on 22 symbols lost 0.28-0.51 dB.
 
 End to end, the burst's own sync removed (control codeword decoded, seeds
 375000..375299; mpg moves about 1 dB between fading draws at 300 trials):
@@ -402,7 +412,8 @@ lost. Keep or drop by its own measurement.
 
 ## 9. Not measured yet
 
-- The real floor header code on air.
+- The floor header code on air. It is frozen (section 5); what is
+  unmeasured is its read rate on real paths.
 - The wide (toolbox) CPM grids have no front: #386.
 
 ## 10. Implementation order, if approved
