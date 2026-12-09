@@ -242,6 +242,10 @@ bool Monitor::broadcast(PlainRx& rx, Dump& d) {
     const auto ctl = kisslink::KissLink::read_burst_control(rx, rx.n_cw());
     if (!ctl) return false;
     const auto& [c, start] = *ctl;
+    if (start == kisslink::UNREAD) {  // a later broadcast format: who it is for is all every version promises
+        d.head += "  BCAST \"" + c.group + "\"" + (c.call ? " from " + *c.call : "") + ": a newer format, not read\n";
+        return true;
+    }
     auto [frames, ok, lost] = kisslink::KissLink::read_burst_frames(rx, start, kisslink::group_key(c.group));
     d.head += "  BCAST \"" + c.group + "\"" + (c.call ? " from " + *c.call : "") + ": " + std::to_string(frames.size()) +
               " frame(s)" + (lost ? ", " + std::to_string(lost) + " lost" : "") + (c.reports ? ", rate reports" : "") + "\n";

@@ -24,6 +24,12 @@ slot the data starts at (data_start_mask). A
 failed codeword loses only the frames it touches: the next zero byte in a
 good codeword starts a frame. No resends: AX.25 retries at layer 2.
 
+A later format. A control in a later version, or with a critical TLV this
+station doesn't know, still says whose it is: every version keeps the header
+byte, the TLV framing, the group TLVs and codeword 0's mask (docs/broadcast.md
+section 3; addressee, KissLink._unread). Such a burst is that group's and is
+skipped whole: read_burst_control gives UNREAD for its first data slot.
+
 Rate shifting (BCAST MODE n AUTO mode; off by default). KISS gives the
 TNC frames and nothing back, and a mode can only be chosen from how the
 receiver hears us. So a shifting port's bursts carry reports: for each
@@ -66,6 +72,7 @@ from .arq.modes import MODES, ctl_payload_bytes, is_cpm, max_ctl
 
 log = logging.getLogger("data2g.kiss")
 VERSION = 3
+UNREAD = -1  # read_burst_control's first data slot for a control in a format this station doesn't read
 DUP = 0x08  # the control header's dup bit: each control codeword sent twice, RV 0 then RV 1
 T_GROUP, T_GROUP_FROM, T_REPORTS = 1, 2, 3  # control TLVs (docs/broadcast.md §3)
 CMD_TAG = 0xF0  # trailing byte CMD_TAG | cmd (0xF1..0xFF) after cobs(frame) for KISS command nibble 1..15
@@ -158,10 +165,14 @@ def unpack_pair(b: bytes) -> tuple[str, str]:
     return F.unpack_call((v >> 60).to_bytes(8, "big")), F.unpack_call((v & ((1 << 60) - 1)).to_bytes(8, "big"))
 
 
+class UnknownCritical(ValueError):
+    """A control with a critical TLV this station doesn't know: not malformed, not for it to read."""
+
+
 def parse_tlvs(b: bytes, partial: bool = False) -> dict:
     """[type][length][value]... up to a zero type (padding) -> {type: value};
     ValueError if one runs past the end (`partial`: the whole ones before it)
-    or carries an unknown critical TLV (type >= frames.TLV_CRITICAL)."""
+    or carries an unknown critical TLV (type >= frames.TLV_CRITICAL: UnknownCritical)."""
     out, i = {}, 0
     while i + 2 <= len(b) and b[i]:
         t, n = b[i], b[i + 1]
@@ -170,10 +181,34 @@ def parse_tlvs(b: bytes, partial: bool = False) -> dict:
                 break
             raise ValueError("truncated TLV")
         if t >= F.TLV_CRITICAL and t not in F.KNOWN_CRITICAL_TLVS:
-            raise ValueError(f"unknown critical TLV {t}")
+            raise UnknownCritical(f"unknown critical TLV {t}")
         out[t] = b[i + 2:i + 2 + n]
         i += 2 + n
     return out
+
+
+def addressee(c0: bytes) -> tuple[str, str | None] | None:
+    """A control's codeword 0 in any format, a later version's included -> (group, the sender's call), by what
+    every version keeps (docs/broadcast.md section 3): the header byte, then TLVs to zero padding or the
+    codeword's end, the group in T_GROUP or T_GROUP_FROM (absent: "KISS 0"). None if it isn't laid out so.
+    Nothing else is read: unknown types of either class are stepped over by their lengths."""
+    b, i, group, call = c0[1:], 0, PORT0_GROUP, None
+    while i + 2 <= len(b) and b[i]:
+        t, n = b[i], b[i + 1]
+        if i + 2 + n > len(b):
+            return (group, call)  # runs on into codeword 1
+        v = b[i + 2:i + 2 + n]
+        if (t == T_GROUP and n != 8) or (t == T_GROUP_FROM and n != 15):
+            return None
+        try:
+            if t == T_GROUP_FROM:
+                group, call = unpack_pair(v)
+            elif t == T_GROUP:
+                group, call = F.unpack_call(v), None
+        except ValueError:
+            return None
+        i += 2 + n
+    return None if any(b[i:]) else (group, call)
 
 
 def read_control(tlvs: dict) -> tuple[str, str | None, bytes | None]:
@@ -625,22 +660,46 @@ class KissLink:
             yield from ((c, True) for c in rx.raw_pair(0))
 
     @staticmethod
+    def _unread(rx, c0: bytes, f: int):
+        """Codeword 0 of a control in a format this station doesn't read (a later version, or an unknown
+        critical TLV), checked under the key of the group it names -> (group, sender's call, None, UNREAD),
+        or None. A later format's data would otherwise be probed as a lost control's (find_data: CPM)."""
+        who = addressee(c0)
+        if who is None:
+            return None
+        mask = ctl_mask(0, 0, group_key(who[0]))
+        p = rx.decode(0, mask, 0, None)
+        if p is None and f == 2:
+            p = rx.decode_pair(0, mask)
+        return (*who, None, UNREAD) if p == c0 else None
+
+    @staticmethod
     def read_burst_control(rx, n_cw: int):
         """The burst's control, checked under the key of the group it names
-        -> (group, sender's call, reports, the first data slot), or None."""
+        -> (group, sender's call, reports, the first data slot), or None.
+        The first data slot is UNREAD for a control in a format this station
+        doesn't read (_unread): the burst is that group's, and nothing more."""
         for c0, paired in KissLink._control_reads(rx):
-            if c0[0] >> 4 != VERSION:
+            if c0[0] >> 4 < VERSION:
                 continue
             f = 2 if c0[0] & DUP else 1
             n_ctl = (c0[0] & 3) + 1
             if paired and f == 1:
                 continue  # combined as a pair, but not sent as one
+            if c0[0] >> 4 > VERSION:
+                if (got := KissLink._unread(rx, c0, f)) is not None:
+                    return got
+                continue
             if f * n_ctl > n_cw or (rx.n_ctl_slots and rx.n_ctl_slots != f * n_ctl):
                 continue
             rest = [(rx.raw(f * i) or [bytes(len(c0))])[0] for i in range(1, n_ctl)]  # the best guess, to read
             try:
                 group = read_control(parse_tlvs(b"".join([c0] + rest)[1:]))[0]
                 key = group_key(group)
+            except UnknownCritical:
+                if (got := KissLink._unread(rx, c0, f)) is not None:
+                    return got
+                continue
             except ValueError:
                 continue
             ctl = []
@@ -665,6 +724,8 @@ class KissLink:
                 return group, whole[1] if whole[0] == group else None, None, f * n_ctl
             try:
                 return (*read_control(parse_tlvs(b"".join(ctl)[1:])), f * n_ctl)
+            except UnknownCritical:  # in a codeword the guess had wrong: codeword 0 passed, so the group's
+                return (group, None, None, UNREAD)
             except ValueError as e:
                 log.warning("RX malformed broadcast control (%s): dropped", e)
                 return None
@@ -721,6 +782,10 @@ class KissLink:
         ctl = self.read_burst_control(rx, r["n_cw"])
         if ctl is not None:
             group, call, rep, start = ctl
+            if start == UNREAD:  # a later format: nothing of it is this station's to read, its data least of all
+                log.info("RX broadcast burst for %s%s in a format this station doesn't read: skipped",
+                         group.strip(), f" from {call}" if call else "")
+                return []
             frames, ok, lost = self.read_burst_frames(rx, start, group_key(group))
             ports = sorted(i for i, p in self.ports.items() if p.group == group)
             if rep is not None and any(self.ports[i].auto for i in ports):
