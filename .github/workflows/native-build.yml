@@ -98,13 +98,13 @@ jobs:
             apt-get update -qq
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
               build-essential ccache cmake ninja-build pkg-config ca-certificates curl file \
-              zlib1g-dev qt6-base-dev qt6-multimedia-dev qt6-websockets-dev \
+              zlib1g-dev qt6-base-dev qt6-websockets-dev \
               qt6-qpa-plugins qt6-wayland desktop-file-utils appstream > /dev/null
             cmake -S native -B native/build -G Ninja \
               -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDATA2G_BUILD_PYMODULE=OFF \
               -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DDATA2G_BUILD_HOST=ON -DDATA2G_BUILD_QTAUDIO=ON -DDATA2G_BUILD_RIG=ON \
-              -DDATA2G_AUDIO_BACKEND=miniaudio -DDATA2G_BUILD_GUI=ON \
+              -DDATA2G_BUILD_GUI=ON \
               -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps"
             cmake --build native/build --parallel
             ctest --test-dir native/build --output-on-failure --parallel --timeout 600
@@ -113,7 +113,7 @@ jobs:
               -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDATA2G_BUILD_PYMODULE=OFF -DDATA2G_PROFILE=fm \
               -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
               -DDATA2G_BUILD_HOST=ON -DDATA2G_BUILD_QTAUDIO=ON -DDATA2G_BUILD_RIG=ON \
-              -DDATA2G_AUDIO_BACKEND=miniaudio -DDATA2G_BUILD_GUI=ON \
+              -DDATA2G_BUILD_GUI=ON \
               -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps"
             cmake --build native/build-fm --parallel
             ccache -s || true
@@ -259,12 +259,12 @@ jobs:
       - uses: lukka/get-cmake@v4.4.0
       # One Qt on every platform, pinned like Hamlib and zlib. 6.11.1 is
       # SSTVAE's (6.8 LTS drew its waterfall wrong; the GUI here is the same
-      # stack). The extra modules: qtmultimedia (sound cards), qtwebsockets (TCI).
+      # stack). The extra module: qtwebsockets (TCI). Sound cards are miniaudio.
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
           version: "6.11.1"
-          modules: qtmultimedia qtwebsockets
+          modules: qtwebsockets
           cache: true
           # The action fills `arch` for Windows and Android only; ARM Linux
           # must name Qt's arm64 desktop package itself.
@@ -327,7 +327,6 @@ jobs:
             -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded \
             "${py_args[@]}" \
             -DDATA2G_BUILD_HOST=ON -DDATA2G_BUILD_QTAUDIO=ON -DDATA2G_BUILD_RIG=ON \
-            -DDATA2G_AUDIO_BACKEND=miniaudio \
             -DDATA2G_BUILD_GUI=ON \
             -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps"
       - name: Build
@@ -387,7 +386,6 @@ jobs:
             -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded \
             "${py_args[@]}" \
             -DDATA2G_BUILD_HOST=ON -DDATA2G_BUILD_QTAUDIO=ON -DDATA2G_BUILD_RIG=ON \
-            -DDATA2G_AUDIO_BACKEND=miniaudio \
             -DDATA2G_BUILD_GUI=ON \
             -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps"
       - name: Build (FM)
