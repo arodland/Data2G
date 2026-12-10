@@ -280,7 +280,8 @@ def test_broadcast_tlv_ignorable_vs_critical_and_reserved_bit():
 
     # Same burst with an unknown critical TLV (type 130) must drop the burst: a broadcast burst
     # of its group in a format this station doesn't read ([], docs/broadcast.md section 3; None,
-    # "not a broadcast burst", until #466), nothing delivered and nothing reported
+    # "not a broadcast burst", until #466), nothing delivered, and its port told NEWER (#468),
+    # with no ver=: the version is this station's own
     c0_bad = bytearray(burst.slots[0].payload)
     c0_bad[i:i + 4] = bytes([130, 2, 0x11, 0x22])
     bad_burst = B.TxBurst(burst.submode, [B.Slot(burst.slots[0].mask_id, 0, bytes(c0_bad))] + burst.slots[1:], 0)
@@ -289,7 +290,8 @@ def test_broadcast_tlv_ignorable_vs_critical_and_reserved_bit():
     r_bad = receiver.receive_any(y_bad, lead=FS)
     assert r_bad is not None
     dropped = kisslink.KissLink(cap=2)
-    assert dropped.on_burst(r_bad) == [] and dropped.events == []
+    assert dropped.on_burst(r_bad) == []
+    assert len(dropped.events) == 1 and dropped.events[0].startswith("BCAST 0 NEWER ") and "=" not in dropped.events[0]
     with pytest.raises(ValueError):
         kisslink.parse_tlvs(bytes(c0_bad[1:]))
 

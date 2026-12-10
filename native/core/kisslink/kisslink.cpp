@@ -625,7 +625,7 @@ std::optional<std::tuple<ControlRead, int>> KissLink::read_burst_control(arq::Pl
             auto p = rx.decode_plain(0, mask);
             if (!p && f == 2) p = rx.decode_pair(0, mask);
             if (!p || *p != c0) return std::nullopt;
-            return std::tuple{ControlRead{who->first, who->second, std::nullopt}, UNREAD};
+            return std::tuple{ControlRead{who->first, who->second, std::nullopt, c0[0] >> 4}, UNREAD};
         };
         if (c0[0] >> 4 > VERSION) {
             if (auto got = unread()) return got;
@@ -749,6 +749,11 @@ std::optional<std::vector<RxFrame>> KissLink::on_burst(const arq::Heard& r, arq:
         if (start == UNREAD) {  // a later format: nothing of it is this station's to read, its data least of all
             arq::log_write(LOG, 20, arq::format("RX broadcast burst for %s%s in a format this station doesn't read: skipped",
                                                 c.group.c_str(), c.call ? (" from " + *c.call).c_str() : ""));
+            // its ports are told so (NEWER): a quiet group may be a busy one this version can't read.
+            // ver= only when the version is why, not an unknown critical TLV
+            const std::string ver = c.version > VERSION ? " ver=" + std::to_string(c.version) : "";
+            for (int i : ports_where([&](const Port& p) { return p.group == c.group; }))
+                events.push_back("BCAST " + std::to_string(i) + " NEWER" + (c.call ? " " + *c.call : "") + snr_suffix(r) + ver);
             return out;
         }
         auto [frames, ok, lost] = read_burst_frames(rx, start, group_key(c.group));

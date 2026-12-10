@@ -2,6 +2,8 @@
 groups on ports, the self-checking control, statuses and acks, and two TNCs
 over the real modem shifting modes from each other's reports."""
 
+import re
+
 import numpy as np
 import pytest
 
@@ -636,15 +638,50 @@ def future_burst(mode: str, group: str = "CHAT", version: int = 4, tlv: int = 4,
 
 def test_a_later_formats_burst_is_skipped_whole():
     """A control that checks under the group it names, in a later version or with a critical TLV this station
-    doesn't know: a broadcast burst ([]: not the ARQ's, not a CQ), nothing delivered, nothing reported, on OFDM
-    and on CPM, whose polar control used to send it to find_data as a lost control's."""
+    doesn't know: a broadcast burst ([]: not the ARQ's, not a CQ), nothing delivered, on OFDM and on CPM, whose
+    polar control used to send it to find_data as a lost control's. The group's ports are told (NEWER, #468),
+    with the version when that is why; no HEARD, LOST or MISSED, and other ports hear nothing."""
     for mode in FUTURE_MODES:
-        for kw in ({"version": 4}, {"version": 15, "tlv": 200}, {"version": 3, "tlv": 200},
-                   {"version": 4, "from_call": "K2XYZ"}, {"version": 4, "dup": True}):
+        for kw, tail in (({"version": 4}, " ver=4"), ({"version": 15, "tlv": 200}, " ver=15"), ({"version": 3, "tlv": 200}, ""),
+                         ({"version": 4, "from_call": "K2XYZ"}, " ver=4"), ({"version": 4, "dup": True}, " ver=4")):
             b = KissLink(cap=2)
-            b.open("CHAT"), b.open("OTHER")
+            n, n2 = b.open("CHAT"), b.open("CHAT")
+            b.open("OTHER")
             _, got = heard(future_burst(mode, **kw), b, seed=3)
-            assert got == [] and b.events == [], (mode, kw, got, b.events)
+            call = " K2XYZ" if "from_call" in kw else ""
+            assert got == [] and len(b.events) == 2, (mode, kw, got, b.events)
+            for i, e in zip((n, n2), b.events):
+                m = re.fullmatch(rf"BCAST {i} NEWER{call} (-?\d+\.\d){tail}", e)
+                assert m and 15 < float(m[1]) < 25, (mode, kw, e)
+        b = KissLink(cap=2)
+        b.open("OTHER")
+        _, got = heard(future_burst(mode), b, seed=3)
+        assert got == [] and b.events == [], (mode, b.events)
+
+
+STATUS = re.compile(r"BCAST (\d+|\*) [A-Z]+( [^ =]+)*( [a-z][a-z0-9_]*=[^ =]+)*")
+
+
+def test_every_status_line_is_positional_words_then_keys():
+    """docs/broadcast.md section 5's grammar, over a line of each kind the link sends."""
+    a, b = KissLink(cap=2), KissLink(cap=2)
+    na, nb = a.open("APRS", "K2XYZ"), b.open("APRS")
+    a.enqueue(b"x" * 300, na)
+    burst = a.next_burst()
+    heard(burst, b, seed=5)  # HEARD
+    from data2g.arq.burst import Slot, TxBurst
+    bad = burst.slots[-1]  # LOST: a data codeword under another key fails its CRC
+    heard(TxBurst(burst.submode, burst.slots[:-1] + [Slot((bad.mask_id[0] ^ 1, *bad.mask_id[1:]), 0, bad.payload)],
+                  burst.burst_seq), b, seed=5)
+    heard(future_burst("qpsk-r1/2", "APRS", from_call="K2XYZ"), b, seed=5)  # NEWER
+    b.missed("qpsk-r1/2", 4, 7.25)
+    b.missed("qpsk-r1/2", 4)
+    b.enqueue(b"y", nb)
+    b.close(nb)  # DROPPED
+    kinds = {e.split()[2] for e in b.events}
+    assert kinds == {"HEARD", "LOST", "NEWER", "MISSED", "DROPPED"}, b.events
+    for e in b.events:
+        assert STATUS.fullmatch(e), e
 
 
 def test_an_unknown_ignorable_tlv_is_stepped_over():
