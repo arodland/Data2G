@@ -54,7 +54,8 @@ OK followed by REGISTERED call for each call). Notifications: CONNECTED src
 dst bw, DISCONNECTED (DATA2G ON: DISCONNECTED reason [detail], docs/arq.md
 §9), PTT ON|OFF, BUSY ON|OFF, PENDING and CANCELPENDING (--pending), BUFFER n, IAMALIVE (every 60 s), and (Data2G)
 MODE submode; broadcast statuses (BCAST n HEARD [call] snr, BCAST n LOST k,
-BCAST * MISSED submode n_cw [snr], BCAST n DROPPED k) once the client has
+BCAST * MISSED submode n_cw [snr], BCAST n DROPPED k, BCAST n NEWER [call] snr
+[ver=N]; key=value words may follow any of them, docs/broadcast.md section 5) once the client has
 sent a BCAST command; hand lines (REF id end offset snr [LOST] per burst heard,
 HAND SENT/DROPPED c, HAND c hex16 snr dt [tag], HAND SHORT ms, HAND END [EXPIRED]) once it has
 sent a HAND command or DATA2G ON, so VARA clients never see them.

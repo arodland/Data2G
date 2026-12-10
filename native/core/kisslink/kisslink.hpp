@@ -68,6 +68,7 @@ struct ControlRead {
     std::string group;
     std::optional<std::string> call;   // T_GROUP_FROM's sender
     std::optional<Bytes> reports;      // T_REPORTS
+    int version = VERSION;             // the control's version (read_burst_control: above VERSION only when UNREAD)
 };
 ControlRead read_control(const std::map<int, Bytes>& tlvs);
 
