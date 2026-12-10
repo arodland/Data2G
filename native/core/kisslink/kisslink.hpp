@@ -28,6 +28,7 @@ using arq::Bytes;
 using arq::ByteView;
 
 inline constexpr int VERSION = 3;
+inline constexpr int UNREAD = -1;  // read_burst_control's first data slot for a control in a format this station doesn't read
 inline constexpr int DUP = 0x08;  // the control header's dup bit: each control codeword sent twice, RV 0 then RV 1
 inline constexpr int T_GROUP = 1, T_GROUP_FROM = 2, T_REPORTS = 3;  // control TLVs
 inline constexpr std::uint8_t CMD_TAG = 0xF0;  // trailing byte CMD_TAG | cmd (0xF1..0xFF) after cobs(frame) for KISS cmd 1..15
@@ -55,7 +56,14 @@ std::string group_name(const std::string& group);  // as it reads back from the 
 int group_key(const std::string& group);           // nonzero 16-bit FNV-1a of the packed name
 Bytes pack_pair(const std::string& group, const std::string& call);  // T_GROUP_FROM, 15 bytes
 std::pair<std::string, std::string> unpack_pair(ByteView b);
+// A control with a critical TLV this station doesn't know: not malformed, not for it to read.
+struct UnknownCritical : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
 std::map<int, Bytes> parse_tlvs(ByteView b, bool partial = false);  // up to a zero type (padding); partial: the whole ones before a truncated one
+// A control's codeword 0 in any format, a later version's included -> (group, the sender's call), by what every
+// version keeps (docs/broadcast.md section 3); nullopt if it isn't laid out so. Nothing else is read.
+std::optional<std::pair<std::string, std::optional<std::string>>> addressee(ByteView c0);
 struct ControlRead {
     std::string group;
     std::optional<std::string> call;   // T_GROUP_FROM's sender
@@ -181,6 +189,9 @@ public:
 
     // A burst's broadcast control, checked under the key of the group it
     // names -> (control, the first data slot); nullopt: not a broadcast burst.
+    // The first data slot is UNREAD for a control in a format this station
+    // doesn't read (a later version, an unknown critical TLV): the burst is
+    // that group's, and nothing more.
     // Codeword 0 is read alone, then with its RV 1 copy (DUP) when alone it
     // didn't decode (OFDM: no candidate converged; CPM: two control slots).
     static std::optional<std::tuple<ControlRead, int>> read_burst_control(arq::PlainRx& rx, int n_cw);
