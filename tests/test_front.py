@@ -195,7 +195,8 @@ def test_nofront_cap_and_frontless_tx():
 def test_band_search_finds_a_frontless_ofdm_burst():
     spec = SUBMODES["n10-ack-4f"]
     pl = [np.random.default_rng(15).bytes(codes.payload_bytes(spec))]
-    bare = modem.modulate_bits(codes.spread(np.stack([codes.encode(spec, pl[0], index=0)]), spec.bits_per_cu), spec)
+    bare = modem.modulate_bits(codes.spread(np.stack([codes.encode(spec, pl[0], index=0)]), spec.bits_per_cu,
+                                              nc=codes.spread_cells(spec)), spec)
     y = _air(bare, 5.0, 11.0, 16)
     assert receiver.receive_any(y, lead=FS) is None
     b = modem.decode_received(receiver.receive_any(y, lead=FS, band_search=True))

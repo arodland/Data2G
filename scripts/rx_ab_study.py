@@ -85,7 +85,8 @@ def gate_soft(y, r):
     if kc is not None:
         w = np.delete(w, kc, axis=0)
     var = (modem.noise_var(est["h"], est) + est["mse"]) / w[:, None, :]
-    return np.asarray(codes.despread(modem.soft_bits(r["raw"], est["h"], var, spec), r["n_cw"], spec.bits_per_cu))
+    return np.asarray(codes.despread(modem.soft_bits(r["raw"], est["h"], var, spec), r["n_cw"], spec.bits_per_cu,
+                                     nc=codes.spread_cells(spec)))
 
 
 def fails(r, soft, b) -> int:

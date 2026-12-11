@@ -35,7 +35,7 @@ for name in ("16qam-r1/2", "w48-qpsk-r1/2", "w48-16qam-r1/2", "w48-16qam-r3/4", 
             x = np.concatenate([np.zeros(2400), modem.modulate(pl, name), np.zeros(2400)])
             r = modem.receive(x, known=dict(start=2400 + LEADIN_SAMPLES, cfo=0.0, spec=spec, n_cw=4))
             bits = np.stack([codes.encode(spec, p, 0, index=i) for i, p in enumerate(pl)])
-            X = constellation.modulate(codes.spread(bits, spec.bits_per_cu), constellation.load(spec.constellation))
+            X = constellation.modulate(codes.spread(bits, spec.bits_per_cu, nc=codes.spread_cells(spec)), constellation.load(spec.constellation))
             Y = modem.data_symbols(r["raw"]).ravel()
             d = fit(Y, X, cells(r)[1], b.nc)
             pk = dsp.papr_db(x[2400:-2400])

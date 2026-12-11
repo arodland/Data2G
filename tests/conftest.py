@@ -187,6 +187,9 @@ def protocol(monkeypatch):
             from data2g import config
             monkeypatch.setattr(config, "SC_BANDS", ())
             monkeypatch.setattr(modem, "SC_BANDS", ())
+        if v < 16:  # HF codes.spread's cell rotation (#474) joined protocol 16 before v1.0.0
+            from data2g import config
+            monkeypatch.setattr(config, "CELL_ROTATE", False)
         for c in caches:
             c.cache_clear()
 

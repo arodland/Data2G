@@ -126,7 +126,7 @@ def one(args):
     rx = PHY.ModemRx(r, {})
     out["ok_dd"] = sum(rx.decode(i, (0, 0, 0), 0, None) == p_ for i, p_ in enumerate(pl))
     bits = np.stack([codes.encode(spec, p_, 0, index=i) for i, p_ in enumerate(pl)])
-    X = constellation.modulate(codes.spread(bits, spec.bits_per_cu), constellation.load(spec.constellation)).reshape(e["h"].shape)
+    X = constellation.modulate(codes.spread(bits, spec.bits_per_cu, nc=codes.spread_cells(spec)), constellation.load(spec.constellation)).reshape(e["h"].shape)
     Y = modem.data_symbols(r["raw"])
     sig = np.mean(np.abs(e["h"] * X) ** 2)
     out.update(meas=np.mean(np.abs(Y - e["h"] * X) ** 2) / sig, pred=np.mean(modem.noise_var(e["h"], e) + e["mse"]) / sig,

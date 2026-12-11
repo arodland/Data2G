@@ -68,7 +68,7 @@ def one(args):
     e = r["est"]
     ok = sum(modem.decode_received(r).crc_ok)
     bits = np.stack([codes.encode(spec, p_, 0, index=i) for i, p_ in enumerate(pl)])
-    X = constellation.modulate(codes.spread(bits, spec.bits_per_cu), constellation.load(spec.constellation)).reshape(e["h"].shape)
+    X = constellation.modulate(codes.spread(bits, spec.bits_per_cu, nc=codes.spread_cells(spec)), constellation.load(spec.constellation)).reshape(e["h"].shape)
     Y = modem.data_symbols(r["raw"])
     sym, k = D.cells(r)
     n = r["p0"] + sym * NSYM + NCP + M // 2

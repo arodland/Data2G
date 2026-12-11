@@ -93,6 +93,68 @@ def test_crc_flags_garbage(sub):
     assert not ok
 
 
+@pytest.mark.parametrize("name", [n for n in ("w48-256l-r5/8", "w48-16qam-r1/2", "qpsk-r1/2", "n10-qpsk-r1/5", "n4-qpsk-r1/2")
+                                  if n in SUBMODES])
+def test_spread_puts_every_codeword_on_every_carrier(name):
+    """codes.spread with the band's cells (#474): for any codeword count, each codeword lands on each data
+    carrier equally often, and keeps the symbols plain dealing gives it; counts coprime with nc unchanged.
+    Dealt alone, w48's 40-codeword bursts put each codeword on 6 carriers of 48."""
+    spec = SUBMODES[name]
+    nc, m, per = codes.spread_cells(spec), spec.bits_per_cu, spec.coded_bits // spec.bits_per_cu
+    assert nc == BANDS[spec.band].nc
+    for n in range(1, modem.max_codewords(spec.sync_band) + 1):
+        lab = np.repeat(np.arange(n)[:, None], spec.coded_bits, 1)
+        plain, cw = codes.spread(lab, m)[::m], codes.spread(lab, m, nc=nc)[::m]
+        cell = np.arange(len(cw))
+        hits = np.zeros((n, nc), int)
+        np.add.at(hits, (cw, cell % nc), 1)
+        assert (hits == per // nc).all(), (n, hits.min(), hits.max())
+        for j in (0, n - 1):  # the same symbols, only rotated within them
+            assert np.array_equal(np.unique(cell[cw == j] // nc), np.unique(cell[plain == j] // nc))
+        if np.gcd(n, nc) == 1:
+            assert np.array_equal(cw, plain)
+        x = np.random.default_rng(n).integers(0, 2, (n, spec.coded_bits))
+        assert np.array_equal(codes.despread(codes.spread(x, m, nc=nc), n, m, nc=nc), x)
+
+
+def test_cell_shifts_visit_every_residue_in_shuffled_order():
+    """codes.cell_shifts: each group of g blocks shifts by every residue mod g once, in a shuffled order, not one
+    carrier more each block (a comb at one drift speed a moving two-path notch can follow)."""
+    from math import gcd
+
+    steady = groups = 0
+    for n_cw, nc in ((40, 48), (16, 48), (8, 48), (20, 24), (6, 10)):
+        g = gcd(n_cw, nc)
+        n_sym = n_cw * 40
+        r = codes.cell_shifts(n_cw, nc, n_sym)
+        blocks = r[np.searchsorted((np.arange(n_sym) * g) // n_cw, np.arange(n_sym * g // n_cw))]
+        for q in range(len(blocks) // g):
+            grp = blocks[q * g:(q + 1) * g]
+            assert sorted(grp % g) == list(range(g)), (n_cw, nc, q)
+            if g >= 4:  # (g = 2 is ascending half the time, shuffled or not)
+                groups += 1
+                steady += list(grp % g) == list(range(g))
+    assert groups > 50 and steady < 0.1 * groups  # shuffled: hardly ever ascending
+    assert codes.cell_shifts(39, 48, 100) is not None and codes.cell_shifts(7, 48, 100) is None
+
+
+def test_spread_rotates_within_each_window():
+    """FM's windowed interleaving (config.SPREAD_WINDOW): each group of codewords is rotated over its own
+    stretch, so a group is still complete once its frames are in."""
+    nc, m = 6, 2
+    lab = np.repeat(np.arange(8)[:, None], 6 * nc * m // 2, 1)  # 8 codewords, 3 symbols' cells each
+    s = codes.spread(lab, m, group=4, nc=nc)[::m]
+    half = len(s) // 2
+    assert set(s[:half]) == set(range(4)) and set(s[half:]) == set(range(4, 8))
+    assert np.array_equal(codes.despread(codes.spread(lab, m, 4, nc), 8, m, 4, nc), lab)
+
+
+def test_recordings_before_protocol_16_spread_without_rotation(protocol):
+    assert codes.spread_cells(SUBMODES["w48-256l-r5/8"]) == 48
+    protocol(15)
+    assert codes.spread_cells(SUBMODES["w48-256l-r5/8"]) == 0
+
+
 def test_spread_round_trips_and_keeps_symbols_whole():
     rng = np.random.default_rng(0)
     x = rng.integers(0, 2, (3, 5, 48))  # batch, codewords, bits
@@ -474,5 +536,7 @@ def test_sc_cal_ratio_matches_clip_without_cfo_drift():
             continue
         gain, ratio = modem._sc_cal(spec)
         assert 0.85 <= gain <= 1.05, (spec.name, gain)
-        cap = 1.2 if spec.band in ("w", "w48") else 1.6
+        # #358's drift inflated it 7-10x. One fixed draw of two 4-codeword bursts scatters too: over 10
+        # payload draws, w48 single values up to 1.17x clip.ratio, 1.25x for one (means 0.82-0.95x).
+        cap = 1.4 if spec.band in ("w", "w48") else 1.6
         assert 0.0 < ratio <= cap * spec.clip.ratio, (spec.name, ratio, spec.clip.ratio)

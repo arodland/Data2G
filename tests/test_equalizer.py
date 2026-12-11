@@ -15,7 +15,8 @@ def _burst(seed, n=3):
     rng = np.random.default_rng(seed)
     sent = [rng.bytes(codes.payload_bytes(SPEC)) for _ in range(n)]
     x = np.concatenate([np.zeros(3000), modem.modulate(sent, SPEC), np.zeros(3000)])
-    return x, codes.spread(np.stack([codes.encode(SPEC, p, index=i) for i, p in enumerate(sent)]), SPEC.bits_per_cu)
+    return x, codes.spread(np.stack([codes.encode(SPEC, p, index=i) for i, p in enumerate(sent)]), SPEC.bits_per_cu,
+                         nc=codes.spread_cells(SPEC))
 
 
 def _raw_ber(y, bits):

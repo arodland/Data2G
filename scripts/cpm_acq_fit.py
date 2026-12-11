@@ -44,7 +44,7 @@ def burst(spec, rng):
         return cpm.modulate(spec, [ctl] + data, dup=False)
     n_cw = int(rng.integers(1, 4))
     bits = np.stack([codes.encode(spec, rng.bytes(codes.payload_bytes(spec)), 0, 0) for _ in range(n_cw)])
-    return modem.modulate_bits(codes.spread(bits, spec.bits_per_cu), spec)
+    return modem.modulate_bits(codes.spread(bits, spec.bits_per_cu, nc=codes.spread_cells(spec)), spec)
 
 
 def false_one(args):

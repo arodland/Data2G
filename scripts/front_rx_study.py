@@ -76,7 +76,8 @@ def source(kind: str, rng) -> tuple[np.ndarray, float]:
         names = [n for n in SUBMODES if "ack" not in n and not n.startswith("polar")]
         s = SUBMODES[names[rng.integers(len(names))]]
         x = modem.modulate_bits(codes.spread(np.stack([codes.encode(s, rng.bytes(codes.payload_bytes(s)), index=i)
-                                                       for i in range(slots_for(s, 12.0))]), s.bits_per_cu), s)
+                                                       for i in range(slots_for(s, 12.0))]), s.bits_per_cu,
+                                          nc=codes.spread_cells(s)), s)
         return x[LEADIN_SAMPLES + BANDS[s.sync_band].preamble_samples + header_samples(s.sync_band):], 10.0
     if kind == "cpmdata":  # a CPM burst's data rows alone: random tones on its grid, 12 s
         g = cpm.GRIDS[list(cpm.GRIDS)[rng.integers(len(cpm.GRIDS))]]

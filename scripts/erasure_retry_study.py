@@ -62,7 +62,7 @@ def retries(r: dict):
         v = var.copy()
         v.reshape(-1, v.shape[-1])[rows] = np.inf
         out.append((label, np.asarray(codes.despread(modem.soft_bits(r["raw"], h, v, spec), r["n_cw"],
-                                                     spec.bits_per_cu))))
+                                                     spec.bits_per_cu, nc=codes.spread_cells(spec)))))
     return out
 
 

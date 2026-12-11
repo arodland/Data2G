@@ -224,7 +224,8 @@ std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
         if (const auto info = modem::connect_header_for(md.ofdm->name))
             ch = config::connect_hash(burst.connect_callee, info->bits);
     return modem::tx_stream(
-        codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm)), *md.ofdm,
+        codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm),
+                                    modem::spread_cells(*md.ofdm)), *md.ofdm,
         ch, burst.front, gain);
 }
 
@@ -280,7 +281,8 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
         if (const auto info = modem::connect_header_for(md.ofdm->name))
             ch = config::connect_hash(burst.connect_callee, info->bits);
     auto x = modem::modulate_bits(
-        codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm)), *md.ofdm,
+        codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm),
+                                    modem::spread_cells(*md.ofdm)), *md.ofdm,
         tx_path, ch);
     if (burst.front) x = modem::with_front(std::move(x), *md.ofdm);
     const double g = level.value_or(burst.level);
@@ -412,7 +414,7 @@ Measured data_mer(const modem::Received& r, const std::map<int, std::vector<std:
         const std::size_t syms = static_cast<std::size_t>(r.n_cw) * per_slot;
         std::vector<std::size_t> seq(syms);
         std::iota(seq.begin(), seq.end(), std::size_t{0});
-        const auto all_cells = codes::despread<std::size_t>(seq, r.n_cw, 1, modem::spread_group(spec));
+        const auto all_cells = codes::despread<std::size_t>(seq, r.n_cw, 1, modem::spread_group(spec), modem::spread_cells(spec));
         const int bits_m = cst->m;
         for (const auto& [s, cbits] : coded_bits) {
             if (s < 0 || s >= r.n_cw || cbits.size() != static_cast<std::size_t>(spec.coded_bits)) continue;
@@ -1192,8 +1194,8 @@ ModemRx::Est ModemRx::dd_estimate() const {
         std::fill_n(have.begin() + static_cast<std::ptrdiff_t>(s * cb), cb, 1);
     }
     const int grp = modem::spread_group(spec);
-    const auto L = codes::spread<double>(llr, n_cw_, m, grp);
-    const auto K = codes::spread<std::uint8_t>(have, n_cw_, m, grp);
+    const auto L = codes::spread<double>(llr, n_cw_, m, grp, modem::spread_cells(spec));
+    const auto K = codes::spread<std::uint8_t>(have, n_cw_, m, grp, modem::spread_cells(spec));
     const std::size_t nc = R.raw.cols, rows = est.h.rows, n_sym = rows * nc;
     const double g = est.gain, p = est.p_sig;
     Mat<cd> z(rows, nc);

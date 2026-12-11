@@ -36,6 +36,7 @@ inline constexpr double DEFAULT_SPREAD_HZ = 2.0;
 inline constexpr int FIRST_PATH_SEARCH = 32;
 inline constexpr double FIRST_PATH_FRAC = 0.5;
 inline constexpr int PROFILE_TAG = 0;
+inline constexpr bool CELL_ROTATE = true;
 inline constexpr int PROTOCOL_VERSION = 16;
 inline constexpr std::array<std::string_view, 2> HEADER_COPY_BANDS = {"w", "w48"};
 inline constexpr int HEADER_COPY_AFTER = 2;

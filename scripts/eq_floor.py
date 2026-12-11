@@ -79,7 +79,8 @@ def measure(preset, snr, bursts, taps, submode="qpsk-r1/2", frames=20):
             sync_fail += 1
             continue
         est, raw = r["est"], r["raw"]
-        bits = codes.spread(np.stack([codes.encode(spec, p, index=i) for i, p in enumerate(sent)]), spec.bits_per_cu)
+        bits = codes.spread(np.stack([codes.encode(spec, p, index=i) for i, p in enumerate(sent)]), spec.bits_per_cu,
+                            nc=codes.spread_cells(spec))
         var = modem.noise_var(est["h"], est) + est["mse"]
         soft = modem.soft_bits(raw, est["h"], var, spec)
         errs += np.sum((soft < 0) != (bits == 1))

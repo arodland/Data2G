@@ -37,7 +37,7 @@ def burst(spec, n_cw, rng, mids=None):
     pays = [rng.bytes(codes.payload_bytes(spec)) for _ in range(n_cw)]
     mids = mids or [(7, 1, i % 256) for i in range(n_cw)]
     bits = np.stack([codes.encode(spec, q, 0, phy.mask_value(m), i) for i, (q, m) in enumerate(zip(pays, mids))])
-    return modem.modulate_bits(codes.spread(bits, spec.bits_per_cu), spec), mids
+    return modem.modulate_bits(codes.spread(bits, spec.bits_per_cu, nc=codes.spread_cells(spec)), spec), mids
 
 
 def cases(rng):
