@@ -45,7 +45,9 @@ jobs:
   # code itself). Some hosted arm64 machines cannot: the job then died in
   # `docker run` with "exec format error" (3 of 11 master runs, 2026-12-07 to
   # 12-09, same runner image as the passing ones). The probe step finds those
-  # hosts and registers QEMU user emulation for them: slower, but it runs.
+  # hosts (Neoverse-V3 so far) and registers QEMU user emulation for them:
+  # slower, but it runs. Under emulation the two slowest tests are left out
+  # (EMULATED_SKIP below); natively, and on linux-aarch64, the suite is whole.
   #
   # Differs from the main matrix, deliberately:
   # - Debian trixie's Qt (6.8), not aqt's 6.11: aqt has no armhf Qt. Trixie
@@ -85,16 +87,27 @@ jobs:
             echo "::warning::host cannot run 32-bit ARM natively; using QEMU (slow)"
             docker run --rm --privileged tonistiigi/binfmt --install arm
             docker run --rm --platform linux/arm/v7 debian:trixie true
+            echo "ARMHF_EMULATED=1" >> "$GITHUB_ENV"
           fi
       - name: Build, test, package (armhf container)
         env:
           FM_DIR: ${{ inputs.fm && 'native/build-fm' || '' }}
+          # Left out under QEMU only. Emulated on a Neoverse-V3 (runs
+          # 48798777883 and 48836606805) monitor took 128 to 357 s and pool
+          # 85 to 94 s, against 39 s for the whole suite natively; the next
+          # slowest (cpm, engine) are under 90 s and stay in.
+          EMULATED_SKIP: ^(monitor|pool)$
         run: |
           mkdir -p "$HOME/.ccache"
           docker run --rm --platform linux/arm/v7 -v "$PWD:/src" -v "$HOME/.ccache:/ccache" -w /src \
             -e pkg -e FM_DIR -e CCACHE_DIR=/ccache -e CCACHE_MAXSIZE=500M \
+            -e CI -e ARMHF_EMULATED -e EMULATED_SKIP \
             debian:trixie bash -euo pipefail -c '
             uname -m
+            # CI is passed in because tests drop absolute wall-clock bounds on
+            # shared runners (test_engine "worker: on time" failed under QEMU).
+            skip=()
+            if [ -n "${ARMHF_EMULATED:-}" ]; then skip=(-E "$EMULATED_SKIP"); fi
             apt-get update -qq
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
               build-essential ccache cmake ninja-build pkg-config ca-certificates curl file \
@@ -107,7 +120,7 @@ jobs:
               -DDATA2G_AUDIO_BACKEND=miniaudio -DDATA2G_BUILD_GUI=ON \
               -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps"
             cmake --build native/build --parallel
-            ctest --test-dir native/build --output-on-failure --parallel --timeout 600
+            ctest --test-dir native/build --output-on-failure --parallel --timeout 600 "${skip[@]}"
             # the FM profile, packaged beside the HF one (no apostrophes: this script is single-quoted)
             cmake -S native -B native/build-fm -G Ninja \
               -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDATA2G_BUILD_PYMODULE=OFF -DDATA2G_PROFILE=fm \
@@ -117,7 +130,7 @@ jobs:
               -DFETCHCONTENT_BASE_DIR="$PWD/native/.deps"
             cmake --build native/build-fm --parallel
             ccache -s || true
-            ctest --test-dir native/build-fm --output-on-failure --parallel --timeout 600
+            ctest --test-dir native/build-fm --output-on-failure --parallel --timeout 600 "${skip[@]}"
             tools/package_app.sh native/build dist "${FM_DIR:-}"
             dist/data2g/data2g host --help > /dev/null
             dist/data2g/data2g web --help > /dev/null
