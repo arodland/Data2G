@@ -263,6 +263,15 @@ TX_FILTER_TAPS = FS // 40 + 1
 ANALYTIC_SEG = 4096
 ANALYTIC_MARGIN = 512
 ANALYTIC_MIN = 2 * ANALYTIC_SEG  # shorter signals: scipy's whole-signal hilbert
+# HF TX limiter (arq.phy.full_scale, waveform.dsp.limiter_gain): a gain dip, never above what holds the
+# envelope at TX_LIMITER_TARGET: a running max of the needed dip over +-2 half-widths, then two +-1
+# half-width boxcars, so 4 half-widths of look-ahead. scripts/tx_limiter_study.py (w48, 20 bursts a
+# mode, the gain at each mode's 10th-percentile regrowth): 1 ms distorts ~2 dB less than 2 ms with the
+# same out-of-band power, distortion <= -54 dB of the burst. The target sits 0.05 dB under full scale: the
+# product's envelope regrows past gain * envelope by up to 0.013 dB there; a sample clip at full
+# scale is the backstop.
+TX_LIMITER_HALF = FS // 1000  # samples: 1 ms
+TX_LIMITER_TARGET = 10 ** (-0.05 / 20)
 # (what the clipper does to the data, as a receiver sees it: CLIP, below BANDS)
 
 # --- receiver -----------------------------------------------------------------
@@ -456,8 +465,10 @@ CLIP_OVERSHOOT_TABLE, _CLIP_ENTRIES = _load_clip_table()
 # HF TX gain (arq.phy.full_scale, streaming TX #412): a burst goes out with its clip threshold
 # (waveform.dsp.clip_level) TX_REGROWTH_DB below full scale, fixed before the burst is built, not
 # from its own envelope peak. Per mode and bandwidth cap (a CPM grid's TX filter is the cap's), the
-# most the TX filter regrows the envelope past the threshold over many bursts:
-# codes_data/tx_regrowth.json, scripts/tx_regrowth.py --write. full_scale's limiter takes the rest.
+# TX filter's regrowth of the envelope past the threshold, its 10th percentile over many bursts:
+# codes_data/tx_regrowth.json, scripts/tx_regrowth.py --write. full_scale's limiter
+# (waveform.dsp.limiter_gain, TX_LIMITER_*) trims the peaks past it; a burst with a front goes out
+# with the front just under the limiter's target (arq.phy.full_level).
 # A front (data2g.front) goes at the median regrowth (TX_FRONT_DB): a typical burst's own peak, so
 # front and burst keep the levels they had when the front was set from the burst (seed 6 of
 # test_a_separable_spread_is_reported_as_the_joint_search_read_it read a different spread with the

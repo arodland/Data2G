@@ -213,7 +213,7 @@ Start with **Radio interface**. The most common configuration is **Sound card**.
 - **Input**: the sound device that carries the radio's receive audio.
 - **Output**: the sound device that feeds the radio's transmit audio.
 - **Sample rate**: leave it at 48000 unless your device needs something else.
-- **Output volume**: Data2G's transmit level in dB, at most 0. At 0 dB, the loudest peak a mode can produce is at the sound card's full scale, so a transmission's own peak sits at or up to about 0.6 dB under it (the level is set before the burst is built). Lower it to bring your radio's drive down, or if your sound card distorts when driven to full scale.
+- **Output volume**: Data2G's transmit level in dB, at most 0. At 0 dB, a transmission's peaks are held at the sound card's full scale: the level is set before the burst is built, and a smooth limiter trims the few peaks that would go past it. A short burst can sit a little under (rarely more than 0.3 dB). Lower it to bring your radio's drive down, or if your sound card distorts when driven to full scale.
 
 For a radio with a built-in USB sound card, both devices usually have "USB Audio" in their names. Pick the radio's device for both, not your computer's speakers and microphone.
 

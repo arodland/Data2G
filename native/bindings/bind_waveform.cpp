@@ -88,6 +88,21 @@ void bind_waveform(py::module_& m) {
        py::arg("bandpass"), py::arg("project") = py::none(), py::arg("closing") = std::vector<double>{},
        py::arg("by_input") = false);
     w.def("papr_db", [](const In<double>& x) { return waveform::papr_db(view(x)); });
+    // dsp.limiter_gain; `chunk` > 0: fed to LimiterGain that many samples at a time (the streaming path)
+    w.def("limiter_gain", [](const In<double>& env, std::size_t chunk) {
+        const auto e = view(env);
+        if (!chunk) return np(waveform::limiter_gain(e));
+        waveform::LimiterGain g(e.size());
+        std::vector<double> out(e.size());
+        std::size_t done = 0;
+        for (std::size_t a = 0; a < e.size(); a += chunk) {
+            g.push(e.subspan(a, std::min(chunk, e.size() - a)));
+            if (g.first() != done) throw std::logic_error("LimiterGain: a push's gains don't start where the last one's ended");
+            for (; done < g.ready(); ++done) out[done] = g[done];
+        }
+        if (done != e.size()) throw std::logic_error("LimiterGain: not every gain final after the whole envelope");
+        return np(std::move(out));
+    }, py::arg("env"), py::arg("chunk") = 0);
 
     w.def("cfo_grid", [](double reach) { return np(waveform::cfo_grid(reach)); }, py::arg("reach") = config::ACQUIRE_REACH_HZ);
     w.def("unit_template", [](const std::string& b) { return np(waveform::unit_template(band_of(b))); });
