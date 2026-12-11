@@ -946,6 +946,7 @@ class Engine:
                 if not self._tx_kiss:  # a Hand or broadcast burst is not the session's: no reply timer, no _tx_end
                     self._tx_end = self.now + n / FS  # the expected-reply/missed-burst accounting's
                     self.session.on_tx_end(burst, self.now + n / FS)
+                    self.slot.late = self.session.reply_late()
                     self._expect_reply()
                     self._watch_nods()
                 self._tx_kiss = False

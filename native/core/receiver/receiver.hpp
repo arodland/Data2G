@@ -319,8 +319,11 @@ public:
     // station's TX lag can vary by a second; a nod has no blind fallback)
     std::optional<std::pair<double, double>> nod_window(double tx_end) const;
     std::optional<double> cfo;
+    // the peer may hold its reply to my last burst this long by design (receiver.ReplySlot.late)
+    double late = 0.0;
 
 private:
+    double median() const;  // of gaps_, not empty (np.median)
     std::deque<double> gaps_;
 };
 

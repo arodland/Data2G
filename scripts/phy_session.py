@@ -318,6 +318,8 @@ class RealPhy:
         self.noise.sent(sender, t0, end)
         self.noise.feed(1 - sender, t0)
         self.tx_end[sender] = end
+        s = self.sessions.get(sender)
+        self.slots[sender].late = s.reply_late() if s is not None else 0.0  # as the engine's
         return 1 - sender
 
     def heard_noise(self, rx: int, r, t0: float, end: float) -> dict | None:
