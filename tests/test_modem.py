@@ -474,5 +474,7 @@ def test_sc_cal_ratio_matches_clip_without_cfo_drift():
             continue
         gain, ratio = modem._sc_cal(spec)
         assert 0.85 <= gain <= 1.05, (spec.name, gain)
-        cap = 1.2 if spec.band in ("w", "w48") else 1.6
+        # #358's drift inflated it 7-10x. One fixed draw of two 4-codeword bursts scatters too: over 10
+        # payload draws, w48 single values up to 1.17x clip.ratio, 1.25x for one (means 0.82-0.95x).
+        cap = 1.4 if spec.band in ("w", "w48") else 1.6
         assert 0.0 < ratio <= cap * spec.clip.ratio, (spec.name, ratio, spec.clip.ratio)
