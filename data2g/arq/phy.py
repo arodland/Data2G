@@ -103,7 +103,8 @@ def peak_db(submode: str, cap: int = 0) -> float:
     on a fixed burst (a control and a data codeword, seeded payloads): the
     energy inputs report a burst's SNR against its peak (a peak-limited
     transmitter), with this per mode and bandwidth cap (a CPM grid's TX
-    filter is the cap's: cpm.TX_FILTERS; OFDM's is not). Rounded to 0.001
+    filter is the cap's: cpm.TX_FILTERS; OFDM's is not). HF: as full_scale
+    sends it, the limiter's trimmed peaks included. Rounded to 0.001
     dB: the FFT differs by an ulp across machines, and gen_native_tables
     must regenerate the same bytes everywhere."""
     return _peak_db(submode, cap if is_cpm(MODES[submode]) else 0)
@@ -121,6 +122,8 @@ def _peak_db(submode: str, cap: int) -> float:
     burst = TxBurst(submode, [Slot(ctl_mask(0, 0, 5), 0, rand(ctl_spec(spec))), Slot(data_mask(0, 1, 5), 0, rand(spec))], 0, cap,
                     front=False)
     x = tx_audio(burst)
+    if PROFILE == "hf":  # as sent: full_scale's limiter trims the peaks past the mode's level
+        x = full_scale(x, burst)
     return round(float(10 * np.log10(np.max(dsp.envelope(x) ** 2) / 2 / dsp.active_power(x))), 3)
 
 
@@ -129,11 +132,14 @@ def full_scale(x: np.ndarray, burst=None) -> np.ndarray:
     every burst, so modes keep their levels (config.FM_TX_PEAK). HF (PEP
     limited; arq.engine._start_tx's reasons): a data burst's full_level at
     full scale, a gain known before the burst is built (streaming TX, #412),
-    then a limiter for a peak past the mode's measured regrowth: each sample
-    times min(1, 1 / its envelope), so none goes past full scale; where it
-    acts, the envelope regrows by about half the excess (6% over: 0.04-0.31
-    dB; test_the_limiter_keeps_samples_at_full_scale); without `burst`, a nod, a probe or level (tx_audio's
-    additions past the clipper), or a mode not measured (config.tx_regrowth_db),
+    then the limiter (dsp.limiter_gain) for the peaks past it: a smooth gain
+    dip a few ms wide that holds the envelope at TX_LIMITER_TARGET, then a
+    sample clip at full scale as the backstop. full_level sits at the mode's
+    10th-percentile regrowth, so most bursts have a few peaks trimmed by a
+    few tenths of a dB (scripts/tx_limiter_study.py: w48 +0.5..0.75 dB of
+    average power at equal PEP against the highest regrowth, distortion
+    under -54 dB). Without `burst`, a nod, a probe or level (tx_audio's
+    additions past the clipper), or a mode not measured (config.tx_regrowth_db):
     its own envelope peak."""
     if PROFILE == "fm":
         return np.clip(x / FM_TX_PEAK, -1.0, 1.0)
@@ -141,14 +147,30 @@ def full_scale(x: np.ndarray, burst=None) -> np.ndarray:
             getattr(burst, "level", 1.0) != 1.0 or config.tx_regrowth_db(burst.submode, burst.cap) is None:
         return x / np.max(dsp.envelope(x))
     y = x / full_level(burst)
-    return y * np.minimum(1.0, 1.0 / np.maximum(dsp.envelope(y), 1e-12))
+    return np.clip(y * dsp.limiter_gain(dsp.envelope(y)), -1.0, 1.0)
+
+
+def has_front(burst) -> bool:
+    """HF: whether tx_audio(burst) carries the universal front (data2g.front): an OFDM burst unless
+    burst.front is off (a CAP_NOFRONT peer in session), a CPM burst on a LIGHT_GRIDS grid."""
+    from .. import front
+
+    spec = MODES[burst.submode]
+    if not front.ENABLED:
+        return False
+    return spec.grid in front.LIGHT_GRIDS if is_cpm(spec) else getattr(burst, "front", True)
 
 
 def full_level(burst) -> float:
     """HF: the envelope level of tx_audio(burst) that full_scale sends at full scale (modem.full_level,
-    cpm.full_level: its clip threshold plus the mode's TX regrowth)."""
+    cpm.full_level: its clip threshold plus the mode's TX regrowth). With a front (has_front), at least
+    the front's peak over the limiter's target, so the limiter never trims the front."""
     spec = MODES[burst.submode]
-    return cpm.full_level(spec, burst.cap) if is_cpm(spec) else modem.full_level(spec)
+    level = cpm.full_level(spec, burst.cap) if is_cpm(spec) else modem.full_level(spec)
+    if has_front(burst):
+        fl = cpm.front_level(spec, burst.cap) if is_cpm(spec) else modem.front_level(spec)
+        level = max(level, fl / config.TX_LIMITER_TARGET)
+    return level
 
 
 def tone_scale(x: np.ndarray) -> np.ndarray:

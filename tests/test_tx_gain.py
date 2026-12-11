@@ -1,4 +1,5 @@
-"""HF TX gain (arq.phy.full_scale, #412): a burst's level fixed by its mode before it is built."""
+"""HF TX gain (arq.phy.full_scale, #412): a burst's level fixed by its mode before it is built, and the
+limiter (waveform.dsp.limiter_gain) that trims its peaks past it."""
 
 import numpy as np
 import pytest
@@ -29,51 +30,81 @@ def test_full_scale_is_a_fixed_gain_under_full_scale(name):
         x = phy.tx_audio(b)
         y = phy.full_scale(x, b)
         env = dsp.envelope(y)
-        assert env.max() <= 1.0 + 1e-9
-        # one gain, the mode's, wherever the limiter left the burst alone (nearly everywhere)
-        free = env < 0.999
-        assert free.mean() > 0.99
+        assert env.max() <= 1.0 + 1e-9 and np.abs(y).max() <= 1.0
+        # one gain, the mode's, wherever the limiter left the burst alone (most of it)
+        g = dsp.limiter_gain(dsp.envelope(x / phy.full_level(b)))
+        free = g == 1.0
+        assert free.mean() > 0.9
         np.testing.assert_allclose(y[free], x[free] / phy.full_level(b), rtol=1e-12)
-        # within the mode's measured regrowth of full scale (K's margin above the most seen)
-        assert 20 * np.log10(env.max()) > -(config.tx_regrowth_db(name) + 0.5)
+        # the mode's level is its least regrowth: the burst's peaks reach the limiter's target
+        assert 20 * np.log10(env.max()) > 20 * np.log10(config.TX_LIMITER_TARGET) - 0.3
 
 
 @pytest.mark.parametrize("name", ["qpsk-r1/2", "w48-256l-r5/8"])
-def test_front_sits_at_a_typical_burst_peak(name):
+def test_front_sits_at_a_typical_burst_peak_untrimmed(name):
+    """A front goes at its level (a typical burst's peak) under full scale by full_level, which keeps it at or under
+    the limiter's target, so the limiter leaves it alone."""
     if not front.ENABLED:
         pytest.skip("no universal front")
+    from data2g import modem
+
     b = burst(name, 3, 1)
+    assert phy.has_front(b)
     y = phy.full_scale(phy.tx_audio(b), b)
     lead = front.ofdm_lead()
-    want = 10 ** ((config.tx_front_db(name) - config.tx_regrowth_db(name)) / 20)
+    want = modem.front_level(MODES[name]) / phy.full_level(b)
+    assert want <= config.TX_LIMITER_TARGET + 1e-12
     env = dsp.envelope(y)  # the whole burst's, read inside the front (a slice's own edges ring)
     assert abs(np.max(env[200:lead - 400]) - want) < 0.01 * want
 
 
+def test_a_burst_without_its_front_goes_at_the_modes_level():
+    b = burst("w48-256l-r5/8", 3, 1)
+    b.front = False
+    assert not phy.has_front(b)
+    from data2g import modem
+
+    assert phy.full_level(b) == modem.full_level(MODES["w48-256l-r5/8"])
+
+
 @pytest.mark.parametrize("name", ["qpsk-r1/2", "w48-256l-r5/8", "fsk32r62-r1/2"])
 @pytest.mark.parametrize("over", [1.06, 1.5])
-def test_the_limiter_keeps_samples_at_full_scale(name, over):
-    """A burst whose peak is past full scale (past the measured regrowth) is limited: no sample past full scale,
-    each over-level sample scaled to its envelope's full scale, the rest by the gain alone. The envelope of the
-    result regrows by about half the excess (measured: 6% over 0.04-0.31 dB, 50% over 0.78-1.46 dB)."""
+def test_the_limiter_holds_the_envelope_at_full_scale(name, over):
+    """A burst whose peak is past full scale is limited: a smooth gain never above what holds each sample's
+    envelope at the target, so the result's envelope stays at full scale (the product regrows past the gain
+    times the envelope by a few thousandths of a dB) and no sample passes it; away from the peaks, the gain
+    alone."""
     b = burst(name, 3, 1)
     x = phy.tx_audio(b)
     x = x * over / np.max(dsp.envelope(x / phy.full_level(b)))  # its peak `over` times full scale
     y = phy.full_scale(x, b)
     raw = dsp.envelope(x / phy.full_level(b))
-    assert np.abs(y).max() <= 1.0 + 1e-12 and (raw > 1.0).any()  # it had something to do
-    over_at = raw > 1.0
-    np.testing.assert_allclose(y[over_at], (x / phy.full_level(b))[over_at] / raw[over_at], rtol=1e-12)
-    free = ~over_at
+    g = dsp.limiter_gain(raw)
+    assert (g < 1.0).any() and np.all(g * raw <= config.TX_LIMITER_TARGET * (1 + 1e-12))
+    assert np.abs(y).max() <= 1.0 and dsp.envelope(y).max() <= 1.0 + 1e-9
+    np.testing.assert_allclose(y, np.clip(x / phy.full_level(b) * g, -1.0, 1.0), rtol=1e-12)
+    free = g == 1.0
     np.testing.assert_allclose(y[free], x[free] / phy.full_level(b), rtol=1e-12)
-    assert 20 * np.log10(dsp.envelope(y).max()) < 20 * np.log10(over)  # under the excess it took
+
+
+def test_limiter_gain_is_smooth_and_local():
+    """dsp.limiter_gain: one sample over the target dips the gain over 4 half-widths either side and nowhere
+    else, never above what that sample needs, and in steps far smaller than a hard limit's."""
+    h = config.TX_LIMITER_HALF
+    env = np.full(400, 0.5)
+    env[200] = 2.0
+    g = dsp.limiter_gain(env)
+    assert g[200] <= config.TX_LIMITER_TARGET / 2.0 + 1e-15
+    assert np.all(g[:200 - 4 * h] == 1.0) and np.all(g[200 + 4 * h + 1:] == 1.0)
+    assert np.all(g[200 - 4 * h:200 + 4 * h + 1] < 1.0)
+    assert np.max(np.abs(np.diff(g))) < 0.5 / h
 
 
 def test_every_hf_mode_is_measured():
     for name, spec in MODES.items():
         for cap in (0, 1, 2) if is_cpm(spec) else (0,):
             assert config.tx_regrowth_db(name, cap) is not None, name
-            assert config.tx_front_db(name, cap) <= config.tx_regrowth_db(name, cap)
+            assert config.tx_regrowth_db(name, cap) <= config.tx_front_db(name, cap)
 
 
 def test_nod_and_no_burst_keep_their_own_peak():

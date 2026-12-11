@@ -8,6 +8,7 @@
 #include "dsp/dsp.hpp"
 #include "dsp/fft.hpp"
 #include "generated/config.hpp"
+#include "waveform/dsp.hpp"
 
 namespace data2g::waveform {
 
@@ -33,6 +34,8 @@ TxStream::TxStream(std::vector<double> x, double clip_headroom_db, std::vector<d
     : x_(std::move(x)), front_(std::move(front)), project_(std::move(project)), n_(x_.size()), taps_(0) {
     for (double& v : front_) v *= gain;
     out_.assign(front_.size() + n_, 0.0);
+    lim_.emplace(out_.size());
+    env_.resize(KEEP);
     seg_.resize(SEG);  // the limiter reads it even for silence
     active_hi = std::min(active_hi, n_);
     active_lo = std::min(active_lo, active_hi);
@@ -80,7 +83,7 @@ double TxStream::limiter_in(std::size_t i) const {
 bool TxStream::advance(std::size_t pass) {
     // seg_ and buf_ are shared by every stage: each fills one only after its recursive advance() calls return
     auto& seg = seg_;
-    if (pass == passes_.size()) {  // the limiter, over front and burst: |analytic| past 1.0 back to 1.0
+    if (pass == passes_.size()) {  // the limiter, over front and burst: a block's envelope into LimiterGain, out what it finished
         const std::size_t m = out_.size(), j = limiter_blocks_;
         if (j * KEEP >= m) return false;
         const std::size_t need = std::min(n_, (j + 1) * KEEP + M > front_.size() ? (j + 1) * KEEP + M - front_.size() : 0);
@@ -90,10 +93,12 @@ bool TxStream::advance(std::size_t pass) {
             seg[t] = i >= M && i - M < m ? limiter_in(i - M) : 0.0;
         }
         const auto z = dsp::hilbert(seg);
-        for (std::size_t t = 0; t < KEEP && j * KEEP + t < m; ++t)
-            out_[j * KEEP + t] = limiter_in(j * KEEP + t) * std::min(1.0, 1.0 / std::max(std::abs(z[M + t]), 1e-12));
+        const std::size_t len = std::min(KEEP, m - j * KEEP);
+        for (std::size_t t = 0; t < len; ++t) env_[t] = std::abs(z[M + t]);
+        lim_->push(std::span<const double>(env_).first(len));
+        for (std::size_t i = ready_; i < lim_->ready(); ++i) out_[i] = std::clamp(limiter_in(i) * (*lim_)[i], -1.0, 1.0);
         ++limiter_blocks_;
-        ready_ = std::min(m, (j + 1) * KEEP);
+        ready_ = lim_->ready();
         return true;
     }
     Pass& s = passes_[pass];

@@ -188,6 +188,122 @@ double tx_regrowth_db_of(std::string_view mode, int cap) {
     throw std::out_of_range("no TX regrowth for " + std::string(mode) + ": run scripts/tx_regrowth.py --write");
 }
 
+LimiterGain::LimiterGain(std::size_t n, int half, double target)
+    : n_(n), h_(static_cast<std::size_t>(half)), target_(target), d0_(RING), m_(RING), d1_(RING), d2_(RING) {
+    if (half < 1 || 16 * h_ > RING / 2) throw std::invalid_argument("LimiterGain: half-width out of range");
+}
+
+namespace {
+std::size_t clamp_index(std::ptrdiff_t i, std::size_t n) {
+    return i < 0 ? 0 : std::min(static_cast<std::size_t>(i), n - 1);
+}
+}  // namespace
+
+void LimiterGain::zero(std::vector<double>& r, std::size_t a, std::size_t b) {
+    if (b - a >= RING) {
+        std::fill(r.begin(), r.end(), 0.0);
+        return;
+    }
+    for (std::size_t i = a; i < b; ++i) r[i & MASK] = 0.0;
+}
+
+bool LimiterGain::quiet(Stage& st, std::vector<double>& out, std::size_t reach, std::size_t limit) {
+    // no sample over the target within `reach` of st.done: this stage's output there is exactly 0, so the
+    // quiet stretch up to where one comes into reach (or `limit`) is zeroed and skipped; the window then
+    // starts afresh
+    const std::size_t k = st.done;
+    while (st.cursor < hot_.size() && hot_[st.cursor] + reach < k) ++st.cursor;
+    if (st.cursor < hot_.size() && hot_[st.cursor] <= k + reach) return false;
+    const std::size_t next = st.cursor < hot_.size() ? hot_[st.cursor] - reach : n_;
+    st.done = std::max(k + 1, std::min(next, limit));
+    zero(out, k, st.done);
+    st.cold = true;
+    return true;
+}
+
+void LimiterGain::run_max(std::size_t avail) {
+    // m[k] = max d0[clamp(k - 2h .. k + 2h)]: the window's nonzero count slides, the max is taken only where one is
+    const auto w = static_cast<std::ptrdiff_t>(2 * h_);
+    const std::size_t limit = avail == n_ ? n_ : (avail > 2 * h_ ? avail - 2 * h_ : 0);
+    auto d0 = [&](std::ptrdiff_t t) { return d0_[clamp_index(t, n_) & MASK]; };
+    auto& st = max_;
+    while (st.done < limit) {
+        if (quiet(st, m_, 2 * h_, limit)) continue;
+        const auto k = static_cast<std::ptrdiff_t>(st.done);
+        if (st.cold) {
+            st.nz = 0;
+            for (std::ptrdiff_t t = k - w; t <= k + w; ++t) st.nz += d0(t) != 0.0;
+            st.cold = false;
+        } else {
+            st.nz += (d0(k + w) != 0.0) - (d0(k - w - 1) != 0.0);
+        }
+        double m = 0.0;
+        if (st.nz)
+            for (std::ptrdiff_t t = k - w; t <= k + w; ++t) m = std::max(m, d0(t));
+        m_[st.done++ & MASK] = m;
+    }
+}
+
+void LimiterGain::run_box(const std::vector<double>& in, std::vector<double>& out, Stage& st, std::size_t reach,
+                          std::size_t avail) {
+    // out[k] = mean in[clamp(k - h .. k + h)], a running sum, reset to exactly 0 where the window holds no nonzero
+    const auto w = static_cast<std::ptrdiff_t>(h_);
+    const double norm = 1.0 / static_cast<double>(2 * h_ + 1);
+    const std::size_t limit = avail == n_ ? n_ : (avail > h_ ? avail - h_ : 0);
+    auto at = [&](std::ptrdiff_t t) { return in[clamp_index(t, n_) & MASK]; };
+    while (st.done < limit) {
+        if (quiet(st, out, reach, limit)) continue;
+        const auto k = static_cast<std::ptrdiff_t>(st.done);
+        if (st.cold) {
+            st.sum = 0.0;
+            st.nz = 0;
+            for (std::ptrdiff_t t = k - w; t <= k + w; ++t) {
+                const double v = at(t);
+                st.sum += v;
+                st.nz += v != 0.0;
+            }
+            st.cold = false;
+        } else {
+            const double a = at(k + w), b = at(k - w - 1);
+            st.sum += a - b;
+            st.nz += (a != 0.0) - (b != 0.0);
+        }
+        if (!st.nz) st.sum = 0.0;
+        out[st.done++ & MASK] = st.sum * norm;
+    }
+}
+
+void LimiterGain::push(std::span<const double> env) {
+    if (fed_ + env.size() > n_) throw std::invalid_argument("LimiterGain: more envelope than samples");
+    if (env.size() > MAX_PUSH) throw std::invalid_argument("LimiterGain: push at most MAX_PUSH samples at a time");
+    for (double e : env) {
+        if (e > target_) {  // d0 = 1 - min(1, target / env): nonzero only here
+            d0_[fed_ & MASK] = 1.0 - target_ / e;
+            hot_.push_back(fed_);
+        } else {
+            d0_[fed_ & MASK] = 0.0;
+        }
+        ++fed_;
+    }
+    if (!n_) return;
+    run_max(fed_);
+    run_box(m_, d1_, box1_, 3 * h_, max_.done);
+    run_box(d1_, d2_, box2_, 4 * h_, box1_.done);
+    first_ = ready_;
+    ready_ = box2_.done;
+}
+
+std::vector<double> limiter_gain(std::span<const double> env) {
+    LimiterGain g(env.size());
+    std::vector<double> out(env.size());
+    std::size_t done = 0;
+    for (std::size_t a = 0; a < env.size(); a += LimiterGain::MAX_PUSH) {
+        g.push(env.subspan(a, std::min(LimiterGain::MAX_PUSH, env.size() - a)));
+        for (; done < g.ready(); ++done) out[done] = g[done];
+    }
+    return out;
+}
+
 double papr_db(std::span<const double> x) {
     if (x.empty()) throw std::invalid_argument("papr_db of no samples");
     const std::vector<cdouble> z = dsp::hilbert(x);
