@@ -306,7 +306,7 @@ def compute_interleaver(spec: CodeSpec) -> np.ndarray:
 
 # --- burst order, scrambling, encode -------------------------------------------------
 
-def spread(coded, m: int, group: int = 0):
+def spread(coded, m: int, group: int = 0, nc: int = 0):
     """(..., n_cw, N) coded bits -> (..., n_cw * N) in burst order: every
     codeword's constellation symbols (m bits each, kept together) dealt
     round-robin over the whole burst, so each codeword gets the burst's
@@ -316,24 +316,104 @@ def spread(coded, m: int, group: int = 0):
     on label bit j mod m of every symbol (weak bits for half of them).
     Works on numpy arrays and torch tensors alike.
 
+    `nc` > 0 (an OFDM band's data cells per symbol: spread_cells): each
+    symbol's cells rotated (cell_shifts), so every codeword lands on every
+    carrier, whatever n_cw (#474). Dealt alone, burst cell i (carrier i mod
+    nc) holds codeword i mod n_cw, which then sees only nc / gcd(n_cw, nc)
+    carriers: w48's 40-codeword bursts 6 of 48, and an MPG notch took out
+    runs of codewords.
+
     `group` > 0 (FM plan, decoding while a burst arrives; studies only:
     config.SPREAD_WINDOW): codewords dealt in consecutive groups of that
     many, each group round-robin over its own stretch of the burst only, so
     a group is complete once its frames are in."""
     *lead, n_cw, n = coded.shape
     if group <= 0 or group >= n_cw:
-        return coded.reshape(*lead, n_cw, n // m, m).swapaxes(-3, -2).reshape(*lead, n_cw * n)
-    return np.concatenate([spread(coded[..., a:a + group, :], m) for a in range(0, n_cw, group)], axis=-1)
+        x = coded.reshape(*lead, n_cw, n // m, m).swapaxes(-3, -2).reshape(*lead, n_cw * n)
+        return _rotate(x, n_cw, m, nc, False)
+    return np.concatenate([spread(coded[..., a:a + group, :], m, nc=nc) for a in range(0, n_cw, group)], axis=-1)
 
 
-def despread(x, n_cw: int, m: int, group: int = 0):
+def despread(x, n_cw: int, m: int, group: int = 0, nc: int = 0):
     """Inverse of `spread`: (..., n_cw * N) -> (..., n_cw, N)."""
     *lead, total = x.shape
     n = total // n_cw
     if group <= 0 or group >= n_cw:
+        x = _rotate(x, n_cw, m, nc, True)
         return x.reshape(*lead, n // m, n_cw, m).swapaxes(-3, -2).reshape(*lead, n_cw, n)
-    return np.concatenate([despread(x[..., a * n:min(a + group, n_cw) * n], min(group, n_cw - a), m)
+    return np.concatenate([despread(x[..., a * n:min(a + group, n_cw) * n], min(group, n_cw - a), m, nc=nc)
                            for a in range(0, n_cw, group)], axis=-2)
+
+
+def cell_shifts(n_cw: int, nc: int, n_sym: int) -> np.ndarray | None:
+    """spread's rotation: (n_sym,) carriers symbol t's cells move up by, for g = gcd(n_cw, nc) > 1; None for
+    g = 1 (dealing alone already puts every codeword on every carrier, as before #474).
+
+    The dealing repeats every lcm(n_cw, nc) cells: block b, symbols with (t * g) // n_cw == b. In each,
+    codeword j has one residue class of carriers mod g. Each group of g blocks takes the g shifts mod g
+    once each, in an order shuffled per group (_group_order), plus g times the group: every codeword sees
+    every carrier equally often (test_spread_puts_every_codeword_on_every_carrier) and keeps its cells and
+    symbols. Shuffled, not one carrier more each block: a steady step is a comb drifting at one speed
+    (40 codewords on w48: 350 Hz/s), which a two-path channel's notches, drifting at Doppler difference
+    over delay, can match and sit on."""
+    from math import gcd
+
+    g = gcd(n_cw, nc) if nc > 0 else 1
+    if g == 1:
+        return None
+    block = (np.arange(n_sym) * g) // n_cw
+    n_blocks = int(block[-1]) + 1 if n_sym else 0
+    shift = np.array([(_group_order(n_cw, nc, b // g)[b % g] + g * (b // g)) % nc for b in range(n_blocks)], dtype=np.int64)
+    return shift[block]
+
+
+@lru_cache(maxsize=4096)
+def _group_order(n_cw: int, nc: int, group: int) -> tuple:
+    """cell_shifts' order of the g residues in a group of blocks: a Fisher-Yates shuffle on splitmix64
+    seeded with (n_cw, nc, group); native's (codes.hpp) the same."""
+    from math import gcd
+
+    g = gcd(n_cw, nc)
+    mask = (1 << 64) - 1
+    state = ((n_cw << 32) | (nc << 16) | group) & mask
+    order = list(range(g))
+    for i in range(g - 1, 0, -1):
+        state = (state + 0x9E3779B97F4A7C15) & mask
+        z = state
+        z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & mask
+        z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & mask
+        z ^= z >> 31
+        j = z % (i + 1)
+        order[i], order[j] = order[j], order[i]
+    return tuple(order)
+
+
+def _rotate(x, n_cw: int, m: int, nc: int, inverse: bool):
+    """Burst-order bits (..., cells * m) with each symbol's nc cells rotated by cell_shifts (or back)."""
+    cells = x.shape[-1] // m
+    r = cell_shifts(n_cw, nc, cells // nc) if nc > 0 else None
+    if r is None:
+        return x
+    if cells % nc:
+        raise ValueError(f"spread: {cells} cells is not whole symbols of {nc}")
+    c = np.arange(nc)
+    src = (c[None, :] + (r[:, None] if inverse else -r[:, None])) % nc  # out[t, p] = in[t, src[t, p]]
+    perm = (np.arange(len(r))[:, None] * nc + src).reshape(-1)
+    if not isinstance(x, np.ndarray):  # a torch tensor
+        import torch
+
+        perm = torch.as_tensor(perm, device=x.device)
+    *lead, total = x.shape
+    return x.reshape(*lead, cells, m)[..., perm, :].reshape(*lead, total)
+
+
+def spread_cells(spec) -> int:
+    """spread's `nc` for `spec`: its OFDM band's data cells per symbol, or 0 (CPM, which has no carriers, or
+    config.CELL_ROTATE off: a recording made before it, #474)."""
+    from . import config
+
+    band = config.BANDS.get(getattr(spec, "band", None)) if config.CELL_ROTATE else None
+    return band.nc if band is not None else 0
 
 
 def spread_group(spec) -> int:

@@ -190,8 +190,8 @@ def tx_audio(burst, tx_path: str | None = None, level: float | None = None) -> n
         info = modem.connect_header_for(spec.name)
         if info is not None:
             ch = config.connect_hash(burst.connect_callee, info[2])
-    x = modem.modulate_bits(codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec)), spec, tx_path,
-                            connect_hash=ch)
+    x = modem.modulate_bits(codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec), codes.spread_cells(spec)), spec,
+                            tx_path, connect_hash=ch)
     x = modem.with_front(x, spec) if getattr(burst, "front", True) else x
     g = getattr(burst, "level", 1.0) if level is None else level
     x = x if g == 1.0 else x * g
@@ -371,7 +371,7 @@ def _dd_estimate(r: modem.Received, post: dict) -> modem.DataEstimate:
         llr[s], have[s] = v, 1
     shape = y.shape
     n_in = y.size  # burst order is time order: a partial burst's symbols are the first so many
-    L = np.clip(codes.spread(llr, m, codes.spread_group(spec)).reshape(-1, m)[:n_in], -30, 30)
+    L = np.clip(codes.spread(llr, m, codes.spread_group(spec), codes.spread_cells(spec)).reshape(-1, m)[:n_in], -30, 30)
     labels = (np.arange(len(pts))[:, None] >> np.arange(m - 1, -1, -1)) & 1  # (M, m), modulate's order
     # log P(label) as matmuls: the (symbols, M, m) select-and-sum was 70% of a 256l refine
     lp = -np.logaddexp(0, L) @ labels.T - np.logaddexp(0, -L) @ (1 - labels).T
@@ -379,7 +379,8 @@ def _dd_estimate(r: modem.Received, post: dict) -> modem.DataEstimate:
     prob /= prob.sum(axis=1, keepdims=True)
     x = (prob @ pts).reshape(shape)
     v = (prob @ np.abs(pts) ** 2).reshape(shape) - np.abs(x) ** 2
-    k = codes.spread(have, m, codes.spread_group(spec))[::m][:n_in].reshape(shape).astype(bool) & (np.abs(x) > 1e-3)
+    k = codes.spread(have, m, codes.spread_group(spec), codes.spread_cells(spec))[::m][:n_in]
+    k = k.reshape(shape).astype(bool) & (np.abs(x) > 1e-3)
     g, nc = est["gain"], shape[2]
     p = est["p_sig"]
     with np.errstate(divide="ignore", invalid="ignore"):

@@ -25,10 +25,12 @@ def substitutions(native):
              "slot_soft", "snr_db", "symbol_times", "demodulate", "decode_received", "sc_refine")
     py = {k: getattr(modem, k) for k in names}
     min_score = dict(modem.HEADER_MIN_SCORE)
+    rotate0 = config.CELL_ROTATE  # compiled into native (codes.spread's rotation)
 
     def same_config():
         return (modem.PROTOCOL_VERSION == config.PROTOCOL_VERSION and modem.HEADER_MIN_SCORE == min_score
-                and sc_same() and native.front.enabled() == front.ENABLED)  # (the universal front's switch)
+                and sc_same() and native.front.enabled() == front.ENABLED  # (the universal front's switch)
+                and config.CELL_ROTATE == rotate0)  # (codes.spread's rotation, compiled in)
 
     def own(spec):
         return spec in config.SUBMODES if isinstance(spec, str) else config.SUBMODES.get(spec.name) == spec

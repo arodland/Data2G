@@ -625,8 +625,8 @@ def modulate(payloads: list[bytes], submode: str | SubmodeSpec, rvs=None, tx_pat
     if not 1 <= len(payloads) <= max_codewords(spec.sync_band):
         raise ValueError(f"1..{max_codewords(spec.sync_band)} codewords per burst, got {len(payloads)}")
     bits = np.stack([codes.encode(spec, p, rv, index=i) for i, (p, rv) in enumerate(zip(payloads, rvs or [0] * len(payloads)))])
-    return with_front(modulate_bits(codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec)), spec, tx_path,
-                                    connect_hash=connect_hash), spec)
+    burst = codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec), codes.spread_cells(spec))
+    return with_front(modulate_bits(burst, spec, tx_path, connect_hash=connect_hash), spec)
 
 
 def with_front(y: np.ndarray, spec: SubmodeSpec) -> np.ndarray:
@@ -2846,7 +2846,7 @@ def _sc_cal(spec) -> tuple:
             n_cw = min(4, max_codewords(spec.sync_band))
             bits = np.stack([codes.encode(spec, _cal_payload(codes.payload_bytes(spec), state), 0, index=i)
                              for i in range(n_cw)])
-            x = modulate_bits(codes.spread(bits, spec.bits_per_cu), spec)
+            x = modulate_bits(codes.spread(bits, spec.bits_per_cu, nc=codes.spread_cells(spec)), spec)
             z = dsp.to_baseband(np.concatenate([np.zeros(800), x, np.zeros(800)]))
             n_f = n_cw * spec.frames_per_cw
             kc = copy_frame(spec.sync_band, n_f)
@@ -2861,7 +2861,8 @@ def _sc_cal(spec) -> tuple:
                 if len(idx):
                     P_f, PK_f, _ = sc_frame_cells(b.nc, f_)
                     ls[idx] = cells[idx[:, None], P_f] / b.pilot[PK_f]
-            X = constellation.modulate(codes.spread(bits, spec.bits_per_cu), constellation.load(spec.constellation))
+            X = constellation.modulate(codes.spread(bits, spec.bits_per_cu, nc=codes.spread_cells(spec)),
+                                      constellation.load(spec.constellation))
             Y = np.array([cells[idx, sc_frame_cells(b.nc, int(fa))[2]] for idx, fa in enumerate(norm)])
             X = X.reshape(Y.shape)
             for idx, fa in enumerate(norm):
@@ -2995,7 +2996,7 @@ def burst_soft(r: Received, est: DataEstimate | None = None) -> np.ndarray:
     spec, est = r["spec"], est or r["est"]
     var = _data_var(r, est)
     return np.asarray(codes.despread(soft_bits(r["raw"], est["h"], var, spec), r["n_cw"], spec.bits_per_cu,
-                                     codes.spread_group(spec)))
+                                     codes.spread_group(spec), codes.spread_cells(spec)))
 
 
 def _data_var(r: Received, est: DataEstimate) -> np.ndarray:
@@ -3011,10 +3012,11 @@ def _data_var(r: Received, est: DataEstimate) -> np.ndarray:
 def slot_cells(r: Received, slot: int) -> np.ndarray:
     """The data cells (flat index over the whole burst's (frames, 5, nc))
     holding `slot`'s symbols, in its order: codes.spread's layout, round-robin
-    over the burst or over the slot's window (config.SPREAD_WINDOW)."""
+    over the burst or over the slot's window (config.SPREAD_WINDOW), each
+    symbol's cells rotated (codes.cell_shifts)."""
     spec, n = r["spec"], r["n_cw"]
     syms = n * spec.coded_bits // spec.bits_per_cu
-    return codes.despread(np.arange(syms), n, 1, codes.spread_group(spec))[slot]
+    return codes.despread(np.arange(syms), n, 1, codes.spread_group(spec), codes.spread_cells(spec))[slot]
 
 
 def ready_slots(r: Received, margin: int = 1) -> list[int]:

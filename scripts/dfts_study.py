@@ -233,7 +233,7 @@ def make_burst(spec, n_cw: int, rng):
     pb = codes.payload_bytes(spec)
     payloads = [rng.bytes(pb) for _ in range(n_cw)]
     bits = np.stack([codes.encode(spec, p, 0, index=i) for i, p in enumerate(payloads)])
-    return payloads, codes.spread(bits, spec.bits_per_cu)
+    return payloads, codes.spread(bits, spec.bits_per_cu, nc=codes.spread_cells(spec))
 
 
 # --- clip constants, measured the same way for every arm -------------------------
@@ -309,7 +309,7 @@ def soft(r, spec, dfts: bool, gain: float, ratio: float, h_true=None) -> np.ndar
         mu = wh.mean(axis=-1, keepdims=True)
         ev = (wh**2).mean(axis=-1, keepdims=True) - mu**2 + (np.abs(W) ** 2 * var).mean(axis=-1, keepdims=True)
         llr = constellation.llr(s, np.broadcast_to(mu, s.shape).astype(complex), np.broadcast_to(np.maximum(ev, 1e-12), s.shape), pts)
-    return np.asarray(codes.despread(llr, r["n_cw"], spec.bits_per_cu))
+    return np.asarray(codes.despread(llr, r["n_cw"], spec.bits_per_cu, nc=codes.spread_cells(spec)))
 
 
 def trial(args) -> int:
