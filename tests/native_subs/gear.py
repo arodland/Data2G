@@ -117,6 +117,9 @@ def substitutions(native):
             if snr_db is not None:
                 self._n.observe_energy(float(snr_db), float(now))
 
+        def observe_nod(self, now):
+            self._n.observe_nod(float(now))
+
         def energy_features(self):
             e = self._n.energy_features()
             return None if e is None else list(e)

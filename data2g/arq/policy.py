@@ -59,6 +59,14 @@ CPM_MAX_S = 24.0
 T_RECOVER_S = TIMEOUT_S + 2 * 5.0  # a timeout, a robust poll and its reply
 LOST_LINK_COST_S = 300.0
 REPLY_HOLD_MARGIN_S = 0.5  # the reply's start past my burst's end (0.4-0.6 s measured) and decode lag
+# A nod (docs/arq.md §3b) brings no measurements, so once the reply I ask for
+# is one the peer nods in, nothing measured comes back to revisit it (issue
+# #460: a CPM data burst measured before a 24 s burst of mine chose
+# fsk32r62 nods for the rest of the session; an OFDM ack measured there kept
+# ack-4f, 1.5 s a turn less). After NOD_PROBE_AFTER nods since the last
+# measured burst, the reply I ask for is the cheapest non-CPM one; a nod
+# heard after that (the probe brought no measurement) doubles the count.
+NOD_PROBE_AFTER = 3
 # The data ladder: after LADDER_AFTER bursts in a row lost in the data mode I
 # recommended, data may only go in modes LADDER_STEP_DB more robust than it on
 # every channel (MODE_THRESHOLDS); each further loss steps down from the mode
@@ -346,6 +354,8 @@ class GearShifter(L.Policy):
     measured: dict | None = None  # the peer's last burst, as measured
     measured_band: str = "w"
     measured_at: float = 0.0
+    nod_run: int = 0  # nods heard since the last measured burst
+    probe_next: int = NOD_PROBE_AFTER  # nod_run at which my reply asks for a measured (non-CPM) one
     heard: str | None = None  # the submode of the peer's last burst
     data_lost: int = 0  # bursts lost in a row in the data mode I recommended (LADDER_AFTER)
     ceiling: tuple | None = None  # the data ladder: per channel, the highest threshold data may have
@@ -544,6 +554,7 @@ class GearShifter(L.Policy):
             self.prev = (self.measured, self.measured_band, self.measured_at)
         self.measured, self.measured_band, self.measured_at = measured, MODES[submode].band, now
         self.heard = submode
+        self.nod_run, self.probe_next = 0, NOD_PROBE_AFTER
         self.spreads = (self.spreads + [float(measured.get("spread_est", 0.0))])[-P.GATE_HIST:]
         # FM's regime input (predictor.fm_outcome): the median over the peer's
         # last bursts, as one steady burst on a fading path (or the reverse)
@@ -638,6 +649,15 @@ class GearShifter(L.Policy):
         # per mode: a family-wide bias let qpsk-r1/5's steady successes lift
         # qpsk-r1/3 over the eligibility floor, where it decoded 6%
         self.bias[submode] = float(np.clip(self.bias.get(submode, 0.0) + BIAS_STEP * (decoded / sent - p), -BIAS_MAX, BIAS_MAX))
+
+    def observe_nod(self, now: float):
+        """A nod of the peer's heard (docs/arq.md §3b): no measurements, so the
+        gap input keeps running from the last measured burst, as in the
+        training rows (scripts/session_data.py); the run of nods since it
+        grows (NOD_PROBE_AFTER)."""
+        if self.nod_run >= self.probe_next:
+            self.probe_next *= 2  # I asked for a measured reply, and a nod came: the probe failed
+        self.nod_run += 1
 
     def observe_energy(self, snr_db: float, now: float):
         """A peer burst's in-band SNR from its power alone (heard or not)."""
@@ -764,12 +784,17 @@ class GearShifter(L.Policy):
         # 0.6 s replies after long data bursts made timeouts the shifter's
         # biggest loss on fading).
         reply, reply_c, reply_p = None, float("inf"), 0.0
+        probe, probe_c, probe_p = None, float("inf"), 0.0  # the cheapest reply the peer can't nod in
         for s in cands:
             t = burst_seconds(s, 1, front=self.front)
             ok = q_burst(s, 1)  # sync, then its control codeword (reciprocal channel)
             c = t + (1 - ok) * (TIMEOUT_S + t) / max(ok, 1e-3)  # geometric retries
             if c < reply_c:
                 reply, reply_c, reply_p = s.name, c, ok
+            if not is_cpm(s) and c < probe_c:
+                probe, probe_c, probe_p = s.name, c, ok
+        if probe is not None and is_cpm(MODES[reply]) and self.nod_run >= self.probe_next:
+            reply, reply_c, reply_p = probe, probe_c, probe_p  # a measured reply (NOD_PROBE_AFTER)
         # data: expected delivered payload per second of expected turn time,
         # losses priced as timeouts. Switching away from the mode the peer's
         # outstanding codewords use abandons them (link.py: a resend keeps its

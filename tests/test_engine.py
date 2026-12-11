@@ -1270,7 +1270,8 @@ def test_the_shifter_hears_each_peer_bursts_energy():
 def test_nods_on_audio(monkeypatch):
     """A CPM session's control-only replies go as nods (docs/arq.md §3b)
     once the expected slot is learned, and the caller's engine finds them
-    in that slot: the data still arrives whole."""
+    in that slot: the data still arrives whole. Each nod heard reaches the
+    policy (observe_nod: no measurements, issue #460)."""
     from data2g.arq import link as LK
     from data2g.arq import policy as G
 
@@ -1283,6 +1284,10 @@ def test_nods_on_audio(monkeypatch):
             m = "fsk16r25-r1/2"
             return m, G.slots_for(G.MODES[m], 12.0, station.tx.pending(), station.peer_wants_dup)
 
+        def observe_nod(self, now):
+            self.nods_seen = getattr(self, "nods_seen", 0) + 1
+            super().observe_nod(now)
+
     a, b = Engine("W1AW", policy=CpmOnly, seed=11), Engine("K2XYZ", policy=CpmOnly, seed=12)
     b.listen()
     a.connect("K2XYZ", 2)
@@ -1294,6 +1299,7 @@ def test_nods_on_audio(monkeypatch):
     assert bytes(got) == up
     sent, heard = b.session.station.stats["tx_nod"], a.session.station.stats["rx_nod"]
     assert sent >= 2 and heard >= sent - 1, (sent, heard)
+    assert getattr(a.session.policy, "nods_seen", 0) == heard
 
 
 @pytest.mark.hf_only("FM's ROBUST_FAST is its ROBUST_CONNECT")

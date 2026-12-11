@@ -159,6 +159,7 @@ void GearShifter::observe(const Measured& m_in, std::string_view submode, double
     measured_band = std::string(mode_at(submode).band);
     measured_at = now;
     heard = std::string(submode);
+    nod_run = 0, probe_next = NOD_PROBE_AFTER;
     spreads.push_back(m.spread_est);
     // FM's regime input (predictor fm_outcome): the median over the peer's last bursts (policy.py)
     n0_spreads.push_back(m.n0_spread_db);
@@ -184,6 +185,11 @@ void GearShifter::update_measured(const Measured& m_in) {
     if (!m.noise && measured->noise) m.noise = measured->noise;
     measured = m;
     if (!snrs.empty()) snrs.back() = m.snr_est;
+}
+
+void GearShifter::observe_nod(double) {
+    if (nod_run >= probe_next) probe_next *= 2;  // I asked for a measured reply, and a nod came: the probe failed
+    ++nod_run;
 }
 
 void GearShifter::observe_energy(double snr_db, double) {
@@ -464,12 +470,17 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     // my reply: the cheapest in expectation, a lost one costing a timeout
     const Mode* reply = nullptr;
     double reply_c = std::numeric_limits<double>::infinity(), reply_p = 0.0;
+    const Mode* probe = nullptr;  // the cheapest reply the peer can't nod in (policy.py)
+    double probe_c = std::numeric_limits<double>::infinity(), probe_p = 0.0;
     for (const Mode* s : cands) {
         const double t = burst_seconds(*s, 1, false, front);
         const double ok = q_burst(*s, 1);
         const double c = t + (1 - ok) * (TIMEOUT_S + t) / std::max(ok, 1e-3);
         if (c < reply_c) reply = s, reply_c = c, reply_p = ok;
+        if (!s->is_cpm() && c < probe_c) probe = s, probe_c = c, probe_p = ok;
     }
+    if (probe && reply && reply->is_cpm() && nod_run >= probe_next)
+        reply = probe, reply_c = probe_c, reply_p = probe_p;  // a measured reply (NOD_PROBE_AFTER)
 
     const std::int64_t queued = std::max<std::int64_t>(CHAT_LINE_BYTES, st.peer_queued);
     const Mode* best = nullptr;

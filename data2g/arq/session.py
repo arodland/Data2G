@@ -399,6 +399,8 @@ class Session:
         undrained, limbo = len(st.rx.out), st.tx.limbo is not None
         if not st.handle(rx):
             return  # not ours, or unreadable: stay silent (§3)
+        if getattr(rx, "nod", False):
+            self.policy.observe_nod(now)  # the engine measures every other burst (policy.observe)
         self._rx_mode = rx.submode
         if self._follow_start:  # the callee, connected in the robust mode: as the caller started (_robust_start)
             self._follow_start = False

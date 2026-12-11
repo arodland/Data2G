@@ -132,6 +132,9 @@ public:
     void observe_energy(double snr_db, double now) override {
         if (overrides("observe_energy")) obj.attr("observe_energy")(snr_db, now);
     }
+    void observe_nod(double now) override {
+        if (overrides("observe_nod")) obj.attr("observe_nod")(now);
+    }
     std::optional<std::pair<std::string, double>> expected_reply() const override {
         if (!overrides("expected_reply")) return std::nullopt;
         return obj.attr("expected_reply")().cast<std::optional<std::pair<std::string, double>>>();

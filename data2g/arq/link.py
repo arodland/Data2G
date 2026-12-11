@@ -197,6 +197,9 @@ class Policy:
     def observe(self, measured: dict, submode: str, now: float):
         """The receiver's measurements of a peer burst."""
 
+    def observe_nod(self, now: float):
+        """A nod of the peer's heard (no measurements: docs/arq.md §3b)."""
+
     def observe_energy(self, snr_db: float, now: float):
         """A peer burst's in-band SNR from its power alone, heard or not."""
 
