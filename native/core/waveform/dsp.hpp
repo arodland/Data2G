@@ -62,6 +62,43 @@ double tx_regrowth_db_of(std::string_view mode, int cap = 0);
 // (a typical burst's peak); throws for a mode not measured.
 double tx_front_db(std::string_view mode, int cap = 0);
 
+// dsp.limiter_gain, the HF TX limiter (arq::full_scale), fed an envelope a piece at a time (streaming
+// TX): the dip a sample needs, 1 - min(1, target / env), as a running max over +-2 half, then two
+// +-half boxcars, every window's edges held (scipy.ndimage's "nearest"). A sample's gain is final once
+// the envelope is in 4 half past it (or to the end): read the gains [first(), ready()) a push finished
+// before the next push (the stages keep RING samples, not the burst). Where no sample over the target is
+// within 4 half, exactly 1, and skipped: a burst's quiet stretches cost a compare a sample.
+class LimiterGain {
+public:
+    static constexpr std::size_t RING = 8192, MASK = RING - 1, MAX_PUSH = RING / 2;
+    explicit LimiterGain(std::size_t n, int half = config::TX_LIMITER_HALF, double target = config::TX_LIMITER_TARGET);
+    void push(std::span<const double> env);  // the next envelope samples, in order, at most MAX_PUSH
+    std::size_t first() const { return first_; }
+    std::size_t ready() const { return ready_; }
+    double operator[](std::size_t i) const { return 1.0 - d2_[i & MASK]; }  // i in [first(), ready())
+
+private:
+    // one running stage: out[k] from in[clamp(k - lo .. k + hi)] (max, or mean), final once `in` is final past k + hi
+    struct Stage {
+        std::size_t done = 0, nz = 0;  // outputs final; nonzero inputs in the window
+        double sum = 0.0;
+        std::size_t cursor = 0;        // of hot_, the first that may still be in reach
+        bool cold = true;              // the window to be summed afresh (at the start, after a skip)
+    };
+    static void zero(std::vector<double>& r, std::size_t a, std::size_t b);
+    // its output at st.done is exactly 0 (no hot_ sample within `reach`): zeroes and skips the quiet stretch
+    bool quiet(Stage& st, std::vector<double>& out, std::size_t reach, std::size_t limit);
+    void run_max(std::size_t avail);
+    void run_box(const std::vector<double>& in, std::vector<double>& out, Stage& st, std::size_t reach, std::size_t avail);
+    std::size_t n_, h_;
+    double target_;
+    std::vector<double> d0_, m_, d1_, d2_;  // rings of RING: the dip needed; its running max; the boxcars
+    std::vector<std::size_t> hot_;          // the samples over the target (d0 > 0), in order
+    Stage max_, box1_, box2_;
+    std::size_t fed_ = 0, first_ = 0, ready_ = 0;
+};
+std::vector<double> limiter_gain(std::span<const double> env);  // every sample's, at once
+
 // Envelope (PEP) peak-to-average power ratio, dB.
 double papr_db(std::span<const double> x);
 

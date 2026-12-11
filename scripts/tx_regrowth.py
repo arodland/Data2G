@@ -1,9 +1,13 @@
 """config.tx_regrowth_db: per HF mode and bandwidth cap, how far the TX filter regrows a burst's
-envelope past its clip threshold (waveform.dsp.clip_level), the most over --seeds bursts of random
-size, plus --margin; and config.tx_front_db, the median, where a front goes (its burst's typical
-peak, as the front was set from the burst's own peak before). arq.phy.full_scale sends that level at full scale, so the gain is known before
-the burst is built (streaming TX, #412); arq.phy.full_scale's limiter takes anything past it. MODES only: a
-mode without an entry (the dormant wide-bin toolbox grids') goes out at its own envelope peak.
+envelope past its clip threshold (waveform.dsp.clip_level), the --pct percentile over --seeds bursts of
+random size (10: one short burst's low peak doesn't set it), rounded down; and config.tx_front_db, the
+median, where a front goes (its burst's typical peak,
+as the front was set from the burst's own peak before). arq.phy.full_scale sends the regrowth's level
+at full scale, so the gain is known before the burst is built (streaming TX, #412), and its limiter
+(waveform.dsp.limiter_gain) trims the peaks past it: at the 10th percentile rather than the most, w48
+gains 0.5-0.75 dB of average power at equal PEP for distortion under -54 dB
+(scripts/tx_limiter_study.py). MODES only: a mode without an entry (the dormant wide-bin toolbox
+grids') goes out at its own envelope peak.
 
     uv run python scripts/tx_regrowth.py --write data2g/codes_data/tx_regrowth.json
 
@@ -59,8 +63,8 @@ def measure(job) -> tuple:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seeds", type=int, default=40)
-    ap.add_argument("--margin", type=float, default=0.05, help="dB over the largest measured")
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--pct", type=float, default=10.0, help="percentile of the regrowths sent at full scale")
     ap.add_argument("--modes", nargs="*", help="default: every HF mode")
     ap.add_argument("--write", help="JSON path (codes_data/tx_regrowth.json)")
     a = ap.parse_args()
@@ -84,17 +88,18 @@ def main():
     fronts: dict = {}
     with ProcessPoolExecutor(a.workers) as ex:
         for name, cap, r in ex.map(measure, jobs):
-            k = float(np.ceil((max(r) + a.margin) * 100) / 100)
+            k = float(np.floor(np.percentile(r, a.pct) * 100) / 100)
             med = float(np.round(np.median(r), 2))
             table.setdefault(name, [None] * len(CAPS))[cap] = k
             fronts.setdefault(name, [None] * len(CAPS))[cap] = med
-            print(f"{name:22} cap {cap}: max {max(r):+.3f} median {np.median(r):+.3f} dB -> {k:.2f}", flush=True)
+            print(f"{name:22} cap {cap}: min {min(r):+.3f} median {np.median(r):+.3f} max {max(r):+.3f} dB -> {k:.2f}",
+                  flush=True)
     for t in (table, fronts):  # OFDM has no cap filter: the one value for every cap
         for name, ks in t.items():
             t[name] = [ks[0] if v is None else v for v in ks]
     if a.write:
         commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-        meta = dict(script="scripts/tx_regrowth.py", seeds=a.seeds, margin_db=a.margin, max_s=MAX_S, commit=commit,
+        meta = dict(script="scripts/tx_regrowth.py", seeds=a.seeds, pct=a.pct, max_s=MAX_S, commit=commit,
                     front=front.ENABLED)
         with open(a.write, "w") as f:
             json.dump({"meta": meta, "regrowth_db": table, "front_db": fronts}, f, indent=1, sort_keys=True)
