@@ -143,7 +143,20 @@ Darwin)
 
     rm -f "$out"
     # appimagetool is an AppImage too, and runners have no FUSE.
-    APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$arch" "$ait" --no-appstream "$appdir" "$out"
+    export APPIMAGE_EXTRACT_AND_RUN=1
+    # Under QEMU user emulation (CI's armhf job on a host with no 32-bit
+    # userspace) the kernel will not start an AppImage: the binfmt_misc rule
+    # for qemu wants ELF header bytes 8-15 zero, and an AppImage carries its
+    # "AI\x02" marker in bytes 8-10. The runtime never reads the marker, so
+    # run a copy with it cleared. The pinned download stays as fetched.
+    if ! "$ait" --version >/dev/null 2>&1; then
+        echo "make_installer: note: $ait will not execute here; running a copy without the AppImage marker" >&2
+        ait_copy="$(dirname "$appdir")/appimagetool"
+        cp "$ait" "$ait_copy"
+        printf '\0\0\0' | dd of="$ait_copy" bs=1 seek=8 conv=notrunc status=none
+        ait="$ait_copy"
+    fi
+    ARCH="$arch" "$ait" --no-appstream "$appdir" "$out"
     ;;
 esac
 
