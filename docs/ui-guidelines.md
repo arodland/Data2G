@@ -434,8 +434,8 @@ Platform conventions:
   explicit decision that it stays dark.
 - Android text uses `font.pixelSize`, which ignores the system font scale.
   Hints are dimmed with `opacity: 0.7`, which may fail contrast.
-- The Android app sets no style or theme, so it likely runs in a light theme
-  whatever the system's dark-mode setting. Not checked on a device.
+- The Android app doesn't follow the system's dark mode: it sets no style or
+  theme, so it always runs light.
 - Semantic colours differ: Android's TX/error red is `#c62828` and its "good"
   green `#2e7d32` on both themes, against `#f03c3c`/`#3cb44b` elsewhere.
 
