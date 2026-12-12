@@ -211,6 +211,37 @@ void test_colors() {
                    "black text on a lit lamp");
 }
 
+// What reaches a screen reader, at each level (docs/ui-guidelines.md section 3).
+void test_announcements() {
+    check::current_step = "announcements";
+    using gui::Announce;
+    using Said = gui::MainWindow::Said;
+    const Said was{true, true, false, false, QStringLiteral("Listening")};
+    Said turn = was;  // a turn: BUSY and TX change, the link doesn't
+    turn.busy = turn.tx = true;
+    check::is_true(gui::MainWindow::news(was, turn, Announce::SESSION, {}).isEmpty(), "SESSION: a turn's BUSY and TX are quiet");
+    check::equal(gui::MainWindow::news(was, turn, Announce::ALL, {}).toStdString(), std::string("BUSY on. TX on"), "ALL: they are told");
+    Said linked = was;
+    linked.link = QStringLiteral("Connected to W1AW (BW2300)");
+    check::equal(gui::MainWindow::news(was, linked, Announce::SESSION, {}).toStdString(), std::string("Connected to W1AW (BW2300)"),
+                 "SESSION: a new link state is told");
+    check::is_true(gui::MainWindow::news(was, linked, Announce::OFF, {}).isEmpty(), "OFF: nothing is");
+    Said stopped = was;
+    stopped.running = false;
+    check::equal(gui::MainWindow::news(was, stopped, Announce::SESSION, QStringLiteral("no audio")).toStdString(),
+                 std::string("The modem stopped: no audio"), "SESSION: the modem stopping is told, with why");
+    check::is_true(gui::MainWindow::news(Said{}, linked, Announce::ALL, {}).isEmpty(), "the first poll only sets the baseline");
+
+    check::is_true(gui::announce_from(QString()) == Announce::SESSION, "unsaved: SESSION, the default");
+    for (Announce a : {Announce::OFF, Announce::SESSION, Announce::ALL})
+        check::is_true(gui::announce_from(gui::announce_name(a)) == a, "saved and read back: " + gui::announce_name(a).toStdString());
+    gui::SettingsDialog d(app::Args{}, {}, {}, false);
+    check::is_true(d.announce() == Announce::SESSION, "the dialog starts at the default");
+    d.set_announce(Announce::ALL);
+    check::is_true(d.announce() == Announce::ALL && d.findChild<QComboBox*>(QStringLiteral("announce"))->currentIndex() == 2,
+                   "and shows what it is given");
+}
+
 void test_settings_mnemonics() {
     check::current_step = "settings mnemonics";
     gui::SettingsDialog d(app::Args{}, {}, {}, false);
@@ -676,6 +707,8 @@ void test_window(const QTemporaryDir& dir) {
     if (!(link && mode && busy && log)) return;
     w.poll();
     check::equal(link->text().toStdString(), std::string("Not listening"), "link idle at start");
+    check::equal(busy->accessibleName().toStdString(), std::string("BUSY: off"), "a lamp's state is in its accessible name");
+    check::equal(w.findChild<QLabel*>(QStringLiteral("ptt"))->accessibleName().toStdString(), std::string("TX: off"), "TX's too");
     auto* dial = w.findChild<QLabel*>(QStringLiteral("dial"));
     check::is_true(dial && dial->isHidden(), "no dial frequency unless the rig is polled");
     // monitoring on before the CQ arrives (after a second of silence), its window still closed
@@ -1037,6 +1070,7 @@ int main(int argc, char** argv) {
     test_config_file(dir);
     test_noise_rule_slider();
     test_settings_mnemonics();
+    test_announcements();
     test_colors();
     test_decoder_effort();
     test_settings_fit_small_screen();

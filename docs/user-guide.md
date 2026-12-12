@@ -566,6 +566,7 @@ The web UI's Settings tab has the same fields on one page:
 - **Mid-burst BUSY**: detects ongoing Data2G transmissions whose start was missed, lights BUSY and holds KISS broadcasts. Leave on; turn it off if passband interference keeps BUSY stuck on.<!-- FM, unhide when it ships: It is off by default on FM, where it hasn't been tested yet. -->
 - **Decoder effort**: how hard the error-correction decoder works on each burst before giving up. Higher values recover slightly more in deep fades and take longer on bursts that fail anyway. The default is 25. On a slow machine such as a Raspberry Pi 4, try 15 or 20.
 - **CW ID**: adds a Morse ID (`DE` and your callsign, on 1500 Hz) to the normal ID bursts, or sends it in their place. The box beside it sets the speed, from 15 to 40 words per minute.
+- **Screen reader announcements** (GUI only): what a screen reader is told as it happens. **Session and errors**, the default, announces changes of the Link state and the modem stopping. **Session, errors, BUSY and TX** adds the BUSY and TX lamps going on and off, which happens every turn. **Off** announces nothing. Whatever you choose, the BUSY and TX lamps report their state ("TX: on") when your screen reader reads them.
 
 ### Session
 

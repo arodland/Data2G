@@ -145,7 +145,8 @@ private:
     std::deque<monitor::Dump> dumps_;
 };
 
-MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent) : QMainWindow(parent), store_(store) {
+MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent)
+    : QMainWindow(parent), store_(store), announce_level_(announce_from(store.value(QStringLiteral("gui/announce")).toString())) {
     setWindowTitle(config::PROFILE == "hf" ? tr("Data2G") : tr("Data2G FM"));
     build_menu();
     auto* central = new QWidget;
@@ -378,6 +379,10 @@ void MainWindow::restart(const app::Args& args) {
 
 void MainWindow::set_lamp(QLabel* lamp, bool lit, const QColor& color) {
     lamp->setProperty("lit", lit);
+    // Its state in its name, so a screen reader can look a lamp up whenever,
+    // announcements of it on or off. Set only on a change: each set is an event.
+    const QString name = lit ? tr("%1: on").arg(lamp->text()) : tr("%1: off").arg(lamp->text());
+    if (lamp->accessibleName() != name) lamp->setAccessibleName(name);
     lamp->setStyleSheet(lit ? QStringLiteral("QLabel { background: %1; color: black; border-radius: 3px; padding: 2px; }").arg(color.name())
                             : QStringLiteral("QLabel { color: %1; border: 1px solid %1; border-radius: 3px; padding: 2px; }").arg(colors::lamp_off().name()));
 }
@@ -389,6 +394,23 @@ void MainWindow::announce(const QString& text) {
     event.setPoliteness(QAccessible::AnnouncementPoliteness::Polite);
     QAccessible::updateAccessibility(&event);
 #endif
+}
+
+QString MainWindow::news(const Said& was, const Said& now, Announce level, const QString& error) {
+    if (!was.polled || level == Announce::OFF) return {};  // the first poll only sets the baseline
+    QStringList n;
+    if (was.running && !now.running) n << tr("The modem stopped: %1").arg(error);
+    if (now.link != was.link) n << now.link;
+    if (level == Announce::ALL) {
+        if (now.busy != was.busy) n << (now.busy ? tr("BUSY on") : tr("BUSY off"));
+        if (now.tx != was.tx) n << (now.tx ? tr("TX on") : tr("TX off"));
+    }
+    return n.join(QStringLiteral(". "));
+}
+
+void MainWindow::set_announce(Announce a) {
+    announce_level_ = a;
+    store_.setValue(QStringLiteral("gui/announce"), announce_name(a));
 }
 
 void MainWindow::poll() {
@@ -454,17 +476,9 @@ void MainWindow::poll() {
                                  ? QStringLiteral("color: %1").arg(colors::error(colors::dark_background(palette())).name())
                                  : QString());
 
-    // Screen readers hear what changed since the last poll, in one sentence
-    // or a few; nothing on the first poll, which only sets the baseline.
+    // Screen readers hear what changed since the last poll, as the operator chose.
     const Said now_said{true, s.running(), s.busy(), s.ptt(), link_->text()};
-    if (said_.polled) {
-        QStringList news;
-        if (said_.running && !now_said.running) news << tr("The modem stopped: %1").arg(error_);
-        if (now_said.link != said_.link) news << now_said.link;
-        if (now_said.busy != said_.busy) news << (now_said.busy ? tr("BUSY on") : tr("BUSY off"));
-        if (now_said.tx != said_.tx) news << (now_said.tx ? tr("TX on") : tr("TX off"));
-        if (!news.isEmpty()) announce(news.join(QStringLiteral(". ")));
-    }
+    if (const QString n = news(said_, now_said, announce_level_, error_); !n.isEmpty()) announce(n);
     said_ = now_said;
 
     if (auto c = s.take_constellation()) constellation_->set(std::move(*c));
@@ -527,7 +541,9 @@ void MainWindow::open_settings() {
         app::log_line(app::ERROR, e.what());
     }
     SettingsDialog d(station_->args(), inputs, outputs, station_->running(), this);
+    d.set_announce(announce_level_);
     if (d.exec() != QDialog::Accepted) return;
+    set_announce(d.announce());
     app::Args a = station_->args();
     d.apply_to(a);
     save_settings(store_, a);

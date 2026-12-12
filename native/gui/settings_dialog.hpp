@@ -7,7 +7,8 @@
 // substring: indices renumber when a USB card comes or goes.
 //
 // The Station tab also sets data2g-web's password (app/web_password.hpp),
-// saved on OK when one is typed.
+// saved on OK when one is typed, and the GUI's own screen reader
+// announcements (Announce), which the main window saves: not an Arg.
 //
 // The Rig tab picks the radio interface first: a sound card, or TCI; only
 // that interface's settings show. With a sound card, CAT and PTT are two
@@ -26,6 +27,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QString;
 class QDoubleSpinBox;
 class QFormLayout;
 class QGroupBox;
@@ -37,6 +39,15 @@ class QSlider;
 class QSpinBox;
 
 namespace data2g::gui {
+
+// How much the main window tells screen readers unprompted
+// (docs/ui-guidelines.md section 3). Screen readers have no switch for one
+// app's announcements, so the app has one. SESSION: the link state and the
+// modem stopping, which are rare. ALL adds BUSY and TX, which change every
+// turn. Saved as "off", "session", "all".
+enum class Announce { OFF, SESSION, ALL };
+Announce announce_from(const QString& saved);  // anything else: SESSION, the default
+QString announce_name(Announce a);
 
 // app/settings.hpp's, under the GUI's names too.
 using app::load_settings;
@@ -52,6 +63,8 @@ public:
     SettingsDialog(const app::Args& a, const QStringList& inputs, const QStringList& outputs, bool running = false,
                    QWidget* parent = nullptr);
     void apply_to(app::Args& a) const;
+    void set_announce(Announce a);  // the main window's, shown on the Station tab
+    Announce announce() const;
 
 private:
     QWidget* rig_tab(const app::Args& a, const QStringList& inputs, const QStringList& outputs);
@@ -65,6 +78,7 @@ private:
     void test_rig(bool key_ptt);
     void fill_cm108(const QString& current);
 
+    QComboBox* announce_;  // Announce, in its order
     app::Args base_;  // what apply_to keeps for fields the dialog doesn't show
     QWidget *serial_row_, *serial_row2_, *lines_row_, *hamlib_row_, *cm108_row_;
     QLabel *dtr_label_, *rts_label_;

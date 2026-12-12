@@ -152,10 +152,17 @@ mouse. A modem that only sighted mouse users can run keeps them off the air.
   from them (receive level, CLIP, mode) is also available as text.
 - Announce changes that matter, politely and rarely: link state, BUSY on and
   off, TX on and off, the modem stopping, errors. Use `aria-live="polite"` on
-  the web, `QAccessibleEvent` on desktop and `Accessible.announce()` on
-  Android. Don't announce every burst or every counter tick. A screen-reader
-  user should be able to follow a contact without being interrupted every
-  second.
+  the web, `QAccessibleAnnouncementEvent` (Qt 6.8) on desktop and
+  `Accessible.announce()` on Android. Don't announce every burst or every
+  counter tick. A screen-reader user should be able to follow a contact
+  without being interrupted every second.
+- Let the operator choose how much is announced. Screen readers have no
+  switch for one app's announcements, so the app needs its own: **Screen
+  reader announcements**, with Off; Session and errors (the default); and
+  Session, errors, BUSY and TX. BUSY and TX change every turn, so they are
+  off by default.
+- Put a lamp's state in its accessible name ("TX: on", "BUSY: off"), so a
+  screen-reader user can check it at any time, whatever is announced.
 - Tables have header cells (`<th>`, `QTableWidget` headers) so each cell is read
   with its column name.
 

@@ -240,6 +240,12 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     tx_path_->setToolTip(tr("The radio's TX audio path, on the FM profile. Mic: the mic input (pre-emphasis and the radio's limiter); the top modes go out quieter. Flat: a 9600 data port; a fixed tilt and no clipping. Mic is safe on either; flat on a mic input overdrives the limiter."));
     station->addRow(tr("TX audio path"), tx_path_);
     station->addRow(QString(), hint("tx_path_hint", tr("FM only. Flat for a 9600 or data port, Mic for a microphone input.")));
+    announce_ = new QComboBox;  // Announce, in order; the GUI's own, so last in the group
+    announce_->setObjectName(QStringLiteral("announce"));
+    announce_->addItems({tr("Off"), tr("Session and errors"), tr("Session, errors, BUSY and TX")});
+    announce_->setCurrentIndex(static_cast<int>(Announce::SESSION));
+    station->addRow(tr("Screen reader announcements"), announce_);
+    station->addRow(QString(), hint("announce_hint", tr("What a screen reader is told as it happens. BUSY and TX change every turn.")));
 
     // The noise rule's weight, 0.00-1.50 in 0.01 steps: a detent at the
     // default (1.00) while dragging; 0 is off.
@@ -383,6 +389,23 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     note();
     if (const QScreen* s = screen()) resize(sizeHint().boundedTo(s->availableGeometry().size() * 0.9));
 }
+
+Announce announce_from(const QString& saved) {
+    if (saved == QLatin1String("off")) return Announce::OFF;
+    if (saved == QLatin1String("all")) return Announce::ALL;
+    return Announce::SESSION;
+}
+
+QString announce_name(Announce a) {
+    switch (a) {
+        case Announce::OFF: return QStringLiteral("off");
+        case Announce::ALL: return QStringLiteral("all");
+        default: return QStringLiteral("session");
+    }
+}
+
+void SettingsDialog::set_announce(Announce a) { announce_->setCurrentIndex(static_cast<int>(a)); }
+Announce SettingsDialog::announce() const { return static_cast<Announce>(announce_->currentIndex()); }
 
 // SSTVAE's Rig tab (gui/settings_dialog.cpp rig_tab), in a plain form.
 QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, const QStringList& outputs) {
