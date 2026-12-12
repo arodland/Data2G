@@ -40,6 +40,8 @@ using Spec = config::Submode;
 inline int spread_group(const Spec& s) {
     return config::SPREAD_WINDOW && s.frames_per_cw ? std::max(1, config::SPREAD_WINDOW / s.frames_per_cw) : 0;
 }
+// codes.spread_cells: the band's data cells per symbol, spread's rotation (config::CELL_ROTATE, #474).
+inline int spread_cells(const Spec& s) { return config::CELL_ROTATE ? waveform::band(s.band).nc() : 0; }
 
 double header_min_score(std::string_view band);  // HEADER_MIN_SCORE[band]; throws std::out_of_range
 double pilot_noise(std::string_view band);       // PILOT_NOISE[band]

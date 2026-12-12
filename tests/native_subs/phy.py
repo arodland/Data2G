@@ -9,7 +9,7 @@ def substitutions(native):
     phy.DD when made, and its store stays the caller's dict."""
     import time
 
-    from data2g import codes, kisslink, modem
+    from data2g import codes, config, kisslink, modem
     from data2g.arq import modes
     from data2g.arq import phy as PHY
 
@@ -21,8 +21,10 @@ def substitutions(native):
     watched = ("decode_raw", "decode_buffer", "decode_buffer_raw", "decode_posterior", "decode_llrs", "payloads", "check", "combine", "flip",
                "encode", "encode_info", "descramble")
 
+    rotate0 = config.CELL_ROTATE  # native's is compiled in: a test that clears it (protocol < 16) stays in Python
+
     def own(spec):
-        return modes.MODES.get(spec.name) == spec
+        return modes.MODES.get(spec.name) == spec and config.CELL_ROTATE == rotate0
 
     def substituted(f):  # the codes provider's, not a test's patch
         return getattr(f, "__module__", None) == f"{__package__}.codes"
@@ -80,7 +82,7 @@ def substitutions(native):
     def tx_audio(burst, tx_path=None, level=None):
         # tx_path None: Python's station setting (modem.TX_PATH), as the modulate substitution reads it
         return (P.tx_audio(burst, tx_path or modem.TX_PATH, level) if burst.submode in modes.MODES
-                else py_tx(burst, tx_path=tx_path, level=level))
+                and config.CELL_ROTATE == rotate0 else py_tx(burst, tx_path=tx_path, level=level))
 
     def full_scale(x, burst=None):
         return P.full_scale(x, burst) if burst is None or burst.submode in modes.MODES else py_full(x, burst)

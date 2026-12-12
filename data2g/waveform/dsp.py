@@ -6,6 +6,7 @@
 - tx_condition: envelope clip and filter, the last TX step (modem's OFDM
   bursts, cpm.bandpass).
 - analytic: the TX side's analytic signal, in overlap-save blocks.
+- limiter_gain: arq.phy.full_scale's smooth look-ahead limiter.
 - papr_db: envelope peak-to-average, for tests and studies.
 - envelope (TX: analytic's), active_power (exact): Python only, for the
   channel simulator (hfchannel's SNRs) and arq/phy.peak_db (frozen into
@@ -16,9 +17,10 @@ from math import gcd
 from typing import Sequence
 
 import numpy as np
-from scipy import signal
+from scipy import ndimage, signal
 
-from ..config import ANALYTIC_MARGIN, ANALYTIC_MIN, ANALYTIC_SEG, CLIP_OVERSHOOT, FS, FCENTER, TX_BANDPASS, TX_FILTER_TAPS
+from ..config import (ANALYTIC_MARGIN, ANALYTIC_MIN, ANALYTIC_SEG, CLIP_OVERSHOOT, FS, FCENTER, TX_BANDPASS, TX_FILTER_TAPS,
+                      TX_LIMITER_HALF, TX_LIMITER_TARGET)
 
 # The heterodyne is exactly periodic: FCENTER/FS reduces to 3/16, so
 # there are only 16 distinct phasors, and `n` never has to reach exp()
@@ -155,6 +157,18 @@ def analytic(x: np.ndarray) -> np.ndarray:
 def envelope(x: np.ndarray) -> np.ndarray:
     """Real passband audio's envelope as the TX chain sees it, |analytic(x)|."""
     return np.abs(analytic(x))
+
+
+def limiter_gain(env: np.ndarray, half: int = TX_LIMITER_HALF, target: float = TX_LIMITER_TARGET) -> np.ndarray:
+    """arq.phy.full_scale's limiter: a smooth gain that holds an envelope at `target`. The dip a sample
+    needs, 1 - min(1, target / env), as a running max over +-2 `half`, then two +-`half` boxcars (edges
+    held: scipy.ndimage's "nearest"). Each boxcar window lies inside the max's window at the sample, so
+    the gain is never above what the sample needs. Where nothing is over the target: exactly 1."""
+    d = 1.0 - np.minimum(1.0, target / np.maximum(env, 1e-12))
+    d = ndimage.maximum_filter1d(d, 4 * half + 1, mode="nearest")
+    d = ndimage.uniform_filter1d(d, 2 * half + 1, mode="nearest")
+    d = ndimage.uniform_filter1d(d, 2 * half + 1, mode="nearest")
+    return 1.0 - d
 
 
 def active_power(x: np.ndarray) -> float:

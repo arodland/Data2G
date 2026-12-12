@@ -14,7 +14,9 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "config/config.hpp"
@@ -124,16 +126,75 @@ std::vector<double> flip(const Spec& s, int index, int rv = 0);
 // symbol's likelihoods permuted (codes.plain).
 std::vector<double> plain(const Spec& s, std::span<const double> soft, int index, int rv = 0);
 
+// codes._group_order: the g residues' order in group `group` of blocks, Fisher-Yates on splitmix64 seeded with
+// (n_cw, nc, group).
+inline std::vector<std::size_t> group_order(int n_cw, int nc, int g, std::uint64_t group) {
+    std::vector<std::size_t> order(static_cast<std::size_t>(g));
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::uint64_t state = (static_cast<std::uint64_t>(n_cw) << 32) | (static_cast<std::uint64_t>(nc) << 16) | group;
+    for (std::size_t i = order.size() - 1; i > 0; --i) {
+        state += 0x9E3779B97F4A7C15ULL;
+        std::uint64_t z = state;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+        z ^= z >> 31;
+        std::swap(order[i], order[static_cast<std::size_t>(z % (i + 1))]);
+    }
+    return order;
+}
+
+// codes.cell_shifts: carriers symbol t's cells move up by in spread, for g = gcd(n_cw, nc) > 1: block
+// (t * g) / n_cw, each group of g blocks the g residues once in group_order's order, plus g times the group;
+// empty for g = 1 (or nc 0: no carriers), where dealing alone puts every codeword on every carrier (#474).
+inline std::vector<std::size_t> cell_shifts(int n_cw, int nc, std::size_t n_sym) {
+    if (nc <= 0) return {};
+    int g = n_cw, b = nc;
+    while (b) g = std::exchange(b, g % b);
+    if (g <= 1) return {};
+    const auto G = static_cast<std::size_t>(g), C = static_cast<std::size_t>(nc);
+    std::vector<std::size_t> r(n_sym);
+    std::size_t cached = SIZE_MAX;
+    std::vector<std::size_t> order;
+    for (std::size_t t = 0; t < n_sym; ++t) {
+        const std::size_t blk = t * G / static_cast<std::size_t>(n_cw), grp = blk / G;
+        if (grp != cached) order = group_order(n_cw, nc, g, grp), cached = grp;
+        r[t] = (order[blk % G] + G * grp) % C;
+    }
+    return r;
+}
+
+namespace detail {
+// burst-order m-bit cells, each symbol's nc rotated by cell_shifts (`inverse`: back): codes._rotate
+template <typename T>
+void rotate_cells(std::vector<T>& x, int n_cw, int m, int nc, bool inverse) {
+    if (nc <= 0) return;
+    const std::size_t cells = x.size() / static_cast<std::size_t>(m), C = static_cast<std::size_t>(nc);
+    const auto r = cell_shifts(n_cw, nc, cells / C);
+    if (r.empty()) return;
+    if (cells % C) throw std::invalid_argument("spread: cells not whole symbols");
+    std::vector<T> out(x.size());
+    for (std::size_t t = 0; t < r.size(); ++t)
+        for (std::size_t p = 0; p < C; ++p) {
+            const std::size_t src = inverse ? (p + r[t]) % C : (p + C - r[t]) % C;  // out[t, p] = in[t, src]
+            std::copy_n(x.begin() + static_cast<std::ptrdiff_t>((t * C + src) * m), m,
+                        out.begin() + static_cast<std::ptrdiff_t>((t * C + p) * m));
+        }
+    x.swap(out);
+}
+}  // namespace detail
+
 // (n_cw, n) row-major -> burst order, every codeword's m-bit symbols dealt round-robin. `group` > 0
 // (codes.spread's): codewords dealt in consecutive groups of that many, each over its own stretch of the burst.
+// `nc` > 0 (an OFDM band's data cells per symbol, modem::spread_cells): each symbol's cells rotated
+// (cell_shifts), so every codeword lands on every carrier.
 template <typename T>
-std::vector<T> spread(std::span<const T> coded, int n_cw, int m, int group = 0) {
+std::vector<T> spread(std::span<const T> coded, int n_cw, int m, int group = 0, int nc = 0) {
     const std::size_t n = coded.size() / n_cw, syms = n / m;
     std::vector<T> out(coded.size());
     if (group > 0 && group < n_cw) {
         for (int a = 0; a < n_cw; a += group) {
             const int g = std::min(group, n_cw - a);
-            const auto part = spread<T>(coded.subspan(a * n, g * n), g, m);
+            const auto part = spread<T>(coded.subspan(a * n, g * n), g, m, 0, nc);
             std::copy(part.begin(), part.end(), out.begin() + static_cast<std::ptrdiff_t>(a * n));
         }
         return out;
@@ -141,24 +202,27 @@ std::vector<T> spread(std::span<const T> coded, int n_cw, int m, int group = 0) 
     for (int c = 0; c < n_cw; ++c)
         for (std::size_t j = 0; j < syms; ++j)
             for (int b = 0; b < m; ++b) out[(j * n_cw + c) * m + b] = coded[c * n + j * m + b];
+    detail::rotate_cells(out, n_cw, m, nc, false);
     return out;
 }
 
 template <typename T>
-std::vector<T> despread(std::span<const T> x, int n_cw, int m, int group = 0) {
+std::vector<T> despread(std::span<const T> x, int n_cw, int m, int group = 0, int nc = 0) {
     const std::size_t n = x.size() / n_cw, syms = n / m;
     std::vector<T> out(x.size());
     if (group > 0 && group < n_cw) {
         for (int a = 0; a < n_cw; a += group) {
             const int g = std::min(group, n_cw - a);
-            const auto part = despread<T>(x.subspan(a * n, g * n), g, m);
+            const auto part = despread<T>(x.subspan(a * n, g * n), g, m, 0, nc);
             std::copy(part.begin(), part.end(), out.begin() + static_cast<std::ptrdiff_t>(a * n));
         }
         return out;
     }
+    std::vector<T> in(x.begin(), x.end());
+    detail::rotate_cells(in, n_cw, m, nc, true);
     for (int c = 0; c < n_cw; ++c)
         for (std::size_t j = 0; j < syms; ++j)
-            for (int b = 0; b < m; ++b) out[c * n + j * m + b] = x[(j * n_cw + c) * m + b];
+            for (int b = 0; b < m; ++b) out[c * n + j * m + b] = in[(j * n_cw + c) * m + b];
     return out;
 }
 

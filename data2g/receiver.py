@@ -193,11 +193,17 @@ class ReplySlot:
     def __init__(self):
         self.gaps: deque = deque(maxlen=self.GAPS)
         self.cfo: float | None = None
+        # the peer may hold its reply to my last burst this long by design (session.REPLY_HOLD_S,
+        # set by whoever sends): the windows reach that much later, and heard() learns a start
+        # nearer the median plus `late` than the median less it
+        self.late = 0.0
 
     def heard(self, gap_s: float | None, cfo: float | None):
         """A burst from the peer started gap_s after my burst ended (None:
         not a reply to one), its CFO."""
         if gap_s is not None and 0.0 <= gap_s < self.MAX_GAP_S:
+            if self.late and self.gaps and gap_s - float(np.median(self.gaps)) > self.late / 2:
+                gap_s -= self.late
             self.gaps.append(gap_s)
         if cfo is not None:
             self.cfo = cfo
@@ -208,7 +214,7 @@ class ReplySlot:
         if not self.gaps or self.cfo is None:
             return None
         g = float(np.median(self.gaps))
-        return tx_end + g - self.TOL_S, tx_end + g + self.TOL_S
+        return tx_end + g - self.TOL_S, tx_end + g + self.TOL_S + self.late
 
     def nod_window(self, tx_end: float) -> tuple[float, float] | None:
         """window() for a nod (docs/arq.md §3b): NOD_HALF_S either side of
@@ -222,7 +228,7 @@ class ReplySlot:
         if not self.gaps or self.cfo is None:
             return None
         g = float(np.median(self.gaps))
-        return tx_end + g - self.NOD_HALF_S, tx_end + g + self.NOD_HALF_S
+        return tx_end + g - self.NOD_HALF_S, tx_end + g + self.NOD_HALF_S + self.late
 
 
 class NoiseProfile:

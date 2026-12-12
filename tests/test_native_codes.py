@@ -73,6 +73,13 @@ def test_spread(native, py):
                 np.testing.assert_array_equal(s, py.spread(x, m, group).reshape(2, -1))
                 np.testing.assert_array_equal(native.codes.despread(s, n_cw, m, group),
                                               py.despread(s, n_cw, m, group).reshape(2, -1))
+    for n_cw, N, m, nc, group in ((4, 36, 2, 6, 0), (9, 24, 4, 6, 0), (8, 72, 2, 6, 4), (5, 18, 6, 3, 0),
+                                  (8, 240, 2, 48, 0), (16, 120, 2, 48, 0), (40, 96, 2, 48, 0)):  # several groups
+        x = rng.integers(0, 2, (2, n_cw, N)).astype(np.float64)  # spread's cell rotation (#474)
+        s = native.codes.spread(x.reshape(2, -1), n_cw, m, group, nc)
+        np.testing.assert_array_equal(s, py.spread(x, m, group, nc).reshape(2, -1))
+        np.testing.assert_array_equal(native.codes.despread(s, n_cw, m, group, nc),
+                                      py.despread(s, n_cw, m, group, nc).reshape(2, -1))
 
 
 def _noisy(spec, coded, rng, sigmas):

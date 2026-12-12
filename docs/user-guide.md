@@ -213,7 +213,7 @@ Start with **Radio interface**. The most common configuration is **Sound card**.
 - **Input**: the sound device that carries the radio's receive audio.
 - **Output**: the sound device that feeds the radio's transmit audio.
 - **Sample rate**: leave it at 48000 unless your device needs something else.
-- **Output volume**: Data2G's transmit level in dB, at most 0. At 0 dB, the loudest peak a mode can produce is at the sound card's full scale, so a transmission's own peak sits at or up to about 0.6 dB under it (the level is set before the burst is built). Lower it to bring your radio's drive down, or if your sound card distorts when driven to full scale.
+- **Output volume**: Data2G's transmit level in dB, at most 0. At 0 dB, a transmission's peaks are held at the sound card's full scale: the level is set before the burst is built, and a smooth limiter trims the few peaks that would go past it. A short burst can sit a little under (rarely more than 0.3 dB). Lower it to bring your radio's drive down, or if your sound card distorts when driven to full scale.
 
 For a radio with a built-in USB sound card, both devices usually have "USB Audio" in their names. Pick the radio's device for both, not your computer's speakers and microphone.
 
@@ -665,6 +665,7 @@ The first line of each entry is the time, the submode, the number of codewords, 
 | `ID call` | A station identifying. |
 | `CQ call` | A station calling CQ. |
 | `BCAST "group"` | Broadcast packets, with the group they were sent to and how many arrived. |
+| `BCAST "group": a newer format, not read` | Broadcast packets for that group from a newer version of Data2G than this one. This version can tell who they are for, but not read them. |
 | `unidentified` | Nothing in the burst could be checked. Either none of it decoded, or it belongs to a session whose start the monitor didn't hear. |
 | `header only: burst lost` | The start of a burst was detected and the rest was not received. |
 

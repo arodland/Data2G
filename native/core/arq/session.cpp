@@ -173,7 +173,8 @@ void Session::write(ByteView data) {
         coalesce_until.reset();
     }
     if (build_at) {
-        build_at = coalesce_until ? *coalesce_until : -INF;  // an idle poll due: send it now (or at the hold's end), with the data
+        const double at = coalesce_until ? *coalesce_until : -INF;  // an idle poll due: send it now (or at the hold's end), with the data
+        build_at = hold ? std::min(at, *build_at) : at;  // a held reply: never later
         idle_wait = 0.0;
     }
 }
@@ -207,8 +208,10 @@ TxBurstPtr Session::poll(double now) {
     }
     if (build_at && now >= *build_at && state == SessionState::CONNECTED) {
         build_at.reset();
+        const bool held = hold;
+        hold = false;
         if (!disc(now)) {
-            queue(station->build(), now);
+            queue(station->build(true, held), now);
             station->answered();
         }
     }
@@ -338,6 +341,7 @@ void Session::on_rx(RxBurst& rx, double now) {
     const size_t undrained = st->rx.out.size();
     const bool limbo = st->tx.limbo.has_value();
     if (!st->handle(rx)) return;  // not ours, or unreadable: stay silent (§3)
+    if (rx.is_nod()) policy->observe_nod(now);  // the engine measures every other burst (Policy::observe)
     rx_mode = rx.submode();
     if (follow_start) {  // the callee, connected in the robust mode: as the caller started (robust_start)
         follow_start = false;
@@ -353,27 +357,34 @@ void Session::on_rx(RxBurst& rx, double now) {
     const bool settled = limbo && !st->tx.limbo;
     if (!st->rx.out.empty() || st->last_rx_data || st->tx.pending()) last_data = now;
     if (disc(now)) return;
+    const bool recovery = st->peer_reply_lost || st->peer_abandon || st->recovering();
+    const bool answer_due = st->rx.out.size() > undrained && st->peer_drained() && !st->tx.pending()
+                            && pending_write.empty() && !recovery;  // REPLY_HOLD_S
+    if (hold && !(answer_due || settled || recovery)) return;  // another burst while I hold a reply: the hold stands
     if (!master()) {
-        if (settled || (st->rx.out.size() > undrained && st->peer_drained && !st->tx.pending() && pending_write.empty())) {
+        if (settled || answer_due) {
             build_at = now + REPLY_HOLD_S;  // poll() builds it; write() brings it forward
+            hold = true;
         } else {
             build_at.reset();
+            hold = false;
             queue(st->build(true, true), now);  // a direct reply: where the peer looks for a nod
             st->answered();
         }
         return;
     }
     // the caller: go on now, or after an idle backoff when neither side has data
-    const bool woke = build_at.has_value();
+    const bool woke = build_at.has_value() && !hold;
     build_at.reset();
+    hold = false;
     // the peer's reply was lost: it may hold data I never heard of. An
     // abandon re-sliced data the peer holds, maybe in a control-only
     // (escalated) burst: idling would leave it to wake me ~5 s later. The same in a recovery (link.Station.recovering)
-    const bool busy = st->tx.pending() || st->last_rx_data || !pending_write.empty() || woke || st->peer_reply_lost
-                      || st->peer_abandon || st->recovering();
-    if (busy && settled) {
+    const bool busy = st->tx.pending() || st->last_rx_data || !pending_write.empty() || woke || recovery;
+    if (answer_due || (busy && settled)) {
         idle_wait = 0.0;
         build_at = now + REPLY_HOLD_S;  // poll() builds it; write() brings it forward
+        hold = true;
     } else if (busy) {
         idle_wait = 0.0;
         queue(st->build(true, true), now);  // a direct reply: where the peer looks for a nod
@@ -470,6 +481,7 @@ std::optional<double> Session::wake_time() {
 
 void Session::close(const std::string& why, TxBurstPtr final_burst, double now) {
     build_at.reset();
+    hold = false;
     if (state != SessionState::CLOSED) {
         events.push_back("DISCONNECTED " + why);
         if (station) log_stats("session", std::max(now, now_), connected_at, {});

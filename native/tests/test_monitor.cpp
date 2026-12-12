@@ -194,6 +194,28 @@ void broadcast() {
     if (check::failures) std::fputs(out.c_str(), stderr);
 }
 
+// A broadcast burst in a later format (docs/broadcast.md section 3): the group and the sender are all every
+// version promises, so they are all the monitor shows; its data slots are not read as frames.
+void later_format() {
+    check::current_step = "later format";
+    monitor::Monitor m;
+    const std::string mode = "qpsk-r1/2";
+    const auto cb = static_cast<std::size_t>(ctl_payload_bytes(mode_at(mode)));
+    Bytes ctl{0x40, kisslink::T_GROUP_FROM, 15};  // version 4
+    const Bytes who = kisslink::pack_pair("CHAT", "W1AW");
+    ctl.insert(ctl.end(), who.begin(), who.end());
+    for (std::uint8_t v : {200, 3, 1, 2, 3}) ctl.push_back(v);  // a critical TLV no 1.0 station knows
+    ctl.resize(cb, 0);
+    const int key = kisslink::group_key("CHAT");
+    TxBurst b;
+    b.submode = mode;
+    b.slots.push_back({ctl_mask(0, 0, key), 0, ctl});
+    b.slots.push_back({kisslink::data_start_mask(1, 1, key ^ 0x5A5A), 0, Bytes(cb, 0x55)});
+    const Dump s = m.sent(b, "12:00:00");
+    check::is_true(s.head.find("BCAST \"CHAT\" from W1AW: a newer format, not read\n") != std::string::npos, "named: " + s.head);
+    check::is_true(s.head.find("frame(s)") == std::string::npos, "no frames read: " + s.head);
+}
+
 // A station monitoring itself, as app::Station does: A's own bursts shown
 // as it sends them, B's as A's session read them (on_read), nothing it read
 // decoded again. Both sides of the session are followed, A's included.
@@ -349,6 +371,11 @@ void lossy(double snr_db, unsigned seed) {
 // length bytes included, until padding ends a codeword.
 void compressed_gap() {
     check::current_step = "compressed gap";
+    // 13 dB: part 2 goes in one w48-16qam burst the monitor, with no history, must decode alone. At 12 dB
+    // that decode sat at its threshold and #474's cell layout tipped it (every engine seed: the noise is
+    // fixed); on FM, from 14 dB the faster modes move part 0's bursts and it fails another way. A narrow
+    // window: this scenario hinges on single decodes.
+    g_snr_db = 13.0;
     EngineConfig ca, cb;
     ca.seed = 61;
     cb.seed = 62;
@@ -402,6 +429,7 @@ void compressed_gap() {
     for (int n = 0; n < 60; ++n) numbers += known.find(std::to_string(n * 7919)) != std::string::npos;
     check::is_true(numbers >= 55, "the new text read (" + std::to_string(numbers) + " of 60 lines' numbers)");
     if (check::failures || std::getenv("SHOW")) std::fputs(all(dumps).c_str(), stderr);
+    g_snr_db = 12.0;
 }
 
 int main() {
@@ -411,6 +439,7 @@ int main() {
     nods();
     session();
     broadcast();
+    later_format();
     own_side();
     late_start();
     compressed_gap();

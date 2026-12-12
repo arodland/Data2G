@@ -1,6 +1,7 @@
 #include "arq/phy.hpp"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -19,6 +20,7 @@
 #include "arq/nod.hpp"
 #include "arq/probe.hpp"
 #include "equalizer/equalizer.hpp"
+#include "front/front.hpp"
 
 namespace data2g::arq {
 
@@ -171,8 +173,15 @@ std::vector<double> full_scale(std::vector<double> x, const TxBurst* burst) {
     }
     const double g = 1.0 / full_level(*burst);
     for (double& v : x) v *= g;
-    const auto z = waveform::analytic(x);  // the limiter (phy.py full_scale): no sample past full scale
-    for (std::size_t i = 0; i < x.size(); ++i) x[i] *= std::min(1.0, 1.0 / std::max(std::abs(z[i]), 1e-12));
+    const auto z = waveform::analytic(x);  // the limiter (phy.py full_scale): a smooth dip, then a sample clip
+    waveform::LimiterGain lim(x.size());
+    std::array<double, waveform::LimiterGain::MAX_PUSH> env;
+    for (std::size_t a = 0; a < x.size(); a += env.size()) {
+        const std::size_t len = std::min(env.size(), x.size() - a);
+        for (std::size_t t = 0; t < len; ++t) env[t] = std::abs(z[a + t]);
+        lim.push(std::span<const double>(env).first(len));
+        for (std::size_t i = lim.first(); i < lim.ready(); ++i) x[i] = std::clamp(x[i] * lim[i], -1.0, 1.0);
+    }
     return x;
 }
 
@@ -215,13 +224,25 @@ std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
         if (const auto info = modem::connect_header_for(md.ofdm->name))
             ch = config::connect_hash(burst.connect_callee, info->bits);
     return modem::tx_stream(
-        codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm)), *md.ofdm,
+        codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm),
+                                    modem::spread_cells(*md.ofdm)), *md.ofdm,
         ch, burst.front, gain);
+}
+
+bool has_front(const TxBurst& burst) {
+    const Mode& md = mode_at(burst.submode);
+    if (!front::enabled()) return false;
+    return md.is_cpm() ? front::is_light(md.cpm->grid) : burst.front;
 }
 
 double full_level(const TxBurst& burst) {
     const Mode& md = mode_at(burst.submode);
-    return md.is_cpm() ? cpm::full_level(*md.cpm, burst.cap) : modem::full_level(*md.ofdm);
+    double level = md.is_cpm() ? cpm::full_level(*md.cpm, burst.cap) : modem::full_level(*md.ofdm);
+    if (has_front(burst)) {  // the front just under the limiter's target: never trimmed
+        const double fl = md.is_cpm() ? cpm::front_level(*md.cpm, burst.cap) : modem::front_level(*md.ofdm);
+        level = std::max(level, fl / config::TX_LIMITER_TARGET);
+    }
+    return level;
 }
 
 std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std::optional<double> level) {
@@ -260,7 +281,8 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
         if (const auto info = modem::connect_header_for(md.ofdm->name))
             ch = config::connect_hash(burst.connect_callee, info->bits);
     auto x = modem::modulate_bits(
-        codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm)), *md.ofdm,
+        codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm),
+                                    modem::spread_cells(*md.ofdm)), *md.ofdm,
         tx_path, ch);
     if (burst.front) x = modem::with_front(std::move(x), *md.ofdm);
     const double g = level.value_or(burst.level);
@@ -392,7 +414,7 @@ Measured data_mer(const modem::Received& r, const std::map<int, std::vector<std:
         const std::size_t syms = static_cast<std::size_t>(r.n_cw) * per_slot;
         std::vector<std::size_t> seq(syms);
         std::iota(seq.begin(), seq.end(), std::size_t{0});
-        const auto all_cells = codes::despread<std::size_t>(seq, r.n_cw, 1, modem::spread_group(spec));
+        const auto all_cells = codes::despread<std::size_t>(seq, r.n_cw, 1, modem::spread_group(spec), modem::spread_cells(spec));
         const int bits_m = cst->m;
         for (const auto& [s, cbits] : coded_bits) {
             if (s < 0 || s >= r.n_cw || cbits.size() != static_cast<std::size_t>(spec.coded_bits)) continue;
@@ -1172,8 +1194,8 @@ ModemRx::Est ModemRx::dd_estimate() const {
         std::fill_n(have.begin() + static_cast<std::ptrdiff_t>(s * cb), cb, 1);
     }
     const int grp = modem::spread_group(spec);
-    const auto L = codes::spread<double>(llr, n_cw_, m, grp);
-    const auto K = codes::spread<std::uint8_t>(have, n_cw_, m, grp);
+    const auto L = codes::spread<double>(llr, n_cw_, m, grp, modem::spread_cells(spec));
+    const auto K = codes::spread<std::uint8_t>(have, n_cw_, m, grp, modem::spread_cells(spec));
     const std::size_t nc = R.raw.cols, rows = est.h.rows, n_sym = rows * nc;
     const double g = est.gain, p = est.p_sig;
     Mat<cd> z(rows, nc);

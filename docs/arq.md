@@ -277,8 +277,9 @@ everywhere (Python too) for A/B runs.
   keeps the peer's last values, so a control nods only if they equal my previous
   burst's (all three are absolute: a nod leaving an old size hint in force shrank every
   data burst at awgn -18 to one codeword). `T_DUPCTL` is carried as an absolute bit.
-- **Where.** Only as the session's direct reply, in the peer's expected slot (§3a
-  `ReplySlot.nod_window`: ±0.6 s about the last 8 gaps' median); the listener searches
+- **Where.** Only as the session's direct reply (a held one too, §6a), in the peer's
+  expected slot (§3a `ReplySlot.nod_window`: ±0.6 s about the last 8 gaps' median,
+  0.25 s more on the late side after a burst that said `drained`); the listener searches
   there after each of its bursts. On air (2026-11-12, KC2G -> K2CR) one station's TX lag
   (its burst's end to its rig back on receive) varied 0.2-1.3 s, its peer's reply gaps
   1.35-2.22 s: 11 of 21 nods fell outside the median ±0.15 s and 6 or more were missed,
@@ -296,6 +297,10 @@ everywhere (Python too) for A/B runs.
   nod. The callee can't use a skip: the master's polls take new seqs unanswered. After a
   lost nod my next 2^(n-1) bursts go in full (n nods lost in a row, at most
   `NOD_HOLD_MAX` 8); a heard one resets n. Stats `nod_heard`, `nod_lost`.
+- **What the listener learns.** A nod carries no receiver measurements: the engine has nothing
+  to give `policy.observe`, and the session calls `policy.observe_nod` instead. The gear
+  shifter's gap input keeps running from the last measured burst, as in its training rows.
+  Measured replies come back by the probe (§8, `NOD_PROBE_AFTER`).
 - **Why not polls.** A poll restates a burst its peer may not have heard, and then the
   peer cannot expand it (nor looks for it): at mpg -12, 35 of 66 poll nods went where
   the callee had missed that burst (each a further timeout), 30 were heard, 1 scored
@@ -672,17 +677,42 @@ without). So the last codeword of a write rides in the control's padding when it
     backoff that doubles with each send (0-1, 0-2, 0-4 s, ...: CSMA-like). At most 2
     sends per idle period, 6 with chat on. After that the caller's keepalive
     collects the data. Any burst from the caller cancels a wake.
-  - Reply hold: when a burst brings the callee's host data, carries `drained` (the
-    caller's buffer is empty), and the callee has nothing to send, the callee holds its
-    reply 250 ms (REPLY_HOLD_S). An interactive host's answer
+  - Reply hold: when a burst brings the callee's host data and its delivery reaches
+    where the caller said its queued data ended (the new data end of its last burst
+    with `drained`, `Station.peer_drained`), and the callee has nothing to send, the
+    callee holds its reply 250 ms (REPLY_HOLD_S). The burst that completes it may be a
+    resend, which says no `drained`; a `drained` burst that lost codewords is not
+    held for. An interactive host's answer
     (a BBS prompt) then rides the reply instead of waiting for a wake. A host write
     ends the hold (or starts the 100 ms coalesce, CHAT OFF). The reply stays a fresh
     build: the callee's receive state changes only on the caller's next burst. Bulk
     bursts don't carry `drained`, so they are answered at once. linksim winlink
     (40 paired seeds): sessions 11% shorter on awgn 10 and mpp 10, 4% on mpg 5; 0.5 s
     gained nothing over 0.25 s.
-  - The caller answers a burst that arrives while its idle poll waits at once, data
-    or not. It stays the only station that retries on a timeout, except for DISC.
+  - The caller holds its reply the same way: otherwise its host's answer waits for
+    the callee's control-only reply and another turn (in B2F, every proposal). Neither
+    station holds in a recovery (`reply lost`, an abandon, `recovering`). chat_probe
+    winlink, shift+cpm, 16 paired seeds (0-15), 900 s, PEP 5, against cc9c841: the
+    caller's answers to the callee's messages came 1.8 s sooner (median) on awgn 10,
+    -4 and mpp 0, 2.0 s on awgn -10, 2.6 s on mpp -3 and mpd -3. Every message, per-seed
+    mean +- SE: awgn 10 +0.03 +-0.18 s (6 seeds better, 10 worse), awgn -4 -0.73 +-0.15
+    (16/0), awgn -10 +2.83 +-0.94 (4/11), mpp 0 +0.05 +-0.62 (9/7), mpp -3 -0.33 +-1.27
+    (7/9), mpd -3 -2.30 +-0.65 (13/3; sessions done 15.7 +-4.1 s sooner, 11/1). Waiting
+    for the drained end (above) was worth 0.2-1.4 s a message on awgn 10 and the fading
+    cells. What still costs: data that rides a held reply goes without the control-only
+    exchange that came first, and the shifter then settles on other modes (awgn -10:
+    the callee acks a long transfer in 2.6 s CPM nods instead of 1.1 s n10-ack-4f;
+    awgn 10: the data goes in a rate that loses codewords).
+  - While a reply is held (`Session._hold`) the air is not free (`idle()`: no
+    broadcast burst goes ahead of it), a host write brings it forward but never later
+    than the hold's end, and another burst heard leaves the hold standing. With no
+    write it goes as a direct reply would: a nod where it can.
+  - After a burst that carried data toward its own drained end (`Station.sent_drained`,
+    while connected), its sender looks 250 ms further for the reply (`ReplySlot.late`: the expected slot,
+    §3a, and the nod search, §3b), and learns a start nearer the median plus 250 ms
+    than the median less those 250 ms.
+  - Otherwise the caller answers a burst that arrives while its idle poll waits at
+    once, data or not. It stays the only station that retries on a timeout, except for DISC.
   - The caller also answers at once a burst carrying `reply lost` or an abandon. The
     callee holds data either way, and an escalated answer can be control only: idling
     would leave it to a wake about 5 s later.
@@ -983,6 +1013,22 @@ As built (data2g/arq/policy.py):
     (1.5, 7/2); `mpd -6/0/+8` +1.2..+1.5%; steady `awgn -8..+8` and floor `mpp/mpd -10`
     +0.0% (no cell negative).
 
+- **Nod probe (`NOD_PROBE_AFTER`, issue #460).** A CPM reply recommendation the peer nods
+  in brings back no measurement to revisit it. Measured in a CPM band, the shifter recommends
+  the fsk32r62 reply where the same reading in an OFDM band gives ack-4f. One CPM data burst
+  measured before a long burst of mine could set nods (2.9 s a turn against 1.4 s) for the
+  rest of the session, with the gap input growing to 105-374 s. After `NOD_PROBE_AFTER` (3)
+  nods since the last measured burst, a CPM reply recommendation becomes the cheapest
+  non-CPM one. A nod after that (the probe brought no measurement) doubles the count before
+  the next probe, and a measured burst resets it.
+  - Measured: `scripts/chat_probe.py` winlink, `shift+cpm`, PEP 5, 16 paired seeds × 900 s,
+    six cells (awgn +10/−4/−10, mpp 0/−3, mpd −3), mean per-message latency change ± SE over
+    seeds.
+  - On master: awgn −10 −0.18 ± 0.18 s (1 seed better, 0 worse); the other cells are
+    bit-identical.
+  - On #458's held reply, which enters the state more often: awgn −10 −2.35 ± 0.71 s
+    (12/0), from +2.83 ± 0.94 s against master to +0.47 ± 0.57 s (8/7).
+
 ## 8a. T_REPLY only on change (2026-11)
 
 `T_REPLY` (3 B) rides in nearly every control though it changes in about a quarter of
@@ -1159,7 +1205,7 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
     - BUFFER is the plain VARA count (no next-burst credit).
     - CLEANTXBUFFER reports host byte offsets (below).
     - TXPOWER gets the output volume, dB with one decimal (`TXPOWER -1.2`).
-      `TXPOWER dB` sets it, -60 to 0 (0 puts the mode's highest burst peak at full scale, phy.full_scale):
+      `TXPOWER dB` sets it, -60 to 0 (0 holds a burst's peaks at full scale, phy.full_scale's limiter):
       OK, or WRONG out of range or not a number. Applies from the next audio
       block; the station's own setting (--output-volume, the GUI) is the start.
     - TIMEOUT gets the link idle timeout, seconds with one decimal

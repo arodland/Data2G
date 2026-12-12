@@ -42,7 +42,8 @@ and reads any codeword. A mask only decides whose CRC check passes.
   1. Decode slot 0 once, mask left open (`codes.decode_raw`; the engine does this
      already, for the session's key and mask 0).
   2. Parse the unverified bytes: the header's version must be 3, then the TLVs. The
-     group comes from group or group+from; absent means "KISS 0".
+     group comes from group or group+from; absent means "KISS 0". (A later version,
+     or an unknown critical TLV: only the group is read, §3.)
   3. Hash the group to its key and check the CRC (`codes.check`). Polar control
      (CPM) does this per list candidate, each with the group read from it.
   4. Slot 0 alone didn't decode (OFDM: no LDPC candidate converged, plain or with
@@ -97,6 +98,27 @@ and reads any codeword. A mask only decides whose CRC check passes.
   nothing to a broadcast burst, and CPM gives control exactly one 20 B codeword.
   - Version 2 (before 2026-10-25: no dup bit, data framed by 2-byte lengths, data
     masks without the start) isn't read: its bursts are skipped as another kind.
+- **What every version keeps** (frozen with 1.0, #466), so that a station can always
+  tell whose a broadcast burst is, whatever format the rest of it has:
+  - the header byte, `[version 4 bits | dup 1 | reserved 1 | n_ctl - 1 (2)]`;
+  - TLVs after it as `[type][length][value]`, then zero padding to the codeword's
+    end (or a TLV running on into codeword 1), types 128-255 critical;
+  - the group in codeword 0, as group (1) or group+from (2), absent meaning
+    "KISS 0";
+  - codeword 0 under `ctl_mask(0, 0, group key)`, with its RV 1 copy in slot 1 when
+    the dup bit is set.
+
+  A later format may change anything else: more control codewords, other TLVs, the
+  data slots' masks and what they hold.
+- **A format this station doesn't read:** a control codeword 0 with a version above
+  3, or version 3 with a critical TLV it doesn't know, laid out as above and passing
+  its CRC under the key of the group it names (`kisslink.addressee`,
+  `KissLink._unread`). The burst is that group's and is skipped whole: nothing is
+  delivered, its data slots are never decoded or searched as a lost control's (§2),
+  and the group's ports get `BCAST n NEWER` in place of HEARD, LOST or MISSED (§5). The log and the monitor name
+  the group and the sender. Without this a CPM burst of a later format, whose polar
+  control never says "another kind of burst", had its data probed under every open
+  port's key.
 - **Duplicated control (`BCAST MODE n DUP mode`):** the dup bit set, each control
   codeword goes twice, RV 0 then RV 1 in the next slot, as ARQ's `ARQ_DUP` does; the
   data follows the doubled span, so it starts at slot 2 x n_ctl. A receiver combines
@@ -227,10 +249,28 @@ copy is extra). A client that wants one number per mode takes c = 4 (8 under DUP
 Up to 253 bytes, that is n + 3: one byte more than before. A 256-byte frame always
 fits but on the ACK modes (§3).
 
+Every `BCAST` status line has one shape, frozen with 1.0 (#468), so that lines can
+gain fields and new kinds can be added without breaking a client:
+
+`BCAST <port|*> <WORD> <positional words> [key=value ...]`
+
+- Positional words never contain `=`. Keys are lower case (`[a-z][a-z0-9_]*`),
+  values have no spaces, and they come after every positional word, in any order.
+- A client ignores a `WORD` it doesn't know, and a key it doesn't know.
+- No line below carries a key yet but NEWER's `ver`.
+
 - `BCAST n HEARD [call] snr`: a burst's control checked for port n (call from group+from).
   Its frames follow on the KISS port. It's known only at the burst's end: the receiver
   decodes whole bursts. `snr` is the burst's pilot SNR (dB, average power in 2500 Hz,
-  as the monitor shows it), always the last word: a callsign always has a letter.
+  as the monitor shows it), always the last positional word: a callsign always has a
+  letter. (Until a client release that reads it so is out, nothing follows it.)
+- `BCAST n NEWER [call] snr [ver=N]`: a burst for port n's group in a format this
+  station doesn't read (§3), most likely from a newer Data2G. No frames follow, and
+  nothing else is said of the burst. `call` and `snr` as in HEARD. `ver=N` is the
+  control's version when that is above this station's (3); it is absent when the
+  version is the same and the cause is a critical TLV this station doesn't know.
+  An app can use it to tell its user that the group has traffic this version can't
+  show.
 - `BCAST n LOST k`: the burst is the port's (control checked, or data under its key),
   but k frames were lost.
 - Control lost: if a data slot passes under an open port's key, the burst is that

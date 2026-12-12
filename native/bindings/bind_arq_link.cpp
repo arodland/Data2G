@@ -132,6 +132,9 @@ public:
     void observe_energy(double snr_db, double now) override {
         if (overrides("observe_energy")) obj.attr("observe_energy")(snr_db, now);
     }
+    void observe_nod(double now) override {
+        if (overrides("observe_nod")) obj.attr("observe_nod")(now);
+    }
     std::optional<std::pair<std::string, double>> expected_reply() const override {
         if (!overrides("expected_reply")) return std::nullopt;
         return obj.attr("expected_reply")().cast<std::optional<std::pair<std::string, double>>>();
@@ -600,7 +603,8 @@ void bind_arq_link(py::module_& m) {
         .def_readwrite("chat", &Station::chat)
         .def_readonly("peer_chat", &Station::peer_chat)
         .def_readonly("peer_queued", &Station::peer_queued)
-        .def_readonly("peer_drained", &Station::peer_drained)
+        .def_property_readonly("peer_drained", &Station::peer_drained)
+        .def_readonly("sent_drained", &Station::sent_drained)
         .def_readonly("peer_wants_dup", &Station::peer_wants_dup)
         .def_readonly("peer_reply_lost", &Station::peer_reply_lost)
         .def_readonly("peer_abandon", &Station::peer_abandon)
@@ -735,6 +739,9 @@ void bind_arq_link(py::module_& m) {
         .def_readonly("_due", &Session::due)
         .def_readonly("_deadline", &Session::deadline)
         .def_readonly("_build_at", &Session::build_at)
+        .def_readonly("_hold", &Session::hold)
+        .def("idle", &Session::idle_connected)
+        .def("reply_late", &Session::reply_late)
         .def_property_readonly("master", &Session::master)
         .def("expecting", &Session::expecting)
         .def_property_readonly("_pending_write", [](const Session& s) { return pyb(s.pending_write); })

@@ -746,3 +746,33 @@ def test_note_harq_requires_all_mi_keys_without_skipping_refine_measured():
     assert b2.handle(FakeRx(tx.submode, tx.slots, set(range(n_ctl)), upd=upd))
     assert len(b2.policy.updated) == 1 and b2.policy.updated[0]["snr_est"] == 5.0
     assert len(b2.rx.harq) == len(tx.slots) - n_ctl and b2.rx.submode == tx.submode
+
+
+@pytest.mark.hf_only("HF's outcome model and CPM modes")
+def test_a_run_of_nods_asks_for_a_measured_reply():
+    """Measured in a CPM band, the shifter asks for a CPM reply, which the
+    peer nods in: nothing measured comes back to revisit the choice (issue
+    #460). After NOD_PROBE_AFTER nods it asks for the cheapest non-CPM
+    reply; a nod after that (no measurement came) doubles the wait; a
+    measured burst starts the count again."""
+    g = G.GearShifter()
+    st = G.StationView(cap=2, last_rx_data=False, tx_end=24.0)
+
+    def reply_cpm():
+        return G.is_cpm(G.MODES[G.decode(g.recommend(st)[2])])
+
+    g.observe(measured(-4.0, 0.5), "fsk32r62-r2/3", 0.0)
+    assert reply_cpm()
+    for k in range(1, G.NOD_PROBE_AFTER):
+        g.observe_nod(float(k))
+        assert reply_cpm()
+    g.observe_nod(float(G.NOD_PROBE_AFTER))
+    assert not reply_cpm()  # the probe
+    assert not reply_cpm()  # asked again for the same burst (a repeat, a poll): the same answer
+    for k in range(G.NOD_PROBE_AFTER + 1, 2 * G.NOD_PROBE_AFTER):
+        g.observe_nod(float(k))  # the probe failed: nods again
+        assert reply_cpm()
+    g.observe_nod(float(2 * G.NOD_PROBE_AFTER))
+    assert not reply_cpm()  # the second probe, twice as far apart
+    g.observe(measured(-4.0, 0.5), "fsk32r62-r2/3", 20.0)
+    assert reply_cpm() and (g.nod_run, g.probe_next) == (0, G.NOD_PROBE_AFTER)

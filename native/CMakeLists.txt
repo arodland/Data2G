@@ -9,16 +9,16 @@
 # Options:
 #   DATA2G_BUILD_PYMODULE  pybind11 module, so pytest can drive the C++ core
 #   DATA2G_SANITIZE        ASan + UBSan
-#   DATA2G_BUILD_QTAUDIO   AUTO/ON/OFF: data2g_audio (sound cards) and
-#                          data2g-audio-check
-#   DATA2G_AUDIO_BACKEND   qt (Qt Multimedia) or miniaudio (vendored in
-#                          third_party/; needs no Qt Multimedia). Android
-#                          always gets its own (core/audio/android/)
+#   DATA2G_BUILD_QTAUDIO   AUTO/ON/OFF: data2g_audio (sound cards, either
+#                          backend) and data2g-audio-check
+#   DATA2G_AUDIO_BACKEND   miniaudio (the default; vendored in third_party/,
+#                          needs no Qt Multimedia) or qt (Qt Multimedia).
+#                          Android always gets its own (core/audio/android/)
 #   DATA2G_BUILD_HOST      AUTO/ON/OFF: data2g-host (Qt Core + Network; sound
-#                          cards when Qt Multimedia is there, PTT with RIG,
+#                          cards when data2g_audio is built, PTT with RIG,
 #                          TCI when Qt WebSockets is there)
-#   DATA2G_BUILD_GUI       AUTO/ON/OFF: data2g-gui (Qt Widgets, Network,
-#                          Multimedia); ON fails naming what is missing
+#   DATA2G_BUILD_GUI       AUTO/ON/OFF: data2g-gui (Qt Widgets, Network and
+#                          sound cards); ON fails naming what is missing
 #   DATA2G_BUILD_RIG       data2g_rig (libhamlib, pinned: cmake/hamlib.cmake;
 #                          DATA2G_HAMLIB_SYSTEM=ON takes pkg-config's). OFF
 #                          still builds the rig controller and PTT keyer.
@@ -33,7 +33,7 @@ cmake_minimum_required(VERSION 3.24)
 # The release version (tools/bump_version.sh): x.y.z or x.y.z-(alpha|beta|rc)N.
 # project() takes only the x.y.z, which is what goes where a platform wants
 # numbers: the .exe's version block and the macOS bundle.
-set(DATA2G_VERSION "1.0.0-beta2")
+set(DATA2G_VERSION "1.0.0-beta3")
 string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" _data2g_version_core "${DATA2G_VERSION}")
 project(data2g_native VERSION ${_data2g_version_core} LANGUAGES CXX)
 
@@ -50,9 +50,9 @@ option(DATA2G_BUILD_PYMODULE "Build the pybind11 module for pytest parity runs" 
 option(DATA2G_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
 # On for a plain configure (CI); tools/build_native.sh turns it off unless --test.
 option(DATA2G_BUILD_TESTS "Build the ctest executables" ON)
-set(DATA2G_BUILD_QTAUDIO "AUTO" CACHE STRING "Build Qt Multimedia audio (ON/OFF/AUTO)")
+set(DATA2G_BUILD_QTAUDIO "AUTO" CACHE STRING "Build sound card audio (ON/OFF/AUTO)")
 set_property(CACHE DATA2G_BUILD_QTAUDIO PROPERTY STRINGS ON OFF AUTO)
-set(DATA2G_AUDIO_BACKEND "qt" CACHE STRING "Sound card backend (qt/miniaudio)")
+set(DATA2G_AUDIO_BACKEND "miniaudio" CACHE STRING "Sound card backend (qt/miniaudio)")
 set_property(CACHE DATA2G_AUDIO_BACKEND PROPERTY STRINGS qt miniaudio)
 option(DATA2G_BUILD_RIG "Build libhamlib rig control" ON)
 option(DATA2G_BUILD_TOOLS "Build the command-line tools on the core alone (monitor, replay, benches)" ON)
@@ -173,8 +173,9 @@ set_source_files_properties(
   COMPILE_OPTIONS "$<$<AND:$<CXX_COMPILER_ID:GNU>,$<NOT:$<CONFIG:Debug>>>:-O3>")
 
 # --- device backends -----------------------------------------------------------
-# data2g_audio: audio/card.hpp's backend. The apps start a QCoreApplication
-# either way (Qt Multimedia needs one), so Qt Core comes with it.
+# data2g_audio: audio/card.hpp's backend, miniaudio unless
+# DATA2G_AUDIO_BACKEND=qt. The apps start a QCoreApplication either way (Qt
+# Multimedia needs one), so Qt Core comes with it.
 if(ANDROID)
   # AudioRecord/AudioTrack through JNI (core/audio/android/): the UNPROCESSED
   # source (no AGC) and USB device routing, neither of which Qt Multimedia
@@ -195,13 +196,21 @@ if(ANDROID)
   message(STATUS "Android audio and serial: ${ANDROID_ABI}")
 elseif(DATA2G_BUILD_QTAUDIO STREQUAL "OFF")
 elseif(DATA2G_AUDIO_BACKEND STREQUAL "miniaudio")
-  find_package(Qt6 6.4 COMPONENTS Core REQUIRED)
-  add_library(data2g_audio STATIC core/audio/miniaudio/maaudio.cpp)
-  set_target_properties(data2g_audio PROPERTIES POSITION_INDEPENDENT_CODE ON)
-  target_include_directories(data2g_audio SYSTEM PRIVATE third_party/miniaudio)
-  target_compile_definitions(data2g_audio PUBLIC DATA2G_AUDIO_MINIAUDIO)
-  target_link_libraries(data2g_audio PUBLIC data2g_core Qt6::Core PRIVATE ${CMAKE_DL_LIBS})
-  message(STATUS "miniaudio audio")
+  # AUTO without Qt Core skips sound cards, as the qt backend does without
+  # Qt Multimedia, so a core-only configure still works.
+  find_package(Qt6 6.4 COMPONENTS Core QUIET)
+  if(Qt6Core_FOUND)
+    add_library(data2g_audio STATIC core/audio/miniaudio/maaudio.cpp)
+    set_target_properties(data2g_audio PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(data2g_audio SYSTEM PRIVATE third_party/miniaudio)
+    target_compile_definitions(data2g_audio PUBLIC DATA2G_AUDIO_MINIAUDIO)
+    target_link_libraries(data2g_audio PUBLIC data2g_core Qt6::Core PRIVATE ${CMAKE_DL_LIBS})
+    message(STATUS "miniaudio audio")
+  elseif(DATA2G_BUILD_QTAUDIO STREQUAL "ON")
+    message(FATAL_ERROR "DATA2G_BUILD_QTAUDIO=ON but Qt6 Core (needed by the miniaudio backend) was not found")
+  else()
+    message(STATUS "Qt6 Core not found; building without sound card audio")
+  endif()
 elseif(NOT DATA2G_AUDIO_BACKEND STREQUAL "qt")
   message(FATAL_ERROR "DATA2G_AUDIO_BACKEND=${DATA2G_AUDIO_BACKEND}: want qt or miniaudio")
 else()
@@ -378,7 +387,7 @@ if(NOT DATA2G_BUILD_GUI STREQUAL "OFF")
     list(APPEND _gui_missing "Qt6 Network")
   endif()
   if(NOT TARGET data2g_audio)
-    list(APPEND _gui_missing "sound card audio (Qt6 Multimedia, or -DDATA2G_AUDIO_BACKEND=miniaudio)")
+    list(APPEND _gui_missing "sound card audio (Qt6 Core for miniaudio, or Qt6 Multimedia with -DDATA2G_AUDIO_BACKEND=qt)")
   endif()
   string(REPLACE ";" ", " _gui_missing_text "${_gui_missing}")
   if(NOT _gui_missing)

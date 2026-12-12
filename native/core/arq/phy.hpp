@@ -76,11 +76,16 @@ std::uint32_t mask_value(const MaskId& m);
 std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path = {}, std::optional<double> level = {});
 // A burst's audio (tx_audio) for the sound card (phy.py full_scale). FM: one fixed scale
 // (config::FM_TX_PEAK) so modes keep their levels. HF (PEP limited): a data burst's full_level at
-// full scale, a gain known before the burst is built (streaming TX, #412), then an envelope
-// limiter (no sample past full scale; phy.py full_scale); without `burst`, a nod, a probe or level, or a mode not measured, its own envelope peak.
+// full scale, a gain known before the burst is built (streaming TX, #412), then the smooth limiter
+// (waveform::LimiterGain) and a sample clip at full scale; without `burst`, a nod, a probe or level, or a
+// mode not measured, its own envelope peak.
 std::vector<double> full_scale(std::vector<double> x, const TxBurst* burst = nullptr);
-// phy.py full_level: HF, the envelope level of tx_audio(burst) that full_scale sends at full scale.
+// phy.py full_level: HF, the envelope level of tx_audio(burst) that full_scale sends at full scale; with
+// a front (has_front), at least the front's peak over the limiter's target.
 double full_level(const TxBurst& burst);
+// phy.py has_front: tx_audio(burst) carries the universal front (an OFDM burst unless burst.front is off,
+// a CPM burst on a LIGHT_GRIDS grid).
+bool has_front(const TxBurst& burst);
 // full_scale(tx_audio(burst), &burst) built a piece at a time (waveform::TxStream, streaming TX #412);
 // nullptr for a burst to build whole (FM, a nod, a probe or level, an unmeasured or ACE mode, a short burst).
 std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst);

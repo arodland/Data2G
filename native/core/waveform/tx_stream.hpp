@@ -1,7 +1,8 @@
 #pragma once
 // A burst's sound-card audio built a piece at a time (streaming TX, #412): tx_condition(by_input)'s clip
-// passes, the front ahead, arq::full_scale's fixed gain and limiter, as one pipeline of stages that each
-// fill ANALYTIC_SEG-aligned chunks once the stage before has the samples they read. The same samples as the
+// passes, the front ahead, arq::full_scale's fixed gain and limiter (LimiterGain, 4 TX_LIMITER_HALF of
+// look-ahead), as one pipeline of stages that each fill ANALYTIC_SEG-aligned chunks once the stage before
+// has the samples they read. The same samples as the
 // batch path to rounding (the analytic signal's blocks are on the same grid; the FIR's FFT blocks are not:
 // within 1e-14), so a burst can go on the air before its end is built.
 //
@@ -17,8 +18,11 @@
 #include <functional>
 #include <span>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
+
+#include "waveform/dsp.hpp"
 
 namespace data2g::waveform {
 
@@ -34,7 +38,7 @@ public:
 
     // x, clip_headroom_db, overshoot, active, bandpass: as tx_condition(..., by_input=true). front: audio
     // to go ahead of the conditioned burst, in the same units (front::tones_ahead). gain: full_scale's,
-    // 1 / full_level. The output is front then burst, times gain, through the envelope limiter.
+    // 1 / full_level. The output is front then burst, times gain, through the limiter (arq::full_scale's).
     // project: with `closing`, tx_condition's (ACE), the closing passes after the overshoot ones.
     TxStream(std::vector<double> x, double clip_headroom_db, std::vector<double> overshoot, std::size_t active_lo,
              std::size_t active_hi, std::pair<double, double> bandpass, std::vector<double> front, double gain,
@@ -70,6 +74,8 @@ private:
     std::shared_ptr<const Projection> project_;
     std::vector<std::size_t> order_;  // the projection's symbols by start
     std::vector<double> out_;
+    std::optional<LimiterGain> lim_;  // over out_: front and burst
+    std::vector<double> env_;         // a block's envelope (scratch)
     std::size_t n_, taps_, limiter_blocks_ = 0, ready_ = 0;
     double thresh_ = 0.0, scale_ = 1.0;  // the clip threshold; 1 / sqrt(input power) times gain
 };

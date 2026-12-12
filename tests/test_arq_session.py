@@ -562,24 +562,21 @@ def test_short_write_coalesces(chat):
     assert a._build_at == float("-inf")
 
 
-@pytest.mark.parametrize("answer", [False, True])
-def test_callee_holds_reply_for_host_answer(answer):
-    """A burst that brings the callee's host data, with nothing to send,
-    holds the reply REPLY_HOLD_S: the host's answer (a BBS prompt) rides
-    it instead of waiting for a wake. No answer: a plain ACK at the end."""
+def _idle_link(hint=1):
+    """A connected pair, the caller idling: -> (caller, callee, now, step). step(src, dst, t)
+    sends src's next burst (1 s on air, heard 0.5 s after) and returns the time dst heard it."""
     from data2g.arq import policy as G
 
     class Good(G.GearShifter):  # recommends a real data mode, not the fallback's 4 B
         def recommend(self, station):
-            return G.encode("qpsk-r1/2"), 1, G.encode("qpsk-r1/2")
+            return G.encode("qpsk-r1/2"), hint, G.encode("qpsk-r1/2")
 
     a = S.Session("W1AW", Good(), rng=random.Random(1))
     b = S.Session("K2XYZ", Good(), rng=random.Random(2))
     b.listen()
     a.connect("K2XYZ", 2, 0.0)
-    t, src, dst = 0.0, a, b
 
-    def step(src, dst, t):
+    def step(src, dst, t, drop=False, lose_last=False):
         burst = src.poll(t)
         while burst is None:
             assert t < 60
@@ -587,22 +584,100 @@ def test_callee_holds_reply_for_host_answer(answer):
             burst = src.poll(t)
         src.on_tx_end(burst, t + 1.0)
         t += 1.5
-        dst.on_rx(FakeRx(burst, random.Random(3), 0.0, {}, {"mismatch": 0}), t)
+        if not drop:
+            rx = FakeRx(burst, random.Random(3), 0.0, {}, {"mismatch": 0})
+            rx.good[-1] = not lose_last  # its last codeword lost
+            dst.on_rx(rx, t)
+        step.last = burst
         return t
 
+    t, src, dst = 0.0, a, b
     while a._build_at is None:  # CONNECT, accept, then empty bursts until the caller idles
         assert t < 30
         t = step(src, dst, t)
         src, dst = dst, src
-    a.write(b"LIST")
-    t = step(a, b, t)
-    assert b._out is None and b._build_at == t + S.REPLY_HOLD_S
-    assert b.read() == b"LIST"
-    if answer:
-        b.write(b"prompt>")
-    t2 = step(b, a, t)
-    assert t2 - 1.5 <= t + (S.COALESCE_S if answer else S.REPLY_HOLD_S) + 0.02
-    assert a.read() == (b"prompt>" if answer else b"")
+    return a, b, t, step
+
+
+@pytest.mark.parametrize("who", ["callee", "caller"])
+@pytest.mark.parametrize("answer", [None, 0.0, 0.24])
+def test_reply_is_held_for_the_hosts_answer(who, answer):
+    """A burst that brings a station's host data and ends the peer's, with
+    nothing to send, holds the reply REPLY_HOLD_S: the host's answer (a BBS
+    prompt) rides it instead of waiting for a wake (the callee) or another
+    turn (the caller, woken from idle here). No answer: a plain ACK at the
+    hold's end. `answer`: when in the hold the host writes; the reply never
+    goes later than the hold's end. Meanwhile the air is not free for a
+    broadcast burst."""
+    a, b, t, step = _idle_link()
+    asks, holds = (a, b) if who == "callee" else (b, a)
+    asks.write(b"LIST")
+    t = step(asks, holds, t)
+    assert holds._out is None and holds._build_at == t + S.REPLY_HOLD_S and holds._hold and not holds.idle()
+    assert holds.read() == b"LIST"
+    assert asks.reply_late() == S.REPLY_HOLD_S  # its burst said `drained`: its slot looks that much later
+    wait = S.REPLY_HOLD_S
+    if answer is not None:
+        assert holds.poll(t + answer) is None  # the session's clock, as its host's write finds it
+        holds.write(b"prompt>")
+        # a short write to a quiet link waits for more: the hold's end is brought forward to that, never put off
+        wait = min(answer + S.COALESCE_S, S.REPLY_HOLD_S)
+    t2 = step(holds, asks, t + (answer or 0.0))
+    assert t + wait - 0.001 <= t2 - 1.5 <= t + wait + 0.011  # step polls every 10 ms
+    assert asks.read() == (b"prompt>" if answer is not None else b"")
+    if answer is not None and who == "callee":
+        # mid-exchange (no idle poll was waiting): the caller holds for its host's answer to the prompt
+        assert a._out is None and a._build_at == t2 + S.REPLY_HOLD_S and not a.idle()
+
+
+def test_caller_in_a_recovery_answers_at_once():
+    """The hold is not for a recovery: a burst that says the callee's reply
+    was lost is answered at once though it brings data and ends the callee's."""
+    a, b, t, step = _idle_link()
+    t = step(a, b, t)  # the caller's idle poll
+    t = step(b, a, t, drop=True)  # its answer, lost
+    b.write(b"LIST")
+    t = step(a, b, t)  # the caller's repeat
+    t = step(b, a, t)
+    assert a.station.peer_reply_lost and a.read() == b"LIST"
+    assert a.reply_late() == 0.0  # the idle poll said nothing of `drained`
+    assert a._out is not None and a._build_at is None and not a._hold
+
+
+def test_the_hold_waits_for_the_drained_end():
+    """The hold waits for delivery to reach where the peer said its data
+    ended (T_DRAINED), whichever burst completes it: not at the drained
+    burst that lost its last codeword, but at the resend that completes
+    it, which says no T_DRAINED."""
+    a, b, t, step = _idle_link(hint=2)  # bursts of 2 data codewords
+    msg = bytes(range(256)) * 3
+    a.write(msg)
+    t = step(a, b, t, lose_last=True)
+    first = F.Control.unpack([step.last.slots[0].payload])
+    assert F.T_DRAINED in first.ext and len(step.last.slots) > 2
+    assert not b._hold and b._out is not None  # short of it: answered at once
+    t = step(b, a, t)  # its ack: the last codeword missing
+    t = step(a, b, t)  # the resend
+    assert F.T_DRAINED not in F.Control.unpack([step.last.slots[0].payload]).ext
+    assert a.reply_late() == S.REPLY_HOLD_S  # it completes my drained data: the reply may be held
+    assert b.read() == msg
+    assert b._hold and b._build_at == t + S.REPLY_HOLD_S
+
+
+def test_a_second_burst_leaves_the_callers_hold_standing():
+    """A burst heard again while the caller holds its reply (a duplicate
+    decode, a late nod) neither answers it at once nor drops it for an idle
+    poll: the held reply goes when it was due."""
+    a, b, t, step = _idle_link()
+    b.write(b"LIST")
+    t = step(b, a, t)
+    due = a._build_at
+    assert due == t + S.REPLY_HOLD_S and a._hold and a.read() == b"LIST"
+    heard = a.station.stats["rx_ok"]
+    a.on_rx(FakeRx(step.last, random.Random(3), 0.0, {}, {"mismatch": 0}), t + 0.1)
+    assert a.station.stats["rx_ok"] == heard + 1
+    assert a._out is None and a._build_at == due and a._hold and not a.idle()
+    assert step(a, b, t + 0.1) - 1.5 == pytest.approx(due, abs=0.011)
 
 
 def _frame(body, direction):

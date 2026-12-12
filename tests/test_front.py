@@ -16,6 +16,16 @@ def _air(x, snr, cfo, seed):
                                    freq_offset_hz=cfo, seed=seed)
 
 
+def test_floor_header_code_is_the_frozen_one():
+    """The generator is on-air format, frozen with 1.0: a file, not a draw from numpy's stream (which numpy may
+    change between versions). A deliberate change is an incompatible one (AGENTS.md section 7)."""
+    import hashlib
+
+    G = front.floor_code()
+    assert hashlib.sha256(G.tobytes()).hexdigest() == "64235a1823a34655704b40d780b2c140bdf8f82184efd89a93070701f6006353"
+    assert (front._book()[0] == 0).all() and len(np.unique(front._book(), axis=0)) == 1 << 20
+
+
 def test_floor_header_bits_round_trip():
     for h in (front.FloorHeader(0, 0, False), front.FloorHeader(8, 8, True), front.FloorHeader(15, 0b1011, False)):
         assert front.FloorHeader.from_bits(h.bits()) == h
@@ -185,7 +195,8 @@ def test_nofront_cap_and_frontless_tx():
 def test_band_search_finds_a_frontless_ofdm_burst():
     spec = SUBMODES["n10-ack-4f"]
     pl = [np.random.default_rng(15).bytes(codes.payload_bytes(spec))]
-    bare = modem.modulate_bits(codes.spread(np.stack([codes.encode(spec, pl[0], index=0)]), spec.bits_per_cu), spec)
+    bare = modem.modulate_bits(codes.spread(np.stack([codes.encode(spec, pl[0], index=0)]), spec.bits_per_cu,
+                                              nc=codes.spread_cells(spec)), spec)
     y = _air(bare, 5.0, 11.0, 16)
     assert receiver.receive_any(y, lead=FS) is None
     b = modem.decode_received(receiver.receive_any(y, lead=FS, band_search=True))

@@ -673,7 +673,7 @@ std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads
         coded.insert(coded.end(), c.begin(), c.end());
     }
     const auto bits = codes::spread<std::uint8_t>(coded, static_cast<int>(payloads.size()), spec.bits_per_cu,
-                                                  spread_group(spec));
+                                                  spread_group(spec), spread_cells(spec));
     return with_front(modulate_bits(bits, spec, tx_path, connect_hash), spec);
 }
 
@@ -2780,7 +2780,7 @@ Mat<double> burst_soft(const Received& r, const DataEstimate& est) {
     const auto var = data_var(r, est);
     Mat<double> out;
     out.data = codes::despread<double>(soft_bits(r.raw, est.h, var, *r.spec), r.n_cw, r.spec->bits_per_cu,
-                                       spread_group(*r.spec));
+                                       spread_group(*r.spec), spread_cells(*r.spec));
     out.rows = static_cast<size_t>(r.n_cw);
     out.cols = out.data.size() / out.rows;
     return out;
@@ -2790,7 +2790,7 @@ std::vector<size_t> slot_cells(const Received& r, int slot) {
     const size_t n = static_cast<size_t>(r.n_cw), syms = n * static_cast<size_t>(r.spec->coded_bits / r.spec->bits_per_cu);
     std::vector<size_t> idx(syms);
     std::iota(idx.begin(), idx.end(), size_t{0});
-    const auto cells = codes::despread<size_t>(idx, r.n_cw, 1, spread_group(*r.spec));
+    const auto cells = codes::despread<size_t>(idx, r.n_cw, 1, spread_group(*r.spec), spread_cells(*r.spec));
     const auto at = cells.begin() + static_cast<std::ptrdiff_t>(static_cast<size_t>(slot) * (syms / n));
     return {at, at + static_cast<std::ptrdiff_t>(syms / n)};
 }
@@ -2801,7 +2801,7 @@ std::vector<int> ready_slots(const Received& r, int margin) {
     const size_t n = static_cast<size_t>(r.n_cw), syms = n * static_cast<size_t>(r.spec->coded_bits / r.spec->bits_per_cu);
     std::vector<size_t> idx(syms);
     std::iota(idx.begin(), idx.end(), size_t{0});
-    const auto cells = codes::despread<size_t>(idx, r.n_cw, 1, spread_group(*r.spec));  // slot by slot, as slot_cells
+    const auto cells = codes::despread<size_t>(idx, r.n_cw, 1, spread_group(*r.spec), spread_cells(*r.spec));  // as slot_cells
     std::vector<int> out;
     for (size_t s = 0; s < n; ++s) {
         const auto at = cells.begin() + static_cast<std::ptrdiff_t>(s * (syms / n));

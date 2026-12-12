@@ -678,8 +678,7 @@ def front_hpp() -> str:
 
     g, b = F.OFDM_GRID, F.FLOOR_GRID.bits
     k = F.HDR_K + F.HDR_CRC
-    assert not config.data_path("floor_header_code.npy").exists(), "emit the installed code"
-    G = np.random.default_rng(F.FLOOR_CODE_SEED).integers(0, 2, (k, F.FLOOR_HDR_SYMS * b)).astype(np.uint8)
+    G = F.floor_code()
     gen = [[int(G[i, j * b:(j + 1) * b] @ (1 << np.arange(b - 1, -1, -1))) for j in range(F.FLOOR_HDR_SYMS)]
            for i in range(k)]
     out = [HEADER.format(src="data2g/front.py"),

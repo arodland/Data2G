@@ -44,7 +44,7 @@ def burst(spec, rng, n_frames=8):
     n_cw = -(-n_frames // spec.frames_per_cw)
     bits = rng.integers(0, 2, (n_cw, spec.coded_bits))
     b = ofdm.band(spec.band)
-    data = constellation.modulate(codes.spread(bits, spec.bits_per_cu), constellation.load(spec.constellation))
+    data = constellation.modulate(codes.spread(bits, spec.bits_per_cu, nc=codes.spread_cells(spec)), constellation.load(spec.constellation))
     data = data.reshape(-1, DATA_SYMS_PER_FRAME, b.nc)
     hdr = constellation.modulate(modem.header_bits(spec.index, n_cw, spec.band), modem.QPSK).reshape(-1, b.nc)
     for k in FRAME.values():

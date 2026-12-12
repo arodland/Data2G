@@ -2,7 +2,10 @@
 groups on ports, the self-checking control, statuses and acks, and two TNCs
 over the real modem shifting modes from each other's reports."""
 
+import re
+
 import numpy as np
+import pytest
 
 from data2g import hfchannel
 from data2g.arq import phy as PHY
@@ -603,3 +606,138 @@ def test_kiss_command_nibble_roundtrips_mixed_and_without_control():
         a.enqueue(b"bad", 0, cmd=16)
     with pytest.raises(ValueError):
         a.enqueue(b"bad", 0, cmd=-1)
+
+
+# --- a later broadcast format (docs/broadcast.md section 3, "What every version keeps"; issue #466) ---
+
+FUTURE_MODES = ("qpsk-r1/2",) if FM else ("qpsk-r1/2", "fsk32r62-r1/2", "fsk16r25-r1/2")
+
+
+def future_burst(mode: str, group: str = "CHAT", version: int = 4, tlv: int = 4, from_call=None, dup: bool = False):
+    """A burst no 1.0 station can read, laid out as every version is: the header byte, the group, a TLV of
+    type `tlv` this station doesn't know, then 3 data slots under masks it doesn't know either."""
+    from data2g import codes
+    from data2g import kisslink as K
+    from data2g.arq import frames as F
+    from data2g.arq.burst import Slot, TxBurst, ctl_mask
+    from data2g.arq.modes import ctl_payload_bytes
+
+    spec, key = MODES[mode], group_key(group)
+    who = K._tlv(K.T_GROUP_FROM, K.pack_pair(group, from_call)) if from_call else K._tlv(K.T_GROUP, F.pack_call(group))
+    ctl = bytes([version << 4 | (K.DUP if dup else 0)]) + who + K._tlv(tlv, bytes([1, 2, 3, 0, 9, 8]))
+    if len(ctl) > ctl_payload_bytes(spec):  # CPM's 20 B: the unknown TLV shorter
+        ctl = bytes([version << 4 | (K.DUP if dup else 0)]) + who + K._tlv(tlv, b"")
+    ctl = ctl.ljust(ctl_payload_bytes(spec), b"\0")
+    rng = np.random.default_rng(466)
+    slots = [Slot(ctl_mask(0, 0, key), rv, ctl) for rv in range(1 + dup)]
+    n = len(slots)
+    slots += [Slot(K.data_start_mask(n + j, n, key ^ 0x5A5A), 0, bytes(rng.integers(0, 256, codes.payload_bytes(spec), dtype=np.uint8)))
+              for j in range(3)]
+    return TxBurst(mode, slots, 1, 2)
+
+
+def test_a_later_formats_burst_is_skipped_whole():
+    """A control that checks under the group it names, in a later version or with a critical TLV this station
+    doesn't know: a broadcast burst ([]: not the ARQ's, not a CQ), nothing delivered, on OFDM and on CPM, whose
+    polar control used to send it to find_data as a lost control's. The group's ports are told (NEWER, #468),
+    with the version when that is why; no HEARD, LOST or MISSED, and other ports hear nothing."""
+    for mode in FUTURE_MODES:
+        for kw, tail in (({"version": 4}, " ver=4"), ({"version": 15, "tlv": 200}, " ver=15"), ({"version": 3, "tlv": 200}, ""),
+                         ({"version": 4, "from_call": "K2XYZ"}, " ver=4"), ({"version": 4, "dup": True}, " ver=4")):
+            b = KissLink(cap=2)
+            n, n2 = b.open("CHAT"), b.open("CHAT")
+            b.open("OTHER")
+            _, got = heard(future_burst(mode, **kw), b, seed=3)
+            call = " K2XYZ" if "from_call" in kw else ""
+            assert got == [] and len(b.events) == 2, (mode, kw, got, b.events)
+            for i, e in zip((n, n2), b.events):
+                m = re.fullmatch(rf"BCAST {i} NEWER{call} (-?\d+\.\d){tail}", e)
+                assert m and 15 < float(m[1]) < 25, (mode, kw, e)
+        b = KissLink(cap=2)
+        b.open("OTHER")
+        _, got = heard(future_burst(mode), b, seed=3)
+        assert got == [] and b.events == [], (mode, b.events)
+
+
+STATUS = re.compile(r"BCAST (\d+|\*) [A-Z]+( [^ =]+)*( [a-z][a-z0-9_]*=[^ =]+)*")
+
+
+def test_every_status_line_is_positional_words_then_keys():
+    """docs/broadcast.md section 5's grammar, over a line of each kind the link sends."""
+    a, b = KissLink(cap=2), KissLink(cap=2)
+    na, nb = a.open("APRS", "K2XYZ"), b.open("APRS")
+    a.enqueue(b"x" * 300, na)
+    burst = a.next_burst()
+    heard(burst, b, seed=5)  # HEARD
+    from data2g.arq.burst import Slot, TxBurst
+    bad = burst.slots[-1]  # LOST: a data codeword under another key fails its CRC
+    heard(TxBurst(burst.submode, burst.slots[:-1] + [Slot((bad.mask_id[0] ^ 1, *bad.mask_id[1:]), 0, bad.payload)],
+                  burst.burst_seq), b, seed=5)
+    heard(future_burst("qpsk-r1/2", "APRS", from_call="K2XYZ"), b, seed=5)  # NEWER
+    b.missed("qpsk-r1/2", 4, 7.25)
+    b.missed("qpsk-r1/2", 4)
+    b.enqueue(b"y", nb)
+    b.close(nb)  # DROPPED
+    kinds = {e.split()[2] for e in b.events}
+    assert kinds == {"HEARD", "LOST", "NEWER", "MISSED", "DROPPED"}, b.events
+    for e in b.events:
+        assert STATUS.fullmatch(e), e
+
+
+def test_an_unknown_ignorable_tlv_is_stepped_over():
+    """Version 3 with a TLV of an unknown ignorable type is read as before: its frames can't be told from
+    another burst's here (the data's masks are not this group's), so the burst is heard and its data lost."""
+    b = KissLink(cap=2)
+    n = b.open("CHAT")
+    _, got = heard(future_burst("qpsk-r1/2", version=3, tlv=4), b, seed=3)
+    assert got == [] and b.events[0].startswith(f"BCAST {n} HEARD")
+
+
+def test_an_older_version_and_a_wrong_key_are_not_broadcast():
+    """Version 2 stays unread, and a later version's control under another key than its group's is no
+    broadcast control at all (None: the burst goes on to the engine's other checks)."""
+    from data2g.arq.burst import Slot, TxBurst
+
+    b = KissLink(cap=2)
+    b.open("CHAT")
+    _, got = heard(future_burst("qpsk-r1/2", version=2), b, seed=3)
+    assert got is None and b.events == []
+    burst = future_burst("qpsk-r1/2")
+    s0 = burst.slots[0]
+    other = TxBurst(burst.submode, [Slot((s0.mask_id[0] ^ 1, *s0.mask_id[1:]), 0, s0.payload)] + burst.slots[1:], 1, 2)
+    _, got = heard(other, b, seed=3)
+    assert got is None and b.events == []
+
+
+def test_addressee_reads_only_what_every_version_keeps():
+    from data2g import kisslink as K
+    from data2g.arq import frames as F
+
+    grp = K._tlv(K.T_GROUP, F.pack_call("CHAT"))
+    assert K.addressee((bytes([0x40]) + grp + K._tlv(200, b"abc")).ljust(40, b"\0")) == ("CHAT", None)
+    assert K.addressee((bytes([0xF0]) + K._tlv(77, b"abc") + K._tlv(K.T_GROUP_FROM, K.pack_pair("CHAT", "K2XYZ"))).ljust(40, b"\0")) \
+        == ("CHAT", "K2XYZ")
+    assert K.addressee(bytes([0x40]).ljust(20, b"\0")) == ("KISS 0", None)  # no group: port 0's
+    assert K.addressee(bytes([0x40]) + grp + bytes([9, 200, 1, 2])) == ("CHAT", None)  # a TLV running into codeword 1
+    assert K.addressee((bytes([0x40]) + grp).ljust(20, b"\0") + b"\x07") is None  # bytes after the padding began
+    assert K.addressee((bytes([0x40]) + K._tlv(K.T_GROUP, b"1234567")).ljust(20, b"\0")) is None  # a group of the wrong length
+    assert K.addressee((bytes([0x40]) + K._tlv(K.T_GROUP, b"\xff" * 8)).ljust(20, b"\0")) is None  # not a packed name
+
+
+@pytest.mark.python_only("counts the Python ModemRx's decodes; native's on_burst builds its own")
+def test_a_later_formats_data_is_never_decoded():
+    for mode in FUTURE_MODES:
+        x = PHY.tx_audio(future_burst(mode))
+        y = np.concatenate([np.zeros(FS // 2), x, np.zeros(FS // 2)])
+        r = receive_any(hfchannel.awgn(y, 20.0, seed=3, s_power=hfchannel.active_power(x)), lead=FS)
+        rx = PHY.ModemRx(r, {})
+        slots, decode = [], rx.decode
+
+        def counted(slot, *a, _slots=slots, _decode=decode, **k):
+            _slots.append(slot)
+            return _decode(slot, *a, **k)
+
+        rx.decode = counted
+        b = KissLink(cap=2)
+        b.open("CHAT"), b.open("OTHER")
+        assert b.on_burst(r, rx) == [] and set(slots) <= {0}, (mode, slots)

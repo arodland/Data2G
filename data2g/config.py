@@ -192,12 +192,18 @@ FIRST_PATH_FRAC = 0.5
 # the same analog waveform as HF's. Distinct seeds while HF's version < 32.
 # Header symbols per band: BandSpec.header_syms.
 PROFILE_TAG = {"hf": 0, "fm": 0x20}[PROFILE]
+# codes.spread rotates each OFDM symbol's cells when gcd(n_cw, nc) > 1, so every codeword lands on every
+# carrier (#474; in protocol 16 HF, 6 FM, open until v1.0.0: earlier 16 recordings don't read). Dealt alone, codeword j saw only nc / gcd(n_cw, nc) carriers: the
+# policy's in-session 40-codeword w48 bursts 6 of 48, and in a session on MPG 30 dB they lost 8.2% of
+# codewords (39-codeword bursts, 16 carriers: 0.6%), in runs. Off only to read recordings from before.
+CELL_ROTATE = True
 # FM counts its own versions from 1 (no FM format is frozen yet); 2: codewords
 # interleaved in 8-frame windows (SPREAD_WINDOW); 3: FM's own bands f55 and f108 (new
 # preambles, headers and submode indices; the FM plan's M4/M5 bands); 4: f55's and
 # f108's measured ladders (14 modes each, runs/fm_ladder/final_proposal.md); 5: no n4 (its
 # header indices on n10's sync band unused) and FM's ARQ band codes w, n10, f55, f108 (no w48,
-# no CPM); 6: `next` compatibility-break line (wire-extensibility-1.0 and scattered pilots on w).
+# no CPM); 6: `next` compatibility-break line (wire-extensibility-1.0 and scattered pilots on w; open until
+# v1.0.0, CELL_ROTATE #474 too, within each spread window).
 # FM's ARQ session VERSION is HF's: PROFILE_TAG and this keep the profiles apart.
 PROTOCOL_VERSION = {"hf": 16, "fm": 6}[PROFILE]  # HF: 10: first frozen submode table; n4 on n10 sync (2026-09-23); 11: header copy;
 # 12: polar codewords carry CRC-24 (k + 8, payloads kept); n10's header 5 | 5 (CW_BITS, 2026-10-06,
@@ -206,7 +212,8 @@ PROTOCOL_VERSION = {"hf": 16, "fm": 6}[PROFILE]  # HF: 10: first frozen submode 
 # modes' data codewords GF(M) LDPC on tone likelihoods (data2g.gfldpc, 2026-10-27: 0.7-1.5 dB on
 # ideal channels over the binary LDPC on bit LLRs), same payloads and burst framing; 15: 20 ms lead-in
 # and lead-out silence, not 100 ms (2026-10-27, scripts/burst_trim.py): every OFDM burst 160 ms shorter;
-# 16: `next` compatibility-break line (wire-extensibility-1.0, wide FSK bins, c32r62-r2/3, scattered pilots)
+# 16: `next` compatibility-break line (wire-extensibility-1.0, wide FSK bins, c32r62-r2/3, scattered pilots),
+# open until v1.0.0: since 2026-12-11 also codes.spread's cell rotation (CELL_ROTATE, #474)
 # A second header copy, time-diverse, on the 4-symbol headers (w, w48): a
 # frame of its own (pilot, the 4 header symbols, the first again) after
 # data frame HEADER_COPY_AFTER, or after the last on a shorter burst. The
@@ -256,6 +263,15 @@ TX_FILTER_TAPS = FS // 40 + 1
 ANALYTIC_SEG = 4096
 ANALYTIC_MARGIN = 512
 ANALYTIC_MIN = 2 * ANALYTIC_SEG  # shorter signals: scipy's whole-signal hilbert
+# HF TX limiter (arq.phy.full_scale, waveform.dsp.limiter_gain): a gain dip, never above what holds the
+# envelope at TX_LIMITER_TARGET: a running max of the needed dip over +-2 half-widths, then two +-1
+# half-width boxcars, so 4 half-widths of look-ahead. scripts/tx_limiter_study.py (w48, 20 bursts a
+# mode, the gain at each mode's 10th-percentile regrowth): 1 ms distorts ~2 dB less than 2 ms with the
+# same out-of-band power, distortion <= -54 dB of the burst. The target sits 0.05 dB under full scale: the
+# product's envelope regrows past gain * envelope by up to 0.013 dB there; a sample clip at full
+# scale is the backstop.
+TX_LIMITER_HALF = FS // 1000  # samples: 1 ms
+TX_LIMITER_TARGET = 10 ** (-0.05 / 20)
 # (what the clipper does to the data, as a receiver sees it: CLIP, below BANDS)
 
 # --- receiver -----------------------------------------------------------------
@@ -449,8 +465,10 @@ CLIP_OVERSHOOT_TABLE, _CLIP_ENTRIES = _load_clip_table()
 # HF TX gain (arq.phy.full_scale, streaming TX #412): a burst goes out with its clip threshold
 # (waveform.dsp.clip_level) TX_REGROWTH_DB below full scale, fixed before the burst is built, not
 # from its own envelope peak. Per mode and bandwidth cap (a CPM grid's TX filter is the cap's), the
-# most the TX filter regrows the envelope past the threshold over many bursts:
-# codes_data/tx_regrowth.json, scripts/tx_regrowth.py --write. full_scale's limiter takes the rest.
+# TX filter's regrowth of the envelope past the threshold, its 10th percentile over many bursts:
+# codes_data/tx_regrowth.json, scripts/tx_regrowth.py --write. full_scale's limiter
+# (waveform.dsp.limiter_gain, TX_LIMITER_*) trims the peaks past it; a burst with a front goes out
+# with the front just under the limiter's target (arq.phy.full_level).
 # A front (data2g.front) goes at the median regrowth (TX_FRONT_DB): a typical burst's own peak, so
 # front and burst keep the levels they had when the front was set from the burst (seed 6 of
 # test_a_separable_spread_is_reported_as_the_joint_search_read_it read a different spread with the

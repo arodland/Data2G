@@ -147,11 +147,38 @@ std::map<int, Bytes> parse_tlvs(ByteView b, bool partial) {
             if (partial) break;
             throw std::invalid_argument("truncated TLV");
         }
-        if (t >= arq::TLV_CRITICAL) throw std::invalid_argument("unknown critical TLV " + std::to_string(t));
+        if (t >= arq::TLV_CRITICAL) throw UnknownCritical("unknown critical TLV " + std::to_string(t));
         out[t] = Bytes(b.begin() + static_cast<std::ptrdiff_t>(i + 2), b.begin() + static_cast<std::ptrdiff_t>(i + 2 + n));
         i += 2 + n;
     }
     return out;
+}
+
+std::optional<std::pair<std::string, std::optional<std::string>>> addressee(ByteView c0) {
+    const ByteView b = c0.subspan(1);
+    std::pair<std::string, std::optional<std::string>> who{std::string(PORT0_GROUP), std::nullopt};
+    std::size_t i = 0;
+    while (i + 2 <= b.size() && b[i]) {
+        const int t = b[i];
+        const std::size_t n = b[i + 1];
+        if (i + 2 + n > b.size()) return who;  // runs on into codeword 1
+        const ByteView v = b.subspan(i + 2, n);
+        if ((t == T_GROUP && n != 8) || (t == T_GROUP_FROM && n != 15)) return std::nullopt;
+        try {
+            if (t == T_GROUP_FROM) {
+                auto [g, call] = unpack_pair(v);
+                who = {g, call};
+            } else if (t == T_GROUP) {
+                who = {arq::unpack_call(v), std::nullopt};
+            }
+        } catch (const std::invalid_argument&) {
+            return std::nullopt;
+        }
+        i += 2 + n;
+    }
+    for (; i < b.size(); ++i)
+        if (b[i]) return std::nullopt;
+    return who;
 }
 
 ControlRead read_control(const std::map<int, Bytes>& tlvs) {
@@ -586,9 +613,24 @@ std::optional<std::tuple<ControlRead, int>> KissLink::read_burst_control(arq::Pl
         }
         const Bytes c0 = reads[r].first;
         const bool paired = reads[r].second;
-        if (c0[0] >> 4 != VERSION) continue;
+        if (c0[0] >> 4 < VERSION) continue;
         const int f = (c0[0] & DUP) ? 2 : 1, n_ctl = (c0[0] & 3) + 1;
         if (paired && f == 1) continue;  // combined as a pair, but not sent as one
+        // a control in a format this station doesn't read, checked under the key of the group it names
+        // (kisslink.py _unread): a later format's data would otherwise be probed as a lost control's
+        auto unread = [&]() -> std::optional<std::tuple<ControlRead, int>> {
+            const auto who = addressee(c0);
+            if (!who) return std::nullopt;
+            const auto mask = arq::ctl_mask(0, 0, group_key(who->first));
+            auto p = rx.decode_plain(0, mask);
+            if (!p && f == 2) p = rx.decode_pair(0, mask);
+            if (!p || *p != c0) return std::nullopt;
+            return std::tuple{ControlRead{who->first, who->second, std::nullopt, c0[0] >> 4}, UNREAD};
+        };
+        if (c0[0] >> 4 > VERSION) {
+            if (auto got = unread()) return got;
+            continue;
+        }
         if (f * n_ctl > n_cw || (rx.n_ctl_slots() && rx.n_ctl_slots() != f * n_ctl)) continue;
         Bytes stream = c0;
         for (int i = 1; i < n_ctl; ++i) {  // the best guess, to read
@@ -599,6 +641,9 @@ std::optional<std::tuple<ControlRead, int>> KissLink::read_burst_control(arq::Pl
         int key;
         try {
             key = group_key(read_control(parse_tlvs(ByteView(stream).subspan(1))).group);
+        } catch (const UnknownCritical&) {
+            if (auto got = unread()) return got;
+            continue;
         } catch (const std::invalid_argument&) {
             continue;
         }
@@ -626,6 +671,9 @@ std::optional<std::tuple<ControlRead, int>> KissLink::read_burst_control(arq::Pl
         }
         try {
             return std::tuple{read_control(parse_tlvs(ByteView(ctl).subspan(1))), f * n_ctl};
+        } catch (const UnknownCritical&) {  // in a codeword the guess had wrong: codeword 0 passed, so the group's
+            return std::tuple{ControlRead{read_control(parse_tlvs(ByteView(stream).subspan(1))).group, std::nullopt, std::nullopt},
+                              UNREAD};
         } catch (const std::invalid_argument& e) {
             arq::log_write(LOG, 30, arq::format("RX malformed broadcast control (%s): dropped", e.what()));
             return std::nullopt;
@@ -698,6 +746,16 @@ std::optional<std::vector<RxFrame>> KissLink::on_burst(const arq::Heard& r, arq:
     std::vector<RxFrame> out;
     if (auto ctl = read_burst_control(rx, n)) {
         auto& [c, start] = *ctl;
+        if (start == UNREAD) {  // a later format: nothing of it is this station's to read, its data least of all
+            arq::log_write(LOG, 20, arq::format("RX broadcast burst for %s%s in a format this station doesn't read: skipped",
+                                                c.group.c_str(), c.call ? (" from " + *c.call).c_str() : ""));
+            // its ports are told so (NEWER): a quiet group may be a busy one this version can't read.
+            // ver= only when the version is why, not an unknown critical TLV
+            const std::string ver = c.version > VERSION ? " ver=" + std::to_string(c.version) : "";
+            for (int i : ports_where([&](const Port& p) { return p.group == c.group; }))
+                events.push_back("BCAST " + std::to_string(i) + " NEWER" + (c.call ? " " + *c.call : "") + snr_suffix(r) + ver);
+            return out;
+        }
         auto [frames, ok, lost] = read_burst_frames(rx, start, group_key(c.group));
         const auto mine = ports_where([&](const Port& p) { return p.group == c.group; });
         if (c.reports && std::any_of(mine.begin(), mine.end(), [&](int i) { return ports.at(i).shift; }))

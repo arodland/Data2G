@@ -30,6 +30,7 @@ def py(reference):
         freq_correct = staticmethod(reference(dsp, "freq_correct"))
         tx_condition = staticmethod(reference(dsp, "tx_condition"))
         papr_db = staticmethod(reference(dsp, "papr_db"))
+        limiter_gain = staticmethod(reference(dsp, "limiter_gain"))
         repeat_corr = staticmethod(reference(sync, "repeat_corr"))
         repeat_corrs = staticmethod(reference(sync, "repeat_corrs"))
         noise_level = staticmethod(reference(sync, "noise_level"))
@@ -129,6 +130,25 @@ def test_tx_condition(native, py, name):
     close(got, want, SUM_TOL)
     assert native.waveform.tx_condition(np.zeros(500), 1.0, [1.0], 0, 500, bp).tolist() == [0.0] * 500
     assert abs(native.waveform.papr_db(x) - py.papr_db(x)) < 1e-12
+
+
+def test_limiter_gain(native, py):
+    """arq.phy.full_scale's limiter (dsp.limiter_gain): native's equals Python's, whole or fed in pieces as
+    TxStream feeds it (each gain final once 4 half-widths of envelope are in past it), edges included."""
+    rng = np.random.default_rng(3)
+    env = np.abs(rng.normal(0.0, 0.45, 9000))
+    env[:3] = 1.3  # over the target at the very edges: "nearest" holds them
+    env[-2:] = 1.2
+    want = py.limiter_gain(env)
+    for chunk in (0, 1, 7, 3072, 4096):  # 3072: TxStream's block; 4096: LimiterGain::MAX_PUSH
+        close(native.waveform.limiter_gain(env, chunk), want, SUM_TOL)
+    sparse = np.full(30000, 0.5)  # quiet stretches longer than the stages' ring, then a peak
+    sparse[[5, 12000, 12010, 29990]] = [1.4, 2.0, 1.1, 1.3]
+    for chunk in (0, 3072):
+        close(native.waveform.limiter_gain(sparse, chunk), py.limiter_gain(sparse), SUM_TOL)
+    flat = np.full(500, 0.5)  # nothing over the target: exactly 1
+    assert native.waveform.limiter_gain(flat, 64).tolist() == [1.0] * 500
+    assert native.waveform.limiter_gain(np.zeros(0)).size == 0
 
 
 def _received(name, offset_hz, snr_db, seed, lead=2500, tail=3000):

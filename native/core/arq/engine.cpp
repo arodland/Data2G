@@ -1017,6 +1017,7 @@ Engine::Done Engine::process(Block& b) {
             if (!tx_kiss_) {  // a Hand or broadcast burst is not the session's: no reply timer, no tx_end_
                 tx_end_ = now() + static_cast<double>(n) / config::FS;  // the reply/missed-burst accounting's
                 session_->on_tx_end(sent, tx_end_.value());
+                slot_.late = session_->reply_late();
                 expect_reply();  // with the reset below
                 watch_nods(n_ + static_cast<std::int64_t>(n));
             }

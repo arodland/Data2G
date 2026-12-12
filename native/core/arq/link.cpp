@@ -497,6 +497,8 @@ TxBurstPtr Station::build(bool fresh, bool nod_ok) {
     if (inl) carried.push_back(inl);
     std::optional<std::int64_t> new_end;
     for (const auto* c : carried) new_end = std::max(new_end.value_or(c->seq + 1), c->seq + 1);
+    if (new_end) drained_at = ext.count(T_DRAINED) ? new_end : std::nullopt;
+    sent_drained = drained_at && (!resend.empty() || new_end);
     if (nod_ok && fresh && resend.empty() && !new_end && dup == 1 && ctl.size() == 1) burst->nod = nod_of(bn, submode, core, said, ext);
     sent_ctl_[bn] = {rx.cum, core.recommend, core.acted_on, new_end, kept(core, said, ext)};
     record(bn, burst, std::move(conveyed), resend, carried);
@@ -553,6 +555,7 @@ bool Station::data_allowed(bool fresh, const std::string& submode) {
 
 void Station::start_abandon() {
     const std::int64_t a = tx.abandon();
+    drained_at.reset();  // re-sliced: a new end is said with the data
     abandon_epoch = (abandon_epoch + 1) % 256;
     abandon_tlv = Bytes{static_cast<std::uint8_t>(pmod(a, SEQ_MOD)), static_cast<std::uint8_t>(abandon_epoch)};
     abandon_bursts.clear();
@@ -900,6 +903,8 @@ bool Station::handle_inner(RxBurst& rxb) {
         fail(std::string("protocol: ") + e.what());
         return true;
     }
+    if (rx_new_end_)  // new data: its end is the peer's drained end if it said so
+        peer_drained_at = ext.count(T_DRAINED) ? rx_new_end_ : std::nullopt;
     nod_fate(core.burst_seq, acted);
     refine_measured(rxb);
     note_harq(rxb.submode(), !data.slots.empty() || ext.count(T_INLINE));
@@ -1261,7 +1266,6 @@ std::pair<Station::PeerAsk, bool> Station::note_peer(const Core& core, const Ext
     auto e_reply = ext.find(T_REPLY);
     peer_reply_recommend = (e_reply != ext.end() && !e_reply->second.empty()) ? std::optional<int>(e_reply->second[0]) : std::nullopt;
     peer_chat = ext.count(T_CHAT) > 0;
-    peer_drained = ext.count(T_DRAINED) > 0;
     peer_wants_dup = ext.count(T_DUPCTL) > 0;
     peer_reply_lost = core.reply_lost;
     peer_abandon = ext.count(T_ABANDON) > 0;
@@ -1354,6 +1358,7 @@ bool Station::take_abandon(RxBurst& rxb, const Ext& ext) {
     if (a != rx.cum) throw ProtocolError("abandon at " + str(a) + ", cumulative " + str(rx.cum));
     peer_epoch = e_ab->second[1];
     rx.abandon(a);
+    peer_drained_at.reset();  // re-sliced: its end comes again with the data
     forget_all(rxb);
     return true;
 }
