@@ -112,7 +112,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 Layout.leftMargin: 12
                 Layout.rightMargin: 12
-                Label { text: "Activity"; font.bold: true; Layout.fillWidth: true }
+                Label { text: "Log"; font.bold: true; Layout.fillWidth: true }
                 ToolButton { text: "Clear"; onClicked: tnc.clearLog() }
             }
             ListView {
@@ -239,7 +239,7 @@ ApplicationWindow {
                     wrapMode: Text.Wrap
                     font.pixelSize: 11
                     opacity: 0.7
-                    text: "The mode KISS frames go out in, until a client picks one with BCAST MODE. "
+                    text: "The mode KISS frames go out in, until an application picks one with BCAST MODE. "
                           + "A slower, narrower mode reaches further; a faster one takes less air time."
                 }
 
@@ -249,7 +249,7 @@ ApplicationWindow {
                     rig: rigSettings
                 }
 
-                Label { text: "Connecting a client"; font.bold: true; Layout.topMargin: 12 }
+                Label { text: "Connecting an application"; font.bold: true; Layout.topMargin: 12 }
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
