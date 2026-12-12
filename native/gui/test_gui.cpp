@@ -191,6 +191,12 @@ void test_settings_mnemonics() {
     }
     // one tab shows at a time: its buttons and the tab bar's must differ
     for (int i = 0; i < tabs->count(); ++i) check_mnemonics(tabs->widget(i), tab_keys, "tab " + tabs->tabText(i).toStdString());
+
+    // settings a label can't explain carry visible help, not only a tooltip
+    for (const char* name : {"decoder_effort_hint", "tx_path_hint", "noise_rule_hint", "nods_hint", "drop_fronts_hint", "tx_prebuffer_hint"}) {
+        const auto* h = d.findChild<QLabel*>(QLatin1String(name));
+        check::is_true(h && !h->text().isEmpty(), std::string(name) + ": visible help");
+    }
 }
 
 void test_noise_rule_slider() {

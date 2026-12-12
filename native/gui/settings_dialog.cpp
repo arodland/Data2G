@@ -25,6 +25,7 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QStandardItemModel>
+#include <QStyle>
 #include <QTabWidget>
 #include <QThread>
 #include <QVBoxLayout>
@@ -87,6 +88,21 @@ QComboBox* choice(const char* field, const std::string& current, const QStringLi
     return c;
 }
 std::string chosen(const QComboBox* c) { return c->currentData().toString().toStdString(); }
+
+// A visible line of help under a setting whose label can't explain it
+// (docs/ui-guidelines.md section 3: a tooltip explains, but touch, keyboard
+// and screen-reader users may never see it). The normal text colour, since
+// dimmed text fails contrast. Under a checkbox it lines up with the box's text.
+QLabel* hint(const char* name, const QString& text, bool under_checkbox = false) {
+    auto* l = new QLabel(text);
+    l->setObjectName(QLatin1String(name));
+    l->setWordWrap(true);
+    if (under_checkbox) {
+        const QStyle* st = l->style();
+        l->setIndent(st->pixelMetric(QStyle::PM_IndicatorWidth) + st->pixelMetric(QStyle::PM_CheckBoxLabelSpacing));
+    }
+    return l;
+}
 
 QWidget* row(std::initializer_list<QWidget*> ws) {
     auto* w = new QWidget;
@@ -198,6 +214,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     effort_row->addWidget(effort_, 1);
     effort_row->addWidget(effort_label);
     station->addRow(tr("Decoder effort"), effort_row);
+    station->addRow(QString(), hint("decoder_effort_hint", tr("How hard the decoder works on each burst. Lower it on a slow computer.")));
     cw_id_ = new QComboBox;
     cw_id_->setObjectName(QStringLiteral("cw_id"));
     cw_id_->addItem(tr("Off (ID frames only)"), QStringLiteral("off"));
@@ -221,6 +238,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     tx_path_->setCurrentIndex(std::max(0, tx_path_->findData(qs(a.tx_path))));
     tx_path_->setToolTip(tr("The radio's TX audio path, on the FM profile. Mic: the mic input (pre-emphasis and the radio's limiter); the top modes go out quieter. Flat: a 9600 data port; a fixed tilt and no clipping. Mic is safe on either; flat on a mic input overdrives the limiter."));
     station->addRow(tr("TX audio path"), tx_path_);
+    station->addRow(QString(), hint("tx_path_hint", tr("FM only. Flat for a 9600 or data port, Mic for a microphone input.")));
 
     // The noise rule's weight, 0.00-1.50 in 0.01 steps: a detent at the
     // default (1.00) while dragging; 0 is off.
@@ -267,8 +285,11 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     noise_row->addWidget(noise_rule_, 1);
     noise_row->addWidget(noise_label);
     link->addRow(tr("Noise rule"), noise_row);
+    link->addRow(QString(), hint("noise_rule_hint", tr("How far the mode choice keeps away from parts of the band where you hear interference. 0 turns it off.")));
     link->addRow(nods_);
+    link->addRow(hint("nods_hint", tr("Very short replies on the slowest modes. Turn off if they keep going unheard."), true));
     link->addRow(drop_fronts_);
+    link->addRow(hint("drop_fronts_hint", tr("The other station's bursts get shorter, and this computer works harder. Turn off on a slow computer."), true));
     link->addRow(tx_const_env_);
 
     auto* net = group(tr("Ports"));
@@ -548,6 +569,7 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
                                  "plays. Raise it if the log reports the build falling behind; 0 builds every "
                                  "burst whole first."));
     tx->addRow(tr("Build ahead"), tx_prebuffer_);
+    tx->addRow(QString(), hint("tx_prebuffer_hint", tr("How much of a long burst is ready before keying. Raise it if the log says the build fell behind.")));
     top->addStretch();
 
     connect(interface_, &QComboBox::currentIndexChanged, this, [this] { sync_interface(); });
