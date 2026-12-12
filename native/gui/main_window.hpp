@@ -54,6 +54,7 @@ public:
     void append_bursts(const std::vector<app::BurstLogEntry>& bursts);  // public so a test can drive the burst log
     const app::Station& station() const { return *station_; }
     void fill_waterfall_menu(QMenu& menu);  // its speeds and Clear CLIP; public so a test can read it
+    const QString& last_announcement() const { return last_announcement_; }  // for a test
 
 public Q_SLOTS:
     void poll();  // a slot so a test can drive it
@@ -68,6 +69,8 @@ protected:
 private:
     void build_menu();
     void set_lamp(QLabel* lamp, bool lit, const char* color);
+    // To screen readers, politely (Qt 6.8 and later; recorded either way).
+    void announce(const QString& text);
 
     QSettings& store_;
     std::unique_ptr<app::Station> station_;
@@ -86,6 +89,13 @@ private:
         std::int64_t rx, tx;
     };
     std::deque<Sample> samples_;  // throughput over the stats interval
+    // What screen readers were last told (docs/ui-guidelines.md section 3): the
+    // link state, BUSY, TX and whether the modem runs. Never each burst.
+    struct Said {
+        bool polled = false, running = false, busy = false, tx = false;
+        QString link;
+    } said_;
+    QString last_announcement_;
 };
 
 }  // namespace data2g::gui

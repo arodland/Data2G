@@ -1,5 +1,6 @@
 #include "main_window.hpp"
 
+#include <QAccessible>
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
@@ -381,6 +382,15 @@ void MainWindow::set_lamp(QLabel* lamp, bool lit, const char* color) {
                             : QStringLiteral("QLabel { color: gray; border: 1px solid gray; border-radius: 3px; padding: 2px; }"));
 }
 
+void MainWindow::announce(const QString& text) {
+    last_announcement_ = text;
+#if QT_CONFIG(accessibility) && QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    QAccessibleAnnouncementEvent event(this, text);
+    event.setPoliteness(QAccessible::AnnouncementPoliteness::Polite);
+    QAccessible::updateAccessibility(&event);
+#endif
+}
+
 void MainWindow::poll() {
     auto& s = *station_;
     if (s.failed() && s.running()) {
@@ -443,6 +453,19 @@ void MainWindow::poll() {
     counters_->setStyleSheet(c.overflows || c.dropped || c.late || c.underruns || c.decode_dropped
                                  ? QStringLiteral("color: #d03030")
                                  : QString());
+
+    // Screen readers hear what changed since the last poll, in one sentence
+    // or a few; nothing on the first poll, which only sets the baseline.
+    const Said now_said{true, s.running(), s.busy(), s.ptt(), link_->text()};
+    if (said_.polled) {
+        QStringList news;
+        if (said_.running && !now_said.running) news << tr("The modem stopped: %1").arg(error_);
+        if (now_said.link != said_.link) news << now_said.link;
+        if (now_said.busy != said_.busy) news << (now_said.busy ? tr("BUSY on") : tr("BUSY off"));
+        if (now_said.tx != said_.tx) news << (now_said.tx ? tr("TX on") : tr("TX off"));
+        if (!news.isEmpty()) announce(news.join(QStringLiteral(". ")));
+    }
+    said_ = now_said;
 
     if (auto c = s.take_constellation()) constellation_->set(std::move(*c));
     append_bursts(s.take_bursts());

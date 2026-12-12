@@ -656,6 +656,7 @@ void test_window(const QTemporaryDir& dir) {
     check::is_true(client.waitForConnected(5000), "VARA client connected");
     client.write("LISTEN ON\r");
     check::is_true(wait_for([&] { return link->text() == QStringLiteral("Listening"); }, 5000), "link listening");
+    check::is_true(w.last_announcement().contains(QStringLiteral("Listening")), "the new link state is announced");
 
     // a second client on the command port joins the first; neither is dropped, a reply goes to the asker only
     check::current_step = "window: second client";
