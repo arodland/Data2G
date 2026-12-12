@@ -624,6 +624,11 @@ void test_window(const QTemporaryDir& dir) {
         for (const QAction* m : w.menuBar()->actions()) menus += mnemonic(m->text());
         check_mnemonics(&w, menus, "main window");
         check_mnemonics(w.findChild<QWidget*>(QStringLiteral("monitor")), QString(), "monitor window");
+        QMenu wf_menu;
+        w.fill_waterfall_menu(wf_menu);
+        const auto acts = wf_menu.actions();
+        const auto clear = std::find_if(acts.begin(), acts.end(), [](const QAction* x) { return x->text() == QStringLiteral("Clear CLIP"); });
+        check::is_true(clear != acts.end(), "the waterfall menu can clear CLIP (no mouse needed)");
     }
     auto* link = w.findChild<QLabel*>(QStringLiteral("link_state"));
     auto* mode = w.findChild<QLabel*>(QStringLiteral("mode"));
@@ -840,6 +845,33 @@ void test_waterfall_tx() {
     const QColor rx = top_pixel();
     check::is_true(rx.green() > rx.blue() + 100, "RX row back on the RX ramp");
     check::is_true(wf.peak() > 0.9 && wf.clip_latched(), "full-scale input does latch CLIP");
+
+    check::current_step = "waterfall: keyboard and screen reader";
+    check::is_true(!wf.accessibleName().isEmpty(), "the waterfall has an accessible name");
+    check::is_true(wf.accessibleDescription().contains(QStringLiteral("Receive level 0 dBFS")) &&
+                       wf.accessibleDescription().contains(QStringLiteral("CLIP")),
+                   "its description gives the level and CLIP as text");
+    wf.clear_clip();
+    check::is_true(!wf.accessibleDescription().contains(QStringLiteral("CLIP")), "and drops CLIP once cleared");
+    check::is_true(wf.focusPolicy() & Qt::TabFocus, "it takes focus from the keyboard");
+    int asked = 0;
+    QObject::connect(&wf, &QWidget::customContextMenuRequested, [&asked](const QPoint&) { ++asked; });
+    QKeyEvent shift_f10(QEvent::KeyPress, Qt::Key_F10, Qt::ShiftModifier);
+    QApplication::sendEvent(&wf, &shift_f10);
+    QKeyEvent menu_key(QEvent::KeyPress, Qt::Key_Menu, Qt::NoModifier);
+    QApplication::sendEvent(&wf, &menu_key);
+    QKeyEvent f10(QEvent::KeyPress, Qt::Key_F10, Qt::NoModifier);
+    QApplication::sendEvent(&wf, &f10);
+    check::equal(asked, 2, "Shift+F10 and the menu key ask for its menu, plain F10 doesn't");
+
+    const auto edge = [&wf] { return wf.grab().toImage().pixelColor(1, wf.height() / 2); };
+    wf.show();
+    wf.activateWindow();
+    wf.setFocus();
+    wait_for([&wf] { return wf.hasFocus(); }, 2000);
+    check::is_true(wf.hasFocus() && edge() == wf.palette().color(QPalette::Highlight), "focused: a ring in the highlight colour");
+    wf.clearFocus();
+    check::is_true(edge() != wf.palette().color(QPalette::Highlight), "no ring without focus");
 }
 
 // The plot's width as its window resizes. (Its points: tests/test_rx_plot.cpp.)
@@ -858,6 +890,13 @@ void test_constellation_plot() {
         const std::string at = " at " + std::to_string(s.width()) + "x" + std::to_string(s.height());
         check::equal(c->width(), std::min(c->height(), s.width() * 3 / 10), "as wide as tall, up to 30%" + at);
     }
+    check::is_true(!c->accessibleName().isEmpty(), "the plot has an accessible name");
+    app::RxConstellation rc;
+    rc.mode = "qpsk-r1/2";
+    rc.live = true;
+    c->set(rc);
+    check::is_true(c->accessibleDescription().contains(QStringLiteral("qpsk-r1/2 burst, still arriving")),
+                   "its description names the mode, and that it is live");
 }
 
 // The burst log stays pinned to the top (newest) by default even when a

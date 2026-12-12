@@ -1,5 +1,6 @@
 #include "waterfall.hpp"
 
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QTimer>
@@ -20,12 +21,17 @@ using namespace app::spectrum;
 constexpr std::size_t METER_SAMPLES = config::FS / 10;  // one engine block
 
 const QColor OK(60, 180, 75), CAUTION(230, 160, 30), DANGER(240, 60, 60);
+constexpr double METER_FLOOR_DB = -60.0;  // the meter's bottom, as draw_level_meter
+constexpr double DESCRIBED_STEP_DB = 3.0;  // the level in the description, rounded: it changes ten times a second
 
 }  // namespace
 
 Waterfall::Waterfall(QWidget* parent, int fps) : QWidget(parent) {
     setMinimumSize(160, 90);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    setFocusPolicy(Qt::StrongFocus);
+    setAccessibleName(tr("Waterfall"));
+    describe();
     timer_ = new QTimer(this);
     connect(timer_, &QTimer::timeout, this, &Waterfall::tick);
     set_fps(fps);
@@ -65,6 +71,7 @@ void Waterfall::tick() {
         peak_ = app::spectrum::peak(block, METER_SAMPLES);
         clipping_ = peak_ >= CLIP;
         if (clipping_) clip_latched_ = true;
+        describe();
     }
 
     ensure_image();
@@ -88,6 +95,10 @@ void Waterfall::paintEvent(QPaintEvent*) {
     painter.drawImage(QPointF(0, 0), image_);  // 1:1 by construction: a blit
     draw_grid(painter);
     draw_level_meter(painter);
+    if (hasFocus()) {  // the focus ring: the highlight colour, which stands out on black
+        painter.setPen(QPen(palette().color(QPalette::Highlight), 2));
+        painter.drawRect(QRectF(rect()).adjusted(1, 1, -1, -1));
+    }
 }
 
 // A 500 Hz grid, labelled every kHz, shadowed for contrast.
@@ -132,6 +143,38 @@ void Waterfall::draw_level_meter(QPainter& painter) {
 
 void Waterfall::clear_clip() {
     clip_latched_ = false;
+    describe();
+    update();
+}
+
+void Waterfall::describe() {
+    QString d = tr("The receive spectrum, 0 to 4 kHz, newest at the top.");
+    if (peak_ > 0) {
+        const double db = std::max(METER_FLOOR_DB, 20.0 * std::log10(peak_));
+        d += QLatin1Char(' ') + tr("Receive level %1 dBFS.").arg(DESCRIBED_STEP_DB * std::round(db / DESCRIBED_STEP_DB) + 0.0, 0, 'f', 0);  // + 0.0: never "-0"
+    } else {
+        d += QLatin1Char(' ') + tr("No receive audio.");
+    }
+    if (clip_latched_) d += QLatin1Char(' ') + tr("CLIP: the receive audio reached full scale.");
+    if (d != accessibleDescription()) setAccessibleDescription(d);
+}
+
+void Waterfall::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Menu || (event->key() == Qt::Key_F10 && event->modifiers() == Qt::ShiftModifier)) {
+        Q_EMIT customContextMenuRequested(rect().center());
+        event->accept();
+        return;
+    }
+    QWidget::keyPressEvent(event);
+}
+
+void Waterfall::focusInEvent(QFocusEvent* event) {
+    QWidget::focusInEvent(event);
+    update();
+}
+
+void Waterfall::focusOutEvent(QFocusEvent* event) {
+    QWidget::focusOutEvent(event);
     update();
 }
 

@@ -7,6 +7,9 @@
 // until the meter is clicked. Changed for Data2G: 0-4 kHz (the whole 8 kHz
 // input), no band caption, and a row only when new audio has arrived (the
 // engine reads 0.1 s blocks), read through a callback instead of a ring.
+// It takes keyboard focus (a ring shows it): the menu key or Shift+F10 asks
+// for its context menu, as a right-click does. For screen readers its
+// accessible description carries the receive level and CLIP as text.
 #pragma once
 
 #include <QImage>
@@ -46,11 +49,15 @@ protected:
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void focusInEvent(QFocusEvent* event) override;
+    void focusOutEvent(QFocusEvent* event) override;
 
 private:
     void ensure_image();
     void draw_grid(QPainter& painter);
     void draw_level_meter(QPainter& painter);
+    void describe();  // the accessible description, from the level and CLIP
 
     QTimer* timer_;
     Source source_;

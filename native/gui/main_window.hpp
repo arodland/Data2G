@@ -25,6 +25,7 @@
 #include "app/station.hpp"
 
 class QCheckBox;
+class QMenu;
 class QLabel;
 class QPushButton;
 class QSettings;
@@ -52,6 +53,7 @@ public:
     void apply_settings(const app::Args& a);  // Station::update, or restart() when it can't
     void append_bursts(const std::vector<app::BurstLogEntry>& bursts);  // public so a test can drive the burst log
     const app::Station& station() const { return *station_; }
+    void fill_waterfall_menu(QMenu& menu);  // its speeds and Clear CLIP; public so a test can read it
 
 public Q_SLOTS:
     void poll();  // a slot so a test can drive it

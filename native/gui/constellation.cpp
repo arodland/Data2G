@@ -12,10 +12,16 @@ namespace data2g::gui {
 
 ConstellationPlot::ConstellationPlot(QWidget* parent) : QWidget(parent) {
     setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+    setAccessibleName(tr("Constellation"));
+    setAccessibleDescription(tr("The received symbols of the last burst. No burst yet."));
 }
 
 void ConstellationPlot::set(app::RxConstellation c) {
     c_ = std::move(c);
+    const QString mode = QString::fromStdString(c_.mode);
+    setAccessibleDescription(c_.live   ? tr("The received symbols of a %1 burst, still arriving.").arg(mode)
+                             : c_.lost ? tr("The received symbols of a %1 burst that was lost.").arg(mode)
+                                       : tr("The received symbols of the last burst, %1.").arg(mode));
     update();
 }
 
