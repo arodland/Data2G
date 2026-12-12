@@ -119,7 +119,7 @@ mouse. A modem that only sighted mouse users can run keeps them off the air.
 ### Colour
 
 - **Never colour alone.** Every coloured state also has text or a shape:
-  the BUSY and PTT lamps carry their words, CLIP is a word, burst results are
+  the BUSY and TX lamps carry their words, CLIP is a word, burst results are
   words, our own transmissions in the monitor are orange *and* marked `TX`, and
   the red Audio counters also have numbers. A new indicator follows the same
   pattern.
@@ -151,7 +151,7 @@ mouse. A modem that only sighted mouse users can run keeps them off the air.
   name and description that say what they show. Everything an operator acts on
   from them (receive level, CLIP, mode) is also available as text.
 - Announce changes that matter, politely and rarely: link state, BUSY on and
-  off, PTT on and off, the modem stopping, errors. Use `aria-live="polite"` on
+  off, TX on and off, the modem stopping, errors. Use `aria-live="polite"` on
   the web, `QAccessibleEvent` on desktop and `Accessible.announce()` on
   Android. Don't announce every burst or every counter tick. A screen-reader
   user should be able to follow a contact without being interrupted every
@@ -222,6 +222,8 @@ release notes.
 | **radio** | The transceiver. | rig (except in "rig control"), transceiver, TRX |
 | **rig control** | Controlling the radio from the computer: CAT, or the Hamlib settings. | CAT control, radio control |
 | **CAT**, **PTT**, **VOX**, **TCI**, **CM108** | As in the glossary. Spell out once in the guide, not on screen. | |
+| **keying** | How the transmitter is switched on: the **PTT** settings group and its **Keyed by** setting. | |
+| **None** (keying) | Data2G doesn't key the radio. Either the radio keys itself on the audio (VOX), or the application keys it from the PTT ON and PTT OFF it sees on the command port. Label it so that both readings fit: "None (VOX or the application)". Never "VOX" alone. | VOX (as the option), no PTT, off |
 | **sound card** | The audio interface. Its **input** is from the radio and its **output** to the radio. Say so where it could be misread: "Input (from the radio)". | audio device, soundcard |
 | **transmit level** | The level Data2G sends at, in dB below full scale. | output volume, TX gain, drive |
 | **receive level** | The audio level Data2G hears, in dBFS. | input volume, RX gain |
@@ -238,7 +240,7 @@ release notes.
 | **CLIP** | The receive audio reached full scale. Always this word, in capitals. | OVL, OVER, clipping (as the indicator) |
 | **constellation** | The plot of received symbols. | scatter plot, IQ plot |
 | **BUSY** | Data2G hears a signal on the frequency. Amber lamp. | DCD, CHANNEL BUSY, carrier |
-| **PTT** | Data2G is keying the transmitter. Red lamp. | TX (as the lamp), ON AIR, keyed |
+| **TX** | Data2G is transmitting. Red lamp. It lights whenever Data2G sends audio, whoever keys the radio, so it is right with keying set to None too. | PTT (as the lamp), ON AIR, keyed |
 | **burst log** | The table of bursts: Time, Mode, SNR (dB), Result. | activity, history, bursts |
 | **log** | The program's own message log. | activity, console, debug output |
 | **monitor** | The decoded dump of every burst heard and sent. Its on/off control is **Monitor packets**. | packets, packet log, sniffer |
@@ -276,8 +278,8 @@ use the same values in all three.
 | Name | Meaning | On dark | On light |
 |---|---|---|---|
 | busy | The BUSY lamp, levels near the top | `#e6a01e` | `#e6a01e` |
-| ptt | The PTT lamp, CLIP | `#f03c3c` | `#f03c3c` |
-| tx | Our own transmissions in the monitor | `#f0a040` | `#b86400` |
+| tx | The TX lamp, CLIP | `#f03c3c` | `#f03c3c` |
+| own | Our own transmissions in the monitor | `#f0a040` | `#b86400` |
 | error | Errors, Audio counters above zero | `#e05050` | `#c03030` |
 | good | Level in range | `#3cb44b` | `#2e7d32` |
 
@@ -293,7 +295,7 @@ platform doesn't have, but don't reorder:
 1. Waterfall (with the level meter and CLIP), and the constellation beside it
    where there is room.
 2. Status values: Link, Mode, Received, Sent, Audio, Dial.
-3. Lamps and controls: BUSY, PTT, Abort, Monitor packets, Monitor…,
+3. Lamps and controls: BUSY, TX, Abort, Monitor packets, Monitor…,
    Settings….
 4. Burst log, newest first.
 5. Status bar (desktop: the window's status bar; web: the header; Android: the
@@ -306,7 +308,7 @@ group it belongs to, never in a group of its own.
 
 Within a group, put the common settings first, and settings that depend on
 another setting right after it. Hide fields that don't apply to the current
-choice (a PTT port with VOX keying). Don't just disable them.
+choice (a PTT port with keying set to None). Don't just disable them.
 
 ### Text
 
@@ -396,12 +398,17 @@ Vocabulary:
   the web's **Packets** panel becomes **Monitor**.
 - The monitor toggle is **Monitor** (GUI) and **Monitor packets** (web).
 - The Android app's **Activity** list is the program log. Call it **Log**.
-- The Android header shows **TX** where the others show **PTT**. Its status says
-  **Transmitting**.
+- The GUI and web UI label the transmit lamp **PTT**. Android's header already
+  shows **TX**, but its status line says **Transmitting**.
 - Radio vs rig: the GUI has a **Rig** tab and a **Rig** field. Android has
   **Radio** and **Rig control**.
-- PTT: **Keyed by** with "None (VOX)" (GUI, web) and **Transmit keying** with
-  "VOX (the radio keys on the audio)" (Android).
+- Keying: **Keyed by** (GUI, web) and **Transmit keying** (Android).
+- The no-keying option reads as VOX only: "None (VOX)" (GUI, web, the user's
+  guide's table in section 4), "VOX (the radio keys on the audio)" and "No rig
+  control: the radio's VOX keys it" (Android), and the GUI and web tooltip
+  "None: never key (the rig keys on the audio)". None of them mention an
+  application keying the radio on PTT ON and PTT OFF. The guide's own text for
+  the option mentions it only in passing.
 - Transmit level: **Output volume** (GUI, web) and **Transmit level** (Android).
 - Link states are lower case in the GUI ("listening"), capitalised on Android
   ("Listening"). The GUI shows the raw enum names "idle" and "closed".
@@ -429,7 +436,7 @@ Platform conventions:
   Hints are dimmed with `opacity: 0.7`, which may fail contrast.
 - The Android app sets no style or theme, so it likely runs in a light theme
   whatever the system's dark-mode setting. Not checked on a device.
-- Semantic colours differ: Android's PTT/error red is `#c62828` and its "good"
+- Semantic colours differ: Android's TX/error red is `#c62828` and its "good"
   green `#2e7d32` on both themes, against `#f03c3c`/`#3cb44b` elsewhere.
 
 Accessibility:
@@ -438,7 +445,7 @@ Accessibility:
   with a mouse.
 - The waterfall and constellation have no accessible names. The web's are
   bare `<canvas>` elements.
-- No front end announces link state, BUSY or PTT changes to screen readers.
+- No front end announces link state, BUSY or TX changes to screen readers.
 - Several settings are explained only in tooltips or `title` attributes (Nods,
   Drop fronts, Noise rule, Decoder effort, Build ahead, TX audio path). Android
   shows hints, desktop and web don't.
