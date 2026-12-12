@@ -11,6 +11,7 @@
 #include <numbers>
 
 #include "app/spectrum.hpp"
+#include "colors.hpp"
 #include "generated/config.hpp"
 
 namespace data2g::gui {
@@ -20,7 +21,7 @@ namespace {
 using namespace app::spectrum;
 constexpr std::size_t METER_SAMPLES = config::FS / 10;  // one engine block
 
-const QColor OK(60, 180, 75), CAUTION(230, 160, 30), DANGER(240, 60, 60);
+const QColor OK = colors::good(true), CAUTION = colors::busy(), DANGER = colors::tx();  // on black
 constexpr double METER_FLOOR_DB = -60.0;  // the meter's bottom, as draw_level_meter
 constexpr double DESCRIBED_STEP_DB = 3.0;  // the level in the description, rounded: it changes ten times a second
 

@@ -25,6 +25,7 @@
 #include "app/station.hpp"
 
 class QCheckBox;
+class QColor;
 class QMenu;
 class QLabel;
 class QPushButton;
@@ -68,7 +69,7 @@ protected:
 
 private:
     void build_menu();
-    void set_lamp(QLabel* lamp, bool lit, const char* color);
+    void set_lamp(QLabel* lamp, bool lit, const QColor& color);
     // To screen readers, politely (Qt 6.8 and later; recorded either way).
     void announce(const QString& text);
 

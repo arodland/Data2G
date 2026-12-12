@@ -50,8 +50,8 @@ it doesn't, or where the platforms disagree and one answer serves all three.
   GNOME and Android call it.
 - **Light and dark.** Follow the system's choice. Never hard-code a background
   colour on its own: a colour set for one mode needs its pair for the other,
-  both meeting section 3's contrast rules. The waterfall and the constellation
-  stay black in both, as test equipment does.
+  both meeting section 3's contrast rules. The waterfall, the constellation and
+  the packet monitor stay black in both, as test equipment and terminals do.
 
 ### Desktop (data2g-gui)
 
@@ -279,8 +279,8 @@ use the same values in all three.
 |---|---|---|---|
 | busy | The BUSY lamp, levels near the top | `#e6a01e` | `#e6a01e` |
 | tx | The TX lamp, CLIP | `#f03c3c` | `#f03c3c` |
-| own | Our own transmissions in the monitor | `#f0a040` | `#b86400` |
-| error | Errors, Audio counters above zero | `#e05050` | `#c03030` |
+| own | Our own transmissions in the monitor | `#f0a040` | `#9a5200` |
+| error | Errors, Audio counters above zero | `#ff7a7a` | `#c03030` |
 | good | Level in range | `#3cb44b` | `#2e7d32` |
 
 A lit lamp has black text on its colour in both modes. A lamp that is off
@@ -393,28 +393,26 @@ Each is a candidate follow-up change. None is fixed by this document.
 
 Platform conventions:
 
-- The GUI uses three dots ("Settings...", "Browse...") rather than `…`.
-- The exit command is **Exit** on every platform.
-- The GUI's monitor window hard-codes a black background and grey text. It
-  doesn't follow the system palette, so it needs a light-mode pair or an
-  explicit decision that it stays dark.
 - Android text uses `font.pixelSize`, which ignores the system font scale.
   Hints are dimmed with `opacity: 0.7`, which may fail contrast.
 - The Android app doesn't follow the system's dark mode: it sets no style or
   theme, so it always runs light.
 - Semantic colours differ: Android's TX/error red is `#c62828` and its "good"
   green `#2e7d32` on both themes, against `#f03c3c`/`#3cb44b` elsewhere.
+- The web UI's dark-mode error red (`#e05050`) and light-mode orange for our
+  own transmissions (`#b86400`) are the values this table first gave. As text
+  they fall short of 4.5:1 (3.2:1 and 3.9:1). Use the table's values.
 
 Accessibility:
 
-- The waterfall speed menu (GUI and web) and clearing CLIP are reachable only
+- In the web UI, the waterfall speed menu and clearing CLIP are reachable only
   with a mouse.
-- The waterfall and constellation have no accessible names. The web's are
-  bare `<canvas>` elements.
-- No front end announces link state, BUSY or TX changes to screen readers.
-- Several settings are explained only in tooltips or `title` attributes (Nods,
-  Drop fronts, Noise rule, Decoder effort, Build ahead, TX audio path). Android
-  shows hints, desktop and web don't.
+- The web UI's waterfall and constellation are bare `<canvas>` elements, with
+  no accessible names.
+- The web UI and the Android app don't announce link state, BUSY or TX changes
+  to screen readers.
+- In the web UI, several settings are explained only in `title` attributes
+  (Nods, Drop fronts, Noise rule, Decoder effort, Build ahead, TX audio path).
 - QML labels sit beside their controls without `Accessible.name` on the
   control.
 

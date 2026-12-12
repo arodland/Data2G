@@ -38,6 +38,7 @@
 #include <utility>
 
 #include "app/web_password.hpp"
+#include "colors.hpp"
 #include "rig/cm108.hpp"
 
 #ifdef DATA2G_HAVE_RIG
@@ -361,7 +362,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     restart_note_ = new QLabel(tr("These changes restart the modem: the session will end and applications will be disconnected."));
     restart_note_->setObjectName(QStringLiteral("restart_warning"));
-    restart_note_->setStyleSheet(QStringLiteral("color: #d03030"));
+    restart_note_->setStyleSheet(QStringLiteral("color: %1").arg(colors::error(colors::dark_background(palette())).name()));
     restart_note_->setWordWrap(true);
     auto* bar = new QHBoxLayout;
     bar->addWidget(restart_note_, 1);

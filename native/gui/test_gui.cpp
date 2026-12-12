@@ -53,6 +53,7 @@
 #include "check.hpp"
 #include "generated/config.hpp"
 #include "main_window.hpp"
+#include "colors.hpp"
 #include "constellation.hpp"
 #include "waterfall.hpp"
 #include "settings_dialog.hpp"
@@ -177,6 +178,37 @@ void check_mnemonics(const QWidget* scope, QString taken, const std::string& whe
         check::is_true(!taken.contains(m), name + " has a mnemonic of its own");
         taken += m;
     }
+}
+
+// WCAG 2.2 contrast between two colours.
+double contrast(const QColor& a, const QColor& b) {
+    const auto lum = [](const QColor& c) {
+        const auto lin = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+    };
+    const double x = lum(a), y = lum(b);
+    return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05);
+}
+
+// colors.hpp's promises, on the windows they were checked against.
+void test_colors() {
+    check::current_step = "colours: contrast";
+    const QColor light_windows[] = {QColor(0xef, 0xef, 0xef), QColor(0xf0, 0xf0, 0xf0), QColor(Qt::white)};
+    const QColor dark_windows[] = {QColor(0x35, 0x35, 0x35), QColor(0x32, 0x32, 0x32), QColor(0x1e, 0x1e, 0x1e)};
+    for (const QColor& w : light_windows) {
+        const std::string on = " on " + w.name().toStdString();
+        check::is_true(contrast(gui::colors::error(false), w) >= 4.5, "error text" + on);
+        check::is_true(contrast(gui::colors::own(false), w) >= 4.5, "own text" + on);
+        check::is_true(contrast(gui::colors::lamp_off(), w) >= 3.0, "an unlit lamp" + on);
+    }
+    for (const QColor& w : dark_windows) {
+        const std::string on = " on " + w.name().toStdString();
+        check::is_true(contrast(gui::colors::error(true), w) >= 4.5, "error text" + on);
+        check::is_true(contrast(gui::colors::lamp_off(), w) >= 3.0, "an unlit lamp" + on);
+    }
+    check::is_true(contrast(gui::colors::own(true), Qt::black) >= 4.5, "own text on the monitor's black");
+    check::is_true(contrast(Qt::black, gui::colors::busy()) >= 4.5 && contrast(Qt::black, gui::colors::tx()) >= 4.5,
+                   "black text on a lit lamp");
 }
 
 void test_settings_mnemonics() {
@@ -1005,6 +1037,7 @@ int main(int argc, char** argv) {
     test_config_file(dir);
     test_noise_rule_slider();
     test_settings_mnemonics();
+    test_colors();
     test_decoder_effort();
     test_settings_fit_small_screen();
     test_restart_warning();

@@ -34,6 +34,7 @@
 #ifdef DATA2G_HAVE_RIG
 #include "rig/hamlib/hamlib.hpp"  // hamlib_version
 #endif
+#include "colors.hpp"
 #include "settings_dialog.hpp"
 #include "constellation.hpp"
 #include "waterfall.hpp"
@@ -69,8 +70,9 @@ QStringList names(const std::vector<audio::DeviceInfo>& devs) {
 
 }  // namespace
 
-// Every burst heard, and every one we send (in TX_COLOR), as a packet dump,
-// in a terminal-style scrolling view. Made with the main window and fed
+// Every burst heard, and every one we send (in colors::own), as a packet dump,
+// in a terminal-style scrolling view. It stays dark in a light theme, as the
+// waterfall does, on purpose: grey on black is 14.7:1, our orange 9.8:1. Made with the main window and fed
 // while monitoring is on, shown or not: opened, its scrollback is complete.
 class MonitorWindow : public QWidget {
 public:
@@ -121,8 +123,6 @@ public:
     }
 
 private:
-    static constexpr const char* TX_COLOR = "#f0a040";
-
     QString text(const monitor::Dump& d) const {
         return qs(monitor::render(d, format_->currentIndex() == 1 ? monitor::Format::HEX : monitor::Format::TEXT));
     }
@@ -135,7 +135,7 @@ private:
         c.movePosition(QTextCursor::End);
         if (!view_->document()->isEmpty()) c.insertBlock();
         QTextCharFormat f;
-        if (d.tx) f.setForeground(QColor(QLatin1String(TX_COLOR)));
+        if (d.tx) f.setForeground(colors::own(true));  // on the view's black
         c.insertText(text(d), f);
         if (at_end) bar->setValue(bar->maximum());
     }
@@ -199,7 +199,7 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent) : QMai
         l->setObjectName(QLatin1String(name));
         l->setAlignment(Qt::AlignCenter);
         l->setMinimumWidth(60);
-        set_lamp(l, false, "");
+        set_lamp(l, false, QColor());
         return l;
     };
     busy_ = lamp("busy", tr("BUSY"));
@@ -376,10 +376,10 @@ void MainWindow::restart(const app::Args& args) {
     poll();
 }
 
-void MainWindow::set_lamp(QLabel* lamp, bool lit, const char* color) {
+void MainWindow::set_lamp(QLabel* lamp, bool lit, const QColor& color) {
     lamp->setProperty("lit", lit);
-    lamp->setStyleSheet(lit ? QStringLiteral("QLabel { background: %1; color: black; border-radius: 3px; padding: 2px; }").arg(color)
-                            : QStringLiteral("QLabel { color: gray; border: 1px solid gray; border-radius: 3px; padding: 2px; }"));
+    lamp->setStyleSheet(lit ? QStringLiteral("QLabel { background: %1; color: black; border-radius: 3px; padding: 2px; }").arg(color.name())
+                            : QStringLiteral("QLabel { color: %1; border: 1px solid %1; border-radius: 3px; padding: 2px; }").arg(colors::lamp_off().name()));
 }
 
 void MainWindow::announce(const QString& text) {
@@ -428,8 +428,8 @@ void MainWindow::poll() {
         const auto hz = s.rig_frequency();
         dial_->setText(hz ? tr("%1 MHz").arg(*hz / 1e6, 0, 'f', 4) : QStringLiteral("-"));
     }
-    set_lamp(busy_, s.busy(), "#e6a01e");
-    set_lamp(ptt_, s.ptt(), "#f03c3c");
+    set_lamp(busy_, s.busy(), colors::busy());
+    set_lamp(ptt_, s.ptt(), colors::tx());
 
     // throughput: bytes this connection, and their rate over the stats interval
     const auto now = std::chrono::steady_clock::now();
@@ -451,7 +451,7 @@ void MainWindow::poll() {
                            .arg(c.underruns)
                            .arg(c.decode_dropped));
     counters_->setStyleSheet(c.overflows || c.dropped || c.late || c.underruns || c.decode_dropped
-                                 ? QStringLiteral("color: #d03030")
+                                 ? QStringLiteral("color: %1").arg(colors::error(colors::dark_background(palette())).name())
                                  : QString());
 
     // Screen readers hear what changed since the last poll, in one sentence
