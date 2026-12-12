@@ -83,8 +83,10 @@ public:
         format_ = new QComboBox;
         format_->setObjectName(QStringLiteral("monitor_format"));
         format_->addItems({tr("Text"), tr("Hex dump")});
-        auto* clear = new QPushButton(tr("Clear"));
-        bar->addWidget(new QLabel(tr("Payloads:")));
+        auto* clear = new QPushButton(tr("&Clear"));
+        auto* payloads = new QLabel(tr("&Payloads:"));
+        payloads->setBuddy(format_);
+        bar->addWidget(payloads);
         bar->addWidget(format_);
         bar->addStretch();
         bar->addWidget(clear);
@@ -214,13 +216,13 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent) : QMai
     lamps->addWidget(busy_);
     lamps->addWidget(ptt_);
     lamps->addStretch();
-    abort_ = new QPushButton(tr("Abort"));
+    abort_ = new QPushButton(tr("&Abort"));
     abort_->setObjectName(QStringLiteral("abort"));
     abort_->setToolTip(tr("Drop the session at once, without a disconnect handshake; the application is told DISCONNECTED"));
     abort_->setEnabled(false);
     connect(abort_, &QPushButton::clicked, this, [this] { station_->abort_session(); });
     lamps->addWidget(abort_);
-    monitoring_ = new QCheckBox(tr("Monitor packets"));
+    monitoring_ = new QCheckBox(tr("Monitor &packets"));
     monitoring_->setObjectName(QStringLiteral("monitoring"));
     monitoring_->setToolTip(tr("Decode every burst heard and sent, whoever it is for, into the monitor window's log, open or not"));
     monitoring_->setChecked(store_.value(QStringLiteral("gui/monitoring"), false).toBool());
@@ -229,12 +231,12 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent) : QMai
         station_->set_monitor(on);
     });
     lamps->addWidget(monitoring_);
-    auto* monitor = new QPushButton(tr("Monitor\xE2\x80\xA6"));  // U+2026, as in build_menu
+    auto* monitor = new QPushButton(tr("&Monitor\xE2\x80\xA6"));  // U+2026, as in build_menu
     monitor->setObjectName(QStringLiteral("open_monitor"));
     connect(monitor, &QPushButton::clicked, this, &MainWindow::open_monitor);
     lamps->addWidget(monitor);
     monitor_ = new MonitorWindow(this);
-    auto* settings = new QPushButton(tr("Settings\xE2\x80\xA6"));
+    auto* settings = new QPushButton(tr("&Settings\xE2\x80\xA6"));
     connect(settings, &QPushButton::clicked, this, &MainWindow::open_settings);
     lamps->addWidget(settings);
     grid->setColumnStretch(1, 1);

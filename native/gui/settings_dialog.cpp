@@ -147,8 +147,8 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     outer->addWidget(tabs);
     auto* general = new QWidget;
     auto* top = new QVBoxLayout(general);
-    tabs->addTab(new Scroll(general), tr("Station"));
-    tabs->addTab(new Scroll(rig_tab(a, inputs, outputs)), tr("Radio"));
+    tabs->addTab(new Scroll(general), tr("&Station"));
+    tabs->addTab(new Scroll(rig_tab(a, inputs, outputs)), tr("&Radio"));
     const auto group = [&](const QString& title) {
         auto* g = new QGroupBox(title);
         auto* f = new QFormLayout(g);
@@ -160,17 +160,17 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     mycall_ = new QLineEdit(qs(a.mycall));
     mycall_->setPlaceholderText(QStringLiteral("NOCALL"));
     station->addRow(tr("Callsign"), mycall_);
-    worker_ = new QCheckBox(tr("Decode on a worker thread"));
+    worker_ = new QCheckBox(tr("Decode on a &worker thread"));
     worker_->setChecked(a.decode_worker);
     worker_->setToolTip(tr("Keeps preamble search and BUSY running during a burst's decode"));
     station->addRow(worker_);
-    live_ = new QCheckBox(tr("Live constellation"));
+    live_ = new QCheckBox(tr("&Live constellation"));
     live_->setObjectName(QStringLiteral("live_constellation"));
     live_->setChecked(a.live_constellation);
     live_->setToolTip(tr("Fills the constellation plot in as a burst arrives, not only once it is decoded. "
                          "Costs a little CPU on the receive thread"));
     station->addRow(live_);
-    busy_sense_ = new QCheckBox(tr("Mid-burst BUSY"));
+    busy_sense_ = new QCheckBox(tr("&Mid-burst BUSY"));
     busy_sense_->setObjectName(QStringLiteral("busy_sense"));
     busy_sense_->setChecked(a.busy_sense);
     busy_sense_->setToolTip(tr("Detect ongoing Data2G transmissions whose start was missed: light BUSY and hold KISS broadcasts. "
@@ -249,17 +249,17 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
         if (v != NOISE_RULE_DEFAULT && std::abs(v - NOISE_RULE_DEFAULT) <= NOISE_RULE_DETENT)
             noise_rule_->setValue(NOISE_RULE_DEFAULT);  // the detent: dragging only, so the arrow keys still step through
     });
-    nods_ = new QCheckBox(tr("Nods"));
+    nods_ = new QCheckBox(tr("&Nods"));
     nods_->setObjectName(QStringLiteral("nods"));
     nods_->setChecked(a.nods);
     nods_->setToolTip(tr("Short replies used in the slowest modes. Turn off if they keep going unheard. "
                          "Unsteady audio timing at either station can cause that. Takes effect at the next "
                          "session."));
-    drop_fronts_ = new QCheckBox(tr("Drop fronts in sessions"));
+    drop_fronts_ = new QCheckBox(tr("Drop &fronts in sessions"));
     drop_fronts_->setObjectName(QStringLiteral("drop_fronts"));
     drop_fronts_->setChecked(a.drop_fronts);
     drop_fronts_->setToolTip(tr("Lets the station you are connected to send its OFDM bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session."));
-    tx_const_env_ = new QCheckBox(tr("Constant-envelope TX only (QDX / QMX DIGI)"));
+    tx_const_env_ = new QCheckBox(tr("Constant-&envelope TX only (QDX / QMX DIGI)"));
     tx_const_env_->setObjectName(QStringLiteral("tx_const_env"));
     tx_const_env_->setChecked(a.tx_const_env);
     tx_const_env_->setToolTip(tr("Transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis radios such as the QDX or QMX in DIGI mode. Still receives OFDM from the other station and asks it to recommend only constant-envelope modes. HF only. Takes effect at the next session."));
@@ -290,14 +290,14 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     net->addRow(tr("KISS port"), kiss_port_);
 
     auto* rec = group(tr("Recording"));
-    record_ = new QCheckBox(tr("Record every burst heard and sent"));
+    record_ = new QCheckBox(tr("Re&cord every burst heard and sent"));
     record_->setObjectName(QStringLiteral("record"));
     record_->setChecked(a.record);
     record_->setToolTip(tr("For replaying a session offline; each run in a timestamped folder of its own"));
     rec->addRow(record_);
     record_dir_ = new QLineEdit(qs(a.record_dir));
     record_dir_->setObjectName(QStringLiteral("record_dir"));
-    auto* browse = new QPushButton(tr("Browse\xE2\x80\xA6"));  // U+2026 as UTF-8 bytes: MSVC builds without /utf-8
+    auto* browse = new QPushButton(tr("&Browse\xE2\x80\xA6"));  // U+2026 as UTF-8 bytes: MSVC builds without /utf-8
     connect(browse, &QPushButton::clicked, this, [this] {
         const QString d = QFileDialog::getExistingDirectory(this, tr("Recording folder"), record_dir_->text());
         if (!d.isEmpty()) record_dir_->setText(d);
@@ -477,12 +477,12 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     poll_->setValue(a.rig_poll_interval);
     poll_->setToolTip(tr("Read the dial frequency this often, for the main window"));
     form->addRow(tr("Frequency poll"), poll_);
-    rig_debug_ = new QCheckBox(tr("Hamlib's trace in the log"));
+    rig_debug_ = new QCheckBox(tr("Hamlib's &trace in the log"));
     rig_debug_->setChecked(a.rig_debug);
     form->addRow(rig_debug_);
     // They act at once, on a radio that may be on an antenna. The running
     // station holds the rig, so a serial one may report busy here.
-    test_cat_ = new QPushButton(tr("Test CAT"));
+    test_cat_ = new QPushButton(tr("Test &CAT"));
     connect(test_cat_, &QPushButton::clicked, this, [this] { test_rig(false); });
     form->addRow(test_cat_);
 
@@ -512,7 +512,7 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     cm108_->setObjectName(QStringLiteral("cm108_device"));
     cm108_->setToolTip(tr("Saved by the USB port it is plugged into"));
     fill_cm108(qs(a.cm108_device));
-    auto* rescan = new QPushButton(tr("Refresh"));
+    auto* rescan = new QPushButton(tr("Re&fresh"));
     rescan->setObjectName(QStringLiteral("cm108_refresh"));
     rescan->setToolTip(tr("List the CM108 interfaces plugged in now"));
     connect(rescan, &QPushButton::clicked, this, [this] { fill_cm108(cm108_->currentData().toString()); });
@@ -527,7 +527,7 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     ptt_audio_ = choice("ptt_audio", a.ptt_audio, {tr("Mic / front"), tr("Data / rear")});
     ptt_audio_->setToolTip(tr("The input CAT keying selects, on radios with two"));
     pf->addRow(tr("Transmit audio"), ptt_audio_);
-    test_ptt_ = new QPushButton(tr("Test PTT (0.5 s)"));
+    test_ptt_ = new QPushButton(tr("Test &PTT (0.5 s)"));
     connect(test_ptt_, &QPushButton::clicked, this, [this] { test_rig(true); });
     pf->addRow(test_ptt_);
 #ifndef DATA2G_HAVE_RIG

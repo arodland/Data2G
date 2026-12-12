@@ -6,6 +6,8 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QTabBar>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QSlider>
@@ -152,6 +154,45 @@ app::Args persisted() {
 
 // The noise rule's slider: 0.00-1.50, a detent at 1.00 while dragging, 0 off;
 // a weight past its top (a command line's) is kept when it isn't touched.
+// The letter after a lone '&' (lower case), or 0: none.
+QChar mnemonic(const QString& text) {
+    for (qsizetype i = 0; i + 1 < text.size(); ++i) {
+        if (text[i] != QLatin1Char('&')) continue;
+        if (text[i + 1] != QLatin1Char('&')) return text[i + 1].toLower();
+        ++i;  // "&&" is a literal '&'
+    }
+    return QChar();
+}
+
+// docs/ui-guidelines.md section 2: every labelled button (push, check, radio)
+// in `scope` has a mnemonic, and none is used twice there or in `taken`.
+// The platform's dialog buttons (OK, Cancel) are its own business.
+void check_mnemonics(const QWidget* scope, QString taken, const std::string& where) {
+    for (const QAbstractButton* b : scope->findChildren<QAbstractButton*>()) {
+        if (b->text().isEmpty() || b->window() != scope->window() || qobject_cast<QDialogButtonBox*>(b->parentWidget())) continue;
+        const QChar m = mnemonic(b->text());
+        const std::string name = where + ": " + b->text().toStdString();
+        check::is_true(!m.isNull(), name + " has a mnemonic");
+        if (m.isNull()) continue;
+        check::is_true(!taken.contains(m), name + " has a mnemonic of its own");
+        taken += m;
+    }
+}
+
+void test_settings_mnemonics() {
+    check::current_step = "settings mnemonics";
+    gui::SettingsDialog d(app::Args{}, {}, {}, false);
+    auto* tabs = d.findChild<QTabWidget*>();
+    QString tab_keys;
+    for (int i = 0; i < tabs->count(); ++i) {
+        const QChar m = mnemonic(tabs->tabText(i));
+        check::is_true(!m.isNull() && !tab_keys.contains(m), "tab " + tabs->tabText(i).toStdString() + ": a mnemonic of its own");
+        tab_keys += m;
+    }
+    // one tab shows at a time: its buttons and the tab bar's must differ
+    for (int i = 0; i < tabs->count(); ++i) check_mnemonics(tabs->widget(i), tab_keys, "tab " + tabs->tabText(i).toStdString());
+}
+
 void test_noise_rule_slider() {
     check::current_step = "noise rule slider";
     app::Args a;
@@ -579,6 +620,10 @@ void test_window(const QTemporaryDir& dir) {
 #endif
         check::equal(seen.join(QLatin1Char(' ')).toStdString(),
                      "&File>&Settings\xE2\x80\xA6 &File>" + exit + " &Help>&About Data2G", "File and Help menus");
+        QString menus;
+        for (const QAction* m : w.menuBar()->actions()) menus += mnemonic(m->text());
+        check_mnemonics(&w, menus, "main window");
+        check_mnemonics(w.findChild<QWidget*>(QStringLiteral("monitor")), QString(), "monitor window");
     }
     auto* link = w.findChild<QLabel*>(QStringLiteral("link_state"));
     auto* mode = w.findChild<QLabel*>(QStringLiteral("mode"));
@@ -913,6 +958,7 @@ int main(int argc, char** argv) {
     test_config_beside_program(dir);
     test_config_file(dir);
     test_noise_rule_slider();
+    test_settings_mnemonics();
     test_decoder_effort();
     test_settings_fit_small_screen();
     test_restart_warning();
