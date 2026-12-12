@@ -9,7 +9,12 @@
 // each time the interface is plugged in, like a Linux hidrawN, so what a
 // setting saves is Cm108Device::id: "loc:" and the USB LocationID in hex,
 // which encodes the bus and port path and stays put across replugs.
+//
+// iOS (device and simulator) defines __APPLE__ too, but its SDK's IOKit has
+// no hid/IOHIDDevice.h. Those targets compile the stubs at the bottom.
 #ifdef __APPLE__
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
 
 #include "rig/cm108.hpp"
 
@@ -133,4 +138,29 @@ void Cm108Gpio::set(bool on) {
 
 }  // namespace data2g::rig
 
+#else  // !TARGET_OS_OSX: iOS and the other embedded Apple targets
+
+#include "rig/cm108.hpp"
+
+#include <string>
+
+#include "rig/backend.hpp"
+
+namespace data2g::rig {
+
+std::vector<Cm108Device> find_cm108_devices(const std::string& /*sysfs*/) { return {}; }
+
+struct Cm108Gpio::Device {};
+
+Cm108Gpio::Cm108Gpio(const std::string& path, int gpio) : device_(std::make_unique<Device>()), path_(path), gpio_(gpio) {
+    throw RigError("PTT by CM108: GPIO" + std::to_string(gpio_) + " of " + path_ + " cannot be keyed here (no USB HID)");
+}
+
+Cm108Gpio::~Cm108Gpio() = default;
+
+void Cm108Gpio::set(bool) { throw RigError("PTT by CM108: cannot be keyed here (no USB HID)"); }
+
+}  // namespace data2g::rig
+
+#endif  // TARGET_OS_OSX
 #endif  // __APPLE__
