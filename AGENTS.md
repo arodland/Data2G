@@ -96,6 +96,9 @@ your work.
   `tools/check_includes.py` enforce them in CI). Core logic does not depend on
   UI, audio devices, rigs, network or OS specifics. Those sit behind interfaces,
   so tests can use fakes (simulated channels, fake sound cards, a fake rigctld).
+- Operator-visible text and layout (GUI, web UI, Android app) follow
+  docs/ui-guidelines.md: its vocabulary, accessibility and platform rules. A
+  change lands in every front end that has the feature, in the same PR.
 - Do not abstract prematurely. Build a general mechanism only once there is a
   third real use case.
 - No magic numbers. Use named constants, with units and their source (the study
