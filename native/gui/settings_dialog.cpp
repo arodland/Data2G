@@ -297,7 +297,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     rec->addRow(record_);
     record_dir_ = new QLineEdit(qs(a.record_dir));
     record_dir_->setObjectName(QStringLiteral("record_dir"));
-    auto* browse = new QPushButton(tr("Browse..."));
+    auto* browse = new QPushButton(tr("Browse\xE2\x80\xA6"));  // U+2026 as UTF-8 bytes: MSVC builds without /utf-8
     connect(browse, &QPushButton::clicked, this, [this] {
         const QString d = QFileDialog::getExistingDirectory(this, tr("Recording folder"), record_dir_->text());
         if (!d.isEmpty()) record_dir_->setText(d);

@@ -229,12 +229,12 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent) : QMai
         station_->set_monitor(on);
     });
     lamps->addWidget(monitoring_);
-    auto* monitor = new QPushButton(tr("Monitor..."));
+    auto* monitor = new QPushButton(tr("Monitor\xE2\x80\xA6"));  // U+2026, as in build_menu
     monitor->setObjectName(QStringLiteral("open_monitor"));
     connect(monitor, &QPushButton::clicked, this, &MainWindow::open_monitor);
     lamps->addWidget(monitor);
     monitor_ = new MonitorWindow(this);
-    auto* settings = new QPushButton(tr("Settings..."));
+    auto* settings = new QPushButton(tr("Settings\xE2\x80\xA6"));
     connect(settings, &QPushButton::clicked, this, &MainWindow::open_settings);
     lamps->addWidget(settings);
     grid->setColumnStretch(1, 1);
@@ -305,13 +305,19 @@ void MainWindow::build_menu() {
     // the application menu, which would empty File, and macOS hides an empty
     // menu. The shortcuts are the platform's own (Cmd+, and Cmd+Q on macOS,
     // Ctrl+Q elsewhere), so Settings stays reachable whatever the menu bar does.
+    // "\xE2\x80\xA6" is the ellipsis (U+2026) as UTF-8 bytes: MSVC builds without
+    // /utf-8, so a literal one would only survive by luck of the code page.
     QMenu* file = menuBar()->addMenu(tr("&File"));
-    QAction* settings = file->addAction(tr("&Settings..."));
+    QAction* settings = file->addAction(tr("&Settings\xE2\x80\xA6"));
     settings->setMenuRole(QAction::NoRole);
     settings->setShortcut(QKeySequence::Preferences);
     connect(settings, &QAction::triggered, this, &MainWindow::open_settings);
     file->addSeparator();
-    QAction* exit = file->addAction(tr("E&xit"));
+#ifdef Q_OS_WIN
+    QAction* exit = file->addAction(tr("E&xit"));  // each platform's own word
+#else
+    QAction* exit = file->addAction(tr("&Quit"));
+#endif
     exit->setMenuRole(QAction::NoRole);
     exit->setShortcut(QKeySequence::Quit);
     connect(exit, &QAction::triggered, this, &MainWindow::close);

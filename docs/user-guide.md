@@ -151,7 +151,7 @@ If a `data2g.conf` sits in the same folder as the program, Data2G uses that file
 
 ![The Data2G main window during a contact](user-guide-img/gui-main.png)
 
-Start it from the Start Menu, the Applications folder, or the AppImage. The first time, open **Settings...** and enter your callsign and your radio's details (section 4). Section 7 explains what is on the screen.
+Start it from the Start Menu, the Applications folder, or the AppImage. The first time, open **Settings…** and enter your callsign and your radio's details (section 4). Section 7 explains what is on the screen.
 
 ### The web UI
 
@@ -507,8 +507,8 @@ The square plot beside the waterfall shows the last burst as the demodulator saw
 
 - **Abort** drops the current session immediately, with no disconnect handshake. The application is told the link is gone. The other station finds out when it stops hearing you.
 - **Monitor packets** turns packet monitoring on or off.
-- **Monitor...** opens the monitor window. In the web UI the monitor is the **Monitor** panel.
-- **Settings...** opens the settings dialog. In the web UI it is the **Settings** tab.
+- **Monitor…** opens the monitor window. In the web UI the monitor is the **Monitor** panel.
+- **Settings…** opens the settings dialog. In the web UI it is the **Settings** tab.
 
 ### Burst log
 

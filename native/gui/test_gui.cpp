@@ -572,8 +572,13 @@ void test_window(const QTemporaryDir& dir) {
                     seen << m->text() + QLatin1Char('>') + e->text();
                     check::is_true(e->menuRole() == QAction::NoRole, "menu entries keep NoRole");
                 }
+#ifdef Q_OS_WIN
+        const std::string exit = "E&xit";
+#else
+        const std::string exit = "&Quit";
+#endif
         check::equal(seen.join(QLatin1Char(' ')).toStdString(),
-                     std::string("&File>&Settings... &File>E&xit &Help>&About Data2G"), "File and Help menus");
+                     "&File>&Settings\xE2\x80\xA6 &File>" + exit + " &Help>&About Data2G", "File and Help menus");
     }
     auto* link = w.findChild<QLabel*>(QStringLiteral("link_state"));
     auto* mode = w.findChild<QLabel*>(QStringLiteral("mode"));
