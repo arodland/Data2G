@@ -40,20 +40,21 @@ std::string clock_text(std::chrono::system_clock::time_point t) {
 std::string burst_line(const app::BurstLogEntry& b) {
     char snr[24] = "";
     if (b.snr_db) std::snprintf(snr, sizeof snr, ", SNR %.1f dB", *b.snr_db);
-    const std::string result = b.lost ? "lost"
-                               : b.decoded == 0 ? "undecoded"
-                               : b.failed ? "incomplete (" + std::to_string(b.n_cw - b.failed) + "/" + std::to_string(b.n_cw) + ")"
-                                          : "ok";
+    const std::string result = b.lost ? "Lost"
+                               : b.decoded == 0 ? "Undecoded"
+                               : b.failed ? "Incomplete data (" + std::to_string(b.n_cw - b.failed) + "/" + std::to_string(b.n_cw) + ")"
+                                          : "OK";
     return clock_text(b.when) + " heard " + b.mode + " x" + std::to_string(b.n_cw) + snr + ": " + result;
 }
 
 std::string link_text(const app::LinkStatus& l) {
     using arq::SessionState;
     switch (l.state) {
+        case SessionState::LISTEN: return "Listening";
         case SessionState::CONNECTING: return "Connecting to " + l.peer;
         case SessionState::CONNECTED: return "Connected to " + l.peer + " (BW" + arq::bw_name(std::clamp(l.cap, 0, 2)) + ")";
         case SessionState::DISCONNECTING: return "Disconnecting from " + l.peer;
-        default: return "Listening";
+        default: return "Not listening";  // idle, closed
     }
 }
 
@@ -200,7 +201,7 @@ void Modem::poll() {
     const bool ptt = station_->ptt();
     if (ptt && !was_ptt_) add_log(clock_text(std::chrono::system_clock::now()) + " transmitting");
     was_ptt_ = ptt;
-    std::string s = ptt ? "Transmitting" : link_text(station_->link());
+    std::string s = link_text(station_->link());  // the header's TX lamp says when it transmits
     s += " · KISS " + std::to_string(a.kiss_port) + ", VARA " + std::to_string(a.command_port);
     set_status(std::move(s));
 }
