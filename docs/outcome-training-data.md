@@ -155,7 +155,15 @@ the 200 held-out sessions the ensemble's loss fell 0.836 to 0.649 and regret fel
 (`pilot_judge.sh`, seeds 12000-12011 and 13000-13023): lowlat-d 0 +14.7% / +14.9% (SE 2.0, +17 bps), lowlat-d
 +10 +8.3% / +5.6% (SE 5-7), lowlat-d +20 +5.0% / -1.7% (SE 5-8), hilat-d +20 -3.6% / -4.1% and +10 -1.3% /
 -4.4% (5 bps of 130), awgn -14 -2.6% / +0.7%; controls mpp -8, mpd +10, awgn 0 within 0.7%, mpg 0 +1.7% / +2.6%.
-No arm with uniform exploration only, so the gain is not yet attributed to the member-drawn picks.
+Control (`session_data_ctl.csv`, `ctl_data.sh`: the same command and seeds without `--members`, 71,692 rows;
+`ctl_train.sh`): the same result. Against r427le12 on seeds 13000-13023 lowlat-d 0 +14.7%, lowlat-d +10 +5.5%,
+hilat-d -3.3% / -3.5%; the member-drawn arm against it within 1 SE on every cell (mean -0.4%), and held-out
+regret the same (hilat-d +20 7.8% for 8.8%). Member-drawn picks bought nothing over uniform exploration, so
+`--members` was removed after e944a20; the rows at the cells are what mattered.
+The member-drawn ensemble as the whole model against the installed routed one, all 36 judge cells
+(`all_judge.sh`, seeds 14000-14011): mean +0.2%; hilat-m +20 +10.2%, nvis-d +10/+20 +6.6%/+4.6%, lowlat-d 0
++6.5%, mpp -12 +9.7%; behind at hilat-m 0 -14.8% (SE 9.2), awgn -8 -8.1% (SE 3.3), mpd 0/+5 -4.2%/-5.0%,
+mpg 0 -2.9%; the rest within 3%. At LCB 1.0 for 0.5 (seeds 13000-13023): hilat-d and lowlat-d 0 unchanged.
 
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
