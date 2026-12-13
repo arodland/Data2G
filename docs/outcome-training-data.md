@@ -164,6 +164,16 @@ The member-drawn ensemble as the whole model against the installed routed one, a
 (`all_judge.sh`, seeds 14000-14011): mean +0.2%; hilat-m +20 +10.2%, nvis-d +10/+20 +6.6%/+4.6%, lowlat-d 0
 +6.5%, mpp -12 +9.7%; behind at hilat-m 0 -14.8% (SE 9.2), awgn -8 -8.1% (SE 3.3), mpd 0/+5 -4.2%/-5.0%,
 mpg 0 -2.9%; the rest within 3%. At LCB 1.0 for 0.5 (seeds 13000-13023): hilat-d and lowlat-d 0 unchanged.
+Round 2 (`r2_all.sh`, commit c0e90b1, native): `session_data_r2.csv`, `--agc --cells
+hilat-m:0,awgn:-8,mpd:0,mpd:5,mpg:0 --sessions 1200 --first 27100000`, 103,558 rows, 11 min on 12 workers,
+the installed model steering as shipped. The pilot members continued on the r427 mix plus the pilot, control and
+round-2 rows (sessions x1000+ of each held out): r2le12. r2s_lcb05: the installed main model's weights (`--init`),
+distilled from r2le12 at LCB 0.5, 20 epochs at lr 2e-4 (within 0.0046 of the teacher). r2s_lcb05 as the whole
+model, no routing, against the installed model as shipped, 36 cells, seeds 15000-15011 / 16000-16011: mean
++0.6% / +1.0%. Both sets: lowlat-d 0 +13.2% / +17.8%, mpg +20 +2.2% / +3.9%, awgn +20 +1.7% / +1.7%, hilat-m
++20 +3.3% / +2.6%; mpp -12 -7.7% / -4.4% (5 and 3 bps of 70), mpp -6 -3.1% / -4.1% (5-6 bps), awgn +4 -1.2% /
+-0.9%. The round's cells: awgn -8 -3.6% / -1.6% (from -8.1%), mpd 0 +0.3% / -3.6%, mpd +5 -0.2% / +2.5%, mpg 0
++0.4% / +3.1%, hilat-m 0 +3.8% / -3.1% (SE 8-10). No other cell moved the same way on both sets.
 
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
