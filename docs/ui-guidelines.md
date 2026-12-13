@@ -308,10 +308,13 @@ platform doesn't have, but don't reorder:
 5. Status bar (desktop: the window's status bar; web: the header; Android: the
    notification and the status line).
 
-Settings are grouped and ordered the same way in every front end. Groups:
-Station, Audio, Rig control, PTT, Transmit, Session, Ports, Recording, Web UI
-password. A setting that applies only to one front end goes at the end of the
-group it belongs to, never in a group of its own.
+Settings are grouped and ordered the same way in every front end, in three
+parts from the air inward. Station: the Station and Session groups (what goes
+on the air, and how the station behaves there). Radio: Audio, Rig control, PTT,
+Transmit. Computer: Decoding, Main window, Ports, Recording, Web UI password.
+The desktop shows the parts as tabs; a front end with room for one page may run
+them together in that order. A setting that applies only to one front end goes
+at the end of the group it belongs to, never in a group of its own.
 
 Within a group, put the common settings first, and settings that depend on
 another setting right after it. Hide fields that don't apply to the current
@@ -418,6 +421,9 @@ Accessibility:
   no accessible names.
 - The web UI and the Android app don't announce link state, BUSY or TX changes
   to screen readers.
+- The web UI's Settings page still runs its groups in the old single-tab order
+  (Station with decoding and display settings, then Session, Radio interface,
+  and so on). Follow section 5's three parts.
 - In the web UI, several settings are explained only in `title` attributes
   (Nods, Drop fronts, Noise rule, Decoder effort, Build ahead, TX audio path).
 - QML labels sit beside their controls without `Accessible.name` on the

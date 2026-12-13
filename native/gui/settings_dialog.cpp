@@ -162,32 +162,42 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     auto* outer = new QVBoxLayout(this);
     auto* tabs = new QTabWidget;
     outer->addWidget(tabs);
+    // Three tabs, from the air inward: Station (what goes on the air and how
+    // the station behaves there), Radio (the hardware), Computer (this
+    // computer and its programs: decoding, the main window, ports, recording).
+    // Station and Computer were one tab, which with its help text grew past
+    // every screen; now the Radio tab is the tallest.
     auto* general = new QWidget;
     auto* top = new QVBoxLayout(general);
+    auto* machine = new QWidget;
+    auto* machine_top = new QVBoxLayout(machine);
     tabs->addTab(new Scroll(general), tr("&Station"));
     tabs->addTab(new Scroll(rig_tab(a, inputs, outputs)), tr("&Radio"));
-    const auto group = [&](const QString& title) {
+    tabs->addTab(new Scroll(machine), tr("Co&mputer"));
+    const auto group = [](QVBoxLayout* page, const QString& title) {
         auto* g = new QGroupBox(title);
         auto* f = new QFormLayout(g);
-        top->addWidget(g);
+        page->addWidget(g);
         return f;
     };
 
-    auto* station = group(tr("Station"));
+    auto* station = group(top, tr("Station"));
+    auto* decoding = group(machine_top, tr("Decoding"));
+    auto* main_window = group(machine_top, tr("Main window"));
     mycall_ = new QLineEdit(qs(a.mycall));
     mycall_->setPlaceholderText(QStringLiteral("NOCALL"));
     station->addRow(tr("Callsign"), mycall_);
     worker_ = new QCheckBox(tr("Decode on a &worker thread"));
     worker_->setChecked(a.decode_worker);
     worker_->setToolTip(tr("Keeps preamble search and BUSY running during a burst's decode"));
-    station->addRow(worker_);
+    decoding->addRow(worker_);
     live_ = new QCheckBox(tr("&Live constellation"));
     live_->setObjectName(QStringLiteral("live_constellation"));
     live_->setChecked(a.live_constellation);
     live_->setToolTip(tr("Fills the constellation plot in as a burst arrives, not only once it is decoded. "
                          "Costs a little CPU on the receive thread"));
-    station->addRow(live_);
-    busy_sense_ = new QCheckBox(tr("&Mid-burst BUSY"));
+    main_window->addRow(live_);
+    busy_sense_ = new QCheckBox(tr("Mid-burst &BUSY"));
     busy_sense_->setObjectName(QStringLiteral("busy_sense"));
     busy_sense_->setChecked(a.busy_sense);
     busy_sense_->setToolTip(tr("Detect ongoing Data2G transmissions whose start was missed: light BUSY and hold KISS broadcasts. "
@@ -214,8 +224,8 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     auto* effort_row = new QHBoxLayout;
     effort_row->addWidget(effort_, 1);
     effort_row->addWidget(effort_label);
-    station->addRow(tr("Decoder effort"), effort_row);
-    station->addRow(QString(), hint("decoder_effort_hint", tr("How hard the decoder works on each burst. Lower it on a slow computer.")));
+    decoding->addRow(tr("Decoder effort"), effort_row);
+    decoding->addRow(QString(), hint("decoder_effort_hint", tr("How hard the decoder works on each burst. Lower it on a slow computer.")));
     cw_id_ = new QComboBox;
     cw_id_->setObjectName(QStringLiteral("cw_id"));
     cw_id_->addItem(tr("Off (ID frames only)"), QStringLiteral("off"));
@@ -244,12 +254,12 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     announce_->setObjectName(QStringLiteral("announce"));
     announce_->addItems({tr("Off"), tr("Session and errors"), tr("Session, errors, BUSY and TX")});
     announce_->setCurrentIndex(static_cast<int>(Announce::SESSION));
-    station->addRow(tr("Screen reader announcements"), announce_);
-    station->addRow(QString(), hint("announce_hint", tr("What a screen reader is told as it happens. BUSY and TX change every turn.")));
+    main_window->addRow(tr("Screen reader announcements"), announce_);
+    main_window->addRow(QString(), hint("announce_hint", tr("What a screen reader is told as it happens. BUSY and TX change every turn.")));
 
     // The noise rule's weight, 0.00-1.50 in 0.01 steps: a detent at the
     // default (1.00) while dragging; 0 is off.
-    auto* link = group(tr("Session"));
+    auto* link = group(top, tr("Session"));
     noise_rule_ = new QSlider(Qt::Horizontal);
     noise_rule_->setObjectName(QStringLiteral("noise_rule"));
     noise_rule_->setRange(0, NOISE_RULE_MAX);
@@ -299,7 +309,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     link->addRow(hint("drop_fronts_hint", tr("The other station's bursts get shorter, and this computer works harder. Turn off on a slow computer."), true));
     link->addRow(tx_const_env_);
 
-    auto* net = group(tr("Ports"));
+    auto* net = group(machine_top, tr("Ports"));
     listen_ = new QLineEdit(qs(a.listen));
     listen_->setToolTip(tr("The address the VARA and KISS ports listen on: 127.0.0.1 for this machine only, "
                            "0.0.0.0 for any"));
@@ -317,7 +327,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     kiss_port_->setObjectName(QStringLiteral("kiss_port"));
     net->addRow(tr("KISS port"), kiss_port_);
 
-    auto* rec = group(tr("Recording"));
+    auto* rec = group(machine_top, tr("Recording"));
     record_ = new QCheckBox(tr("Re&cord every burst heard and sent"));
     record_->setObjectName(QStringLiteral("record"));
     record_->setChecked(a.record);
@@ -343,7 +353,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
 
     // data2g-web's password, in its store (app/web_password.hpp): not an Arg,
     // so saved here on OK, and only when typed. Nothing shows the old one.
-    auto* web = group(tr("Web UI password (data2g-web)"));
+    auto* web = group(machine_top, tr("Web UI password (data2g-web)"));
     web_pw_ = new QLineEdit;
     web_pw_->setObjectName(QStringLiteral("web_password"));
     web_pw_->setEchoMode(QLineEdit::Password);
@@ -355,6 +365,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     web_pw2_->setEchoMode(QLineEdit::Password);
     web->addRow(tr("Again"), web_pw2_);
     top->addStretch();
+    machine_top->addStretch();
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(buttons, &QDialogButtonBox::accepted, this, [this] {

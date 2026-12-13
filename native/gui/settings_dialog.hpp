@@ -6,11 +6,11 @@
 // Devices are stored by name, which select_device() matches as a
 // substring: indices renumber when a USB card comes or goes.
 //
-// The Station tab also sets data2g-web's password (app/web_password.hpp),
+// The Computer tab also sets data2g-web's password (app/web_password.hpp),
 // saved on OK when one is typed, and the GUI's own screen reader
 // announcements (Announce), which the main window saves: not an Arg.
 //
-// The Rig tab picks the radio interface first: a sound card, or TCI; only
+// The Radio tab picks the radio interface first: a sound card, or TCI; only
 // that interface's settings show. With a sound card, CAT and PTT are two
 // choices: a rig (Hamlib; "None" first) and what keys (none, CAT, DTR/RTS,
 // a CM108), each showing only the fields it needs (rig/ptt_switch.hpp says
@@ -63,7 +63,7 @@ public:
     SettingsDialog(const app::Args& a, const QStringList& inputs, const QStringList& outputs, bool running = false,
                    QWidget* parent = nullptr);
     void apply_to(app::Args& a) const;
-    void set_announce(Announce a);  // the main window's, shown on the Station tab
+    void set_announce(Announce a);  // the main window's, shown on the Computer tab
     Announce announce() const;
 
 private:

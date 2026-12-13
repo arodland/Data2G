@@ -252,6 +252,15 @@ void test_settings_mnemonics() {
         check::is_true(!m.isNull() && !tab_keys.contains(m), "tab " + tabs->tabText(i).toStdString() + ": a mnemonic of its own");
         tab_keys += m;
     }
+    // The parts of docs/ui-guidelines.md section 5, and no tab taller than the
+    // Radio tab: Station and Computer were one tab, too tall with its help text.
+    check::equal(tabs->count(), 3, "three tabs");
+    const auto page_height = [tabs](int i) { return qobject_cast<QScrollArea*>(tabs->widget(i))->widget()->sizeHint().height(); };
+    check::is_true(page_height(0) <= page_height(1) && page_height(2) <= page_height(1), "Station and Computer no taller than Radio");
+    check::is_true(tabs->widget(2)->findChild<QComboBox*>(QStringLiteral("announce")) &&
+                       tabs->widget(2)->findChild<QLineEdit*>(QStringLiteral("web_password")) &&
+                       tabs->widget(0)->findChild<QCheckBox*>(QStringLiteral("busy_sense")),
+                   "settings on their tabs");
     // one tab shows at a time: its buttons and the tab bar's must differ
     for (int i = 0; i < tabs->count(); ++i) check_mnemonics(tabs->widget(i), tab_keys, "tab " + tabs->tabText(i).toStdString());
 
