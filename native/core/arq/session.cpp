@@ -429,6 +429,14 @@ void Session::heard(double now) {
     wakes = 0;
 }
 
+bool Session::answer_disc(RxBurst& rx, double now) {
+    if (!station || state != SessionState::CLOSED) return false;
+    const auto f = session_frame(rx);
+    if (!f || f->sub != DISC || f->key != station->key) return false;
+    on_session_frame(*f, now);
+    return true;
+}
+
 void Session::disconnect() {
     // Nothing to close: a flag left set here would end the next session at its first burst.
     if (state == SessionState::IDLE || state == SessionState::LISTEN || state == SessionState::CLOSED) return;

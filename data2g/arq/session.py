@@ -196,6 +196,25 @@ class Session:
         if self._build_at is not None:
             self._build_at = float("-inf")  # the caller's idle poll: a DISC now instead
 
+    def abort(self):
+        """The host's ABORT: closed at once, nothing more sent (a DISC_ACK
+        queued is dropped). The link is kept, so answer_disc() can still
+        answer the peer."""
+        self._close("ABORT")
+
+    def answer_disc(self, rx: B.RxBurst, now: float) -> bool:
+        """A closed session (aborted): whether `rx` is a DISC from its peer
+        under its key, which then gets its DISC_ACK (poll() sends it). Its
+        peer, which never heard of the abort, closes in one exchange instead
+        of trying out its DISCs (#439). Nothing else is taken."""
+        if self.station is None or self.state != CLOSED:
+            return False
+        f = self._session_frame(rx)
+        if f is None or f["sub"] != F.DISC or f["key"] != self.station.key:
+            return False
+        self._on_session_frame(f, now)
+        return True
+
     def write(self, data: bytes):
         st = self.station
         if st is None:

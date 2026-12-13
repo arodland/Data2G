@@ -731,6 +731,12 @@ without). So the last codeword of a write rides in the control's padding when it
     more tries. A CONNECT not yet on air is dropped. DISCONNECTED is `CLIENT
     unconfirmed`. BPQ32 sends ABORT 30 s after an unanswered DISCONNECT, and five
     tries take about a minute (#215).
+  - ABORT closes at once and sends nothing, but the engine keeps the aborted
+    session's link for LINK_LOST_S (`Engine._aborted`). While no other session is
+    under way, a DISC from its peer under its key still gets a DISC_ACK, with the
+    station's ID after it (`Session.answer_disc`). The peer, which never heard of
+    the abort, then closes in one exchange instead of trying out its DISCs (#439:
+    LinBPQ's ABORT 3 s after DISCONNECT, the caller's DISCs heard and unanswered).
   - v1 (until 2026-10) let only the caller start turns, polling 2 s after the last
     exchange and doubling to 16 s (2-4 s with chat on): up to 16 s of callee latency,
     and constant keying.

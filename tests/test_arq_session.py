@@ -551,6 +551,31 @@ def test_a_callee_disconnect_after_the_callers_data_ended_goes_at_once(after, mo
     assert r["b"].close_reason == "CLIENT" and r["a"].close_reason == "PEER" and r["collisions"] == 0
 
 
+def test_an_aborted_session_answers_only_its_peers_disc():
+    """#439: ABORT closes at once and sends nothing, but answer_disc() still
+    takes a DISC from the peer under the session's key and queues its
+    DISC_ACK, which closes the caller as acknowledged. Any other burst of
+    the peer's is left alone."""
+    r = run(3, n_a=200, n_b=40, disc_at=1e9, horizon=40.0)
+    a, b = r["a"], r["b"]
+    assert a.state == b.state == S.CONNECTED
+    rng, stats = random.Random(0), {"mismatch": 0}
+    t = a.next_event()
+    keepalive = a.poll(t)
+    b.abort()
+    assert b.state == S.CLOSED and b.close_reason == "ABORT" and b.poll(t) is None
+    assert not b.answer_disc(FakeRx(keepalive, rng, 0.0, {}, stats), t + 1.0)
+    a.disconnect()
+    a.on_tx_end(keepalive, t + 1.0)
+    disc = a.poll(a.next_event())  # unanswered: a DISC
+    assert a.state == S.DISCONNECTING and disc is not None
+    assert b.answer_disc(FakeRx(disc, rng, 0.0, {}, stats), t + 61.0)
+    ack = b.poll(t + 61.0)
+    assert ack is not None
+    a.on_rx(FakeRx(ack, rng, 0.0, {}, stats), t + 62.0)
+    assert a.state == S.CLOSED and a.close_reason == "CLIENT"
+
+
 @pytest.mark.parametrize("lost", [1, 2, 3])
 def test_lost_wake_is_recovered(lost):
     """Lost wakes (the repeat too, with 2 or more): the caller's keepalive
