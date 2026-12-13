@@ -718,6 +718,8 @@ without). So the last codeword of a write rides in the control's padding when it
     would leave it to a wake about 5 s later.
   - DISCONNECT breaks idle the same way: the caller sends DISC in place of its
     waiting poll, the callee as a wake. A station with unacked data sends it first.
+    A DISCONNECT while the caller's poll is out (its reply timer running) turns
+    that timer's expiry into the first DISC try, not another poll (#439).
     Either side retries its DISC on a timeout (DISC_TRIES).
   - DISCONNECT while dialing ends the dial. A CONNECT on air has its reply window
     run; a callee that answers gets the DISC next, else the session ends with no

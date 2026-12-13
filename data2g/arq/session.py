@@ -605,6 +605,10 @@ class Session:
             else:
                 self._queue(self._disc_burst(), now)
         elif self.state == CONNECTED:
+            if self._disc(now):
+                # the host's DISCONNECT came while this burst (an idle poll)
+                # was out: a DISC now, not poll retries until LINK_LOST (#439)
+                return
             # an identical repeat only after a short burst: after a long one,
             # the lost reply is likelier and a poll recovers it for ~1 s
             # instead of the whole burst again (linksim: repeats of 12 s

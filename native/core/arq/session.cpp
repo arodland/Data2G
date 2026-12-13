@@ -575,6 +575,9 @@ void Session::on_timeout(double now) {
         else
             queue(disc_burst(), now);
     } else if (state == SessionState::CONNECTED) {
+        // the host's DISCONNECT came while this burst (an idle poll) was out:
+        // a DISC now, not poll retries until LINK_LOST (#439)
+        if (disc(now)) return;
         // an identical repeat only after a short burst
         const auto& last = station->last_sent;
         const bool short_ = !last || airtime_of(last->submode, static_cast<int>(last->slots.size()), dup_ctl(*last), last->front) <= tune.repeat_max_s;

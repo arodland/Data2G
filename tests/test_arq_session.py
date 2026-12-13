@@ -506,6 +506,32 @@ def test_disconnect_breaks_idle(by):
         assert r["t"] - at < 8, at
 
 
+def _keyed(monkeypatch, call, **kw):
+    """(run(3, n_a=200, n_b=40, **kw), the times `call` keyed a burst)."""
+    sent, poll = [], S.Session.poll
+
+    def logged(self, now):
+        b = poll(self, now)
+        if b is not None and self.call == call:
+            sent.append(now)
+        return b
+    monkeypatch.setattr(S.Session, "poll", logged)
+    r = run(3, n_a=200, n_b=40, **kw)
+    monkeypatch.undo()
+    return r, sent
+
+
+@pytest.mark.parametrize("dt", [0.3, 1.4, 2.0])
+def test_disconnect_while_a_keepalive_is_out_sends_a_disc(dt, monkeypatch):
+    """#439: the caller's host says DISCONNECT while its idle poll is on air
+    and the callee is gone. The timeout brings DISC tries, and the close is
+    the host's (CLIENT unconfirmed) within the DISC budget, not poll retries
+    until LINK_LOST (60+ s)."""
+    ka = next(t for t in _keyed(monkeypatch, "W1AW", disc_at=1e9, horizon=150.0)[1] if t > 100.0)
+    r = run(3, n_a=200, n_b=40, die_at=ka - 0.01, disc_at=ka + dt, horizon=ka + 200)
+    assert r["a"].close_reason == "CLIENT unconfirmed"
+
+
 @pytest.mark.parametrize("lost", [1, 2, 3])
 def test_lost_wake_is_recovered(lost):
     """Lost wakes (the repeat too, with 2 or more): the caller's keepalive
