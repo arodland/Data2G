@@ -325,7 +325,7 @@ sent at the same moment; one row per candidate.
   10000+, 36 cells): means +0.1..+0.5%, but every arm lost `hilat-d` +20 by 22-25%. At the 12 Hz `spread_est` CPM
   read on every channel past 10-15 Hz, it rated `w48-16qam-r1/3` 0.14-0.25 usable, where the data had 0 of 1,600
   codewords: #427.
-- **r427le12 / r427s_lcb05 (installed as the fast region's model):** r368's recipe on f0794c9 (+ #427), seeds
+- **r427le12 / r427s_lcb05 (the fast region's model until r2s_lcb05, #487):** r368's recipe on f0794c9 (+ #427), seeds
   25.0M-25.9M (`runs/r427/`; 834,607 rows: the 8 `_r427` session sets and both `_r427` offline sets).
   `r427le12`: twelve CNPs on the outcomes (`--labels`, seeds 1-12, 60 epochs; held-out test about 1.32).
   `r427s_lcb05`: a student from fronts_lcb05's weights (`--init`, lr 2e-4, 20 epochs) on `r427le12` at LCB 0.5.
@@ -344,3 +344,15 @@ sent at the same moment; one row per candidate.
   -1..-2%; every awgn, mpg, mpp, mpd and nvis-d cell else within +-1.1% (awgn burst for burst). The Python shifter
   gives the same numbers on those seeds. The judges before it ran with the old `DATA2G_LOGIT_OFFSETS`
   (w48-16qam-r1/2 -1.0, n10-256l-r3/4 -0.5) in both arms; the shipped default has none.
+- **r2le12 / r2s_lcb05 (installed; CNP, no fast region):** the regret-targeted rounds of #487 (the pilot
+  paragraph under Session sets: `session_data_pilot`, `_ctl`, `_r2` on top of the r427 mix; `runs/pilot487/`).
+  `r2le12`: r427le12's twelve members continued twice (`--labels --init`, lr 2e-4). `r2s_lcb05`: a student from
+  fronts_lcb05's weights (`--init`, lr 2e-4, 20 epochs) on `r2le12` at LCB 0.5. It replaces both fronts_lcb05
+  and the routed r427s_lcb05 (`outcome_predictor_fast.npz` removed; `policy.FAST_OFDM_*` stays). Installed
+  (native shifter, no study switches; `runs/pilot487/install_judge.sh`, 36 cells, 12 x 600 s, PEP 5) against the
+  routed pair: mean +1.2% on untouched seeds 17000+ (the pair through `DATA2G_OUTCOME_MODEL` / `_FAST`, Python
+  shifter), +0.6% / +1.0% on 15000+ / 16000+ (the pair as shipped). `lowlat-d` 0 +12..+18% (14 to 20 bps of 118)
+  on all three; `lowlat-d` 20 +8% / +3% / +14%. `mpp` -12 and -6, down 3 to 6 bps on 15000+ and 16000+, are -1.4%
+  and -0.8% on 17000+. Largest losses on 17000+: `hilat-m` 10 -3.9% (SE 3.6), `mpg` -8 -2.9% (SE 3.3), `mpd` 0
+  -1.9%. The installed arm's delivered rates equal the same model's through `DATA2G_OUTCOME_MODEL` (Python
+  shifter) on 15000+ and 16000+. The FM profile's predictor holds the same weights and was not judged.

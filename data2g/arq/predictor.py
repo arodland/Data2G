@@ -542,14 +542,10 @@ else:
 
 # The fast region: a third model, used when the median spread_est of the
 # peer's last GATE_HIST bursts is at least FAST_SPREAD_HZ and snr_est is in
-# [FAST_SNR_LO_DB, FAST_SNR_HI_DB) (policy.GearShifter.gate). Its model is
-# r427s_lcb05 (#368, docs/outcome-training-data.md): retrained on the CPM
-# Slepian receiver (#366), the scattered pilots' padded support (#381) and
-# spread_est past 12 Hz (#427), as a student of the installed model. As a
-# whole replacement it lost awgn -8 (-8..-10%) and mpp -12 (-7%); routed to
-# 6 Hz and up (every SNR), the slow cells stay as installed and hilat-m 0
-# gains +17..23%, lowlat-d +10/+20 +15..46%, lowlat-d 0 loses -11..-15%
-# (runs/r427/paired_route6_*, seeds 9000+ and 10000+, 24 x 600 s, PEP 5).
+# [FAST_SNR_LO_DB, FAST_SNR_HI_DB) (policy.GearShifter.gate). None is
+# installed (FAST_MODEL absent): r427s_lcb05 was routed here from 6 Hz up
+# (#368) until r2s_lcb05, retrained at the cells where it was in doubt
+# (#487, docs/outcome-training-data.md), matched the routed pair as one model.
 # DATA2G_OUTCOME_FAST (studies): "path:spread:lo:hi", or '' for none; unset,
 # it applies to the installed model only, as the gate does.
 FAST_MODEL = DATA / "outcome_predictor_fast.npz"
