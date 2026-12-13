@@ -143,6 +143,20 @@ the bulk sets 24 frames, 4.84 s), 47% ack replies (on air 58%). 800 sessions (as
 spr4/spr5 sessions' 647,668 and lift the cell from 4.1% to ~5.6% of session rows: added to the pile, not weighted
 toward the recordings.
 
+**Regret-targeted pilot (#487; `runs/pilot487/`, not in a shipped model).** `session_data_pilot.csv`:
+`--agc --cells hilat-d:20,hilat-d:10,awgn:-14,lowlat-d:20,lowlat-d:0,lowlat-d:10 --members runs/r427/r427le12.npz
+--sessions 1200 --first 27000000` (`pilot_data.sh`; Python modem and shifter, PEP 5, steered by the installed
+model as shipped, commit e944a20), 70,800 rows, 62 min on 12 workers. The cells are the six where
+`scripts/retrain_regret.py` put the r427 members' regret highest (5-18% of goodput; every other judge cell under
+5%). 40% of recommendations come from a drawn member (`explored=2`). The 12 r427 members continued on the r427
+mix plus sessions 27000000-27000999 (`cnp_outcome --labels --init`, lr 2e-4, 15 epochs; `pilot_train.sh`). On
+the 200 held-out sessions the ensemble's loss fell 0.836 to 0.649 and regret fell in every cell (hilat-d +20
+18.5 to 8.8%, lowlat-d 0 4.5 to 1.1%). Ensemble against ensemble at LCB 0.5, whole model, no routing
+(`pilot_judge.sh`, seeds 12000-12011 and 13000-13023): lowlat-d 0 +14.7% / +14.9% (SE 2.0, +17 bps), lowlat-d
++10 +8.3% / +5.6% (SE 5-7), lowlat-d +20 +5.0% / -1.7% (SE 5-8), hilat-d +20 -3.6% / -4.1% and +10 -1.3% /
+-4.4% (5 bps of 130), awgn -14 -2.6% / +0.7%; controls mpp -8, mpd +10, awgn 0 within 0.7%, mpg 0 +1.7% / +2.6%.
+No arm with uniform exploration only, so the gain is not yet attributed to the member-drawn picks.
+
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
 
