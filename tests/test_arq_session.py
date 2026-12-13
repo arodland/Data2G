@@ -532,6 +532,25 @@ def test_disconnect_while_a_keepalive_is_out_sends_a_disc(dt, monkeypatch):
     assert r["a"].close_reason == "CLIENT unconfirmed"
 
 
+@pytest.mark.parametrize("after", [0.2, 1.0, 2.5])
+def test_a_callee_disconnect_after_the_callers_data_ended_goes_at_once(after, monkeypatch):
+    """#439: the callee's host says DISCONNECT soon after its reply to the
+    caller's last data (a BBS after the user's B). The caller said its data
+    ended and has nothing to answer, so the DISC keys a guard past that
+    reply, not at a wake ~5 s on: LinBPQ ABORTs 3 s after DISCONNECT."""
+    _, a_sent = _keyed(monkeypatch, "W1AW", disc_at=1e9, horizon=60.0)
+    _, b_sent = _keyed(monkeypatch, "K2XYZ-7", disc_at=1e9, horizon=60.0)
+    last = max(t for t in b_sent if t < a_sent[-1])  # a callee reply, the caller idling after it
+    at = last + after
+    assert not any(last < t <= at + 3 for t in a_sent)  # (the caller's keepalive is not involved)
+    r, b_disc = _keyed(monkeypatch, "K2XYZ-7", disc_at=at, disc_by="b")
+    disc = next(t for t in b_disc if t > at - 1e-9)
+    # keyed at most the reply's airtime (here under 2 s) and the guard past
+    # it, not a whole wake wait (peer turn + REPLY_START_S + guard + jitter)
+    assert disc - last < 2.0 + S.WAKE_GUARD_S < 1.0 + S.REPLY_START_S + S.WAKE_GUARD_S
+    assert r["b"].close_reason == "CLIENT" and r["a"].close_reason == "PEER" and r["collisions"] == 0
+
+
 @pytest.mark.parametrize("lost", [1, 2, 3])
 def test_lost_wake_is_recovered(lost):
     """Lost wakes (the repeat too, with 2 or more): the caller's keepalive

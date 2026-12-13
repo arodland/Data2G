@@ -475,8 +475,13 @@ std::optional<double> Session::wake_time() {
     if (!st || master() || state != SessionState::CONNECTED || out ||
         wakes >= ((st->chat || st->peer_chat) ? tune.chat_wake_tries : tune.wake_tries) || !st->last_sent)
         return std::nullopt;
-    if (!wakes && !(want_disc && !st->tx.pending()) && (st->data_in_flight() || !st->tx.pending())) return std::nullopt;
-    return std::max(quiet_from + wake_wait, coalesce_until.value_or(-INF));
+    const bool disc = want_disc && !st->tx.pending();
+    if (!wakes && !disc && (st->data_in_flight() || !st->tx.pending())) return std::nullopt;
+    double wait = wake_wait;
+    // a DISC after a caller that said its data ended (all here) and has nothing to answer: the guard
+    // alone, not the whole wake wait (LinBPQ ABORTs 3 s after DISCONNECT, #439; session.py _wake_time)
+    if (disc && !wakes && st->peer_drained() && !st->recovering()) wait = tune.wake_guard_s;
+    return std::max(quiet_from + wait, coalesce_until.value_or(-INF));
 }
 
 void Session::close(const std::string& why, TxBurstPtr final_burst, double now) {

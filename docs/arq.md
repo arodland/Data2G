@@ -718,6 +718,11 @@ without). So the last codeword of a write rides in the control's padding when it
     would leave it to a wake about 5 s later.
   - DISCONNECT breaks idle the same way: the caller sends DISC in place of its
     waiting poll, the callee as a wake. A station with unacked data sends it first.
+    The callee's DISC wake waits the 1 s guard alone, not the whole wake wait, when
+    the caller said its data ended (`Station.peer_drained`) and nothing is in
+    recovery: the caller has nothing to answer and idles to its keepalive. LinBPQ
+    sends ABORT 3 s after DISCONNECT, which the ~5 s wake missed (#439). Only a lost
+    reply has the caller retry meanwhile, and a collision then costs a DISC try.
     A DISCONNECT while the caller's poll is out (its reply timer running) turns
     that timer's expiry into the first DISC try, not another poll (#439).
     Either side retries its DISC on a timeout (DISC_TRIES).
