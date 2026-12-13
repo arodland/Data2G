@@ -16,6 +16,17 @@ record the link history or energy inputs need the shifter in Python: set
 `DATA2G_OUTCOME_MODEL` (then `tools/with_native.py` leaves the shifter
 unsubstituted) and pass `DATA2G_LOGIT_OFFSETS` explicitly.
 
+## Before a retrain: triage
+
+`scripts/retrain_triage.py` (#487) says whether a receiver change moved any
+outcomes, and where, before anything is trained. It scores the previous
+receiver's rows and the changed one's with the same model and flags the bins
+(mode family x snr_est x spread_est) whose residual moved by 0.03 and 3 SE,
+SEs between sessions. It reads unsteered rows only (`explored`, and the
+offline sets): steered rows move with the steering model, receiver or no. No
+bin flagged: no retrain. It does not check whether the readings (snr_est,
+spread_est) themselves moved: that needs paired sets.
+
 ## Session sets
 
 Rows: one per burst a receiver had a measurement for (`session_data.py`
