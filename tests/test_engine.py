@@ -1284,6 +1284,11 @@ def test_nods_on_audio(monkeypatch):
             m = "fsk16r25-r1/2"
             return m, G.slots_for(G.MODES[m], 12.0, station.tx.pending(), station.peer_wants_dup)
 
+        def recommend(self, station):  # the data goes in fsk16r25 whatever is recommended: one steady mode, so
+            data, size, reply = super().recommend(station)  # that the reply's step fits a nod under any model
+            self.rec0 = getattr(self, "rec0", data)
+            return self.rec0, size, reply
+
         def observe_nod(self, now):
             self.nods_seen = getattr(self, "nods_seen", 0) + 1
             super().observe_nod(now)
