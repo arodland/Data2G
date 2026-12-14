@@ -221,6 +221,22 @@ NOISE_RULE = 1.0 if _NR is None else (None if _NR in ("", "off") else float(_NR)
 # Credit staying in the peer's slice mode with the RV1+ combining gain of
 # undecoded HARQ codewords (issue #360); DATA2G_HARQ_CREDIT=0 turns it off for A/B runs.
 HARQ_CREDIT = os.environ.get("DATA2G_HARQ_CREDIT", "1") != "0"
+# The exit cost (issue #498), the HARQ credit's mirror: a burst whose codewords
+# partly fail leaves the decoded ones above the first failure held (exit_held),
+# and a later switch resends them. DATA2G_EXIT_COST (studies): "entry" charges
+# candidates other than the peer's slice mode, "all" every candidate; the
+# charge is that expectation times P(leaving), taken as 1 - P(codeword).
+EXIT_COST = os.environ.get("DATA2G_EXIT_COST", "")
+
+
+def exit_held(p: float, k: int) -> float:
+    """Expected codewords decoded above the first failure among k, each
+    decoding with probability p: sum over i of p (1 - p^(i-1))."""
+    if k <= 0 or p <= 0.0:
+        return 0.0
+    if p >= 1.0:
+        return 0.0
+    return k * p - p * (1.0 - p ** k) / (1.0 - p)
 
 
 def _env_cpm_floor():
@@ -879,7 +895,10 @@ class GearShifter(L.Policy):
                     # carrying more, for whatever follows it
                     v = -t * bursts / ok + 1e-6 * (n - c) * pb
                 else:
-                    v = (ok_ctl * (pn * (n - c) + bonus) * pb - (held if s.name != cur else 0)) / t
+                    ex = 0.0
+                    if EXIT_COST == "all" or (EXIT_COST == "entry" and s.name != cur):
+                        ex = ok_ctl * (1.0 - pn) * exit_held(pn, n - c) * pb
+                    v = (ok_ctl * (pn * (n - c) + bonus) * pb - (held if s.name != cur else 0) - ex) / t
                 if v > best_v:
                     best, best_v = (s.name, hint), v
                 if chat:
