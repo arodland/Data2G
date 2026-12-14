@@ -441,6 +441,7 @@ private:
     void hear(std::vector<receiver::Receiver::Item>& items, double t);
     std::vector<TxBurstPtr> kiss_burst(std::int64_t k, bool busy);
     bool cq(ModemRx& rx, const receiver::BurstEvent* ev = nullptr);
+    bool aborted_disc(ModemRx& rx, double t);  // rx is the aborted session's peer's DISC: answered there
     TxBurstPtr ping_burst(const std::string& to, const std::optional<Bytes>& report) const;
     void on_ping(ByteView body, const receiver::BurstEvent* ev);
     void probe_check(double t);
@@ -480,6 +481,9 @@ private:
     std::int64_t n_ = 0;
     std::optional<Tx> tx_;
     std::shared_ptr<Session> session_;
+    // one ABORT dropped, which answers its peer's DISC until aborted_until_ (engine.py _aborted, #439)
+    std::shared_ptr<Session> aborted_;
+    double aborted_until_ = 0.0;
     SoftStore store_;
     bool chat_ = false;
     std::optional<double> idle_close_;  // set_idle_close

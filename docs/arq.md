@@ -718,12 +718,25 @@ without). So the last codeword of a write rides in the control's padding when it
     would leave it to a wake about 5 s later.
   - DISCONNECT breaks idle the same way: the caller sends DISC in place of its
     waiting poll, the callee as a wake. A station with unacked data sends it first.
+    The callee's DISC wake waits the 1 s guard alone, not the whole wake wait, when
+    the caller said its data ended (`Station.peer_drained`) and nothing is in
+    recovery: the caller has nothing to answer and idles to its keepalive. LinBPQ
+    sends ABORT 3 s after DISCONNECT, which the ~5 s wake missed (#439). Only a lost
+    reply has the caller retry meanwhile, and a collision then costs a DISC try.
+    A DISCONNECT while the caller's poll is out (its reply timer running) turns
+    that timer's expiry into the first DISC try, not another poll (#439).
     Either side retries its DISC on a timeout (DISC_TRIES).
   - DISCONNECT while dialing ends the dial. A CONNECT on air has its reply window
     run; a callee that answers gets the DISC next, else the session ends with no
     more tries. A CONNECT not yet on air is dropped. DISCONNECTED is `CLIENT
     unconfirmed`. BPQ32 sends ABORT 30 s after an unanswered DISCONNECT, and five
     tries take about a minute (#215).
+  - ABORT closes at once and sends nothing, but the engine keeps the aborted
+    session's link for LINK_LOST_S (`Engine._aborted`). While no other session is
+    under way, a DISC from its peer under its key still gets a DISC_ACK, with the
+    station's ID after it (`Session.answer_disc`). The peer, which never heard of
+    the abort, then closes in one exchange instead of trying out its DISCs (#439:
+    LinBPQ's ABORT 3 s after DISCONNECT, the caller's DISCs heard and unanswered).
   - v1 (until 2026-10) let only the caller start turns, polling 2 s after the last
     exchange and doubling to 16 s (2-4 s with chat on): up to 16 s of callee latency,
     and constant keying.

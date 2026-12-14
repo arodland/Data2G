@@ -454,6 +454,14 @@ void Engine::set_record_dir(const std::string& dir) {
 }
 
 void Engine::abort() {
+    // one that had a link still answers its peer's DISC for LINK_LOST_S, by when the peer has given up
+    // anyway (aborted_disc, engine.py abort)
+    aborted_.reset();
+    if (session_->station) {
+        session_->abort();
+        aborted_ = session_;
+        aborted_until_ = now() + session_->tune.link_lost_s;
+    }
     abort_pending_ = true;
     tx_.reset();
     tx_kiss_ = false;  // a Hand or KISS burst cut short: the next burst's end is the session's
@@ -934,8 +942,15 @@ Engine::Done Engine::process(Block& b) {
                 id_check(t);
                 free = free && !id_pending_;  // poll closed the session: its ID goes first
             }
+            TxBurstPtr ack;
             if (burst) {
                 std::tie(bursts, main) = with_id(burst, t);
+            } else if (aborted_ && (ack = aborted_->poll(t))) {
+                // an aborted session's DISC_ACK, its ID after it
+                bursts = {ack};
+                for (auto& id : ids(*aborted_, false)) bursts.push_back(std::move(id));
+                main = ack;
+                tx_kiss_ = true;  // not the current session's: no reply timer
             } else if (id_pending_ && ((t >= id_pending_t_ && hand_free) || (owed && id_first(t)))) {
                 bursts = ids(*id_pending_, false);
                 id_pending_.reset();
@@ -1622,6 +1637,7 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     // the burst before KISS tries its keys on it (asked with or without KISS:
     // its decode comes first either way)
     const bool ours = session_->claims(rx);
+    if (!ours && aborted_disc(rx, t)) return;
     if (ours) {
         session_snr_ = meas->snr_est;
         // its start from my burst's end (the receiver was reset there): the expected slot learns
@@ -1686,6 +1702,19 @@ std::vector<TxBurstPtr> Engine::kiss_burst(std::int64_t k, bool busy) {
         return {};
     }
     return link.next_bursts();
+}
+
+// rx is a DISC for the session ABORT dropped: its DISC_ACK is queued there (Session::answer_disc). Not
+// once another session is under way, nor past its time (engine.py _aborted_disc)
+bool Engine::aborted_disc(ModemRx& rx, double t) {
+    if (!aborted_) return false;
+    if (t >= aborted_until_) {
+        aborted_.reset();
+        return false;
+    }
+    const auto st = session_->state;
+    return (st == SessionState::IDLE || st == SessionState::LISTEN || st == SessionState::CLOSED)
+           && aborted_->answer_disc(rx, t);
 }
 
 // A CQ frame (notified: CQFRAME call cap) or an ID frame (ID call key)? Then

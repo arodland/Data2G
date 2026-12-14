@@ -246,6 +246,8 @@ class Engine:
         self._arrived = time.monotonic()  # when step's block came in (_dd_budget)
         self.tx = None  # [burst, audio, position]
         self.session = None
+        # (session, until): one ABORT dropped, which answers its peer's DISC till then (_aborted_disc)
+        self._aborted = None
         self.store = {}  # soft bits per codeword key, across bursts (phy.ModemRx)
         self._inc_rx = None  # (header start, its ModemRx): the burst being decoded as it arrives
         self.chat = False
@@ -396,7 +398,14 @@ class Engine:
         self.session.disconnect()
 
     def abort(self):
-        """Drop the session and anything on air, at once (no DISC)."""
+        """Drop the session and anything on air, at once (no DISC). One that
+        had a link still answers its peer's DISC for LINK_LOST_S, by when
+        the peer has given up anyway (_aborted_disc, #439)."""
+        old = self.session
+        self._aborted = None
+        if old.station is not None:
+            old.abort()
+            self._aborted = (old, self.now + S.LINK_LOST_S)
         self.tx = None
         self._tx_kiss = False  # a Hand or KISS burst cut short: the next burst's end is the session's
         self.receiver.reset()
@@ -880,6 +889,10 @@ class Engine:
                     free = free and self._id_pending is None  # poll closed the session: its ID goes first
                 if burst is not None:
                     bursts, main = self._with_id(burst, t)
+                elif self._aborted is not None and (ack := self._aborted[0].poll(t)) is not None:
+                    # an aborted session's DISC_ACK, its ID after it
+                    bursts, main = [ack, *self._ids(self._aborted[0], False)], ack
+                    self._tx_kiss = True  # not the current session's: no reply timer
                 elif self._id_pending is not None and ((t >= self._id_pending[1] and hand_free)
                                                        or (owed and self._id_first(t))):
                     bursts, self._id_pending = self._ids(self._id_pending[0], False), None
@@ -1084,6 +1097,8 @@ class Engine:
             # decodes per ARQ burst: ~10% of a Pat exchange's CPU). Asked
             # with or without KISS: its decode comes first either way
             ours = self.session.claims(rx)
+            if not ours and self._aborted_disc(rx, t):
+                continue
             if ours:
                 self.session_snr = meas["snr_est"]
                 # its start from my burst's end (the receiver was reset there): the expected slot learns
@@ -1106,6 +1121,17 @@ class Engine:
             # the noise profile too (a model with its inputs reads it; recorded apart, with the rx event)
             self.session.policy.observe(dict(meas, noise=self.noise.snapshot()), r["spec"].name, t)
             self.session.on_rx(rx, t)
+
+    def _aborted_disc(self, rx, t: float) -> bool:
+        """`rx` is a DISC for the session ABORT dropped: its DISC_ACK is
+        queued there (Session.answer_disc). Not once another session is
+        under way, nor past its time."""
+        if self._aborted is None:
+            return False
+        if t >= self._aborted[1]:
+            self._aborted = None
+            return False
+        return self.session.state in (S.IDLE, S.LISTEN, S.CLOSED) and self._aborted[0].answer_disc(rx, t)
 
     def _energy(self, start: float, end: float, mode: str, t: float, min_db: float | None = None,
                 floor_db: float | None = None):

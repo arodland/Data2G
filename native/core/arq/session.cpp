@@ -429,6 +429,14 @@ void Session::heard(double now) {
     wakes = 0;
 }
 
+bool Session::answer_disc(RxBurst& rx, double now) {
+    if (!station || state != SessionState::CLOSED) return false;
+    const auto f = session_frame(rx);
+    if (!f || f->sub != DISC || f->key != station->key) return false;
+    on_session_frame(*f, now);
+    return true;
+}
+
 void Session::disconnect() {
     // Nothing to close: a flag left set here would end the next session at its first burst.
     if (state == SessionState::IDLE || state == SessionState::LISTEN || state == SessionState::CLOSED) return;
@@ -475,8 +483,13 @@ std::optional<double> Session::wake_time() {
     if (!st || master() || state != SessionState::CONNECTED || out ||
         wakes >= ((st->chat || st->peer_chat) ? tune.chat_wake_tries : tune.wake_tries) || !st->last_sent)
         return std::nullopt;
-    if (!wakes && !(want_disc && !st->tx.pending()) && (st->data_in_flight() || !st->tx.pending())) return std::nullopt;
-    return std::max(quiet_from + wake_wait, coalesce_until.value_or(-INF));
+    const bool disc = want_disc && !st->tx.pending();
+    if (!wakes && !disc && (st->data_in_flight() || !st->tx.pending())) return std::nullopt;
+    double wait = wake_wait;
+    // a DISC after a caller that said its data ended (all here) and has nothing to answer: the guard
+    // alone, not the whole wake wait (LinBPQ ABORTs 3 s after DISCONNECT, #439; session.py _wake_time)
+    if (disc && !wakes && st->peer_drained() && !st->recovering()) wait = tune.wake_guard_s;
+    return std::max(quiet_from + wait, coalesce_until.value_or(-INF));
 }
 
 void Session::close(const std::string& why, TxBurstPtr final_burst, double now) {
@@ -575,6 +588,9 @@ void Session::on_timeout(double now) {
         else
             queue(disc_burst(), now);
     } else if (state == SessionState::CONNECTED) {
+        // the host's DISCONNECT came while this burst (an idle poll) was out:
+        // a DISC now, not poll retries until LINK_LOST (#439)
+        if (disc(now)) return;
         // an identical repeat only after a short burst
         const auto& last = station->last_sent;
         const bool short_ = !last || airtime_of(last->submode, static_cast<int>(last->slots.size()), dup_ctl(*last), last->front) <= tune.repeat_max_s;
