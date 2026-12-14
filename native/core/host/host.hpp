@@ -11,13 +11,17 @@
 // the command client's own: host.py), CONNECT from to, DISCONNECT,
 // ABORT, CQFRAME call bw, BW500|BW1200|BW2300|BW2750, CHAT ON|OFF, VERSION,
 // SN (-> SN snr, the session peer's last burst decoded; WRONG before one),
+// TUNE ? (-> TUNE dB, the output volume) and TUNE OFF (OK: no tune tone),
 // CLEANTXBUFFER (host.py's Host._clean), DATA2G ON|OFF (a client that knows
 // Data2G: plain VARA BUFFER, CLEANTXBUFFER reports host byte offsets, data
 // before CONNECTED dropped; off again when the client goes), and IGNORED's
 // settings; broadcast (docs/broadcast.md): BCAST OPEN group
 // [FROM call], BCAST CLOSE n, BCAST MODE n [AUTO] [DUP] mode, MODES. Replies OK /
 // WRONG (MYCALL's OK followed by REGISTERED call for each call). Notifications: CONNECTED src dst bw, DISCONNECTED, PTT ON|OFF, BUSY
-// ON|OFF, BUFFER n, IAMALIVE, MODE; broadcast statuses (BCAST ...) once the
+// ON|OFF, BUFFER n, IAMALIVE, MODE; to a VARA client (one that gets no REF
+// lines), as VARA sends them: SN snr for each burst decoded, ahead of its
+// CQFRAME or CONNECTED, and BITRATE (level) bps TX at each keydown in a data
+// mode (bitrate); broadcast statuses (BCAST ...) once the
 // client has sent a BCAST command. Hand bursts (docs/arq.md §9): HAND SEND ref
 // tag d channel hex16, HAND LISTEN d tag ack channel..., HAND CANCEL; REF / HAND
 // lines (REF, HAND SENT/DROPPED, HAND c hex16 snr dt, HAND SHORT ms, HAND END [EXPIRED])
@@ -29,6 +33,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "arq/engine.hpp"
@@ -58,6 +63,10 @@ std::optional<int> bw_cap(std::string_view cmd);
 // seconds-at-1 seconds-at-max. Then CHANNELS c... and, same order,
 // THRESHOLD name dB... (mode_thresholds.json, 99 as "-"): host.py mode_lines.
 std::vector<std::string> mode_lines(int cap);
+// BITRATE's speed level (from 1) and bit/s for a data mode: a burst of the
+// most codewords' payload over its airtime, and its rank by that among all
+// data modes. nullopt: an ACK-only mode, or no such mode. host.py bitrates.
+std::optional<std::pair<int, int>> bitrate(std::string_view mode);
 
 class Host {
 public:

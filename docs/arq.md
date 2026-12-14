@@ -1205,6 +1205,24 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
     as the monitor shows it) of the last burst decoded from the session's peer.
     Only bursts that decode under the session's key count. WRONG before the
     first one, and again once a new session starts. No OK follows.
+  - **SN, unasked** (VARA clients, issue #484): VARA sends `SN snr` by itself,
+    and VarAC builds its signal reports, its ping reply and its CQ list on it.
+    A client that gets no REF lines (neither DATA2G ON nor a HAND command) gets
+    `SN snr` for every burst decoded, session or not: the figure its REF line
+    would carry, ahead of the line the burst brings (CQFRAME, CONNECTED). A
+    burst that is LOST has none. PENDING comes at the header, before the burst
+    is measured, so no SN precedes it as VARA's does. A received KISS frame
+    goes out on another connection: its order against the SN is not fixed
+    (REFS ON pairs them, for clients that know it).
+  - **BITRATE** (VARA clients): `BITRATE (level) bps TX` at each keydown in a
+    data mode, in VARA's layout (the rate right-aligned in three columns). bps
+    is the payload of a burst of the most codewords over its airtime, MODES'
+    figures; level is the mode's rank by that among all data modes, from 1
+    (`host.bitrates`). ACK-only modes send none, so a client's speed display
+    holds the data rate. There is no `RX` line yet.
+  - **TUNE ?** answers `TUNE dB`: the output volume (TXPOWER's), to the nearest
+    dB, where VARA gives its drive level. **TUNE OFF** is OK. There is no tune
+    tone: `TUNE -X`, which starts VARA's, is WRONG.
   - **RETRIES** answers `RETRIES n`: the CONNECT retries after the first try
     (default 5, session.CONNECT_TRIES - 1). `RETRIES n` sets them, digits
     only, 0-20: OK, else WRONG. They apply to this command client's later
@@ -1275,7 +1293,8 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
 - **Replies and events:** OK, WRONG, CONNECTED from to bw, DISCONNECTED [reason],
   BUFFER n (host bytes the peer has not acked, as VARA counts them; less the
   next-burst credit for VARA clients), PTT ON/OFF, BUSY ON/OFF, PENDING /
-  CANCELPENDING, and a Data2G-specific `MODE name`.
+  CANCELPENDING, and a Data2G-specific `MODE name`; to VARA clients also
+  `SN snr` and `BITRATE (level) bps TX`, unasked (above).
 - **PENDING:** while listening, a CONNECT header (`docs/pending-header.md`,
   pseudo-submode carrying an FNV-1a callee-callsign hash: 6 bits on `w`, 5 bits
   on `n10`, 3 bits on `c16r25` and `c8w50`) whose hash matches any registered
