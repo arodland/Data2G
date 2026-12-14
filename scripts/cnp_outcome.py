@@ -104,6 +104,25 @@ def _split_u(seeds: np.ndarray) -> np.ndarray:
     return (seeds.astype(np.uint64) * np.uint64(2654435761) % np.uint64(2 ** 32)) / 2 ** 32
 
 
+def session_weights(seeds, cands, snrs, alpha: float) -> np.ndarray:
+    """Per-row loss weights against self-censored labels (#498): in a session,
+    each (mode tried, true SNR to 1 dB) group weighs n ** -alpha per row, then
+    the session is scaled back to its row count. A mode that fails in a
+    session stops being sent (the online bias), one that succeeds keeps going,
+    so unweighted, rows at a reading come mostly from sessions where the mode
+    worked (r3 AWGN: w48-64l-r2/3 9.6 rows a session at true 16 dB, 33.9 at
+    17; labels 0.95 at snr_est 13.5-14 where explored rows at 16 dB decode
+    0.45). alpha 0: every row 1."""
+    w = np.ones(len(seeds))
+    if alpha == 0.0:
+        return w
+    _, g, n = np.unique(np.rec.fromarrays([seeds, cands, np.round(snrs).astype(np.int64)]),
+                        return_inverse=True, return_counts=True)
+    w = n[g].astype(np.float64) ** -alpha
+    _, si = np.unique(seeds, return_inverse=True)
+    return w * (np.bincount(si) / np.bincount(si, weights=w))[si]
+
+
 def train_labels(a):
     """The CNP on the outcomes themselves: each row queries the mode it tried
     (train_outcome's loss: the burst's usability, its codewords binomial),
@@ -131,6 +150,8 @@ def train_labels(a):
         te, va = u < 0.2, (u >= 0.2) & (u < 0.3)
     trn = ~te & ~va & ~np.isin(mode, [T.MODES.index(m) for m in hold])
     mean, std = xe[trn].mean(0), xe[trn].std(0) + 1e-6
+    wt = session_weights(seeds, np.array([r["cand"] for r in rows]), np.array([float(r["snr"]) for r in rows]),
+                         a.session_weight)
     init = None
     if a.init:
         init = dict(np.load(a.init))
@@ -146,14 +167,14 @@ def train_labels(a):
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, weight_decay=1e-4)
 
     def loss(sel_t):
-        X, S, M, B, DS, DO = sel_t
+        X, S, M, B, DS, DO, W = sel_t
         z = net.head(torch.cat([net.enc((X - net.mean) / net.std), D[M], S[:, None]], -1))
-        lb = torch.nn.functional.binary_cross_entropy_with_logits(z[:, 0], B)
-        w = B * (DS > 0)
+        lb = (W * torch.nn.functional.binary_cross_entropy_with_logits(z[:, 0], B, reduction="none")).mean()
+        w = W * B * (DS > 0)
         lc = -(w * (DO * torch.nn.functional.logsigmoid(z[:, 1]) + (DS - DO) * torch.nn.functional.logsigmoid(-z[:, 1]))).mean()
         return lb + lc
 
-    pack = lambda s: [Tt(xe[s]), Tt(secs[s]), Tt(mode[s], torch.long), Tt(bok[s]), Tt(dsent[s]), Tt(dok[s])]  # noqa: E731
+    pack = lambda s: [Tt(xe[s]), Tt(secs[s]), Tt(mode[s], torch.long), Tt(bok[s]), Tt(dsent[s]), Tt(dok[s]), Tt(wt[s])]  # noqa: E731
     tr, vl, ts = pack(trn), pack(va), pack(te)
     best, state = float("inf"), None
     if init is not None:
@@ -235,6 +256,8 @@ def main():
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--labels", action="store_true", help="train on the rows' outcomes (the tried mode's), not a teacher")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--session-weight", type=float, default=0.0, metavar="ALPHA",
+                    help="--labels: weigh each session's (mode, true SNR) groups n ** -ALPHA a row (session_weights)")
     a = ap.parse_args()
     torch.set_num_threads(4)
     if a.device.startswith("cuda"):  # the GPU is shared with the desktop
