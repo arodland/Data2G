@@ -16,6 +16,17 @@ record the link history or energy inputs need the shifter in Python: set
 `DATA2G_OUTCOME_MODEL` (then `tools/with_native.py` leaves the shifter
 unsubstituted) and pass `DATA2G_LOGIT_OFFSETS` explicitly.
 
+## Before a retrain: triage
+
+`scripts/retrain_triage.py` (#487) says whether a receiver change moved any
+outcomes, and where, before anything is trained. It scores the previous
+receiver's rows and the changed one's with the same model and flags the bins
+(mode family x snr_est x spread_est) whose residual moved by 0.03 and 3 SE,
+SEs between sessions. It reads unsteered rows only (`explored`, and the
+offline sets): steered rows move with the steering model, receiver or no. No
+bin flagged: no retrain. It does not check whether the readings (snr_est,
+spread_est) themselves moved: that needs paired sets.
+
 ## Session sets
 
 Rows: one per burst a receiver had a measurement for (`session_data.py`
@@ -131,6 +142,38 @@ the same `--first` seeds draw other kinds after it.
 the bulk sets 24 frames, 4.84 s), 47% ack replies (on air 58%). 800 sessions (as `--slow`) add ~30,000 rows to the
 spr4/spr5 sessions' 647,668 and lift the cell from 4.1% to ~5.6% of session rows: added to the pile, not weighted
 toward the recordings.
+
+**Regret-targeted pilot (#487; `runs/pilot487/`, not in a shipped model).** `session_data_pilot.csv`:
+`--agc --cells hilat-d:20,hilat-d:10,awgn:-14,lowlat-d:20,lowlat-d:0,lowlat-d:10 --members runs/r427/r427le12.npz
+--sessions 1200 --first 27000000` (`pilot_data.sh`; Python modem and shifter, PEP 5, steered by the installed
+model as shipped, commit e944a20), 70,800 rows, 62 min on 12 workers. The cells are the six where
+`scripts/retrain_regret.py` put the r427 members' regret highest (5-18% of goodput; every other judge cell under
+5%). 40% of recommendations come from a drawn member (`explored=2`). The 12 r427 members continued on the r427
+mix plus sessions 27000000-27000999 (`cnp_outcome --labels --init`, lr 2e-4, 15 epochs; `pilot_train.sh`). On
+the 200 held-out sessions the ensemble's loss fell 0.836 to 0.649 and regret fell in every cell (hilat-d +20
+18.5 to 8.8%, lowlat-d 0 4.5 to 1.1%). Ensemble against ensemble at LCB 0.5, whole model, no routing
+(`pilot_judge.sh`, seeds 12000-12011 and 13000-13023): lowlat-d 0 +14.7% / +14.9% (SE 2.0, +17 bps), lowlat-d
++10 +8.3% / +5.6% (SE 5-7), lowlat-d +20 +5.0% / -1.7% (SE 5-8), hilat-d +20 -3.6% / -4.1% and +10 -1.3% /
+-4.4% (5 bps of 130), awgn -14 -2.6% / +0.7%; controls mpp -8, mpd +10, awgn 0 within 0.7%, mpg 0 +1.7% / +2.6%.
+Control (`session_data_ctl.csv`, `ctl_data.sh`: the same command and seeds without `--members`, 71,692 rows;
+`ctl_train.sh`): the same result. Against r427le12 on seeds 13000-13023 lowlat-d 0 +14.7%, lowlat-d +10 +5.5%,
+hilat-d -3.3% / -3.5%; the member-drawn arm against it within 1 SE on every cell (mean -0.4%), and held-out
+regret the same (hilat-d +20 7.8% for 8.8%). Member-drawn picks bought nothing over uniform exploration, so
+`--members` was removed after e944a20; the rows at the cells are what mattered.
+The member-drawn ensemble as the whole model against the installed routed one, all 36 judge cells
+(`all_judge.sh`, seeds 14000-14011): mean +0.2%; hilat-m +20 +10.2%, nvis-d +10/+20 +6.6%/+4.6%, lowlat-d 0
++6.5%, mpp -12 +9.7%; behind at hilat-m 0 -14.8% (SE 9.2), awgn -8 -8.1% (SE 3.3), mpd 0/+5 -4.2%/-5.0%,
+mpg 0 -2.9%; the rest within 3%. At LCB 1.0 for 0.5 (seeds 13000-13023): hilat-d and lowlat-d 0 unchanged.
+Round 2 (`r2_all.sh`, commit c0e90b1, native): `session_data_r2.csv`, `--agc --cells
+hilat-m:0,awgn:-8,mpd:0,mpd:5,mpg:0 --sessions 1200 --first 27100000`, 103,558 rows, 11 min on 12 workers,
+the installed model steering as shipped. The pilot members continued on the r427 mix plus the pilot, control and
+round-2 rows (sessions x1000+ of each held out): r2le12. r2s_lcb05: the installed main model's weights (`--init`),
+distilled from r2le12 at LCB 0.5, 20 epochs at lr 2e-4 (within 0.0046 of the teacher). r2s_lcb05 as the whole
+model, no routing, against the installed model as shipped, 36 cells, seeds 15000-15011 / 16000-16011: mean
++0.6% / +1.0%. Both sets: lowlat-d 0 +13.2% / +17.8%, mpg +20 +2.2% / +3.9%, awgn +20 +1.7% / +1.7%, hilat-m
++20 +3.3% / +2.6%; mpp -12 -7.7% / -4.4% (5 and 3 bps of 70), mpp -6 -3.1% / -4.1% (5-6 bps), awgn +4 -1.2% /
+-0.9%. The round's cells: awgn -8 -3.6% / -1.6% (from -8.1%), mpd 0 +0.3% / -3.6%, mpd +5 -0.2% / +2.5%, mpg 0
++0.4% / +3.1%, hilat-m 0 +3.8% / -3.1% (SE 8-10). No other cell moved the same way on both sets.
 
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
