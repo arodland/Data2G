@@ -152,6 +152,9 @@ def train_labels(a):
     mean, std = xe[trn].mean(0), xe[trn].std(0) + 1e-6
     wt = session_weights(seeds, np.array([r["cand"] for r in rows]), np.array([float(r["snr"]) for r in rows]),
                          a.session_weight)
+    if a.agc_weight != 1.0:  # rows whose receiver had an AGC (session_data --agc), against the AGC-free judge
+        wt = wt * np.where([bool(r.get("agc")) for r in rows], a.agc_weight, 1.0)
+        wt = wt / wt.mean()
     init = None
     if a.init:
         init = dict(np.load(a.init))
@@ -256,6 +259,8 @@ def main():
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--labels", action="store_true", help="train on the rows' outcomes (the tried mode's), not a teacher")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--agc-weight", type=float, default=1.0, metavar="W",
+                    help="--labels: rows with a receiver AGC weigh W (#498: AGC reads ~0.7 dB low at equal decode)")
     ap.add_argument("--session-weight", type=float, default=0.0, metavar="ALPHA",
                     help="--labels: weigh each session's (mode, true SNR) groups n ** -ALPHA a row (session_weights)")
     a = ap.parse_args()
