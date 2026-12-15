@@ -183,14 +183,13 @@ Mat<double> take_rows(const Mat<double>& E, std::span<const int> rows) {
 }  // namespace
 
 const Grid* grid(std::string_view name) {
-    for (auto table : {tables::CPM_GRIDS, tables::CPM_WIDE_GRIDS})
-        for (const auto& g : table)
-            if (g.name == name) return &g;
+    for (const auto& g : tables::CPM_GRIDS)
+        if (g.name == name) return &g;
     return nullptr;
 }
 
 const Spec* spec(std::string_view name) {
-    for (auto table : {tables::CPM_SPECS, tables::CPM_CTL, tables::CPM_WIDE_SPECS, tables::CPM_WIDE_CTL})
+    for (auto table : {tables::CPM_SPECS, tables::CPM_CTL})
         for (const auto& s : table)
             if (s.name == name) return &s;
     return nullptr;
@@ -201,14 +200,10 @@ const Grid& grid_of(const Spec& s) { return *grid(s.grid); }
 const Spec& ctl(const Grid& g) {
     const std::less<const Grid*> lt;
     const auto on = tables::CPM_GRIDS;
-    if (!lt(&g, on.data()) && lt(&g, on.data() + on.size())) return tables::CPM_CTL[&g - on.data()];
-    return tables::CPM_WIDE_CTL[&g - tables::CPM_WIDE_GRIDS.data()];
+    if (lt(&g, on.data()) || !lt(&g, on.data() + on.size()))
+        throw std::invalid_argument(std::string(g.name) + ": not a tables::CPM_GRIDS row");
+    return tables::CPM_CTL[&g - on.data()];
 }
-
-namespace {
-
-// cpm.ON_AIR_WIDE: the wide grids DATA2G_CPM_ONAIR names (comma-separated; unset or empty: none).
-}  // namespace
 
 const std::vector<const Grid*>& grids() {
     static const std::vector<const Grid*> v = [] {
@@ -230,9 +225,8 @@ const std::vector<const Spec*>& specs() {
 
 std::vector<const Spec*> grid_specs(const Grid& g) {
     std::vector<const Spec*> out;
-    for (auto table : {tables::CPM_SPECS, tables::CPM_WIDE_SPECS})
-        for (const auto& s : table)
-            if (s.grid == g.name) out.push_back(&s);
+    for (const auto& s : tables::CPM_SPECS)
+        if (s.grid == g.name) out.push_back(&s);
     return out;
 }
 
@@ -1211,8 +1205,7 @@ const WordRows& word_rows(const Grid& g) {
     // which nothing reads there (its header is the floor head's)
     static const auto build = [](bool front_on) {
         std::vector<std::pair<std::string_view, WordRows>> out;
-        for (auto table : {tables::CPM_GRIDS, tables::CPM_WIDE_GRIDS})
-        for (const auto& gg : table) {
+        for (const auto& gg : tables::CPM_GRIDS) {
             WordRows w{{}, std::vector<std::vector<std::vector<int>>>(tables::CPM.hdr_copies),
                        std::vector<int>(tables::CPM.hdr_copies, 0), {}};
             auto add_word = [&](const Spec* s, int n, bool d, std::optional<int> ch, int val) {
@@ -2100,15 +2093,14 @@ std::optional<std::array<double, 4>> coh_lock(const Grid& g) {
     // c8r50's one-copy margin: early locks read another word where two of its bursts overlap (cpm.COH_LOCK)
     if (g.name == "c8r50") return std::array{36.0, 40.0, 14.0, m2};
     if (g.name == "c32r62") return std::array{36.0, 42.0, m1, m2};
-    // the wide grids: 3000 noise hops' maxima (22.7, 28.6) and (22.8, 28.9) (wide_fsk_study.py cohcal)
-    if (g.name == "c16w125" || g.name == "c8w50") return std::array{30.0, 34.0, m1, m2};
+    // c8w50 (with the dropped c16w125): 3000 noise hops' maxima (22.7, 28.6) and (22.8, 28.9) (wide_fsk_study.py cohcal)
+    if (g.name == "c8w50") return std::array{30.0, 34.0, m1, m2};
     return std::nullopt;
 }
 
 int coh_w(const Grid& g, bool hdr) {
     if (g.L == 1) return hdr ? COH_HDR_W : COH_W;
-    // cpm.WIDE_COH_W (data, header), in sub-window rows: about their on-air neighbours' windows in time
-    if (g.name == "c16w125") return 8;
+    // cpm.WIDE_COH_W (data, header), in sub-window rows: about c8r50's windows in time
     if (g.name == "c8w50") return hdr ? 4 : 8;
     throw std::out_of_range("no coherent window for " + std::string(g.name));
 }
