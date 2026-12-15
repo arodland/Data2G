@@ -84,7 +84,9 @@ void bind_front(py::module_& m) {
         return py::make_tuple(sc, hit ? py::object(hit_dict(*hit)) : py::object(py::none()));
     });
     f.def("enabled", &front::enabled);
-    f.def("floor_lock", [](const In<double>& x, const py::dict& hit) { return lock_obj(front::floor_lock(view(x), hit_of(hit))); });
+    f.def("floor_lock", [](const In<double>& x, const py::dict& hit, bool calls) {
+        return lock_obj(front::floor_lock(view(x), hit_of(hit), calls));
+    }, py::arg("x"), py::arg("hit"), py::arg("calls") = false);
     f.def("light_lock", [](const In<double>& x, const py::dict& hit, int copies) {
         return lock_obj(front::light_lock(view(x), hit_of(hit), copies));
     }, py::arg("x"), py::arg("hit"), py::arg("copies") = 1);

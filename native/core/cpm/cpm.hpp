@@ -239,6 +239,7 @@ struct Lock {
     std::optional<int> connect_hash{};  // set for CONNECT_HEADER words (docs/pending-header.md)
     // the universal front (front.hpp): its transmission's first sample (the head or family front before start)
     std::optional<std::int64_t> head{};
+    std::optional<int> call{};  // a Hand call (hand/handcall.hpp): its payload's format; spec is handcall::spec()
 };
 // cpm._lock_header then _lock: the lock of a burst of g at a known s0 and cfo from its first `copies` header
 // copies, nullopt unless the header passes the lock gates (front::light_lock).

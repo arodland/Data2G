@@ -139,6 +139,27 @@ Roughly:
 
 The exact commands are in docs/arq.md §9.
 
+## Hand calls: opening a round
+
+A round needs a heard burst to answer, and a net's call in a broadcast frame costs a whole burst: 14.8 s for one codeword in `fsk16r25-r1/3`. A Hand call (issue #504, `data2g/handcall.py`, HAND CALL in docs/arq.md §9) carries only what an answerer needs, the caller's callsign, the tag, the delay, the channel count and 16 bits of the client's own, in the floor head with mode 14 and the Hand's code. HF only.
+
+It has three forms. 10% failure, dB in 2500 Hz average power, each through the streaming receiver as sent, and the record burst offline (`scripts/handcall_study.py reach`: 300 trials a point, seeds 14000-14299, native):
+
+| Burst | Length | Noise only | mpg | mpp | mpd |
+| --- | --- | --- | --- | --- | --- |
+| FAST: 162 coded bits | 3.24 s | -13.9 | -5.5 | -9.2 | -9.4 |
+| NORMAL: 324 | 4.84 s | -15.1 | -6.0 | -11.0 | -12.1 |
+| DUP: 324 and a second head | 6.44 s | -15.8 | -9.6 | -13.2 | -13.2 |
+| `fsk16r25-r1/3`, one data codeword | 14.8 s | -13.3 | -4.5 | -9.5 | -9.2 |
+| the same, control sent twice | 20.0 s | -15.0 | -9.3 | -12.7 | -12.8 |
+
+- The mpg column moves by 1 dB or more between fading draws at 300 trials. An offline run of the same seeds gave FAST, NORMAL and DUP -5.0, -6.9 and -8.2 there, and the other columns within 0.4 dB.
+- DUP's second head goes 2.48 s into the burst, where a dup floor burst's is. A fade over the first head then doesn't lose the call.
+- The call is still weaker than the Hands that answer it (the noise-only 10% point is -19.2 dB), so a station can miss the call and yet be heard. A second call catches some of those.
+- False calls: none in 400 h of noise and 406 h of floor bursts (`scripts/handcall_study.py false`), not even a header.
+
+Not measured yet: a Raspberry Pi's time from the call's end to its CALL line, and the air.
+
 ## How these were measured
 
 The simulation is `scripts/hand_study.py` on the hand-burst-sim branch. Each trial puts the Hand within ±0.2 s and ±3 Hz of nominal, and the receiver searches ±0.25 s and ±5 Hz (the timing test: ±0.5 s and ±0.6 s). Fading is a two-path Watterson model (CCIR good, poor and disturbed), plus a slow, selective profile measured on a real 4000 km path. LDPC(174,91) itself wasn't simulated, so the polar code's gain over it is the literature's figure (roughly 0.5-1 dB), not measured.

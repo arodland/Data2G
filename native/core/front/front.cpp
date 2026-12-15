@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "hand/handcall.hpp"
 #include "config/config.hpp"
 #include "dsp/dsp.hpp"
 #include "waveform/dsp.hpp"
@@ -377,7 +378,7 @@ bool has(std::span<const std::string_view> grids, std::string_view g) {
 }
 }  // namespace
 
-std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit) {
+std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, bool calls) {
     const cpm::Grid& g = floor_grid();
     const int T = g.T;
     std::int64_t s0;
@@ -403,9 +404,11 @@ std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit) {
         h = dup_only(read_floor_header(m1 ? plus(*m1, m2) : m2).header);
     }
     if (!h || h->version != VERSION || h->reserved) return std::nullopt;
-    const bool connect = h->mode == MODE_CONNECT;
+    const bool connect = h->mode == MODE_CONNECT, call = calls && h->mode == MODE_CALL;
     const cpm::Spec* spec = nullptr;
-    if (connect) {
+    if (call) {
+        if (h->n_data < static_cast<int>(CALL_SYMS.size())) spec = &handcall::spec();  // else a newer station's format
+    } else if (connect) {
         const int gi = h->n_data >> cpm::CONNECT_HASH_BITS;
         if (gi >= static_cast<int>(CONNECT_GRIDS.size())) return std::nullopt;
         spec = cpm::connect_spec_for(CONNECT_GRIDS[gi]);
@@ -413,7 +416,7 @@ std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit) {
         spec = cpm::spec(FLOOR_MODES[h->mode]);
     }
     if (!spec) return std::nullopt;  // a reserved mode (a newer station's) or length
-    const int n_data = connect ? 0 : h->n_data;
+    const int n_data = connect || call ? 0 : h->n_data;
     const bool dup = connect ? false : h->dup;
     if (hit.kind == Kind::floor) {
         std::tie(s0, f) = refine(g, floor_head_symbols(*h), x, s0, f);
@@ -424,12 +427,14 @@ std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit) {
     }
     const std::int64_t start = s0 + floor_head_samples();
     const cpm::Grid& gr = cpm::grid_of(*spec);
-    const cpm::Layout lay = cpm::layout(gr, cpm::stream_symbols(gr, n_data, dup));
-    cpm::Lock l{spec, n_data, dup, start, f, hit.score, hit.lam, 0.0, start + static_cast<std::int64_t>(lay.n) * gr.T,
+    const int n_rows = call ? CALL_SYMS[static_cast<std::size_t>(h->n_data)] + (dup ? floor_copy_rows(gr).second : 0)
+                            : cpm::layout(gr, cpm::stream_symbols(gr, n_data, dup)).n;
+    cpm::Lock l{spec, n_data, dup, start, f, hit.score, hit.lam, 0.0, start + static_cast<std::int64_t>(n_rows) * gr.T,
                 both ? c2 + FLOOR_HDR_SYMS * T : start};
     l.copies = both ? 2 : 1;
     l.head = s0;
     if (connect) l.connect_hash = h->n_data & ((1 << cpm::CONNECT_HASH_BITS) - 1);
+    if (call) l.call = h->n_data;
     return l;
 }
 

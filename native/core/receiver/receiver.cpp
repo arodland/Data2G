@@ -206,7 +206,9 @@ BurstEvent decode(DecodeRequest req, const modem::Accept& accept) {
     Pending p = req.header;
     p.shift(-req.at);
     const auto t0 = std::chrono::steady_clock::now();
-    if (p.is_cpm()) {
+    if (p.call()) {
+        ev.call = handcall::receive(req.seg, p.cpm());
+    } else if (p.is_cpm()) {
         ev.rx = req.stream ? req.stream->finish() : cpm::receive(req.seg, p.cpm());
     } else {
         try {
@@ -956,7 +958,7 @@ std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
         if (end < h.start + front::floor_head_samples()) { ++i; continue; }  // its header (a mid hit's: copy 2's)
         const int64_t last = (h.kind == front::Kind::mid ? h.start : h.start + front::FLOOR_MID_AT) +
                              front::floor_head_samples();
-        const auto lock = front::floor_lock(buf_, loc);
+        const auto lock = front::floor_lock(buf_, loc, calls);
         if (!lock && end < last) { ++i; continue; }  // (a FLOOR hit's dup copy, or a mid hit's, still arriving)
         take();
         if (lock && listened(*lock)) return Pending{*lock};
@@ -1189,7 +1191,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             dark_ = 0;
             looked_ = false;
             out.push_back(HeaderEvent{*p, off_ + len()});
-            if (stream_on_ && p->is_cpm()) {  // the buffer as decode() will read it (origin off_, untrimmed till then)
+            if (stream_on_ && p->is_cpm() && !p->call()) {  // the buffer as decode() will read it (origin off_, untrimmed till then)
                 Pending q = *p;
                 q.shift(-off_);
                 stream_ = std::make_shared<cpm::Stream>(buf_, q.cpm(), stream_pass_);

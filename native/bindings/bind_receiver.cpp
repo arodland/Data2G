@@ -53,6 +53,7 @@ py::dict cpm_lock_dict(const cpm::Lock& l) {
     d["n_cw"] = 1 + l.dup + l.n_data;
     if (l.connect_hash) d["connect_hash"] = *l.connect_hash;
     if (l.head) d["head"] = *l.head;
+    if (l.call) d["call"] = *l.call;
     return d;
 }
 
@@ -108,6 +109,9 @@ py::list events(const std::vector<receiver::Event>& evs) {
         const auto& b = std::get<receiver::BurstEvent>(e);
         py::dict d;
         d["header"] = pending_dict(b.header);
+        if (b.header.call())
+            d["call"] = b.call ? py::object(py::dict(py::arg("payload") = b.call->payload, py::arg("snr_est") = b.call->snr_est))
+                               : py::object(py::none());
         d["rx"] = b.rx ? py::object(rx_dict(*b.rx)) : py::object(py::none());
         d["audio"] = np(b.audio);
         out.append(py::make_tuple("burst", d));
@@ -177,6 +181,7 @@ void bind_receiver(py::module_& m) {
         .def_readwrite("release_s", &receiver::Receiver::release_s)
         .def_readwrite("decode_early", &receiver::Receiver::decode_early)
         .def_readwrite("sense", &receiver::Receiver::sense)
+        .def_readwrite("calls", &receiver::Receiver::calls)
         .def_readwrite("band_search", &receiver::Receiver::band_search)
         .def_property_readonly("busy", &receiver::Receiver::busy)
         .def_property_readonly("channel_busy", &receiver::Receiver::channel_busy)

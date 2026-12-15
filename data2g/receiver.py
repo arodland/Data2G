@@ -461,6 +461,7 @@ class Receiver:
         self.blanker = audio.Blanker() if blank else None
         self.band_search = False  # under the front: the band searches too (a CAP_NOFRONT session; the engine sets it)
         self.sense = False  # read data2g_on_air (arq.engine turns it on; offline searches leave it off)
+        self.calls = False  # lock on Hand calls (data2g.handcall; arq.engine turns it on)
         # the block powers the sense gate reads (_sense_gate): kept across resets, so the floor after our own
         # burst is the one before it (we are not fed our own audio), not a burst begun under ours
         self._gate_powers = deque(maxlen=self.FLOOR_BLOCKS)
@@ -1116,7 +1117,7 @@ class Receiver:
             if end < h.start + front.floor_head_samples():  # its header (a mid hit's: the second copy's)
                 continue
             last = (h.start if h.kind == "mid" else h.start + front.FLOOR_MID_AT) + front.floor_head_samples()
-            lock = front.floor_lock(self.buf, loc)
+            lock = front.floor_lock(self.buf, loc, self.calls)
             if lock is None and end < last:
                 continue  # (a FLOOR hit's dup copy, or a mid hit's, still arriving)
             self.front_wait.remove(h)
@@ -1165,7 +1166,8 @@ class Receiver:
         """-> events in order: ("header", find_burst's dict) as a burst
         starts, then ("burst", {"header": that dict, "rx": modem.receive's
         dict or None if it was lost, "audio": the segment received}). The dicts' start/end are stream
-        sample indices (samples fed since reset)."""
+        sample indices (samples fed since reset). A Hand call (`calls`): its header has "call", and its
+        burst's rx is None, "call" handcall.receive's dict or None."""
         if self.blanker is not None:
             x = self.blanker(x)
         # 0.1 s block powers for the noise floor (feeds may be any size)
@@ -1275,11 +1277,12 @@ class Receiver:
                         continue
                 break
             if p.get("family") == "cpm":
-                from . import cpm
+                from . import cpm, handcall
 
-                r = cpm.receive(self.buf, dict(p, start=p["start"] - self.off))
-                out.append(("burst", {"header": p, "rx": r, "audio": self.buf[max(0, p["start"] - self.off):
-                                                                               p["end"] - self.off]}))
+                loc = dict(p, start=p["start"] - self.off)
+                got = {"rx": None, "call": handcall.receive(self.buf, loc)} if "call" in p else {"rx": cpm.receive(self.buf, loc)}
+                out.append(("burst", {"header": p, **got, "audio": self.buf[max(0, p["start"] - self.off):
+                                                                             p["end"] - self.off]}))
                 self.last_start, self._heard_to = p["start"], p["end"]
                 # keep a little before its end: a CPM burst has no lead-out silence,
                 # and with the sender's clock fast (30 ppm) the next back-to-back

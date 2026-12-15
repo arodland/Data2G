@@ -149,11 +149,15 @@ Floor header, 12 info bits + CRC-8 on 24 symbols of the 16-tone grid:
 | Bits | Field |
 |---|---|
 | 2 | version: 0 for 1.0; 3 reserved as an escape |
-| 4 | mode: the 9 CPM modes, 15 CONNECT, the rest reserved |
-| 4 | n_data (0..8); the callee hash under CONNECT |
+| 4 | mode: the 9 CPM modes, 14 a Hand call, 15 CONNECT, the rest reserved |
+| 4 | n_data (0..8); the callee hash under CONNECT; the payload format under a Hand call |
 | 1 | dup: duplicated control and the second header copy |
 | 1 | reserved, 0 |
 
+- Mode 14 is a Hand call (#504, `data2g/handcall.py`): no CPM mode's burst.
+  A payload of `front.CALL_SYMS[n_data]` symbols on the same 16 tones follows
+  (81 for format 0, 41 for 1, the rest reserved), and `dup` puts `C'` and the
+  header inside it where a dup burst has them.
 - The code is a fixed binary linear code of 20 bits on 96 bits (Gray onto
   24 tones). It is read by exhaustive symbol-wise ML over 2^20 words, then
   the CRC checked.

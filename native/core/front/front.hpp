@@ -69,8 +69,8 @@ std::vector<Hit> scan(std::span<const double> x, std::int64_t lo = 0, std::int64
                       const std::array<const cpm::CoarseTrack*, 2>* tracks = nullptr, std::int64_t x0 = 0);
 
 struct FloorHeader {
-    int mode = 0;    // FLOOR_MODES index, or MODE_CONNECT
-    int n_data = 0;  // 0..15; the callee hash under MODE_CONNECT
+    int mode = 0;    // FLOOR_MODES index, MODE_CALL or MODE_CONNECT
+    int n_data = 0;  // 0..15; the callee hash under MODE_CONNECT, the format under MODE_CALL
     bool dup = false;
     int version = VERSION, reserved = 0;
     int value() const;  // the 12 info bits, MSB first
@@ -101,7 +101,8 @@ std::pair<double, std::optional<Hit>> prime_score(std::span<const double> x, std
 // A FLOOR or FLOOR_MID hit -> the lock of the burst it heads (cpm::receive reads it), or nullopt (the header fails
 // its CRC, names a reserved mode or version, or a mid hit's burst is not dup). A FLOOR hit reads copy 1, else (x
 // holding copy 2) copies 1 and 2 combined; a mid hit both. Timing and CFO refined on the hit's 40 known symbols.
-std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit);
+// `calls`: a Hand call locks too (Lock::call; handcall::receive reads it), else its mode is a reserved one.
+std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, bool calls = false);
 // A LIGHT_GRIDS front's burst (it starts after the front): cpm's lock from its first header copy, or with
 // copies=2 (x holding the second) from both; nullopt if the header doesn't read.
 std::optional<cpm::Lock> light_lock(std::span<const double> x, const Hit& hit, int copies = 1);

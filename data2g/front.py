@@ -73,8 +73,12 @@ FLOOR_HDR_SYMS = 24
 HDR_K, HDR_CRC = 12, 8
 CRC8_POLY, CRC8_INIT = 0x07, 0xFF
 FLOOR_CODE_SEED = 375 + 20  # how the file was drawn; nothing reads it at run time
-FLOOR_MODES = tuple(cpm.SPECS)  # mode field 0..8; 15 is CONNECT; the rest reserved
+FLOOR_MODES = tuple(cpm.SPECS)  # mode field 0..8; 14 is a Hand call, 15 CONNECT; the rest reserved
 MODE_CONNECT = 15
+# A Hand call (data2g.handcall, #504): no CPM mode's burst. n_data is its payload's format, CALL_SYMS[format] symbols
+# on FLOOR_GRID (the rest reserved); dup its second head, where a dup floor burst's is.
+MODE_CALL = 14
+CALL_SYMS = (81, 41)
 # Under MODE_CONNECT the n_data field is (CONNECT_GRIDS index << 3) | the callee hash (cpm.CONNECT_HASH_BITS)
 CONNECT_GRIDS = tuple(cpm.CONNECT_HEADER)
 VERSION = 0  # the header's 2-bit version; 3 reserved as an escape
@@ -122,8 +126,8 @@ def cpm_lead(grid: str) -> int:
 
 @dataclass(frozen=True)
 class FloorHeader:
-    mode: int  # FLOOR_MODES index, or MODE_CONNECT
-    n_data: int  # 0..15 (MAX_DATA used); the callee hash under MODE_CONNECT
+    mode: int  # FLOOR_MODES index, MODE_CALL or MODE_CONNECT
+    n_data: int  # 0..15 (MAX_DATA used); the callee hash under MODE_CONNECT, the format under MODE_CALL
     dup: bool
     version: int = VERSION
     reserved: int = 0
@@ -325,11 +329,12 @@ def _hdr_metric(x: np.ndarray, s: int, cfo: float) -> np.ndarray:
     return cpm.tone_metric(g, cpm._energies(g, x, s, FLOOR_HDR_SYMS, cfo), "lock")
 
 
-def floor_lock(x: np.ndarray, hit: Hit) -> dict | None:
+def floor_lock(x: np.ndarray, hit: Hit, calls: bool = False) -> dict | None:
     """A FLOOR or FLOOR_MID hit -> cpm's lock dict for the burst it heads (cpm.receive reads it), or None (the
     header fails its CRC, names a reserved mode or version, or a mid hit's burst is not dup). A FLOOR hit reads
     copy 1, else (x holding copy 2) copies 1 and 2 combined; a mid hit both copies. Timing and CFO are refined
-    on the hit's 40 known symbols (its front and header) once the header is read."""
+    on the hit's 40 known symbols (its front and header) once the header is read. `calls`: a Hand call locks too
+    (handcall.SPEC, its format under "call"; handcall.receive reads it), else its mode is a reserved one."""
     g, T = FLOOR_GRID, FLOOR_GRID.T
     nf = len(FLOOR)
     if hit.kind == "floor":
@@ -355,8 +360,14 @@ def floor_lock(x: np.ndarray, hit: Hit) -> dict | None:
         h = h if h is not None and h.dup else None
     if h is None or h.version != VERSION or h.reserved:
         return None
-    connect = h.mode == MODE_CONNECT
-    if connect:
+    connect, call = h.mode == MODE_CONNECT, calls and h.mode == MODE_CALL
+    if call:
+        from . import handcall
+
+        if h.n_data >= len(CALL_SYMS):
+            return None  # a newer station's format
+        spec = handcall.SPEC
+    elif connect:
         gi = h.n_data >> cpm.CONNECT_HASH_BITS
         if gi >= len(CONNECT_GRIDS):
             return None
@@ -365,7 +376,7 @@ def floor_lock(x: np.ndarray, hit: Hit) -> dict | None:
         spec = cpm.SPECS[FLOOR_MODES[h.mode]]
     else:
         return None  # a reserved mode (a newer station's) or length
-    n_data, dup = (0, False) if connect else (h.n_data, h.dup)
+    n_data, dup = (0, False) if connect else (0 if call else h.n_data, h.dup)
     if hit.kind == "floor":
         s0, f = refine(g, floor_head_symbols(h), x, s0, f)
     else:  # the copy's 40 known symbols: the head may be the part that faded
@@ -373,13 +384,16 @@ def floor_lock(x: np.ndarray, hit: Hit) -> dict | None:
         s0 = s_c - FLOOR_MID_AT
     start = s0 + floor_head_samples()
     gr = cpm.GRIDS[spec.grid]
-    lay = cpm.layout(spec.grid, cpm.stream_symbols(spec.grid, n_data, dup))
+    n_rows = (CALL_SYMS[h.n_data] + dup * floor_copy_rows(spec.grid)[1] if call
+              else cpm.layout(spec.grid, cpm.stream_symbols(spec.grid, n_data, dup)).n)
     out = dict(spec=spec, n_data=n_data, dup=dup, start=int(start), cfo=float(f), score=hit.score,
-               header_score=hit.lam, header_margin=0.0, end=int(start + lay.n * gr.T),
+               header_score=hit.lam, header_margin=0.0, end=int(start + n_rows * gr.T),
                header_end=int(c2 + FLOOR_HDR_SYMS * T if both else start), band=spec.grid,
                family="cpm", copies=2 if both else 1, head=int(s0))  # head: its transmission's start
     if connect:
         out["connect_hash"] = h.n_data & ((1 << cpm.CONNECT_HASH_BITS) - 1)
+    if call:
+        out["call"] = h.n_data
     return out
 
 
