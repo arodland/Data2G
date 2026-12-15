@@ -54,11 +54,15 @@ import os  # noqa: E402
 P_RUNS = (10, 7, 9, 9, 6, 6, 4, 11, 4, 11, 5, 5, 7, 8, 10, 8)
 P_NO_RUNS = (8, 11, 4, 8, 5, 11, 6, 10, 4, 6, 7, 5, 7, 9, 10, 9)
 P200 = {"runs": P_RUNS, "noruns": P_NO_RUNS}[os.environ.get("FRONT200_P", "noruns")]  # read in every worker
+# 6 tones (5..10; front200_search --no-runs --tones 6): 156 Hz holds 99% of the power (8 tones: 205 Hz)
+P6 = (7, 6, 9, 8, 5, 7, 5, 8, 9, 7, 8, 10, 6, 5, 10, 6)
 LAMS = (10.0, 12.0, 14.0, 16.0)  # second-stage thresholds counted (front.LAMBDA_THR 10 for the shipped fronts)
 LO8 = 4
 G16 = F.front_grid(16, 25.0)  # the floor grid's tones (f0 1300 Hz, as c16r25)
-FRONTS = {"c16": np.asarray(front.FLOOR), "p16": np.asarray(P200)}
-HDR = {"c16": (24, 16), "p16": (32, 8)}  # header symbols, tones used
+FRONTS = {"c16": np.asarray(front.FLOOR), "p16": np.asarray(P200), "p6": np.asarray(P6), "p6s": np.asarray(P6)}
+HDR = {"c16": (24, 16), "p16": (32, 8), "p6": (40, 6), "p6s": (32, 6)}  # header symbols, tones used
+LO = {"c16": 0, "p16": LO8, "p6": 5, "p6s": 5}  # the lowest tone used
+POW2 = {16, 8}  # tones a binary code maps onto (the code arm); 6 tones: the bound only
 K = front.HDR_K + front.HDR_CRC  # 20
 
 
@@ -102,10 +106,10 @@ def trial(args):
     lead = int(rng.uniform(0.3, 1.0) * FS)
     pat = FRONTS[name]
     nh, m = HDR[name]
-    lo = LO8 if m == 8 else 0
+    lo = LO[name]
     bits = rng.integers(0, 2, front.HDR_K).astype(np.uint8)
     w = word_of(bits)
-    hdr = book(m)[w].astype(int) + lo
+    hdr = book(m)[w].astype(int) + lo if m in POW2 else rng.integers(lo, lo + m, nh)
     body = rng.integers(lo, lo + m, int(F.BODY_S * G16.rate))
     sym = np.concatenate([pat, hdr, body])
     y, cfo = F._channel(cpm.tones(G16, sym), lead, chan, snr, seed, rng)
@@ -114,26 +118,36 @@ def trial(args):
     score, s0, f = F.front_detect(g, pat, y[a0:lead + (n + 1) * g.T])  # the true placement's score
     s0 += a0
     arms = [f"{name}+h{nh}/bound", f"{name}+h{nh}/code", f"{name}/thr"] + [f"{name}+h{nh}/code/L{t:g}" for t in LAMS]
+    if m not in POW2:
+        arms = [arms[0], arms[2]] + [f"{name}+h{nh}/bound/L{t:g}" for t in LAMS]
     if not (abs(s0 - lead) <= g.T // 2 and abs(f - cfo) <= g.rate / 2) or score < thr:
         return dict.fromkeys(arms, 0.0)
     s0, f = F.refine(g, pat, y, s0, f)
     E = cpm._energies(g, y, s0 + n * g.T, nh, f)
     p_bound = F.header_fail(E[:, lo:lo + m], hdr - lo, [K])[0]
+    lam = front.lam(g, pat, y, s0, f)  # the second stage, at the refined placement
+    if m not in POW2:  # the bound stands in for the code, gated as the code would be
+        return {arms[0]: 1.0 - p_bound, arms[2]: 1.0,
+                **{f"{name}+h{nh}/bound/L{t:g}": (1.0 - p_bound) * (lam > t) for t in LAMS}}
     metric = cpm.tone_metric(g, E, "lock")[:, lo:lo + m]
     ok = code_read(metric, m) == w
-    lam = front.lam(g, pat, y, s0, f)  # the second stage, at the refined placement
     return {arms[0]: 1.0 - p_bound, arms[1]: float(ok), arms[2]: 1.0,
             **{f"{name}+h{nh}/code/L{t:g}": float(ok and lam > t) for t in LAMS}}
 
 
-def thresholds(pool, noise_s: int) -> dict:
+def thresholds(pool, noise_s: int, names=None) -> dict:
     out = {}
-    for name, pat in FRONTS.items():
+    done = {}  # the same pattern's threshold once (p6, p6s)
+    for name in names or FRONTS:
+        pat = FRONTS[name]
+        if tuple(pat) in done:
+            out[name] = done[tuple(pat)]
+            continue
         sc = np.concatenate([np.asarray(v) for v in pool.map(
             F.hop_scores, [((16, 25.0, len(pat)), tuple(pat), s) for s in range(noise_s // 10)], chunksize=10)])
         allowed = int(min(F.FALSE_PER_S * 2 ** front.HDR_CRC, F.READS_PER_S) * noise_s)
         s = np.sort(sc)[::-1]
-        out[name] = float(s[allowed])
+        out[name] = done[tuple(pat)] = float(s[allowed])
         print(f"{name}: gate threshold {out[name]:.4f} ({allowed / noise_s:.4g} reads/s on {noise_s} s of noise; "
               f"front.THRESHOLD floor {front.THRESHOLD['floor']})", flush=True)
     return out
@@ -174,18 +188,21 @@ def false_chunk(args):
         x = hfchannel.awgn(cpm.tones(g, rng.integers(0, g.m, n // g.T)), 20.0, seed=i)
     elif src == "ws200":  # the 8 tones' own random data (a WS-200 body stand-in on the same grid), 20 dB
         x = hfchannel.awgn(cpm.tones(G16, rng.integers(LO8, LO8 + 8, n // G16.T)), 20.0, seed=i)
+    elif src == "ws150":  # random data on the 6 tones (5..10), 20 dB
+        x = hfchannel.awgn(cpm.tones(G16, rng.integers(5, 11, n // G16.T)), 20.0, seed=i)
     elif src == "ws625":  # 16 tones 6.25 Hz apart, 160 ms (the WS-200 data grid), 20 dB
         g = cpm.Grid("w16r6", 16, 6.25)
         x = hfchannel.awgn(cpm.tones(g, rng.integers(0, 16, n // g.T)), 20.0, seed=i)
-    elif src in ("heads:c16", "heads:p16"):  # back-to-back heads with random headers, 20 dB: the other's reads
+    elif src in ("heads:c16", "heads:p16", "heads:p6"):  # back-to-back heads with random headers, 20 dB: the other's reads
         name = src[6:]
         parts, tot = [], 0
         while tot < n:
             pat = FRONTS[name]
             nh, m = HDR[name]
-            lo = LO8 if m == 8 else 0
-            w = word_of(rng.integers(0, 2, front.HDR_K).astype(np.uint8))
-            sym = np.concatenate([pat, book(m)[w].astype(int) + lo, rng.integers(lo, lo + m, 50)])
+            lo = LO[name]
+            hdr = (book(m)[word_of(rng.integers(0, 2, front.HDR_K).astype(np.uint8))].astype(int) + lo
+                   if m in POW2 else rng.integers(lo, lo + m, nh))
+            sym = np.concatenate([pat, hdr, rng.integers(lo, lo + m, 50)])
             parts.append(cpm.tones(G16, sym))
             tot += len(parts[-1])
         x = hfchannel.awgn(np.concatenate(parts)[:n], 20.0, seed=i)
@@ -195,7 +212,7 @@ def false_chunk(args):
 
 
 FALSE_SRCS = ["noise", "mid", "data:c16r25", "data:c8r50", "data:c8w50", "data:c32r62", "ws200", "ws625", "heads:c16",
-              "heads:p16"]
+              "heads:p16", "ws150", "heads:p6"]
 
 
 def cpu_part(n_s: int = 60):
@@ -226,7 +243,8 @@ def main():
     ap.add_argument("--noise-s", type=int, default=20000)
     ap.add_argument("--false-s", type=int, default=1000, help="seconds per false-hit source")
     ap.add_argument("--kinds", nargs="+", default=["detect"])
-    ap.add_argument("--thr", nargs=2, type=float, default=None, help="c16 p16 gate thresholds (skip the noise run)")
+    ap.add_argument("--thr", nargs="+", type=float, default=None,
+                    help="gate thresholds in FRONTS' order (c16 p16 [p6 p6s]): skip the noise run")
     ap.add_argument("--out", default=None)
     ap.add_argument("--fronts", nargs="+", default=list(FRONTS))
     ap.add_argument("--sources", nargs="+", default=FALSE_SRCS)
@@ -238,8 +256,9 @@ def main():
                 print(f"cpu {k:14s} {v:.4f} s per audio s (front.scan, Python, noise)", flush=True)
         if "false" in a.kinds:
             srcs = a.sources
-            p_thr = a.thr[1] if a.thr else thresholds(pool, a.noise_s)["p16"]
-            tmpl = dict(TEMPLATES, p16=(P200, p_thr))
+            thr = dict(zip(FRONTS, a.thr or ()))
+            thr.update(thresholds(pool, a.noise_s, [n for n in ("p16", "p6") if n not in thr]))
+            tmpl = dict(TEMPLATES, p16=(P200, thr["p16"]), p6=(P6, thr["p6"]))
             print(f"\nfalse hits, P {P200}: reads/s over the share threshold | and over each second-stage "
                   f"threshold {LAMS} ({a.false_s} s a source)")
             for src in srcs:
@@ -249,8 +268,11 @@ def main():
                     f"{k} {v[0] / a.false_s:6.2f} |" + " ".join(f"{u / a.false_s:.4f}" for u in v[1:])
                     for k, v in tot.items()), flush=True)
         if "detect" in a.kinds:
-            thr = dict(zip(FRONTS, a.thr)) if a.thr else thresholds(pool, a.noise_s)
-            print(f"P {P200}", flush=True)
+            thr = dict(zip(FRONTS, a.thr or ()))
+            missing = [n for n in a.fronts if n not in thr]
+            if missing:
+                thr.update(thresholds(pool, a.noise_s, missing))
+            print(f"P {P200}, P6 {P6}", flush=True)
             rates = {}
             f = open(a.out, "w", newline="") if a.out else None
             w = csv.writer(f) if f else None

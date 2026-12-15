@@ -26,6 +26,7 @@ import numpy as np
 from data2g import front
 
 N, M8, LO = 16, 8, 4  # symbols; tones used; the lowest, as a FLOOR_GRID index (tones 4..11: the grid's middle)
+# --tones 6: tones 5..10 (156 Hz holds 99% of the power, against 8 tones' 205 Hz: a 200 Hz segment with margin)
 DK = int(np.ceil(front.REACH_HZ / front.FLOOR_GRID.rate))  # 6 whole-bin shifts each way
 FLOOR = np.asarray(front.FLOOR)
 FLOOR_MID = np.asarray(front.FLOOR_MID)
@@ -63,13 +64,13 @@ def cost(p: np.ndarray) -> tuple:
 
 
 def anneal(args):
-    global NO_RUNS
-    seed, seconds, NO_RUNS = args
+    global NO_RUNS, M8, LO
+    seed, seconds, NO_RUNS, M8, LO = args
     rng = np.random.default_rng(seed)
     best = None
     t_end = time.time() + seconds
     while time.time() < t_end:
-        p = rng.permutation(np.repeat(np.arange(LO, LO + M8), N // M8))
+        p = rng.permutation(np.resize(np.arange(LO, LO + M8), N))  # each tone N // M8 or one more times
         c, temp = cost(p), 2.0
         for _ in range(4000):
             i, j = rng.integers(N, size=2)
@@ -93,9 +94,10 @@ def main():
     ap.add_argument("--seconds", type=float, default=120.0)
     ap.add_argument("--seed0", type=int, default=200_000)
     ap.add_argument("--no-runs", action="store_true", help="no tone twice in a row")
+    ap.add_argument("--tones", type=int, default=M8, help="tones used, centred in the floor grid's 16")
     a = ap.parse_args()
     with Pool(a.workers) as pool:
-        res = pool.map(anneal, [(a.seed0 + k, a.seconds, a.no_runs) for k in range(a.workers)])
+        res = pool.map(anneal, [(a.seed0 + k, a.seconds, a.no_runs, a.tones, (16 - a.tones) // 2) for k in range(a.workers)])
     res.sort()
     for c, p in res:
         print(c, tuple(p))
