@@ -127,7 +127,7 @@ def trial(args):
     p_bound = F.header_fail(E[:, lo:lo + m], hdr - lo, [K])[0]
     lam = front.lam(g, pat, y, s0, f)  # the second stage, at the refined placement
     if m not in POW2:  # the bound stands in for the code, gated as the code would be
-        return {arms[0]: 1.0 - p_bound, arms[2]: 1.0,
+        return {f"{name}+h{nh}/bound": 1.0 - p_bound, f"{name}/thr": 1.0,
                 **{f"{name}+h{nh}/bound/L{t:g}": (1.0 - p_bound) * (lam > t) for t in LAMS}}
     metric = cpm.tone_metric(g, E, "lock")[:, lo:lo + m]
     ok = code_read(metric, m) == w
