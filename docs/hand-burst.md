@@ -158,6 +158,19 @@ It has three forms. 10% failure, dB in 2500 Hz average power, each through the s
 - The call is still weaker than the Hands that answer it (the noise-only 10% point is -19.2 dB), so a station can miss the call and yet be heard. A second call catches some of those.
 - False calls: none in 400 h of noise and 406 h of floor bursts (`scripts/handcall_study.py false`), not even a header.
 
+On the ITU severe profiles (`reach --severe`: 300 trials a point, same seeds, -18 to +15 dB), with the Hand that answers on the same terms, landing within 0.2 s and 3 Hz of its slot. 10% failure, dB; "never" is over 10% at every SNR:
+
+| Burst | nvis-d (1 Hz, 7 ms) | lowlat-d (10 Hz, 6 ms) | hilat-m (10 Hz, 3 ms) | hilat-d (30 Hz, 7 ms) |
+| --- | --- | --- | --- | --- |
+| FAST | -8.1 | -9.0 | -9.3 | never (35% at best) |
+| NORMAL | -10.7 | -12.3 | -12.6 | -7.2 |
+| DUP | -12.5 | -12.7 | -12.9 | -8.2 |
+| `fsk16r25-r1/3`, one data codeword | -8.4 | -8.5 | -9.0 | -1.0 |
+| the same, control sent twice | -12.2 | -11.9 | -12.2 | -6.0 |
+| A Hand | -16.3 | 0.3 (5% at best) | -1.2 (6% at best) | never (no Hand decoded) |
+
+On fast fading the round's limit is the Hand, not the call: a 6.25 Hz tone spacing doesn't survive a 10 Hz spread well, or a 30 Hz one at all. There a round that nobody answers doesn't mean that nobody heard the call.
+
 Not measured yet: a Raspberry Pi's time from the call's end to its CALL line, and the air.
 
 ## How these were measured

@@ -2,6 +2,7 @@
 streaming receiver, against the record burst it replaces, and its false calls.
 
     python tools/with_native.py scripts/handcall_study.py reach --out runs/handcall_reach.csv
+    python tools/with_native.py scripts/handcall_study.py reach --severe --out runs/handcall_severe.csv
     python tools/with_native.py scripts/handcall_study.py false --hours 100
 
 `reach`: each form (handcall.FORMS) after 2 s of noise through receiver.Receiver
@@ -10,6 +11,8 @@ the payload comes back. `rec`, `rec-dup`: an fsk16r25-r1/3 burst of a control
 codeword (sent twice, `-dup`) and one data codeword, random payloads, offline
 (receiver.receive_any): both decoded. Trial k has the same seed, CFO (+-50 Hz)
 and start at every SNR and in every arm, 10 ppm; SNR is average power in 2500 Hz.
+`--severe`: hfchannel.ITU_PRESETS instead, and `hand`, the answer: one Hand in
+channel 0, landing within 0.2 s and 3 Hz of its slot (hand.decode_window).
 
 `false`: hours of white noise, and of fsk16r25 / fsk8r50 / fsk8w50 / fsk32r62
 bursts back to back at 10 dB, through the same receiver: call headers read,
@@ -32,13 +35,14 @@ from multiprocessing import Pool  # noqa: E402
 import numpy as np  # noqa: E402
 
 import data2g  # noqa: E402
-from data2g import codes, cpm, handcall, hfchannel, modem, receiver  # noqa: E402
+from data2g import codes, cpm, hand, handcall, hfchannel, modem, receiver  # noqa: E402
 from data2g.arq import phy as PHY  # noqa: E402
 from data2g.arq.burst import Slot, TxBurst, ctl_mask, data_mask  # noqa: E402
 from data2g.config import FS  # noqa: E402
 
 SEED = 14000  # #504's offline study's, 300 trials
 CHANS = {"awgn": range(-20, -7), "mpg": range(-17, 5), "mpp": range(-18, 0), "mpd": range(-18, 0)}
+SEVERE = {c: range(-18, 16) for c in hfchannel.ITU_PRESETS}
 REC = "fsk16r25-r1/3"
 BLOCK = FS // 10
 LEAD = 2 * FS
@@ -67,9 +71,11 @@ def trial(a):
     rng = np.random.default_rng(SEED + k)
     cfo, lead = float(rng.uniform(-50, 50)), LEAD + int(rng.integers(0, 320))
 
-    def rx(x):
+    fading = hfchannel.ITU_PRESETS.get(chan, None if chan == "awgn" else chan)
+
+    def rx(x, cfo=cfo, lead=lead):
         x = np.concatenate([np.zeros(lead), x / np.sqrt(np.mean(x ** 2)), np.zeros(FS)])
-        return hfchannel.apply_channel(x, snr, cfo, 10.0, None if chan == "awgn" else chan, seed=SEED * 7 + 2 * k)
+        return hfchannel.apply_channel(x, snr, cfo, 10.0, fading, seed=SEED * 7 + 2 * k)
 
     payload = int(rng.integers(0, 2 ** 63))
     out = {}
@@ -88,6 +94,9 @@ def trial(a):
                   and (m.decode(0, ctl.mask_id, 0, None) == ctl.payload
                        or dup and m.decode_pair(0, ctl.mask_id) == ctl.payload))
         out["rec" + "-dup" * dup] = int(bool(ok))
+    if chan in SEVERE:
+        y = rx(hand.tx_audio(90, payload, 0, 0.0), float(rng.uniform(-3, 3)), FS + int(rng.integers(-FS // 5, FS // 5)))
+        out["hand"] = int(any(d["payload"] == payload for d in hand.decode_window(y, 90, [0], FS)))
     return chan, snr, out
 
 
@@ -96,12 +105,12 @@ def crossing(p: dict, target: float) -> float:
     for lo, hi in reversed(list(zip(s, s[1:]))):
         if p[lo] >= target > p[hi]:
             return lo + (p[lo] - target) / (p[lo] - p[hi])
-    return float("nan")
+    return float("nan")  # never, or failing less than that at the lowest SNR
 
 
 def reach(a):
-    acc = defaultdict(list)
-    jobs = [(c, s, k) for c, snrs in CHANS.items() for s in snrs for k in range(a.trials)]
+    acc, chans = defaultdict(list), SEVERE if a.severe else CHANS
+    jobs = [(c, s, k) for c, snrs in chans.items() for s in snrs for k in range(a.trials)]
     with Pool(a.jobs) as pool:
         for c, s, out in pool.imap_unordered(trial, jobs, 4):
             for arm, v in out.items():
@@ -112,10 +121,13 @@ def reach(a):
             w.writerow(("arm", "channel", "snr", "trials", "fail"))
             w.writerows((*key, len(v), 1 - np.mean(v)) for key, v in sorted(acc.items()))
     for target in (0.5, 0.1):
-        print(f"{target:.0%} failure, dB: {' / '.join(CHANS)}")
+        print(f"{target:.0%} failure, dB: {' / '.join(chans)}")
         for arm in sorted({key[0] for key in acc}):
             print(f"  {arm:12s}", " / ".join(f"{crossing({s: 1 - np.mean(acc[arm, c, s]) for s in snrs}, target):.1f}"
-                                             for c, snrs in CHANS.items()))
+                                             for c, snrs in chans.items()))
+    print("least failure at any SNR:")
+    for arm in sorted({key[0] for key in acc}):
+        print(f"  {arm:12s}", " / ".join(f"{min(1 - np.mean(acc[arm, c, s]) for s in snrs):.2f}" for c, snrs in chans.items()))
 
 
 def false_source(a):
@@ -154,6 +166,7 @@ def false(a):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=("reach", "false"))
+    ap.add_argument("--severe", action="store_true", help="reach: the ITU severe presets")
     ap.add_argument("--trials", type=int, default=300)
     ap.add_argument("--hours", type=float, default=100.0)
     ap.add_argument("--jobs", type=int, default=12)
