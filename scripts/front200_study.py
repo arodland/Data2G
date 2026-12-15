@@ -28,7 +28,41 @@ SNR: average power in 2500 Hz, CFO uniform +-50 Hz, 10 ppm, as front_floor.
 
     python -m scripts.front200_study --out runs/front200.csv
 
-The false-hit and CPU parts: --kinds false, --kinds cpu.
+The false-hit and CPU parts: --kinds false, --kinds cpu. FRONT200_P=runs picks
+the first 8-tone pattern (tones repeated in a row), the default the second.
+
+Found (2026-12-15, master 57b05f5, 400 trials a point, seeds 375000..375399;
+10% points, dB, average power in 2500 Hz, awgn / mpg / mpp / mpd):
+- Gate thresholds (CRC-8, 0.00255 reads/s on 20000 s of noise): c16 0.0924,
+  p16 0.0921, p6 0.0918, i.e. front.THRESHOLD["floor"] serves all three.
+- c16+h24 (the floor head as shipped), code -15.6 / -8.4 / -12.1 / -12.8;
+  bound the same within 0.1.
+- p16+h32 (8 tones, the floor header's generator 3 bits a symbol), code
+  -15.6 / -7.0 / -11.4 / -12.9 (no-runs pattern; the first pattern -15.6 /
+  -6.9 / -11.4 / -13.0); the real code equals the bound, as on 16 tones.
+- But 8 tones hold 99% of their power in 205 Hz (6 tones: 156 Hz; c16r25's
+  16: 402 Hz), too wide for a 200 Hz segment with any frequency error. So
+  p6: tones 5..10, scripts/front200_search.py --no-runs --tones 6 (still at
+  most 3 of 16 at any other placement):
+    p6+h40 (40 6-ary symbols, 2.24 s head) bound -15.6 / -7.3 / -11.5 / -13.1
+    p6s+h32 (32 symbols, 1.92 s)           bound -15.7 / -6.9 / -10.8 / -12.9
+- The second stage at LAMBDA_THR 10 lets in-band FSK through (reads/s at
+  20 dB; white noise 0.000-0.002 for every template at L10):
+    source       p16 L10 / L12 / L14 / L16      p6 L10 / L12 / L14 / L16
+    own tones    0.096 / 0.019 / 0.003 / 0.001  0.473 / 0.143 / 0.034 / 0.006
+    6.25 Hz grid 0.111 / 0.007 / 0.000 / 0.000  0.561 / 0.048 / 0.002 / 0.000
+    c8r50 data   0.018 / 0.001 / 0      / 0      0.027 / 0.006 / 0     / 0
+    c16 heads    0.006 / 0.001 / 0      / 0      0.012 / 0.002 / 0     / 0
+  (the first p16 pattern, tones repeated in a row: 0.159 on both FSK
+  sources at L10). FLOOR and FLOOR_MID stay at 0.000-0.003 on every source,
+  p16 and p6 heads included: the new template costs the shipped ones
+  nothing.
+- What a higher second stage costs (code for p16, bound for p6):
+    p16 L10 -15.5 / -6.9 / -10.9 / -12.6, L14 -15.0 / -6.5 / -10.1 / -11.8
+    p6  L10 -15.6 / -7.3 / -11.2 / -12.7, L14 -15.1 / -6.5 / -10.1 / -11.7
+- CPU (Python front.scan on noise, 4 s windows every 2 s): 0.0042 s per audio
+  s shipped, 0.0044-0.0045 with one more floor-grid template of 16 symbols
+  (p16; p6's is the same shape): +2-7%, no FFT of its own.
 """
 
 from data2g import threads  # noqa: E402
