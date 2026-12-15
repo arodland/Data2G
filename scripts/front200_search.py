@@ -51,14 +51,20 @@ def scores(p: np.ndarray) -> dict:
             "mid_on": shift_counts(FLOOR_MID, p, False) / N}
 
 
+NO_RUNS = False  # --no-runs: no tone twice in a row (a repeat matches slow-symbol data: front200_study's ws625)
+
+
 def cost(p: np.ndarray) -> tuple:
+    if NO_RUNS and (p[1:] == p[:-1]).any():
+        return 1.0, 0, 0.0
     c = np.concatenate([v.ravel() for v in scores(p).values()])
     worst = float(c.max())
     return round(worst, 4), int(np.isclose(c, worst).sum()), round(float((c ** 2).sum()), 4)
 
 
 def anneal(args):
-    seed, seconds = args
+    global NO_RUNS
+    seed, seconds, NO_RUNS = args
     rng = np.random.default_rng(seed)
     best = None
     t_end = time.time() + seconds
@@ -86,9 +92,10 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--seconds", type=float, default=120.0)
     ap.add_argument("--seed0", type=int, default=200_000)
+    ap.add_argument("--no-runs", action="store_true", help="no tone twice in a row")
     a = ap.parse_args()
     with Pool(a.workers) as pool:
-        res = pool.map(anneal, [(a.seed0 + k, a.seconds) for k in range(a.workers)])
+        res = pool.map(anneal, [(a.seed0 + k, a.seconds, a.no_runs) for k in range(a.workers)])
     res.sort()
     for c, p in res:
         print(c, tuple(p))

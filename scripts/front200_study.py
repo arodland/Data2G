@@ -48,7 +48,13 @@ from data2g import cpm, front, hfchannel, interference
 from data2g.config import FS
 from scripts import front_floor as F
 
-P200 = (10, 7, 9, 9, 6, 6, 4, 11, 4, 11, 5, 5, 7, 8, 10, 8)  # scripts/front200_search.py, seeds 200000..200003
+import os  # noqa: E402
+
+# scripts/front200_search.py, seeds 200000..200003: RUNS (tones repeated in a row) first, then --no-runs (NO_RUNS)
+P_RUNS = (10, 7, 9, 9, 6, 6, 4, 11, 4, 11, 5, 5, 7, 8, 10, 8)
+P_NO_RUNS = (8, 11, 4, 8, 5, 11, 6, 10, 4, 6, 7, 5, 7, 9, 10, 9)
+P200 = {"runs": P_RUNS, "noruns": P_NO_RUNS}[os.environ.get("FRONT200_P", "noruns")]  # read in every worker
+LAMS = (10.0, 12.0, 14.0, 16.0)  # second-stage thresholds counted (front.LAMBDA_THR 10 for the shipped fronts)
 LO8 = 4
 G16 = F.front_grid(16, 25.0)  # the floor grid's tones (f0 1300 Hz, as c16r25)
 FRONTS = {"c16": np.asarray(front.FLOOR), "p16": np.asarray(P200)}
@@ -107,7 +113,7 @@ def trial(args):
     a0 = lead - g.T
     score, s0, f = F.front_detect(g, pat, y[a0:lead + (n + 1) * g.T])  # the true placement's score
     s0 += a0
-    arms = [f"{name}+h{nh}/bound", f"{name}+h{nh}/code", f"{name}/thr"]
+    arms = [f"{name}+h{nh}/bound", f"{name}+h{nh}/code", f"{name}/thr"] + [f"{name}+h{nh}/code/L{t:g}" for t in LAMS]
     if not (abs(s0 - lead) <= g.T // 2 and abs(f - cfo) <= g.rate / 2) or score < thr:
         return dict.fromkeys(arms, 0.0)
     s0, f = F.refine(g, pat, y, s0, f)
@@ -115,7 +121,9 @@ def trial(args):
     p_bound = F.header_fail(E[:, lo:lo + m], hdr - lo, [K])[0]
     metric = cpm.tone_metric(g, E, "lock")[:, lo:lo + m]
     ok = code_read(metric, m) == w
-    return {arms[0]: 1.0 - p_bound, arms[1]: float(ok), arms[2]: 1.0}
+    lam = front.lam(g, pat, y, s0, f)  # the second stage, at the refined placement
+    return {arms[0]: 1.0 - p_bound, arms[1]: float(ok), arms[2]: 1.0,
+            **{f"{name}+h{nh}/code/L{t:g}": float(ok and lam > t) for t in LAMS}}
 
 
 def thresholds(pool, noise_s: int) -> dict:
@@ -149,7 +157,7 @@ def reads(x: np.ndarray, tmpl: dict) -> dict:
                 s0 = off + j * G16.T
                 lam = front.lam(G16, pat, x, s0, (dk - extra + q / 4) * G16.rate)
                 best[s0] = max(best.get(s0, -np.inf), lam)
-        out[name] = (len(best), sum(v > front.LAMBDA_THR for v in best.values()))
+        out[name] = (len(best), *(sum(v > t for v in best.values()) for t in LAMS))
     return out
 
 
@@ -220,6 +228,8 @@ def main():
     ap.add_argument("--kinds", nargs="+", default=["detect"])
     ap.add_argument("--thr", nargs=2, type=float, default=None, help="c16 p16 gate thresholds (skip the noise run)")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--fronts", nargs="+", default=list(FRONTS))
+    ap.add_argument("--sources", nargs="+", default=FALSE_SRCS)
     a = ap.parse_args()
     print("data2g:", data2g.__file__, flush=True)
     with Pool(a.jobs) as pool:
@@ -227,24 +237,26 @@ def main():
             for k, v in cpu_part().items():
                 print(f"cpu {k:14s} {v:.4f} s per audio s (front.scan, Python, noise)", flush=True)
         if "false" in a.kinds:
-            srcs = FALSE_SRCS
+            srcs = a.sources
             p_thr = a.thr[1] if a.thr else thresholds(pool, a.noise_s)["p16"]
             tmpl = dict(TEMPLATES, p16=(P200, p_thr))
-            print(f"\nfalse hits, reads/s over the share threshold | and over LAMBDA_THR {front.LAMBDA_THR} "
-                  f"({a.false_s} s a source)")
+            print(f"\nfalse hits, P {P200}: reads/s over the share threshold | and over each second-stage "
+                  f"threshold {LAMS} ({a.false_s} s a source)")
             for src in srcs:
                 res = pool.map(false_chunk, [(src, i, tmpl) for i in range(a.false_s // 10)], chunksize=4)
                 tot = {k: np.sum([r[k] for r in res], axis=0) for k in tmpl}
-                print(f"  {src:12s} " + "  ".join(f"{k} {v[0] / a.false_s:8.3f} | {v[1] / a.false_s:.4f}"
-                                                  for k, v in tot.items()), flush=True)
+                print(f"  {src:12s} " + "  ".join(
+                    f"{k} {v[0] / a.false_s:6.2f} |" + " ".join(f"{u / a.false_s:.4f}" for u in v[1:])
+                    for k, v in tot.items()), flush=True)
         if "detect" in a.kinds:
             thr = dict(zip(FRONTS, a.thr)) if a.thr else thresholds(pool, a.noise_s)
+            print(f"P {P200}", flush=True)
             rates = {}
             f = open(a.out, "w", newline="") if a.out else None
             w = csv.writer(f) if f else None
             if w:
                 w.writerow(["arm", "channel", "snr_db", "trials", "fails"])
-            for name in FRONTS:
+            for name in a.fronts:
                 for chan in a.channels:
                     for snr in range(-4, -25, -1):
                         res = pool.map(trial, [(name, thr[name], chan, snr, a.seed0 + k) for k in range(a.trials)],
