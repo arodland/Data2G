@@ -201,6 +201,73 @@ def thresholds(pool, noise_s: int) -> dict:
     return out
 
 
+FA_TARGET = F.FALSE_PER_S  # false accepts per second, per source (about one a day)
+RULES = {"lf": np.arange(10.0, 20.01, 0.5), "tot": np.arange(10.0, 80.01, 2.0), "mar": np.arange(0.0, 40.01, 1.0)}
+
+
+def passes(rule: str, t: float, n: int, lf, lh, margin):
+    """The rule's verdict per read (CRC aside), front length n."""
+    lf, lh, margin = (np.asarray(v, float) for v in (lf, lh, margin))
+    gate = lf > 10.0 * n / 16
+    if rule == "lf":
+        return lf > t * n / 16
+    if rule == "tot":
+        return gate & (np.nan_to_num(lf + lh, nan=-np.inf) > t)
+    return gate & (np.nan_to_num(margin, nan=-np.inf) > t)
+
+
+def report(prefix: str, arms, channels):
+    import csv as _csv
+
+    for arm in arms:
+        n = len(ARMS[arm][0])
+        fr = list(_csv.DictReader(open(f"{prefix}_{arm}_false.csv")))
+        dr = list(_csv.DictReader(open(f"{prefix}_{arm}_detect.csv")))
+        srcs = list(dict.fromkeys(r["source"] for r in fr)) or list(SOURCES)
+        secs = {s: SOURCES[s] for s in SOURCES}
+        print(f"\n== {arm}: false accepts per second, estimated as reads passing / s x 2^-8 (CRC-8); "
+              f"observed CRC passes in brackets")
+        col = {k: np.array([float(r[k]) for r in fr]) for k in ("lf", "lh", "margin", "crc")}
+        src = np.array([r["source"] for r in fr])
+        det = {k: np.array([float(r[k]) for r in dr]) for k in ("snr_db", "found", "lf", "lh", "margin", "ok")}
+        ch = np.array([r["channel"] for r in dr])
+
+        def fa(rule, t):
+            v = passes(rule, t, n, col["lf"], col["lh"], col["margin"])
+            return {s: (v[src == s].sum() / secs[s] / 256, int((v & (col["crc"] > 0))[src == s].sum())) for s in secs}
+
+        def sens(rule, t):
+            v = det["found"].astype(bool) & (det["ok"] > 0) & passes(rule, t, n, det["lf"], det["lh"], det["margin"])
+            out = []
+            for c in channels:
+                m = ch == c
+                pts = {int(sn): 1.0 - v[m & (det["snr_db"] == sn)].mean() for sn in np.unique(det["snr_db"][m])}
+                out.append(F.crossing(pts, 0.10))
+            return out
+
+        base = sens("lf", -1e9)  # found and read right, no second stage at all
+        print(f"  no second stage: " + " / ".join("-" if b is None else f"{b:.1f}" for b in base))
+        for rule, grid in RULES.items():
+            chosen = None
+            for t in grid:
+                f = fa(rule, t)
+                if max(v[0] for v in f.values()) <= FA_TARGET:
+                    chosen = (t, f)
+                    break
+            if chosen is None:
+                print(f"  {rule}: no setting reaches {FA_TARGET:g}/s on every source")
+                continue
+            t, f = chosen
+            sv = sens(rule, t)
+            worst = max(f, key=lambda k: f[k][0])
+            print(f"  {rule}>{t:g}: " + " / ".join("-" if b is None else f"{b:.1f}" for b in sv)
+                  + f"   worst source {worst} {f[worst][0]:.2g}/s [{f[worst][1]}]")
+        for rule, t in (("lf", 10.0), ("lf", 14.0)):
+            f = fa(rule, t)
+            print(f"  {rule}>{t:g} for reference: " + " / ".join("-" if b is None else f"{b:.1f}" for b in sens(rule, t))
+                  + "   " + ", ".join(f"{k} {v[0]:.2g}" for k, v in f.items()))
+
+
 SOURCES = {"noise": 1000, "own": 3000, "ws625": 3000, "data:c8r50": 1000, "data:c16r25": 1000, "mid": 1000,
            "heads:c16": 1000}
 
@@ -214,10 +281,13 @@ def main():
     ap.add_argument("--channels", nargs="+", default=F.CHANNELS)
     ap.add_argument("--noise-s", type=int, default=20000)
     ap.add_argument("--thr", nargs="+", type=float, default=None, help="share thresholds in ARMS' order")
-    ap.add_argument("--kinds", nargs="+", default=["false", "detect"])
+    ap.add_argument("--kinds", nargs="+", default=["false", "detect"], help="false, detect, report")
     ap.add_argument("--out", required=True, help="prefix: <out>_<arm>_false.csv, <out>_<arm>_detect.csv")
     a = ap.parse_args()
     print("data2g:", data2g.__file__, flush=True)
+    if a.kinds == ["report"]:
+        report(a.out, a.arms, a.channels)
+        return
     with Pool(a.jobs) as pool:
         thr = dict(zip(ARMS, a.thr)) if a.thr else thresholds(pool, a.noise_s)
         for arm in a.arms:
