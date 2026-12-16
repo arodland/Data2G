@@ -70,9 +70,10 @@ void bind_front(py::module_& m) {
         const auto t = front::floor_header_tones(header_of(mode, n_data, dup, version, reserved));
         return np<std::uint8_t>(std::span<const std::uint8_t>(t));
     }, py::arg("mode"), py::arg("n_data"), py::arg("dup"), py::arg("version") = 0, py::arg("reserved") = 0);
-    f.def("read_floor_header", [](const In<double>& metric) {
-        const auto r = front::read_floor_header(mat(metric));
-        return py::make_tuple(header_obj(r.header), r.margin);
+    f.def("read_floor_head", [](const In<double>& x, std::optional<std::int64_t> s1, std::optional<std::int64_t> s2,
+                                double cfo) {
+        const auto r = front::read_floor_head(view(x), s1, s2, cfo);
+        return py::make_tuple(header_obj(r.header), r.score);
     });
     f.def("floor_header_for", [](const std::string& spec, int n_data, bool dup, std::optional<int> connect_hash) {
         const auto* s = cpm::spec(spec);

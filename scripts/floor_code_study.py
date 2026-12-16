@@ -5,7 +5,7 @@ gain in failure rate at 3000 words a point: "a search would have to score the un
 This study does that search, and judges every candidate by a paired Monte Carlo sized to see 0.1 dB.
 
 The code: 20 bits (12 info + CRC-8) onto 24 tones of 16 (4 bits a tone), binary linear, read by exhaustive ML on
-square-law tone energies (front.read_floor_header). Tones are orthogonal, so two words' confusion depends only on
+square-law tone energies (front.read_floor_header, the read then). Tones are orthogonal, so two words' confusion depends only on
 how many tones differ, and the code is linear, so its symbol-weight spectrum A_d gives the union bound
 sum_d A_d P2(d): P2 the pairwise error of square-law combining over d tones (Proakis, noncoherent orthogonal FSK
 with diversity), AWGN and Rayleigh.

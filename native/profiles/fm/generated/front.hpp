@@ -11,6 +11,9 @@ namespace data2g::front {
 
 inline constexpr double REACH_HZ = 150.0;
 inline constexpr double LAMBDA_THR = 10.0;
+inline constexpr double FLOOR_LAMBDA_THR = 6.0;
+inline constexpr double FLOOR_LLR = 29.0;
+inline constexpr double COARSE_LLR = 16.0;
 inline constexpr int FLOOR_MID_AT = 19840;
 inline constexpr int FLOOR_HDR_SYMS = 24;
 inline constexpr int HDR_K = 12;
@@ -20,10 +23,10 @@ inline constexpr int CRC8_INIT = 255;
 inline constexpr int MODE_CONNECT = 15;
 inline constexpr int VERSION = 0;
 inline constexpr int PRIME_TOP = 3;
-inline constexpr double PRIME_THR = 20.0;
+inline constexpr double PRIME_THR = 18.0;
 inline constexpr double THRESHOLD_OFDM = 0.178;
-inline constexpr double THRESHOLD_FLOOR = 0.092;
-inline constexpr double THRESHOLD_MID = 0.091;
+inline constexpr double THRESHOLD_FLOOR = 0.078;
+inline constexpr double THRESHOLD_MID = 0.078;
 inline constexpr std::array<double, 3> PRIME_CFO = {-0.0625, 0.0, 0.0625};
 inline constexpr std::array<std::string_view, 3> FAMILY_BAND = {"w", "n10", "w48"};
 inline constexpr std::array<std::string_view, 1> LIGHT_GRIDS = {"c32r62"};
