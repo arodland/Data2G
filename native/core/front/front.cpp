@@ -363,7 +363,7 @@ std::optional<NarrowHead> narrow_head(std::span<const double> x, const Hit& hit)
     if (!r.header) return std::nullopt;
     const double score = hit.lam + picked_sum(cpm::tone_llr(g, E), narrow_header_tones(*r.header));
     if (!(score > NARROW_THR)) return std::nullopt;
-    return NarrowHead{*r.header, hit.start, hit.cfo, score};
+    return NarrowHead{*r.header, hit.start, hit.cfo - NARROW_OFFSET_HZ, score};
 }
 
 FloorHeader floor_header_for(const cpm::Spec& spec, int n_data, bool dup, std::optional<int> connect_hash) {

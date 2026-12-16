@@ -92,7 +92,8 @@ struct HeaderRead {
 HeaderRead read_floor_header(const Mat<double>& metric);
 
 // The 200 Hz head (#508): NARROW, then FloorHeader's word on NARROW_HDR_SYMS symbols of the same NARROW_M tones
-// (the sum of the word's set bits' NARROW_GEN rows, mod NARROW_M). Every mode under it is reserved.
+// (the sum of the word's set bits' NARROW_GEN rows, mod NARROW_M), sent NARROW_OFFSET_HZ above the grid's tones.
+// Every mode under it is reserved.
 std::array<std::uint8_t, NARROW_HDR_SYMS> narrow_header_tones(const FloorHeader& h);
 HeaderRead read_narrow_header(const Mat<double>& metric);  // (NARROW_HDR_SYMS, 16)
 std::vector<std::uint8_t> narrow_head_symbols(const FloorHeader& h);
@@ -101,7 +102,8 @@ int narrow_tail();
 struct NarrowHead {
     FloorHeader header;
     std::int64_t head;  // its first sample
-    double cfo, score;  // score: the front's lam plus the header's tone LLRs
+    double cfo;         // the sender's: the hit's, on floor_grid(), less NARROW_OFFSET_HZ
+    double score;       // the front's lam plus the header's tone LLRs
 };
 // A NARROW hit's head, or nullopt: the score under NARROW_THR, the CRC bad, or x not holding the head whole.
 std::optional<NarrowHead> narrow_head(std::span<const double> x, const Hit& hit);

@@ -630,7 +630,7 @@ def front_hpp() -> str:
            '#include "tables/cpm.hpp"\n\nnamespace data2g::front {\n\n']
     for name in ("REACH_HZ", "LAMBDA_THR", "FLOOR_MID_AT", "FLOOR_HDR_SYMS", "HDR_K", "HDR_CRC", "CRC8_POLY",
                  "CRC8_INIT", "MODE_CONNECT", "VERSION", "PRIME_TOP", "PRIME_THR", "NARROW_LO", "NARROW_M",
-                 "NARROW_HDR_SYMS", "NARROW_THR"):
+                 "NARROW_HDR_SYMS", "NARROW_OFFSET_HZ", "NARROW_THR"):
         v = getattr(F, name)
         out.append(f"inline constexpr {'double' if isinstance(v, float) else 'int'} {name} = {cxx(v)};\n")
     out.append("".join(f"inline constexpr double THRESHOLD_{k_.upper()} = {cxx(v)};\n" for k_, v in F.THRESHOLD.items()))

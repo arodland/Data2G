@@ -24,6 +24,7 @@ inline constexpr double PRIME_THR = 20.0;
 inline constexpr int NARROW_LO = 4;
 inline constexpr int NARROW_M = 7;
 inline constexpr int NARROW_HDR_SYMS = 32;
+inline constexpr double NARROW_OFFSET_HZ = 12.5;
 inline constexpr double NARROW_THR = 34.0;
 inline constexpr double THRESHOLD_OFDM = 0.178;
 inline constexpr double THRESHOLD_FLOOR = 0.092;

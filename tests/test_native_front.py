@@ -89,7 +89,7 @@ def test_narrow_head(native, reference):
     read = 0
     for seed, snr in ((1, 0.0), (2, -14.0), (3, -15.0), (4, -16.0)):
         h = _hdr(2500 + seed)
-        x = np.concatenate([np.zeros(9001), F.tones_audio(F.FLOOR_GRID, F.narrow_head_symbols(h), 1.0), np.zeros(9000)])
+        x = np.concatenate([np.zeros(9001), F.narrow_head_audio(h, 1.0), np.zeros(9000)])
         y = hfchannel.apply_channel(x, snr_db=snr, freq_offset_hz=33.0, seed=seed)
         py = F.scan(y, narrow=True)
         _same_hits(native.front.scan(y, narrow=True), py)

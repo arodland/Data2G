@@ -62,7 +62,7 @@ Two grids, both inside the 500 Hz core around 1500 Hz:
 | `F0`..`F7` | 8 tones, 50 Hz apart (20 ms symbols) | 16 symbols, 0.32 s | OFDM bursts: `F0` w, `F1` n10 (and n4), `F2` w48. Light front: `F3` c32r62. `F4`..`F7` reserved |
 | `C` | 16 tones, 25 Hz apart (40 ms symbols) | 16 symbols, 0.64 s | Floor bursts (c16r25, c8r50, c8w50): c16r25's front as today |
 | `C'` | the same grid | 16 symbols, 0.64 s | Mid front, dup floor bursts only: `C` reversed |
-| `N` | tones 4..10 of the same grid (181 Hz) | 24 symbols, 0.96 s | The 200 Hz head (section 5a). Nothing sends it in 1.0 |
+| `N` | tones 4..10 of the same grid (181 Hz), sent 12.5 Hz up | 24 symbols, 0.96 s | The 200 Hz head (section 5a). Nothing sends it in 1.0 |
 
 - The family (`front_ofdm.FAMILY`, `front_search.py --family 8`): no
   pattern matches itself at another placement, or another pattern at any
@@ -217,6 +217,11 @@ symbols of the same 7 tones (1.28 s). 2.24 s in all.
 - `N` is `front.NARROW`, from `scripts/front200_search.py --no-runs --tones
   7 --symbols 24`. Within +-150 Hz it matches itself at another placement
   on at most 4 of 24 symbols, and `C` or `C'` on at most 3 of 16.
+- The whole head is sent half a bin (`NARROW_OFFSET_HZ`, 12.5 Hz) above
+  those tones, so it centres on 1487.5 Hz as `C` does. The scan's
+  quarter-bin CFO steps hold that placement, so it costs the receiver
+  nothing, and its reach still covers +-150 Hz. The CFO reported for a head
+  is the sender's, the offset taken off.
 - Header code: symbol j's tone is 4 plus the sum, mod 7, of the word's set
   bits' entries in column j of a 20 x 32 table of 0..6. The table is
   `codes_data/narrow_header_code.npy`, a seeded draw and on-air format. It
@@ -234,10 +239,18 @@ Measured (2026-12-16):
 
 - Streamed through `Receiver` (`scripts/front200_rx.py detect`, native, 400
   trials a point, seeds 375000..375399), 10% points: -16.0 / -7.6 / -12.1 /
-  -13.3. The study of the same head had -16.1 / -7.8 / -12.0 / -13.2.
-- False accepts (`front200_rx.py false`): 2 reads over 34 in 139536 s of
-  recordings, neither passing its CRC (5.6e-8/s expected), and none on 81920
-  s of synthetic sources, the head's own tones and 6.25 Hz FSK included.
+  -13.1. The study of the same head had -16.1 / -7.8 / -12.0 / -13.2.
+- False accepts (`front200_rx.py false`, scanned in the receiver's 0.25 s
+  steps), as reads over 34 x 2^-8: at most 2.0e-7/s on any source (6.25 Hz
+  FSK), 1.4e-7/s on 139536 s of recordings. Far under the 1e-5/s target:
+  a scan step passes one candidate to the second stage, where the study
+  scored every hop.
+- Room in the thresholds (1000 trials, seeds 376000..376999, gain over the
+  shipped pair at the 10% points). The total alone is worth 0.04 dB on AWGN,
+  MPP and MPD, 0.23 on MPG (34 to 20). The front gate is what binds: 8 (scaled by length)
+  with a total of 28 gains 0.30 / 0.49 / 0.47 / 0.59 dB at 4.9e-6 false
+  accepts/s at worst. 7 with 30 gains 0.34 / 0.53 / 0.71 / 0.72 at 1.0e-5,
+  the target itself.
 - Pi (minstrel: Raspberry Pi Compute Module 4 Rev 1.1, `data2g-bench-rx
   --threads 2`, without and with the 200 Hz head):
   - Listening on noise, all bands, 25 alternating runs of 60 s: median 1.66%

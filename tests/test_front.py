@@ -38,10 +38,10 @@ def test_narrow_header_code_is_the_frozen_one():
 
 
 def _narrow(h, snr, cfo, seed):
-    return _air(front.tones_audio(front.FLOOR_GRID, front.narrow_head_symbols(h), 1.0), snr, cfo, seed)
+    return _air(front.narrow_head_audio(h, 1.0), snr, cfo, seed)
 
 
-@pytest.mark.parametrize("cfo", [-140.0, 12.5, 137.0])
+@pytest.mark.parametrize("cfo", [-150.0, 0.0, 12.5, 150.0])
 def test_narrow_head_reads_back(cfo):
     h = front.FloorHeader(9, 11, True, reserved=1)
     y = _narrow(h, -8.0, cfo, 21)
@@ -50,6 +50,15 @@ def test_narrow_head_reads_back(cfo):
     assert r["header"] == h and abs(r["head"] - LEAD) <= front.FLOOR_GRID.T // 8 and abs(r["cfo"] - cfo) < 5
     assert r["score"] > front.NARROW_THR
     assert front.narrow_head(y[:LEAD + front.narrow_head_samples() - 400], hit) is None  # not whole yet
+
+
+def test_narrow_head_is_centred_with_the_floor_grid():
+    """The half-bin offset is on-air format: the head's power centres on the floor grid's middle, 1487.5 Hz."""
+    g = front.FLOOR_GRID
+    f = g.f0 + np.arange(front.NARROW_LO, front.NARROW_LO + front.NARROW_M) * g.rate + front.NARROW_OFFSET_HZ
+    assert f.mean() == g.f0 + (g.m - 1) / 2 * g.rate == 1487.5
+    x = cpm.tones(g, np.full(8, 7), offset_hz=front.NARROW_OFFSET_HZ)  # the middle tone held, on air
+    assert np.argmax(np.abs(np.fft.rfft(x, 2 * FS))) / 2 == pytest.approx(1487.5, abs=0.5)
 
 
 def test_narrow_head_under_its_score_or_with_a_bad_crc_is_none():
@@ -63,7 +72,7 @@ def test_narrow_head_under_its_score_or_with_a_bad_crc_is_none():
     assert front.narrow_head(y, replace(hit, lam=hit.lam - over - 0.1)) is None
     sym = front.narrow_head_symbols(h)
     sym[-front.NARROW_HDR_SYMS:] = front._narrow_book()[front._word(h) ^ 1]  # a word whose CRC is wrong by a bit
-    y = _air(front.tones_audio(front.FLOOR_GRID, sym, 1.0), 0.0, 0.0, 22)
+    y = _air(cpm.tones(front.FLOOR_GRID, sym, offset_hz=front.NARROW_OFFSET_HZ), 0.0, 0.0, 22)
     hit, = front.scan(y, narrow=True)
     assert front.narrow_head(y, hit) is None
 
@@ -80,8 +89,7 @@ def test_streaming_receiver_reads_a_narrow_head_and_the_burst_after_it():
     """The head is read whatever the feed size, locks nothing, and hides no later burst."""
     h = front.FloorHeader(10, 6, False)
     spec = SUBMODES["n10-ack-4f"]
-    x = np.concatenate([np.zeros(FS), front.tones_audio(front.FLOOR_GRID, front.narrow_head_symbols(h), 1.0),
-                        np.zeros(FS), modem.modulate([bytes(codes.payload_bytes(spec))], spec), np.zeros(FS)])
+    x = np.concatenate([np.zeros(FS), front.narrow_head_audio(h, 1.0), np.zeros(FS), modem.modulate([bytes(codes.payload_bytes(spec))], spec), np.zeros(FS)])
     y = hfchannel.apply_channel(x, snr_db=0.0, freq_offset_hz=-21.0, seed=25)
     for n in (160, 1111):
         rx = receiver.Receiver(modem.Accept.of(), cpm_grids=tuple(cpm.GRIDS))

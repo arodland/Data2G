@@ -382,7 +382,8 @@ std::vector<int> to_tones(const Grid& g, std::span<const std::uint8_t> bits) {
     return out;
 }
 
-std::vector<double> tones(const Grid& g, std::span<const int> sym, double glide) {
+std::vector<double> tones(const Grid& g, std::span<const int> sym, double glide, double offset_hz) {
+    const double f0 = g.f0 + offset_hz;
     const int T = g.T;
     std::vector<double> x(sym.size() * T);
     const int ng = static_cast<int>(glide * T);  // samples of glide
@@ -403,12 +404,12 @@ std::vector<double> tones(const Grid& g, std::span<const int> sym, double glide)
             const std::int64_t c = i + ng + (ng - 1) / 2;
             double a = 0.0;
             for (int j = 0; j < ng; ++j) a += at(c - j) * w[j];
-            acc += g.f0 + a * g.rate;
+            acc += f0 + a * g.rate;
             x[i] = std::numbers::sqrt2 * std::cos(2 * PI * acc / FS);
         }
     } else {
         for (std::size_t i = 0; i < sym.size(); ++i) {
-            const double f = g.f0 + static_cast<double>(sym[i]) * g.rate;
+            const double f = f0 + static_cast<double>(sym[i]) * g.rate;
             for (int k = 0; k < T; ++k) {
                 acc += f;
                 x[i * T + k] = std::numbers::sqrt2 * std::cos(2 * PI * acc / FS);

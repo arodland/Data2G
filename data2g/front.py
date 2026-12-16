@@ -83,6 +83,10 @@ FLOOR_CODE_SEED = 375 + 20  # how the file was drawn; nothing reads it at run ti
 # on at most 4 of 24 symbols; FLOOR and FLOOR_MID, either way round, on at most 3 of 16.
 NARROW_LO, NARROW_M = 4, 7
 NARROW = (8, 7, 10, 8, 6, 4, 5, 10, 4, 10, 9, 5, 7, 5, 6, 8, 4, 5, 4, 9, 6, 7, 9, 6)
+# On air the head is sent NARROW_OFFSET_HZ above those tones, half a bin, so that its 7 tones centre on 1487.5 Hz as
+# the floor grid's 16 do. The scan's quarter-bin CFO steps hold that placement exactly, and their reach (-150 to
+# +168.75 Hz) still covers +-150 Hz around it.
+NARROW_OFFSET_HZ = FLOOR_GRID.rate / 2
 # Its header: FloorHeader's 12 bits + CRC-8 on NARROW_HDR_SYMS symbols. Symbol j's tone is NARROW_LO + (the sum of
 # the word's set bits' rows of narrow_code(), mod NARROW_M); read by exhaustive ML. The table is
 # codes_data/narrow_header_code.npy, np.random.default_rng([508, 7, 32, 0]).integers(0, 7, (20, 32)) under numpy
@@ -288,12 +292,18 @@ def narrow_head_symbols(h: FloorHeader) -> np.ndarray:
     return np.concatenate([NARROW, narrow_header_tones(h)])
 
 
+def narrow_head_audio(h: FloorHeader, peak: float) -> np.ndarray:
+    """The 200 Hz head on air: narrow_head_symbols NARROW_OFFSET_HZ up, scaled as tones_audio."""
+    return cpm.tones(FLOOR_GRID, narrow_head_symbols(h), offset_hz=NARROW_OFFSET_HZ) * (peak / np.sqrt(2))
+
+
 def narrow_head_samples() -> int:
     return (len(NARROW) + NARROW_HDR_SYMS) * FLOOR_GRID.T
 
 
 def narrow_head(x: np.ndarray, hit) -> dict | None:
-    """A NARROW hit -> dict(header, head (its first sample), cfo, score (lam + the header's tone LLRs)), or None:
+    """A NARROW hit (its cfo is FLOOR_GRID's) -> dict(header, head (its first sample), cfo (the sender's: less
+    NARROW_OFFSET_HZ), score (lam + the header's tone LLRs)), or None:
     the score under NARROW_THR, the CRC bad, or x not holding the head whole."""
     g, nf = FLOOR_GRID, len(NARROW)
     s = hit.start + nf * g.T
@@ -304,7 +314,7 @@ def narrow_head(x: np.ndarray, hit) -> dict | None:
     if h is None:
         return None
     score = hit.lam + float(cpm.tone_llr(g, E)[np.arange(NARROW_HDR_SYMS), narrow_header_tones(h)].sum())
-    return dict(header=h, head=hit.start, cfo=hit.cfo, score=score) if score > NARROW_THR else None
+    return dict(header=h, head=hit.start, cfo=hit.cfo - NARROW_OFFSET_HZ, score=score) if score > NARROW_THR else None
 
 
 # --- detection -----------------------------------------------------------------------------------------------------
