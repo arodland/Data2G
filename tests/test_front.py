@@ -26,6 +26,76 @@ def test_floor_header_code_is_the_frozen_one():
     assert (front._book()[0] == 0).all() and len(np.unique(front._book(), axis=0)) == 1 << 20
 
 
+def test_narrow_header_code_is_the_frozen_one():
+    """The 200 Hz head's table is on-air format too (#508): a file, as the floor header's."""
+    import hashlib
+
+    A = front.narrow_code()
+    assert hashlib.sha256(A.tobytes()).hexdigest() == "e48ea47638efc65166250d21249fd821d68580e3150d8f1844e25a78da165f5d"
+    B = front._narrow_book()
+    assert (B[0] == front.NARROW_LO).all() and len(np.unique(B, axis=0)) == 1 << 20
+    assert B.max() == front.NARROW_LO + front.NARROW_M - 1
+
+
+def _narrow(h, snr, cfo, seed):
+    return _air(front.tones_audio(front.FLOOR_GRID, front.narrow_head_symbols(h), 1.0), snr, cfo, seed)
+
+
+@pytest.mark.parametrize("cfo", [-140.0, 12.5, 137.0])
+def test_narrow_head_reads_back(cfo):
+    h = front.FloorHeader(9, 11, True, reserved=1)
+    y = _narrow(h, -8.0, cfo, 21)
+    hit, = front.scan(y, narrow=True)
+    r = front.narrow_head(y, hit)
+    assert r["header"] == h and abs(r["head"] - LEAD) <= front.FLOOR_GRID.T // 8 and abs(r["cfo"] - cfo) < 5
+    assert r["score"] > front.NARROW_THR
+    assert front.narrow_head(y[:LEAD + front.narrow_head_samples() - 400], hit) is None  # not whole yet
+
+
+def test_narrow_head_under_its_score_or_with_a_bad_crc_is_none():
+    from dataclasses import replace
+
+    h = front.FloorHeader(9, 11, True)
+    y = _narrow(h, 0.0, 0.0, 22)
+    hit, = front.scan(y, narrow=True)
+    over = front.narrow_head(y, hit)["score"] - front.NARROW_THR
+    assert front.narrow_head(y, replace(hit, lam=hit.lam - over + 0.1)) is not None
+    assert front.narrow_head(y, replace(hit, lam=hit.lam - over - 0.1)) is None
+    sym = front.narrow_head_symbols(h)
+    sym[-front.NARROW_HDR_SYMS:] = front._narrow_book()[front._word(h) ^ 1]  # a word whose CRC is wrong by a bit
+    y = _air(front.tones_audio(front.FLOOR_GRID, sym, 1.0), 0.0, 0.0, 22)
+    hit, = front.scan(y, narrow=True)
+    assert front.narrow_head(y, hit) is None
+
+
+def test_the_narrow_head_and_the_burst_fronts_do_not_read_as_each_other():
+    assert front.scan(_narrow(front.FloorHeader(9, 11, True), 10.0, 0.0, 23)) == []
+    for sym in (front.floor_head_symbols(front.FloorHeader(1, 3, True)), front.floor_copy_symbols(
+            front.FloorHeader(1, 3, True))):
+        y = _air(front.tones_audio(front.FLOOR_GRID, sym, 1.0), 10.0, 0.0, 24)
+        assert front.scan(y, narrow=True) == []
+
+
+def test_streaming_receiver_reads_a_narrow_head_and_the_burst_after_it():
+    """The head is read whatever the feed size, locks nothing, and hides no later burst."""
+    h = front.FloorHeader(10, 6, False)
+    spec = SUBMODES["n10-ack-4f"]
+    x = np.concatenate([np.zeros(FS), front.tones_audio(front.FLOOR_GRID, front.narrow_head_symbols(h), 1.0),
+                        np.zeros(FS), modem.modulate([bytes(codes.payload_bytes(spec))], spec), np.zeros(FS)])
+    y = hfchannel.apply_channel(x, snr_db=0.0, freq_offset_hz=-21.0, seed=25)
+    for n in (160, 1111):
+        rx = receiver.Receiver(modem.Accept.of(), cpm_grids=tuple(cpm.GRIDS))
+        assert rx.narrow_head is None
+        got = []
+        for i in range(0, len(y), n):
+            got += [d for k, d in rx.feed(y[i:i + n]) if k == "burst"]
+        r = rx.narrow_head
+        assert r["header"] == h and abs(r["head"] - FS) <= front.FLOOR_GRID.T // 8
+        assert [d["header"]["spec"].name for d in got] == ["n10-ack-4f"]
+        rx.reset()
+        assert rx.narrow_head is None
+
+
 def test_floor_header_bits_round_trip():
     for h in (front.FloorHeader(0, 0, False), front.FloorHeader(8, 8, True), front.FloorHeader(15, 0b1011, False)):
         assert front.FloorHeader.from_bits(h.bits()) == h

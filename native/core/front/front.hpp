@@ -3,10 +3,11 @@
 // idle listening scores a few templates instead of every band's preamble and
 // every CPM grid. Constants and patterns: generated/front.hpp.
 //
-// Here: detection (scan's two stages and refine), the floor header (CRC-8 and
-// its exhaustive ML read, the codewords built on the fly instead of Python's
-// 2^20-word book) and the primed floor score. The locks a hit leads to
-// (floor_lock, light_lock, prime_any) need the front layouts in cpm.
+// Here: detection (scan's two stages and refine), the floor header and the 200
+// Hz head's (#508) (CRC-8 and their exhaustive ML read, the codewords built on
+// the fly instead of Python's 2^20-word books) and the primed floor score. The
+// locks a hit leads to (floor_lock, light_lock, prime_any) need the front
+// layouts in cpm.
 #pragma once
 
 #include <array>
@@ -22,7 +23,7 @@
 
 namespace data2g::front {
 
-enum class Kind { ofdm, floor, mid };
+enum class Kind { ofdm, floor, mid, narrow };
 
 struct Hit {
     Kind kind;
@@ -65,8 +66,10 @@ std::pair<std::int64_t, double> refine(const cpm::Grid& g, std::span<const std::
 // Every front starting in [lo, hi) (hi < 0: len(x)) over both stages, refined; per template the best
 // within each front's length. x must hold each front whole.
 // tracks: optional per-grid CoarseTracks for {&OFDM_GRID, &floor_grid()} (x the stream from sample x0).
+// narrow: the 200 Hz head's front instead of the others (a stream scans it narrow_tail() behind its newest sample).
 std::vector<Hit> scan(std::span<const double> x, std::int64_t lo = 0, std::int64_t hi = -1,
-                      const std::array<const cpm::CoarseTrack*, 2>* tracks = nullptr, std::int64_t x0 = 0);
+                      const std::array<const cpm::CoarseTrack*, 2>* tracks = nullptr, std::int64_t x0 = 0,
+                      bool narrow = false);
 
 struct FloorHeader {
     int mode = 0;    // FLOOR_MODES index, or MODE_CONNECT
@@ -87,6 +90,22 @@ struct HeaderRead {
 };
 // (FLOOR_HDR_SYMS, 16) tone log-likelihoods (cpm::tone_metric; two copies' summed) -> exhaustive ML.
 HeaderRead read_floor_header(const Mat<double>& metric);
+
+// The 200 Hz head (#508): NARROW, then FloorHeader's word on NARROW_HDR_SYMS symbols of the same NARROW_M tones
+// (the sum of the word's set bits' NARROW_GEN rows, mod NARROW_M). Every mode under it is reserved.
+std::array<std::uint8_t, NARROW_HDR_SYMS> narrow_header_tones(const FloorHeader& h);
+HeaderRead read_narrow_header(const Mat<double>& metric);  // (NARROW_HDR_SYMS, 16)
+std::vector<std::uint8_t> narrow_head_symbols(const FloorHeader& h);
+int narrow_head_samples();
+int narrow_tail();
+struct NarrowHead {
+    FloorHeader header;
+    std::int64_t head;  // its first sample
+    double cfo, score;  // score: the front's lam plus the header's tone LLRs
+};
+// A NARROW hit's head, or nullopt: the score under NARROW_THR, the CRC bad, or x not holding the head whole.
+std::optional<NarrowHead> narrow_head(std::span<const double> x, const Hit& hit);
+
 // spec: a FLOOR_MODES name (or connect_hash's CONNECT_GRIDS grid's spec).
 FloorHeader floor_header_for(const cpm::Spec& spec, int n_data, bool dup, std::optional<int> connect_hash = {});
 // FLOOR then the header (the head); FLOOR_MID then the header (a dup burst's second copy).

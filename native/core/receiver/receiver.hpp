@@ -179,6 +179,8 @@ public:
     // once (cpm::prime_lock) when the audio holds every second header copy of a start there and nothing has
     // locked. The window's audio is kept until the last is looked at.
     void expect(std::vector<std::string_view> grids, std::int64_t lo, std::int64_t hi, double cfo);
+    // The latest 200 Hz head read (#508), head a stream index; nothing else acts on it until #507's hold.
+    const std::optional<front::NarrowHead>& narrow_head() const { return narrow_head_; }
     std::size_t n_expected() const { return expected_ ? expected_->grids.size() : 0; }  // grids still queued
     // Forget the pending burst: its header was no burst's (a CW ID keyed over its preamble, arq::Engine)
     void drop() {
@@ -242,6 +244,7 @@ private:
     std::optional<cpm::Lock> find_cpm();
     // under the universal front: a waiting hit's lock, buffer indices; before (stream index): only hits starting
     // before it (supersede: a later burst's stays waiting)
+    void find_narrow();
     std::optional<Pending> find_front(std::optional<std::int64_t> before = std::nullopt);
     std::optional<cpm::Lock> primed();  // expect()'s lock in its next grid, buffer indices, once its window is complete
     std::int64_t decided(std::string_view key) const;
@@ -301,6 +304,10 @@ private:
     // header (stream indices)
     std::int64_t front_lo_ = 0;
     std::vector<front::Hit> front_wait_;
+    // ... and the 200 Hz head's (front::NARROW), its own scan
+    std::int64_t narrow_lo_ = 0;
+    std::vector<front::Hit> narrow_wait_;
+    std::optional<front::NarrowHead> narrow_head_;
     std::optional<std::array<cpm::CoarseTrack, 2>> front_coarse_;  // OFDM_GRID, floor_grid() search rows (find_front)
 };
 

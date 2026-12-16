@@ -75,6 +75,17 @@ def substitutions(native):
                 return super().feed(x)
             return [event(k, d) for k, d in self._n.feed(np.asarray(x, dtype=np.float64))]
 
+        @property
+        def narrow_head(self):
+            if self._n is None:
+                return self.__dict__.get("_narrow_head")
+            d = self._n.narrow_head
+            return None if d is None else dict(d, header=front.FloorHeader(*d["header"]))
+
+        @narrow_head.setter
+        def narrow_head(self, v):
+            self.__dict__["_narrow_head"] = v
+
         busy = property(lambda s: PyReceiver.busy.fget(s) if s._n is None else s._n.busy)
         channel_busy = property(lambda s: PyReceiver.channel_busy.fget(s) if s._n is None else s._n.channel_busy)
         data2g_on_air = property(lambda s: PyReceiver.data2g_on_air.fget(s) if s._n is None else s._n.data2g_on_air)

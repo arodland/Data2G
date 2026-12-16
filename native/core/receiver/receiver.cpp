@@ -332,6 +332,9 @@ void Receiver::reset() {
     expected_.reset();
     front_lo_ = 0;
     front_wait_.clear();
+    narrow_lo_ = 0;
+    narrow_wait_.clear();
+    narrow_head_.reset();
     front_coarse_.reset();
     if (front::enabled())
         front_coarse_.emplace(std::array<cpm::CoarseTrack, 2>{
@@ -859,6 +862,32 @@ int64_t Receiver::decided_mid(const cpm::Grid& g) const {
     return it == decided_mid_.end() ? 0 : it->second;
 }
 
+void Receiver::find_narrow() {
+    const int64_t end = off_ + len(), T = front::floor_grid().T;
+    const int64_t lo = std::max(narrow_lo_, off_), hi = end - front::narrow_tail();
+    if (hi > lo) {
+        std::array<const cpm::CoarseTrack*, 2> tracks{};
+        if (front_coarse_ && std::max(off_, lo - T) % (T / 4) == 0) {  // the floor fronts' rows
+            (*front_coarse_)[1].feed(buf_, off_);
+            tracks[1] = &(*front_coarse_)[1];
+        }
+        for (auto h : front::scan(buf_, lo - off_, hi - off_, &tracks, off_, true)) {
+            h.start += off_;
+            narrow_wait_.push_back(h);
+        }
+        narrow_lo_ = hi;
+    }
+    std::erase_if(narrow_wait_, [&](front::Hit h) {
+        if (end < h.start + front::narrow_head_samples()) return false;
+        h.start -= off_;
+        if (auto r = front::narrow_head(buf_, h)) {  // (receiver.py logs it)
+            r->head += off_;
+            narrow_head_ = *r;
+        }
+        return true;
+    });
+}
+
 std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
     const int64_t end = off_ + len();
     const int64_t lo = std::max(front_lo_, off_), hi = end - front::front_tail();
@@ -884,6 +913,7 @@ std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
         }
         front_lo_ = hi;
     }
+    find_narrow();
     std::erase_if(front_wait_, [&](const front::Hit& h) { return h.start < off_; });
     std::stable_sort(front_wait_.begin(), front_wait_.end(),
                      [](const front::Hit& a, const front::Hit& b) { return a.start < b.start; });

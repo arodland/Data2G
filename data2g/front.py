@@ -14,6 +14,11 @@ Fronts (scripts/front_search.py, scripts/front_floor.py):
 - FLOOR: c16r25's front, 16 symbols on its 16 tones 25 Hz apart (0.64 s),
   then the floor header (FLOOR_HDR_SYMS). FLOOR_MID, FLOOR reversed, starts
   a dup burst's second header copy.
+- NARROW: the 200 Hz head (#508), 24 symbols on 7 of FLOOR_GRID's tones
+  (0.96 s), then FloorHeader's word on 32 symbols of the same tones
+  (1.28 s). Nothing sends it yet: every mode under it is reserved, for a
+  later release's 200 Hz waveforms. A listener scans for it (scan's
+  narrow=True, on the floor grid's rows) and reads it (narrow_head).
 
 Detection (scan): per grid one coarse spectrogram (cpm.coarse_rows, shared
 by every pattern on it), the share score over THRESHOLD, then the
@@ -52,7 +57,7 @@ FLOOR = tuple(int(t) for t in cpm.preamble_pattern(FLOOR_GRID))
 FLOOR_MID = FLOOR[::-1]  # still Costas
 # Share thresholds: 0.0026 reads/s each on white noise (front_floor.hop_scores, 20000 s; the family's 8 within
 # 0.1767-0.1792, FLOOR 0.092, FLOOR_MID 0.091). Second stage: front_false.py, 2026-11-29.
-THRESHOLD = {"ofdm": 0.178, "floor": 0.092, "mid": 0.091}
+THRESHOLD = {"ofdm": 0.178, "floor": 0.092, "mid": 0.091, "narrow": 0.079}  # (narrow: front200_gate.py, as these)
 LAMBDA_THR = 10.0
 # Dup floor bursts carry the second header copy, and only they (no header bit: dup says so). On control-only
 # bursts too it cost 12-18% at the floor in the loss study (docs/universal-front.md section 8a).
@@ -73,6 +78,21 @@ FLOOR_HDR_SYMS = 24
 HDR_K, HDR_CRC = 12, 8
 CRC8_POLY, CRC8_INIT = 0x07, 0xFF
 FLOOR_CODE_SEED = 375 + 20  # how the file was drawn; nothing reads it at run time
+# The 200 Hz head (#508): tones NARROW_LO..NARROW_LO + NARROW_M - 1 of FLOOR_GRID (181 Hz holds 99% of its power).
+# scripts/front200_search.py --no-runs --tones 7 --symbols 24: within +-150 Hz it matches itself at another placement
+# on at most 4 of 24 symbols; FLOOR and FLOOR_MID, either way round, on at most 3 of 16.
+NARROW_LO, NARROW_M = 4, 7
+NARROW = (8, 7, 10, 8, 6, 4, 5, 10, 4, 10, 9, 5, 7, 5, 6, 8, 4, 5, 4, 9, 6, 7, 9, 6)
+# Its header: FloorHeader's 12 bits + CRC-8 on NARROW_HDR_SYMS symbols. Symbol j's tone is NARROW_LO + (the sum of
+# the word's set bits' rows of narrow_code(), mod NARROW_M); read by exhaustive ML. The table is
+# codes_data/narrow_header_code.npy, np.random.default_rng([508, 7, 32, 0]).integers(0, 7, (20, 32)) under numpy
+# 2.5.3: the first draw, within 0.04 dB of a random codebook at the 10% points (scripts/front200_code.py). On-air
+# format, as the floor's.
+NARROW_HDR_SYMS = 32
+# A read is accepted when the front's lam plus the header's tone LLRs clear this, then the CRC: 1e-5 false accepts/s
+# on FSK data in the head's own band, 0.5-0.9 dB under taking every read; lam alone cost up to 1 dB more on fading
+# (scripts/front200_gate.py, p7x24+z7)
+NARROW_THR = 34.0
 FLOOR_MODES = tuple(cpm.SPECS)  # mode field 0..8; 15 is CONNECT; the rest reserved
 MODE_CONNECT = 15
 # Under MODE_CONNECT the n_data field is (CONNECT_GRIDS index << 3) | the callee hash (cpm.CONNECT_HASH_BITS)
@@ -181,10 +201,9 @@ def floor_header_tones(h: FloorHeader) -> np.ndarray:
     return _book()[_word(h)]
 
 
-def read_floor_header(metric: np.ndarray) -> tuple:
-    """(FLOOR_HDR_SYMS, 16) tone log-likelihoods (cpm.tone_metric; two copies' summed) -> (FloorHeader or None if
-    the ML word fails its CRC, the ML word's score over the runner-up's)."""
-    s = metric[np.arange(FLOOR_HDR_SYMS), _book()].sum(axis=1)
+def _read_header(metric: np.ndarray, book: np.ndarray) -> tuple:
+    """(symbols, 16) tone log-likelihoods against a (2^20, symbols) codebook -> read_floor_header's pair."""
+    s = metric[np.arange(book.shape[1]), book].sum(axis=1)
     i2, i1 = np.argpartition(s, -2)[-2:]
     if s[i2] > s[i1]:
         i1, i2 = i2, i1
@@ -192,6 +211,12 @@ def read_floor_header(metric: np.ndarray) -> tuple:
     w = ((int(i1) >> np.arange(k - 1, -1, -1)) & 1).astype(np.uint8)
     ok = bool((crc8(w[:HDR_K]) == w[HDR_K:]).all())
     return (FloorHeader.from_bits(w[:HDR_K]) if ok else None), float(s[i1] - s[i2])
+
+
+def read_floor_header(metric: np.ndarray) -> tuple:
+    """(FLOOR_HDR_SYMS, 16) tone log-likelihoods (cpm.tone_metric; two copies' summed) -> (FloorHeader or None if
+    the ML word fails its CRC, the ML word's score over the runner-up's)."""
+    return _read_header(metric, _book())
 
 
 def floor_header_for(spec, n_data: int, dup: bool, connect_hash: int | None = None) -> FloorHeader:
@@ -227,11 +252,66 @@ def floor_copy_rows(grid: str) -> tuple[int, int]:
     return first // g.T, n // g.T
 
 
+# --- the 200 Hz head (#508) ------------------------------------------------------------------------------------------
+
+def narrow_code() -> np.ndarray:
+    """The 200 Hz header's table, (HDR_K + HDR_CRC, NARROW_HDR_SYMS) uint8 in 0..NARROW_M - 1: row i is what word
+    bit i (MSB first) adds to each symbol."""
+    A = np.load(config.data_path("narrow_header_code.npy"))
+    if A.shape != (HDR_K + HDR_CRC, NARROW_HDR_SYMS) or A.dtype != np.uint8 or A.max() >= NARROW_M:
+        raise ValueError(f"narrow_header_code.npy: {A.dtype} {A.shape}, not the 200 Hz header's table")
+    return A
+
+
+@lru_cache(maxsize=1)
+def _narrow_book() -> np.ndarray:
+    """(2^20, NARROW_HDR_SYMS) uint8: every word's tones on FLOOR_GRID, word index = info bits | CRC."""
+    k = HDR_K + HDR_CRC
+    w = np.arange(1 << k)
+    v = np.zeros((1 << k, NARROW_HDR_SYMS), np.uint8)  # (at most k * (NARROW_M - 1) = 120 before the mod)
+    for i, row in enumerate(narrow_code()):
+        v[(w >> (k - 1 - i)) & 1 == 1] += row
+    return v % NARROW_M + np.uint8(NARROW_LO)
+
+
+def narrow_header_tones(h: FloorHeader) -> np.ndarray:
+    return _narrow_book()[_word(h)]
+
+
+def read_narrow_header(metric: np.ndarray) -> tuple:
+    """read_floor_header for the 200 Hz head: (NARROW_HDR_SYMS, 16) tone log-likelihoods."""
+    return _read_header(metric, _narrow_book())
+
+
+def narrow_head_symbols(h: FloorHeader) -> np.ndarray:
+    """The 200 Hz head's tones on FLOOR_GRID: NARROW, then the header."""
+    return np.concatenate([NARROW, narrow_header_tones(h)])
+
+
+def narrow_head_samples() -> int:
+    return (len(NARROW) + NARROW_HDR_SYMS) * FLOOR_GRID.T
+
+
+def narrow_head(x: np.ndarray, hit) -> dict | None:
+    """A NARROW hit -> dict(header, head (its first sample), cfo, score (lam + the header's tone LLRs)), or None:
+    the score under NARROW_THR, the CRC bad, or x not holding the head whole."""
+    g, nf = FLOOR_GRID, len(NARROW)
+    s = hit.start + nf * g.T
+    if hit.start < 0 or s + NARROW_HDR_SYMS * g.T > len(x):
+        return None
+    E = cpm._energies(g, x, s, NARROW_HDR_SYMS, hit.cfo)
+    h, _ = read_narrow_header(cpm.tone_metric(g, E, "lock"))
+    if h is None:
+        return None
+    score = hit.lam + float(cpm.tone_llr(g, E)[np.arange(NARROW_HDR_SYMS), narrow_header_tones(h)].sum())
+    return dict(header=h, head=hit.start, cfo=hit.cfo, score=score) if score > NARROW_THR else None
+
+
 # --- detection -----------------------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Hit:
-    kind: str  # "ofdm" (FAMILY), "floor" (FLOOR), "mid" (FLOOR_MID)
+    kind: str  # "ofdm" (FAMILY), "floor" (FLOOR), "mid" (FLOOR_MID), "narrow" (NARROW)
     index: int  # FAMILY index (ofdm), else 0
     start: int  # the front's first sample
     cfo: float  # Hz
@@ -250,8 +330,10 @@ class Hit:
         return LIGHT_GRIDS[i] if self.kind == "ofdm" and 0 <= i < len(LIGHT_GRIDS) else None
 
 
-def templates():
-    """(kind, index, grid, pattern) of every front a listener scores."""
+def templates(narrow: bool = False):
+    """(kind, index, grid, pattern) of every front that heads a burst; narrow: the 200 Hz head's instead."""
+    if narrow:
+        return [("narrow", 0, FLOOR_GRID, np.asarray(NARROW))]
     return ([("ofdm", i, OFDM_GRID, np.asarray(p)) for i, p in enumerate(FAMILY)]
             + [("floor", 0, FLOOR_GRID, np.asarray(FLOOR)), ("mid", 0, FLOOR_GRID, np.asarray(FLOOR_MID))])
 
@@ -275,19 +357,20 @@ def refine(g: cpm.Grid, pat, x: np.ndarray, s0: int, cfo: float) -> tuple[int, f
     return int(s), float(f)
 
 
-def scan(x: np.ndarray, lo: int = 0, hi: int | None = None) -> list[Hit]:
+def scan(x: np.ndarray, lo: int = 0, hi: int | None = None, narrow: bool = False) -> list[Hit]:
     """Every front whose start is in [lo, hi) (default: all of x) over both stages, refined; per template the
-    best within each front's length. `x` must hold each front whole."""
+    best within each front's length. `x` must hold each front whole. narrow: the 200 Hz head's front instead of
+    the others: it is longer, so a stream scans it further behind its newest sample (NARROW_TAIL)."""
     hi = len(x) if hi is None else hi
     out = []
     by_grid = {}
-    for kind, i, g, pat in templates():
+    for kind, i, g, pat in templates(narrow):
         by_grid.setdefault(g.name, (g, []))[1].append((kind, i, pat))
     for g, pats in by_grid.values():
         extra = int(np.ceil(REACH_HZ / g.rate))
         T = g.T
         a = max(0, lo - T)
-        seg = x[a:min(len(x), hi + (16 + 1) * T)]
+        seg = x[a:min(len(x), hi + (max(len(p) for _, _, p in pats) + 1) * T)]
         rows = [(ph * T // 4, cpm.coarse_rows(g, seg[ph * T // 4:], extra)) for ph in range(4)]
         for kind, i, pat in pats:
             n = len(pat)
@@ -451,6 +534,7 @@ def prime_any(x: np.ndarray, lo: int, hi: int, cfo: float, grids) -> dict | None
 
 
 FRONT_TAIL = (len(FLOOR) + 1) * FLOOR_GRID.T  # a stream scans starts this far behind its newest sample
+NARROW_TAIL = (len(NARROW) + 1) * FLOOR_GRID.T  # ... and the 200 Hz head's (FRONT_TAIL this long: OFDM 0.32 s later)
 
 
 def shifted(hit: Hit, by: int) -> Hit:

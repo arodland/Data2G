@@ -16,7 +16,7 @@ const cpm::Grid& front_grid(const std::string& name) {
 }
 
 py::dict hit_dict(const front::Hit& h) {
-    static const char* kinds[] = {"ofdm", "floor", "mid"};
+    static const char* kinds[] = {"ofdm", "floor", "mid", "narrow"};
     return py::dict(py::arg("kind") = kinds[static_cast<int>(h.kind)], py::arg("index") = h.index,
                     py::arg("start") = h.start, py::arg("cfo") = h.cfo, py::arg("score") = h.score,
                     py::arg("lam") = h.lam);
@@ -29,7 +29,8 @@ py::object header_obj(const std::optional<front::FloorHeader>& h) {
 
 front::Hit hit_of(const py::dict& d) {
     const auto k = d["kind"].cast<std::string>();
-    const front::Kind kind = k == "ofdm" ? front::Kind::ofdm : k == "floor" ? front::Kind::floor : front::Kind::mid;
+    const front::Kind kind = k == "ofdm" ? front::Kind::ofdm : k == "floor" ? front::Kind::floor
+                             : k == "mid" ? front::Kind::mid : front::Kind::narrow;
     return {kind, d["index"].cast<int>(), d["start"].cast<std::int64_t>(), d["cfo"].cast<double>(),
             d["score"].cast<double>(), d["lam"].cast<double>()};
 }
@@ -51,13 +52,19 @@ front::FloorHeader header_of(int mode, int n_data, bool dup, int version, int re
 }
 }  // namespace
 
+py::object narrow_obj(const std::optional<front::NarrowHead>& h) {
+    if (!h) return py::none();
+    return py::dict(py::arg("header") = header_obj(h->header), py::arg("head") = h->head, py::arg("cfo") = h->cfo,
+                    py::arg("score") = h->score);
+}
+
 void bind_front(py::module_& m) {
     auto f = m.def_submodule("front");
-    f.def("scan", [](const In<double>& x, std::int64_t lo, std::optional<std::int64_t> hi) {
+    f.def("scan", [](const In<double>& x, std::int64_t lo, std::optional<std::int64_t> hi, bool narrow) {
         py::list out;
-        for (const auto& h : front::scan(view(x), lo, hi.value_or(-1))) out.append(hit_dict(h));
+        for (const auto& h : front::scan(view(x), lo, hi.value_or(-1), nullptr, 0, narrow)) out.append(hit_dict(h));
         return out;
-    }, py::arg("x"), py::arg("lo") = 0, py::arg("hi") = py::none());
+    }, py::arg("x"), py::arg("lo") = 0, py::arg("hi") = py::none(), py::arg("narrow") = false);
     f.def("lam", [](const std::string& g, const In<std::uint8_t>& pat, const In<double>& x, std::int64_t s0,
                     double cfo) { return front::lam(front_grid(g), view(pat), view(x), s0, cfo); });
     f.def("refine", [](const std::string& g, const In<std::uint8_t>& pat, const In<double>& x, std::int64_t s0,
@@ -73,6 +80,17 @@ void bind_front(py::module_& m) {
     f.def("read_floor_header", [](const In<double>& metric) {
         const auto r = front::read_floor_header(mat(metric));
         return py::make_tuple(header_obj(r.header), r.margin);
+    });
+    f.def("narrow_header_tones", [](int mode, int n_data, bool dup, int version, int reserved) {
+        const auto t = front::narrow_header_tones(header_of(mode, n_data, dup, version, reserved));
+        return np<std::uint8_t>(std::span<const std::uint8_t>(t));
+    }, py::arg("mode"), py::arg("n_data"), py::arg("dup"), py::arg("version") = 0, py::arg("reserved") = 0);
+    f.def("read_narrow_header", [](const In<double>& metric) {
+        const auto r = front::read_narrow_header(mat(metric));
+        return py::make_tuple(header_obj(r.header), r.margin);
+    });
+    f.def("narrow_head", [](const In<double>& x, const py::dict& hit) {
+        return narrow_obj(front::narrow_head(view(x), hit_of(hit)));
     });
     f.def("floor_header_for", [](const std::string& spec, int n_data, bool dup, std::optional<int> connect_hash) {
         const auto* s = cpm::spec(spec);

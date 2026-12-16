@@ -56,6 +56,55 @@ def test_read_floor_header(native):
         _same_read(native.front.read_floor_header(M), F.read_floor_header(M))
 
 
+def test_narrow_header(native):
+    """The 200 Hz head (#508): every header's tones, and ML reads weak to clean and on noise."""
+    for v in range(0, 1 << F.HDR_K, 7):
+        h = _hdr(v)
+        np.testing.assert_array_equal(native.front.narrow_header_tones(h.mode, h.n_data, h.dup, h.version, h.reserved),
+                                      F.narrow_header_tones(h))
+    rng = np.random.default_rng(5)
+    for i in range(6):
+        E = rng.exponential(1.0, (F.NARROW_HDR_SYMS, F.FLOOR_GRID.m))
+        E[np.arange(F.NARROW_HDR_SYMS), F.narrow_header_tones(_hdr(611 * i))] += rng.exponential(1.0 + i, F.NARROW_HDR_SYMS)
+        M = cpm.tone_metric(F.FLOOR_GRID, E, "lock")
+        _same_read(native.front.read_narrow_header(M), F.read_narrow_header(M))
+    for _ in range(3):
+        M = rng.normal(size=(F.NARROW_HDR_SYMS, F.FLOOR_GRID.m))
+        _same_read(native.front.read_narrow_header(M), F.read_narrow_header(M))
+
+
+def _same_narrow(a, b):
+    if b is None:
+        assert a is None
+        return
+    h = b["header"]
+    assert a["header"] == (h.mode, h.n_data, h.dup, h.version, h.reserved) and a["head"] == b["head"]
+    assert (a["cfo"], a["score"]) == pytest.approx((b["cfo"], b["score"]), rel=1e-9)
+
+
+def test_narrow_head(native, reference):
+    from data2g import receiver
+
+    Py = reference(receiver, "Receiver")
+    read = 0
+    for seed, snr in ((1, 0.0), (2, -14.0), (3, -15.0), (4, -16.0)):
+        h = _hdr(2500 + seed)
+        x = np.concatenate([np.zeros(9001), F.tones_audio(F.FLOOR_GRID, F.narrow_head_symbols(h), 1.0), np.zeros(9000)])
+        y = hfchannel.apply_channel(x, snr_db=snr, freq_offset_hz=33.0, seed=seed)
+        py = F.scan(y, narrow=True)
+        _same_hits(native.front.scan(y, narrow=True), py)
+        for k in py:
+            _same_narrow(native.front.narrow_head(y, _hit(k)), F.narrow_head(y, k))
+        a = native.receiver.Receiver(modem.Accept.of(), list(cpm.GRIDS))
+        b = Py(modem.Accept.of(), tuple(cpm.GRIDS))
+        for i in range(0, len(y), 333):  # (off the tracks' T / 4 grid too)
+            a.feed(y[i:i + 333])
+            b.feed(y[i:i + 333])
+        _same_narrow(a.narrow_head, b.narrow_head)
+        read += b.narrow_head is not None and b.narrow_head["header"] == h
+    assert read >= 2
+
+
 def _air(seed):
     """A noisy stretch holding an OFDM front, a floor head and a dup copy's mid front, each at its own CFO and a
     start off the symbol grid; their starts."""

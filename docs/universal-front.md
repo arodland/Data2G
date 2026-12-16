@@ -62,6 +62,7 @@ Two grids, both inside the 500 Hz core around 1500 Hz:
 | `F0`..`F7` | 8 tones, 50 Hz apart (20 ms symbols) | 16 symbols, 0.32 s | OFDM bursts: `F0` w, `F1` n10 (and n4), `F2` w48. Light front: `F3` c32r62. `F4`..`F7` reserved |
 | `C` | 16 tones, 25 Hz apart (40 ms symbols) | 16 symbols, 0.64 s | Floor bursts (c16r25, c8r50, c8w50): c16r25's front as today |
 | `C'` | the same grid | 16 symbols, 0.64 s | Mid front, dup floor bursts only: `C` reversed |
+| `N` | tones 4..10 of the same grid (181 Hz) | 24 symbols, 0.96 s | The 200 Hz head (section 5a). Nothing sends it in 1.0 |
 
 - The family (`front_ofdm.FAMILY`, `front_search.py --family 8`): no
   pattern matches itself at another placement, or another pattern at any
@@ -103,6 +104,11 @@ Per template, on one decimated tone-energy spectrogram per grid:
    noise-limited: 90% within 3 Hz at -7 dB. That cost n10 and n4 1-2 dB
    when the OFDM receiver used it directly, hence the preamble refine in
    section 4.
+
+`N` is one more template on the floor grid's spectrogram: share threshold
+0.079, the same second stage scaled by its length (15). It is longer than
+the others, so a stream scans it further behind its newest sample (25
+symbols, not 17), and the burst fronts are found as early as before.
 
 A hit on a reserved pattern is logged as "unknown waveform" and holds BUSY
 by energy; no header is read.
@@ -199,6 +205,46 @@ End to end, the burst's own sync removed (control codeword decoded, seeds
   - First lock after the head: 1.6 s, against today's 0.72-1.12 s.
   - Second copy: 4.1 s, against today's late lock at 3.6-4.3 s.
 
+## 5a. The 200 Hz head (#508)
+
+A head for waveforms a later release may send in a 200 Hz band-plan
+segment, so that a 1.0 station can recognise one. 1.0 scans for it and
+reads it, and never sends it. Every mode under it is reserved.
+
+On air: `N` (0.96 s), then the floor header's 12-bit word and CRC-8 on 32
+symbols of the same 7 tones (1.28 s). 2.24 s in all.
+
+- `N` is `front.NARROW`, from `scripts/front200_search.py --no-runs --tones
+  7 --symbols 24`. Within +-150 Hz it matches itself at another placement
+  on at most 4 of 24 symbols, and `C` or `C'` on at most 3 of 16.
+- Header code: symbol j's tone is 4 plus the sum, mod 7, of the word's set
+  bits' entries in column j of a 20 x 32 table of 0..6. The table is
+  `codes_data/narrow_header_code.npy`, a seeded draw and on-air format. It
+  is level with a random codebook (`scripts/front200_code.py`: within 0.04
+  dB at the 10% points). Read by exhaustive ML, as the floor header.
+- A read is accepted when `N`'s tone LLRs plus the header's clear 34
+  (`NARROW_THR`), then on the CRC. FSK data in the head's own band is what
+  sets it: the second stage alone let 6e-5 false accepts/s through. The
+  alternatives (a stricter front gate, a margin on the ML read) cost up to
+  1 dB more on fading (`scripts/front200_gate.py`).
+- The receiver logs a read and keeps it (`Receiver.narrow_head`). It holds
+  nothing yet: BUSY goes by energy until #507's hold rule.
+
+Measured (2026-12-16):
+
+- Streamed through `Receiver` (`scripts/front200_rx.py detect`, native, 400
+  trials a point, seeds 375000..375399), 10% points: -16.0 / -7.6 / -12.1 /
+  -13.3. The study of the same head had -16.1 / -7.8 / -12.0 / -13.2.
+- False accepts (`front200_rx.py false`): 2 reads over 34 in 139536 s of
+  recordings, neither passing its CRC (5.6e-8/s expected), and none on 81920
+  s of synthetic sources, the head's own tones and 6.25 Hz FSK included.
+- Pi (minstrel: Raspberry Pi Compute Module 4 Rev 1.1, `data2g-bench-rx
+  --threads 2`, without and with the 200 Hz head):
+  - Listening on noise, all bands, 25 alternating runs of 60 s: median 1.66%
+    and 1.71% of a core, worst feed 11.9 and 12.0 ms (medians).
+  - One header read (`--headers`, best of 6 rounds): 66.9 ms on 1 thread,
+    33.5 ms on 2. The floor header's is 48.3 and 24.2 ms.
+
 ## 6. Extensibility
 
 - An unknown OFDM waveform uses a reserved pattern (`F4`..`F7`). A 1.0
@@ -206,6 +252,8 @@ End to end, the burst's own sync removed (control codeword decoded, seeds
   (energy BUSY).
 - Floor bursts carry the version in the clear and reserved mode values.
   An unknown mode is skipped by energy, as above.
+- A waveform for a 200 Hz segment can open with `N` (section 5a), whose
+  header names its mode.
 - What this does not give: a duration for an unknown OFDM waveform. That
   needed the universal 20-bit header (section 4), and was traded away for
   0.3 s a burst.

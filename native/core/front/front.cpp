@@ -31,7 +31,8 @@ struct Template {
     double thr;
 };
 
-std::vector<Template> templates() {
+std::vector<Template> templates(bool narrow) {
+    if (narrow) return {{Kind::narrow, 0, &floor_grid(), NARROW, THRESHOLD_NARROW}};
     std::vector<Template> t;
     for (std::size_t i = 0; i < FAMILY.size(); ++i)
         t.push_back({Kind::ofdm, static_cast<int>(i), &OFDM_GRID, FAMILY[i], THRESHOLD_OFDM});
@@ -133,18 +134,22 @@ std::pair<std::int64_t, double> refine(const cpm::Grid& g, std::span<const std::
 }
 
 std::vector<Hit> scan(std::span<const double> x, std::int64_t lo, std::int64_t hi,
-                      const std::array<const cpm::CoarseTrack*, 2>* tracks, std::int64_t x0) {
+                      const std::array<const cpm::CoarseTrack*, 2>* tracks, std::int64_t x0, bool narrow) {
     const std::int64_t len = static_cast<std::int64_t>(x.size());
     if (hi < 0) hi = len;
     std::vector<Hit> out;
-    const auto tpl = templates();
+    const auto tpl = templates(narrow);
     const cpm::Grid* const grids[2] = {&OFDM_GRID, &floor_grid()};
     for (int gi = 0; gi < 2; ++gi) {
         const cpm::Grid* g = grids[gi];
+        std::size_t longest = 0;  // its templates' rows
+        for (const auto& t : tpl)
+            if (t.g == g) longest = std::max(longest, t.pat.size());
+        if (!longest) continue;
         const int extra = static_cast<int>(std::ceil(REACH_HZ / g->rate)), T = g->T;
         const std::size_t nb = static_cast<std::size_t>(g->m + 2 * extra);
         const std::int64_t a = std::max<std::int64_t>(0, lo - T);
-        const std::int64_t b = std::min(len, hi + (FRONT_LEN + 1) * static_cast<std::int64_t>(T));
+        const std::int64_t b = std::min(len, hi + static_cast<std::int64_t>(longest + 1) * T);
         std::vector<std::pair<std::int64_t, Mat<double>>> rows;  // per timing phase: its offset in seg, coarse_rows
         if (tracks && (*tracks)[static_cast<std::size_t>(gi)] && ((x0 + a) % (T / 4)) == 0) {
             rows = (*tracks)[static_cast<std::size_t>(gi)]->rows(x0 + a, x0 + b);
@@ -235,16 +240,13 @@ std::array<std::uint8_t, FLOOR_HDR_SYMS> floor_header_tones(const FloorHeader& h
     return v;
 }
 
-HeaderRead read_floor_header(const Mat<double>& metric) {
-    const int m = floor_grid().m;
-    if (m != 16 || metric.rows != FLOOR_HDR_SYMS || static_cast<int>(metric.cols) != m)
-        throw std::invalid_argument("read_floor_header: (FLOOR_HDR_SYMS, m) metric expected");
-    // every word in Gray order, one generator row toggled a step; the score summed in numpy's pairwise
-    // order for 24 terms (8 accumulators of 3, then a tree), as Python's book sum
-    static_assert(FLOOR_HDR_SYMS == 24);
-    std::array<std::array<double, 16>, FLOOR_HDR_SYMS> gm{};
-    for (int j = 0; j < FLOOR_HDR_SYMS; ++j)
-        for (int v = 0; v < m; ++v) gm[j][v] = metric[j][gray(v)];
+namespace {
+// Exhaustive ML over the 2^K words of an N-symbol header code, in Gray order: apply(v, i, set) sets or clears word
+// bit i (0: MSB) in the codeword v, whose symbol j scores gm[j][v[j]]. The score is summed in numpy's pairwise
+// order (8 accumulators, then a tree), as Python's book sum.
+template <std::size_t N, class Apply>
+HeaderRead ml_read(const std::array<std::array<double, 16>, N>& gm, const Apply& apply) {
+    static_assert(N % 8 == 0 && N <= 128);  // (past 128 terms numpy splits the sum)
     // Split the 2^K Gray-code sweep into 8 contiguous chunks across the thread pool, reducing
     // in chunk order so tie-breaking is bit-exact with the single-threaded walk.
     constexpr int N_CHUNKS = 8;
@@ -258,15 +260,15 @@ HeaderRead read_floor_header(const Mat<double>& metric) {
         const int t0 = static_cast<int>(ci) * CHUNK_SIZE;
         const int t1 = t0 + CHUNK_SIZE;
         int w = t0 ^ (t0 >> 1);
-        std::array<std::uint8_t, FLOOR_HDR_SYMS> v{};
+        std::array<std::uint8_t, N> v{};
         for (int bit = 0; bit < K; ++bit)
-            if ((w >> bit) & 1) {
-                const auto& row = GEN[K - 1 - bit];
-                for (int j = 0; j < FLOOR_HDR_SYMS; ++j) v[j] ^= row[j];
-            }
+            if ((w >> bit) & 1) apply(v, K - 1 - bit, true);
         const auto score = [&] {
             double r[8];
-            for (int k = 0; k < 8; ++k) r[k] = gm[k][v[k]] + gm[k + 8][v[k + 8]] + gm[k + 16][v[k + 16]];
+            for (std::size_t k = 0; k < 8; ++k) {
+                r[k] = gm[k][v[k]];
+                for (std::size_t j = k + 8; j < N; j += 8) r[k] += gm[j][v[j]];
+            }
             return ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
         };
         double s1 = score(), s2 = -std::numeric_limits<double>::infinity();
@@ -274,8 +276,7 @@ HeaderRead read_floor_header(const Mat<double>& metric) {
         for (int t = t0 + 1; t < t1; ++t) {
             const int p = std::countr_zero(static_cast<unsigned>(t));
             w ^= 1 << p;
-            const auto& row = GEN[K - 1 - p];
-            for (int j = 0; j < FLOOR_HDR_SYMS; ++j) v[j] ^= row[j];
+            apply(v, K - 1 - p, (w >> p) & 1);
             const double s = score();
             if (s > s1) s2 = s1, s1 = s, w1 = w;
             else if (s > s2) s2 = s;
@@ -297,6 +298,72 @@ HeaderRead read_floor_header(const Mat<double>& metric) {
     HeaderRead out{std::nullopt, s1 - s2};
     if (crc8(info) == (w1 & 0xFF)) out.header = FloorHeader::of(info);
     return out;
+}
+
+// v += row, mod NARROW_M
+void add_mod(std::array<std::uint8_t, NARROW_HDR_SYMS>& v, const std::array<std::uint8_t, NARROW_HDR_SYMS>& row) {
+    for (std::size_t j = 0; j < v.size(); ++j) {
+        const auto s = static_cast<std::uint8_t>(v[j] + row[j]);
+        v[j] = static_cast<std::uint8_t>(s >= NARROW_M ? s - NARROW_M : s);
+    }
+}
+}  // namespace
+
+HeaderRead read_floor_header(const Mat<double>& metric) {
+    const int m = floor_grid().m;
+    if (m != 16 || metric.rows != FLOOR_HDR_SYMS || static_cast<int>(metric.cols) != m)
+        throw std::invalid_argument("read_floor_header: (FLOOR_HDR_SYMS, m) metric expected");
+    std::array<std::array<double, 16>, FLOOR_HDR_SYMS> gm{};
+    for (int j = 0; j < FLOOR_HDR_SYMS; ++j)
+        for (int v = 0; v < m; ++v) gm[j][v] = metric[j][gray(v)];
+    return ml_read(gm, [](auto& v, int i, bool) {
+        for (int j = 0; j < FLOOR_HDR_SYMS; ++j) v[j] ^= GEN[i][j];
+    });
+}
+
+// --- the 200 Hz head (#508) ---
+
+std::array<std::uint8_t, NARROW_HDR_SYMS> narrow_header_tones(const FloorHeader& h) {
+    const int w = (h.value() << HDR_CRC) | crc8(h.value());
+    std::array<std::uint8_t, NARROW_HDR_SYMS> v{};
+    for (int i = 0; i < K; ++i)
+        if ((w >> (K - 1 - i)) & 1) add_mod(v, NARROW_GEN[i]);
+    for (auto& s : v) s = static_cast<std::uint8_t>(s + NARROW_LO);
+    return v;
+}
+
+HeaderRead read_narrow_header(const Mat<double>& metric) {
+    if (metric.rows != NARROW_HDR_SYMS || static_cast<int>(metric.cols) != floor_grid().m)
+        throw std::invalid_argument("read_narrow_header: (NARROW_HDR_SYMS, m) metric expected");
+    std::array<std::array<double, 16>, NARROW_HDR_SYMS> gm{};
+    for (int j = 0; j < NARROW_HDR_SYMS; ++j)
+        for (int v = 0; v < NARROW_M; ++v) gm[j][v] = metric[j][NARROW_LO + v];
+    auto neg = NARROW_GEN;  // clearing a bit adds its row's negative
+    for (auto& row : neg)
+        for (auto& s : row) s = static_cast<std::uint8_t>((NARROW_M - s) % NARROW_M);
+    return ml_read(gm, [&](auto& v, int i, bool set) { add_mod(v, set ? NARROW_GEN[i] : neg[i]); });
+}
+
+std::vector<std::uint8_t> narrow_head_symbols(const FloorHeader& h) {
+    std::vector<std::uint8_t> s(NARROW.begin(), NARROW.end());
+    const auto t = narrow_header_tones(h);
+    s.insert(s.end(), t.begin(), t.end());
+    return s;
+}
+
+int narrow_head_samples() { return (static_cast<int>(NARROW.size()) + NARROW_HDR_SYMS) * floor_grid().T; }
+int narrow_tail() { return (static_cast<int>(NARROW.size()) + 1) * floor_grid().T; }
+
+std::optional<NarrowHead> narrow_head(std::span<const double> x, const Hit& hit) {
+    const cpm::Grid& g = floor_grid();
+    const std::int64_t s = hit.start + static_cast<std::int64_t>(NARROW.size()) * g.T;
+    if (hit.start < 0 || s + NARROW_HDR_SYMS * g.T > static_cast<std::int64_t>(x.size())) return std::nullopt;
+    const Mat<double> E = cpm::energies(g, x, s, NARROW_HDR_SYMS, hit.cfo);
+    const auto r = read_narrow_header(cpm::tone_metric(g, E, cpm::Use::lock));
+    if (!r.header) return std::nullopt;
+    const double score = hit.lam + picked_sum(cpm::tone_llr(g, E), narrow_header_tones(*r.header));
+    if (!(score > NARROW_THR)) return std::nullopt;
+    return NarrowHead{*r.header, hit.start, hit.cfo, score};
 }
 
 FloorHeader floor_header_for(const cpm::Spec& spec, int n_data, bool dup, std::optional<int> connect_hash) {
