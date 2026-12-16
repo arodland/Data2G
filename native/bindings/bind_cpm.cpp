@@ -30,15 +30,10 @@ py::array_t<std::int64_t> ints(std::span<const int> v) { return np<std::int64_t>
 
 void bind_cpm(py::module_& m) {
     auto c = m.def_submodule("cpm");
-    // the on-air grids (cpm.GRIDS' iteration: DATA2G_CPM_ONAIR's too); wide=True: the wide toolbox grids
-    c.def("grids", [](bool wide) {
+    // the grids (cpm.GRIDS' iteration)
+    c.def("grids", []() {
         py::list out;
-        std::vector<const cpm::Grid*> gs;
-        if (wide)
-            for (const auto& g : tables::CPM_WIDE_GRIDS) gs.push_back(&g);
-        else
-            gs = cpm::grids();
-        for (const auto* gp : gs) {
+        for (const auto* gp : cpm::grids()) {
             const auto& g = *gp;
             py::dict d;
             d["name"] = std::string(g.name);
@@ -62,13 +57,11 @@ void bind_cpm(py::module_& m) {
             out.append(d);
         }
         return out;
-    }, py::arg("wide") = false);
-    // every compiled-in spec (tables::CPM_SPECS, CPM_CTL); wide=True: CPM_WIDE_SPECS, CPM_WIDE_CTL
-    c.def("specs", [](bool wide) {
+    });
+    // every compiled-in spec (tables::CPM_SPECS, CPM_CTL)
+    c.def("specs", []() {
         py::list out;
-        const std::array<std::span<const cpm::Spec>, 2> which =
-            wide ? std::array{tables::CPM_WIDE_SPECS, tables::CPM_WIDE_CTL} : std::array{tables::CPM_SPECS, tables::CPM_CTL};
-        for (auto table : which)
+        for (auto table : {tables::CPM_SPECS, tables::CPM_CTL})
             for (const auto& s : table) {
                 py::dict d;
                 d["name"] = std::string(s.name);
@@ -81,8 +74,8 @@ void bind_cpm(py::module_& m) {
                 out.append(d);
             }
         return out;
-    }, py::arg("wide") = false);
-    c.def("on_air_specs", [] {  // cpm.SPECS' iteration (DATA2G_CPM_ONAIR's too)
+    });
+    c.def("on_air_specs", [] {  // cpm.SPECS' iteration
         py::list out;
         for (const auto* s : cpm::specs()) out.append(std::string(s->name));
         return out;

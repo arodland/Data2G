@@ -1,7 +1,7 @@
-"""Wide-bin FSK grids (cpm.WIDE_GRIDS): fronts, lock floors, frame error rates.
+"""Wide-bin FSK grids (c8w50): fronts, lock floors, frame error rates.
 
-    python -m scripts.wide_fsk_study front --grid c16w125 --n 28
-    python -m scripts.wide_fsk_study cal --grids c16w125 c8w50 c8r50
+    python -m scripts.wide_fsk_study front --grid c8w50 --n 16
+    python -m scripts.wide_fsk_study cal --grids c8w50 c8r50
     DATA2G_CPM_WIDE=1 DATA2G_PEP_REF_DB=5 python -m scripts.wide_fsk_study e2e --out runs/wide_e2e.csv
 
 `front`: a non-periodic front of n symbols (cpm.FRONTS): tones used evenly,
@@ -187,8 +187,7 @@ def trial(args):
 
 def cohw(a):
     """The wide grids' data window: genie-lock decodes at each W (sub-window rows) near the 10% points."""
-    pts = {"fsk16w125-r1/3": {"awgn": -16.5, "mpp": -11.5, "hilat-m": -13.0, "hilat-d": -11.0, "nvis-d": -10.5},
-           "fsk8w50-r1/3": {"awgn": -19.5, "mpp": -16.5, "hilat-m": -17.0, "hilat-d": -16.0, "nvis-d": -16.0}}
+    pts = {"fsk8w50-r1/3": {"awgn": -19.5, "mpp": -16.5, "hilat-m": -17.0, "hilat-d": -16.0, "nvis-d": -16.0}}
     jobs = [(m, c, s, 50000 + i, w) for m, cs in pts.items() for c, s in cs.items() for w in a.ws for i in range(a.trials)]
     acc = {}
     with Pool(a.jobs) as p:
@@ -294,7 +293,7 @@ def cpu(a):
             rx.feed(y[i:i + FS // 10])
         return 100 * (time.process_time() - t) / a.seconds
     on = ("c16r25", "c8r50", "c32r62")
-    for label, grids, share in ([(g, (g,), True) for g in (*on, "c8w50", "c16w125")]
+    for label, grids, share in ([(g, (g,), True) for g in (*on, "c8w50")]
                                 + [("three on air", on, True), ("four, c8w50 its own transforms", (*on, "c8w50"), False),
                                    ("four, c8w50 from c8r50's rows", (*on, "c8w50"), True)]):
         print(f"{label:34s} {min(run(grids, share) for _ in range(a.repeat)):6.2f}% of a core", flush=True)
@@ -426,13 +425,13 @@ def table(a):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["front", "cal", "e2e", "table", "probe", "cohw", "cohcal", "connect", "connect-table", "cpu", "acqdiag"])
-    ap.add_argument("--grid", default="c16w125")
-    ap.add_argument("--grids", nargs="+", default=list(cpm.WIDE_GRIDS))
+    ap.add_argument("--grid", default="c8w50")
+    ap.add_argument("--grids", nargs="+", default=["c8w50"])
     ap.add_argument("--n", type=int, default=28)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--restarts", type=int, default=30)
     ap.add_argument("--steps", type=int, default=3000)
-    ap.add_argument("--modes", nargs="+", default=["fsk16w125-r1/3", "fsk16w125-r1/2", "fsk32r62-r1/3", "fsk32r62-r1/2",
+    ap.add_argument("--modes", nargs="+", default=["fsk32r62-r1/3", "fsk32r62-r1/2",
                                                    "fsk8w50-r1/3", "fsk8w50-r1/2", "fsk16r25-r1/3", "fsk16r25-r1/2",
                                                    "fsk8r50-r1/3", "fsk8r50-r1/2"])
     ap.add_argument("--chans", nargs="+", default=["awgn", "mpg", "mpp", "mpd", "hilat-m", "lowlat-d", "hilat-d", "nvis-d"])

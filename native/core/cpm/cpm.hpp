@@ -29,14 +29,13 @@ namespace data2g::cpm {
 using Grid = tables::CpmGrid;
 using Spec = tables::CpmSpec;
 
-// nullptr if there is no such grid / spec (data modes and control codewords). By name: the wide-bin
-// toolbox grids and their specs too (tables::CPM_WIDE_*, cpm.py's _Toolbox lookup), on air or not.
+// nullptr if there is no such grid / spec (data modes and control codewords).
 const Grid* grid(std::string_view name);
 const Spec* spec(std::string_view name);
 const Grid& grid_of(const Spec& s);
 const Spec& ctl(const Grid& g);
 // cpm.GRIDS' and cpm.SPECS' iteration: the on-air grids (tables::CPM_GRIDS: c16r25, c8r50, c32r62, c8w50)
-// and their data specs (tables::CPM_SPECS). c16w125 stays dormant in tables::CPM_WIDE_*.
+// and their data specs (tables::CPM_SPECS).
 const std::vector<const Grid*>& grids();
 const std::vector<const Spec*>& specs();
 // cpm.grid_specs: grid g's data specs (valid_words' order).
