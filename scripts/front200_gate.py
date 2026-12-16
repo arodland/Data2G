@@ -24,8 +24,50 @@ Arms (heads of 2.24 s, 56 symbols, on the floor grid's tones, 25 Hz, 40 ms):
   p6x16+h40   #508's: 16 symbols on tones 5..10, a 40-symbol header
   p6x24+h32   24 symbols on tones 5..10, a 32-symbol header
   p7x16+h40   16 symbols on tones 4..10 (7 tones), a 40-symbol header
+  p7x24+h32   24 symbols on tones 4..10, a 32-symbol header
 
     python -m scripts.front200_gate --out runs/front200_gate
+    python -m scripts.front200_gate --kinds false --arms p6x24+h32 p7x16+h40 p7x24+h32 \
+        --sources own ws625 --seconds 4000 --i0 100000 \
+        --thr 0.0918 0.0792 0.0920 0.0790 --out runs/front200_hold
+    python -m scripts.front200_gate --kinds report --out runs/front200_gate --held runs/front200_hold
+
+Results (2026-12-16; seeds 375000..375399, 400 trials per point; 10%
+failure points in dB, mean power in 2500 Hz, AWGN / MPG / MPP / MPD; a
+failure is a miss, a wrong header or a rejected read). Share thresholds
+from 20000 s of noise: 0.0918, 0.0792, 0.0920, 0.0790. The target is
+1e-5 false accepts/s (front.FALSE_PER_S) on every source: noise, mid,
+data:c8r50, data:c16r25, heads:c16 (1000 s each), and own (data on the
+head's own tones) and ws625 (WS-200's data grid) at 20 dB (3000 s each).
+The binding sources are always own and ws625. Each arm's first setting
+that meets the target:
+
+  arm         no 2nd stage              best rule           with it                 cost
+  p6x16+h40   -15.6/-7.9/-11.9/-13.0    lf>10 & tot>50      -15.0/-6.6/-10.9/-11.9  0.6/1.3/1.0/1.1
+  p6x24+h32   -16.4/-7.8/-12.6/-14.0    lf>12 & tot>28      -15.5/-7.2/-11.1/-12.4  0.9/0.6/1.5/1.6
+  p7x16+h40   -15.7/-8.0/-12.1/-13.3    lf>10 & tot>46      -15.3/-7.0/-11.2/-12.3  0.4/1.0/0.9/1.0
+  p7x24+h32   -16.6/-8.3/-12.8/-14.1    lf>10 & tot>34      -16.1/-7.6/-11.9/-13.2  0.5/0.7/0.9/0.9
+
+For comparison, the front gate alone (lf>t) needs t 18 / 13 / 16.5 / 12.5:
+  p6x16 -14.0/-5.7/-8.9/-9.9, p7x24 -15.5/-7.2/-11.3/-12.6. The ML margin
+  (mar) is worst everywhere, and on p6x16 no setting reaches the target.
+  The total (front + header tone LLRs) beats a stricter front gate because
+  it is read where the head carries the most evidence, the header, and
+  costs nothing: lh is the ML word's own metric.
+Held-out (fresh audio, --i0 100000, own and ws625 4000 s each): every
+chosen setting stayed at or under ~1.2e-5/s (p7x24 lf>10 & tot>34: own
+7.8e-6, ws625 4.9e-6), and no CRC pass came through. At the target these
+are a handful of passing reads, so the rates are within a factor ~2.
+At lf>10 alone, own reaches 1.8e-3 (p6x16), 6.7e-4 (p7x16), 1.6e-4 (p6x24)
+and 5.9e-5 (p7x24): a 7th tone (1/7 random coincidence) and a longer front
+both cut in-band FSK false reads, and together by 30x.
+
+Conclusion: 7 tones, a 24-symbol front and a 32-symbol header (the same
+2.24 s as #508's 6x16+h40), accepted on lf > 10*24/16 then lf + lh > 34.
+It is 1.1/1.0/1.0/1.3 dB better than 6x16 under its own best rule, and
+0.5-0.9 dB short of its unfiltered read. The header here is a random
+codebook: a real 7-ary 32-symbol code still needs building and checking
+against it, as the floor header's was.
 """
 
 from data2g import threads  # noqa: E402
