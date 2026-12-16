@@ -252,7 +252,8 @@ def test_broadcast_tlv_ignorable_vs_critical_and_reserved_bit():
     assert kisslink.parse_tlvs(raw_ok)[55] == b"\xde\xad"
     assert kisslink.read_control(kisslink.parse_tlvs(raw_ok))[0] == kisslink.PORT0_GROUP
     with pytest.raises(ValueError):
-        kisslink.parse_tlvs(bytes([128, 1, 0x01, 0]))
+        kisslink.parse_tlvs(bytes([129, 1, 0x01, 0]))
+    assert kisslink.parse_tlvs(bytes([128, 1, 0x01, 0])) == {kisslink.T_FRAMES: b"\x01"}  # broadcast's one known critical type
 
     # End-to-end broadcast burst with reserved bit set + unknown ignorable TLV
     tx = kisslink.KissLink(cap=2)

@@ -405,10 +405,10 @@ def test_control_lost_finds_where_the_data_starts():
     r, rx = soft_rx(burst, {0: None, 1: None, 3: None})  # slot 2 alone: not believed
     assert b.on_burst(r, rx) is None
     a.set_mode(na, "qpsk-r1/5", dup=True)  # and with DUP: both copies lost
-    a.enqueue(b"z" * 30, na)
+    a.enqueue(b"z" * 40, na)  # too long for the control's spare room
     burst = a.next_burst()
     r, rx = soft_rx(burst, {0: None, 1: None})
-    assert b.on_burst(r, rx) == [(nb, b"z" * 30, 0)]
+    assert b.on_burst(r, rx) == [(nb, b"z" * 40, 0)]
 
 
 def test_dup_port_over_air():
@@ -590,10 +590,12 @@ def test_kiss_command_nibble_roundtrips_mixed_and_without_control():
     assert got == [(0, b"std-0", 0), (0, b"vara-ax25-7", 1), (0, b"vara-beacon\0\xff", 2), (0, b"ext-15", 15)]
 
     # Control lost: find_data recovers data without extra masks and preserves commands
-    a.enqueue(b"lost-ctl-1", 0, cmd=1)
-    a.enqueue(b"lost-ctl-2", 0, cmd=2)
+    # (each too long for the control's spare room, where they would be lost with it)
+    one, two = b"lost-ctl-1".ljust(45, b"."), b"lost-ctl-2".ljust(45, b".")
+    a.enqueue(one, 0, cmd=1)
+    a.enqueue(two, 0, cmd=2)
     r, rx = soft_rx(a.next_burst(), {0: None})
-    assert b.on_burst(r, rx) == [(0, b"lost-ctl-1", 1), (0, b"lost-ctl-2", 2)]
+    assert b.on_burst(r, rx) == [(0, one, 1), (0, two, 2)]
 
     # Mid-burst codeword loss: surviving frames keep their command nibbles
     a.enqueue(b"A" * 50, 0, cmd=1)
@@ -606,6 +608,110 @@ def test_kiss_command_nibble_roundtrips_mixed_and_without_control():
         a.enqueue(b"bad", 0, cmd=16)
     with pytest.raises(ValueError):
         a.enqueue(b"bad", 0, cmd=-1)
+
+
+# --- frames in the control's spare room (T_FRAMES, docs/broadcast.md section 3; issue #509) ---
+
+INLINE_MODES = ("qpsk-r1/5", "n10-qpsk-r1/2") if FM else ("qpsk-r1/5", "n10-qpsk-r1/2", "fsk16r25-r1/3")
+
+
+def n_slots(mode: str, *frames, **kw) -> int:
+    """Codewords in the burst that carries `frames` [(bytes, cmd)] on a CHAT port in `mode`."""
+    a = KissLink()
+    n = a.open("CHAT", kw.pop("from_call", None))
+    a.set_mode(n, mode, **kw)
+    for f, cmd in frames:
+        a.enqueue(f, n, cmd=cmd)
+    burst = a.next_burst()
+    assert not a.queue
+    return len(burst.slots)
+
+
+def test_a_short_frame_goes_in_the_control_alone():
+    """Frames that fit the control's spare room make a burst of the control alone, and arrive as any frame
+    does, in order, with their command nibbles and acks."""
+    for mode in INLINE_MODES:
+        a, b = KissLink(), KissLink()
+        na, nb = a.open("CHAT"), b.open("CHAT")
+        a.set_mode(na, mode)
+        sent = [(b"\0a", 0)] if mode.startswith("fsk") else [(b"hi\0there", 0), (b"two", 2)]
+        for i, (f, cmd) in enumerate(sent):
+            a.enqueue(f, na, ack=i, cmd=cmd)
+        burst, got = over_air(a, b, seed=91)
+        assert len(burst.slots) == 1 and got == [(nb, f, cmd) for f, cmd in sent], mode
+        assert statuses(b.take_events()) == [f"BCAST {nb} HEARD"], mode
+        assert a.on_sent(burst) == [(na, i) for i in range(len(sent))], mode
+
+
+def test_inline_frames_fill_the_control_exactly():
+    """46 B control (qpsk-r1/5): the header, the group's 10 and the TLV's 2 leave 33, a frame COBS's byte more.
+    With a sender, 7 fewer. A byte over goes in a data codeword, and no control codeword is ever added."""
+    for kw, most in (({}, 32), ({"from_call": "W1AW"}, 25), ({"dup": True}, 32)):
+        ctl = 1 + ("dup" in kw)
+        assert n_slots("qpsk-r1/5", (b"x" * most, 0), **kw) == ctl, kw
+        assert n_slots("qpsk-r1/5", (b"x" * (most + 1), 0), **kw) == ctl + 1, kw
+        assert n_slots("qpsk-r1/5", (b"x" * most, 1), **kw) == ctl + 1, kw  # the command tag's byte
+    # a control with no room for the TLV at all: ACK modes' 4 B codewords
+    assert n_slots(NARROW_ACK, (b"h", 0)) == 4
+
+
+def test_the_last_frames_go_in_the_control_only_to_save_a_data_codeword():
+    """A burst with data: its last frames ride in the control when that takes a data codeword off it, and
+    arrive after the data's; when it wouldn't, every frame stays in the data."""
+    from data2g.kisslink import T_FRAMES, parse_tlvs
+
+    def burst_of(*sizes):
+        a = KissLink()
+        n = a.open("CHAT")
+        for i, k in enumerate(sizes):
+            a.enqueue(bytes([65 + i]) * k, n)
+        return a.next_burst()
+
+    b = KissLink()
+    n = b.open("CHAT")
+    saves = burst_of(40, 10, 10)  # 43 B, then 24: one codeword in place of two
+    assert len(saves.slots) == 2 and T_FRAMES in parse_tlvs(saves.slots[0].payload[1:])
+    assert heard(saves, b, seed=92)[1] == [(n, b"A" * 40, 0), (n, b"B" * 10, 0), (n, b"C" * 10, 0)]
+    # inlining the last frame alone leaves two data codewords, as does every other frame that fits
+    no = burst_of(60, 10)
+    assert len(no.slots) == 3 and T_FRAMES not in parse_tlvs(no.slots[0].payload[1:])
+    # the control lost: its frames go with it, the data's still arrive
+    r, rx = soft_rx(saves, {0: None})
+    assert b.on_burst(r, rx) == [(n, b"A" * 40, 0)]
+
+
+def test_a_shifting_ports_reports_come_before_inline_frames():
+    """Rate shifting on: the reports go as they did, and a frame rides in what room they leave; a control-only
+    burst teaches the receiver its sender's reports as any burst does."""
+    from data2g.kisslink import T_FRAMES, T_REPORTS, parse_tlvs
+
+    t = [0.0]
+    a, b = shifting(clock=lambda: t[0]), shifting(clock=lambda: t[0])
+    a.enqueue(frame("KC2G", "W1AW", 0x00, b"x" * 60))
+    over_air(a, b, seed=93)
+    t[0] += 3
+    rr = frame("W1AW", "KC2G", 0x21)  # 15 B
+    b.enqueue(rr)
+    burst, got = over_air(b, a, seed=94)
+    tlvs = parse_tlvs(burst.slots[0].payload[1:])
+    assert len(burst.slots) == 1 and len(tlvs[T_REPORTS]) == 5 and T_FRAMES in tlvs
+    assert got == [(0, rr, 0)]
+    assert [p.report is not None for p in a.peers.values()] == [True]
+
+
+def test_malformed_inline_frames_are_counted_lost():
+    """T_FRAMES that isn't COBS, from a sender gone wrong (its CRC passed): LOST, the frames that parse kept."""
+    from data2g import kisslink as K
+    from data2g.arq.burst import Slot, TxBurst
+
+    a, b = KissLink(), KissLink()
+    na, nb = a.open("CHAT"), b.open("CHAT")
+    a.enqueue(b"x", na)
+    burst = a.next_burst()
+    c0 = burst.slots[0].payload
+    ctl = (c0[:11] + K._tlv(K.T_FRAMES, K.cobs(b"good") + b"\0\x09bad")).ljust(len(c0), b"\0")
+    _, got = heard(TxBurst(burst.submode, [Slot(burst.slots[0].mask_id, 0, ctl)], 1), b, seed=95)
+    assert got == [(nb, b"good", 0)] and statuses(b.events) == [f"BCAST {nb} HEARD", f"BCAST {nb} LOST 1"]
 
 
 # --- a later broadcast format (docs/broadcast.md section 3, "What every version keeps"; issue #466) ---

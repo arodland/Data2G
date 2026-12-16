@@ -271,6 +271,13 @@ def test_data_framing(native, pure):
             for _ in range(10):
                 ok = list(rng.random(len(payloads)) > 0.3)
                 assert tuple(native.kisslink.unpack_frames(payloads, ok)) == KL.unpack_frames(payloads, ok)
+        for cmds in ([0] * 5, [0, 1, 2, 0, 15]):
+            value = native.kisslink.pack_inline(frames, cmds)
+            assert value == KL.pack_inline(frames, cmds)
+            assert tuple(native.kisslink.unpack_inline(value)) == KL.unpack_inline(value) == (list(zip(frames, cmds)), 0)
+    for _ in range(300):  # no frames pack_inline makes: the same reading, whatever the bytes
+        value = bytes(rng.integers(0, 6, int(rng.integers(0, 40)), dtype=np.uint8))
+        assert tuple(native.kisslink.unpack_inline(value)) == KL.unpack_inline(value)
     for f in (b"", b"\0" * 3, b"\1" * 254, b"\1" * 255, b"\xff", bytes(rng.integers(0, 4, 600, dtype=np.uint8))):
         c = KL.cobs(f)
         assert native.kisslink.cobs(f) == c and native.kisslink.uncobs(c) == f

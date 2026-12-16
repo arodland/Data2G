@@ -147,7 +147,7 @@ std::map<int, Bytes> parse_tlvs(ByteView b, bool partial) {
             if (partial) break;
             throw std::invalid_argument("truncated TLV");
         }
-        if (t >= arq::TLV_CRITICAL) throw UnknownCritical("unknown critical TLV " + std::to_string(t));
+        if (t >= arq::TLV_CRITICAL && t != T_FRAMES) throw UnknownCritical("unknown critical TLV " + std::to_string(t));
         out[t] = Bytes(b.begin() + static_cast<std::ptrdiff_t>(i + 2), b.begin() + static_cast<std::ptrdiff_t>(i + 2 + n));
         i += 2 + n;
     }
@@ -196,6 +196,7 @@ ControlRead read_control(const std::map<int, Bytes>& tlvs) {
         if (it->second.size() < 2 || (it->second.size() - 2) % 3) throw std::invalid_argument("T_REPORTS length");
         c.reports = it->second;
     }
+    if (auto it = tlvs.find(T_FRAMES); it != tlvs.end()) c.inline_frames = it->second;
     return c;
 }
 
@@ -374,9 +375,9 @@ std::pair<std::string, int> KissLink::route(const Port& port, ByteView frame, in
     return {port.mode, static_cast<int>(arq::SIZE_S.size()) - 1};
 }
 
-// Control codeword payloads: header, the group, and on a shifting port as
-// many fresh reports as fit.
-std::vector<Bytes> KissLink::control(const arq::Mode& m, int n, const Port& port, int sender) {
+// The control's content: header, the group, and on a shifting port as many
+// fresh reports as fit.
+Bytes KissLink::control(const arq::Mode& m, int n, const Port& port, int sender) {
     const std::size_t pb = static_cast<std::size_t>(arq::ctl_payload_bytes(m));
     const int n_max = std::min(arq::MAX_CTL, arq::max_ctl(m));
     Bytes body = group_tlv(n, port);
@@ -401,12 +402,7 @@ std::vector<Bytes> KissLink::control(const arq::Mode& m, int n, const Port& port
     const int n_ctl = std::max(1, ceil_div(1 + body.size(), pb));
     Bytes stream{static_cast<std::uint8_t>(VERSION << 4 | (port.dup ? DUP : 0) | (n_ctl - 1))};
     stream.insert(stream.end(), body.begin(), body.end());
-    stream.resize(static_cast<std::size_t>(n_ctl) * pb, 0);
-    std::vector<Bytes> out;
-    for (int i = 0; i < n_ctl; ++i)
-        out.emplace_back(stream.begin() + static_cast<std::ptrdiff_t>(i * pb),
-                         stream.begin() + static_cast<std::ptrdiff_t>((i + 1) * pb));
-    return out;
+    return stream;
 }
 
 Bytes cobs(ByteView frame) {
@@ -516,6 +512,49 @@ std::pair<std::vector<Frame>, int> unpack_frames(const std::vector<Bytes>& paylo
     return {out, lost + static_cast<int>(damaged)};
 }
 
+Bytes pack_inline(const std::vector<Bytes>& frames, const std::vector<int>& cmds) {
+    if (cmds.size() != frames.size()) throw std::invalid_argument("cmds length mismatch");
+    Bytes out;
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        if (i) out.push_back(0);
+        const auto c = cobs(frames[i]);
+        out.insert(out.end(), c.begin(), c.end());
+        if (cmds[i]) out.push_back(static_cast<std::uint8_t>(CMD_TAG | cmds[i]));
+    }
+    return out;
+}
+
+std::pair<std::vector<Frame>, int> unpack_inline(ByteView value) {
+    Bytes b(value.begin(), value.end());
+    b.push_back(0);
+    return unpack_frames({b}, {true});
+}
+
+// A burst's frames -> (how many go in its data codewords, T_FRAMES's value for
+// the rest, empty if none). The control carries the fewest last frames that
+// fit its `room` bytes and leave the fewest data codewords, and none unless
+// that saves one (kisslink.py _split_inline).
+static std::pair<std::size_t, Bytes> split_inline(const std::vector<Bytes>& frames, const std::vector<int>& cmds,
+                                                  std::size_t room, std::size_t pb) {
+    const auto n_data = [&](std::size_t n) {
+        std::size_t size = 0;
+        for (std::size_t i = 0; i < n; ++i) size += framed(frames[i], size, pb, cmds[i]).size();
+        return ceil_div(size, pb);
+    };
+    std::pair<std::size_t, Bytes> out{frames.size(), {}};
+    auto best = n_data(frames.size());
+    for (std::size_t i = frames.size(); i-- > 0;) {
+        const auto at = static_cast<std::ptrdiff_t>(i);
+        auto v = pack_inline({frames.begin() + at, frames.end()}, {cmds.begin() + at, cmds.end()});
+        if (v.size() > std::min(room, TLV_MAX)) break;
+        if (const auto k = n_data(i); k < best) {
+            best = k;
+            out = {i, std::move(v)};
+        }
+    }
+    return out;
+}
+
 std::vector<arq::TxBurstPtr> KissLink::next_bursts() {
     std::vector<arq::TxBurstPtr> out;
     std::vector<std::pair<int, std::int64_t>> acks_all;
@@ -540,8 +579,10 @@ arq::TxBurstPtr KissLink::next_burst() {
                 sender = station_hash(ax->sender);
                 me.insert(sender);
             }
-        const auto ctl = control(m, n, port, sender);
-        const int start = (1 + port.dup) * static_cast<int>(ctl.size());  // control slots: the first data slot
+        Bytes ctl = control(m, n, port, sender);
+        const std::size_t ctl_pb = static_cast<std::size_t>(arq::ctl_payload_bytes(m));
+        const int n_ctl = ceil_div(ctl.size(), ctl_pb);
+        const int start = (1 + port.dup) * n_ctl;  // control slots: the first data slot
         const double seconds = mode != port.mode ? arq::SIZE_S.at(static_cast<std::size_t>(hint)) : BROADCAST_S;
         const std::size_t pb = static_cast<std::size_t>(arq::payload_bytes(m));
         // the size class is a preference: a burst grows to carry its first
@@ -577,13 +618,25 @@ arq::TxBurstPtr KissLink::next_burst() {
             frames.push_back(std::move(q.frame));
             cmds.push_back(q.cmd);
         }
+        const std::size_t ctl_size = static_cast<std::size_t>(n_ctl) * ctl_pb;
+        const std::size_t used = ctl.size() + 2;  // 2: the TLV's type and length
+        const auto [n_data, inl] = split_inline(frames, cmds, ctl_size > used ? ctl_size - used : 0, pb);
+        if (!inl.empty()) {
+            const Bytes t = tlv(T_FRAMES, inl);
+            ctl.insert(ctl.end(), t.begin(), t.end());
+            frames.resize(n_data);
+            cmds.resize(n_data);
+        }
+        ctl.resize(ctl_size, 0);
         auto data = pack_frames(frames, pb, cmds);
         const int key = port.key();
         auto b = std::make_shared<arq::TxBurst>();
         b->submode = mode;
-        for (std::size_t i = 0; i < ctl.size(); ++i)
+        for (int i = 0; i < n_ctl; ++i) {
+            const auto at = ctl.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(i) * ctl_pb);
             for (int rv = 0; rv <= static_cast<int>(port.dup); ++rv)
-                b->slots.push_back({arq::ctl_mask(0, static_cast<int>(i), key), rv, ctl[i]});
+                b->slots.push_back({arq::ctl_mask(0, i, key), rv, Bytes(at, at + static_cast<std::ptrdiff_t>(ctl_pb))});
+        }
         for (std::size_t j = 0; j < data.size(); ++j)
             b->slots.push_back({data_start_mask(start + static_cast<int>(j), start, key), 0, std::move(data[j])});
         b->burst_seq = ++n_sent;
@@ -664,7 +717,10 @@ std::optional<std::tuple<ControlRead, int>> KissLink::read_burst_control(arq::Pl
             ControlRead out{read_control(parse_tlvs(ByteView(stream).subspan(1))).group, std::nullopt, std::nullopt};
             try {
                 const auto whole = read_control(parse_tlvs(ByteView(c0).subspan(1), true));
-                if (whole.group == out.group) out.call = whole.call;
+                if (whole.group == out.group) {
+                    out.call = whole.call;
+                    out.inline_frames = whole.inline_frames;
+                }
             } catch (const std::invalid_argument&) {
             }
             return std::tuple{out, f * n_ctl};
@@ -757,6 +813,11 @@ std::optional<std::vector<RxFrame>> KissLink::on_burst(const arq::Heard& r, arq:
             return out;
         }
         auto [frames, ok, lost] = read_burst_frames(rx, start, group_key(c.group));
+        if (!c.inline_frames.empty()) {  // the burst's last frames
+            auto [more, bad] = unpack_inline(c.inline_frames);
+            frames.insert(frames.end(), more.begin(), more.end());
+            lost += bad;
+        }
         const auto mine = ports_where([&](const Port& p) { return p.group == c.group; });
         if (c.reports && std::any_of(mine.begin(), mine.end(), [&](int i) { return ports.at(i).shift; }))
             learn(*c.reports, frames, r, rx, ok, now);
