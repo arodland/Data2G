@@ -147,26 +147,26 @@ It has three forms. 10% failure, dB in 2500 Hz average power, each through the s
 
 | Burst | Length | Noise only | mpg | mpp | mpd |
 | --- | --- | --- | --- | --- | --- |
-| FAST: 162 coded bits | 3.24 s | -13.9 | -5.5 | -9.2 | -9.4 |
-| NORMAL: 324 | 4.84 s | -15.1 | -6.0 | -11.0 | -12.1 |
-| DUP: 324 and a second head | 6.44 s | -15.8 | -9.6 | -13.2 | -13.2 |
-| `fsk16r25-r1/3`, one data codeword | 14.8 s | -13.3 | -4.5 | -9.5 | -9.2 |
-| the same, control sent twice | 20.0 s | -15.0 | -9.3 | -12.7 | -12.8 |
+| FAST: 162 coded bits | 3.24 s | -13.9 | -5.5 | -9.2 | -9.5 |
+| NORMAL: 324 | 4.84 s | -15.4 | -6.3 | -11.8 | -12.5 |
+| DUP: 324 and a second head | 6.44 s | -15.9 | -9.6 | -13.5 | -13.3 |
+| `fsk16r25-r1/3`, one data codeword | 14.8 s | -13.3 | -4.7 | -9.7 | -9.3 |
+| the same, control sent twice | 20.0 s | -15.0 | -9.6 | -12.8 | -13.0 |
 
-- The mpg column moves by 1 dB or more between fading draws at 300 trials. An offline run of the same seeds gave FAST, NORMAL and DUP -5.0, -6.9 and -8.2 there, and the other columns within 0.4 dB.
+- The mpg column moves by 1 dB or more between fading draws at 300 trials. An offline run of the same seeds gave FAST, NORMAL and DUP -5.0, -6.9 and -8.2 there. That run had the floor head's earlier read; the table has the one that reads front and header together (docs/universal-front.md section 7a), worth 0 to 0.8 dB here, the most to NORMAL on mpp.
 - DUP's second head goes 2.48 s into the burst, where a dup floor burst's is. A fade over the first head then doesn't lose the call.
 - The call is still weaker than the Hands that answer it (the noise-only 10% point is -19.2 dB), so a station can miss the call and yet be heard. A second call catches some of those.
-- False calls: none in 400 h of noise and 406 h of floor bursts (`scripts/handcall_study.py false`), not even a header.
+- False calls: none in 100 h of noise and 102 h of floor bursts (`scripts/handcall_study.py false`), not even a header. None in 400 h and 406 h with the earlier read.
 
 On the ITU severe profiles (`reach --severe`: 300 trials a point, same seeds, -18 to +15 dB), with the Hand that answers on the same terms, landing within 0.2 s and 3 Hz of its slot. 10% failure, dB; "never" is over 10% at every SNR:
 
 | Burst | nvis-d (1 Hz, 7 ms) | lowlat-d (10 Hz, 6 ms) | hilat-m (10 Hz, 3 ms) | hilat-d (30 Hz, 7 ms) |
 | --- | --- | --- | --- | --- |
-| FAST | -8.1 | -9.0 | -9.3 | never (35% at best) |
-| NORMAL | -10.7 | -12.3 | -12.6 | -7.2 |
-| DUP | -12.5 | -12.7 | -12.9 | -8.2 |
-| `fsk16r25-r1/3`, one data codeword | -8.4 | -8.5 | -9.0 | -1.0 |
-| the same, control sent twice | -12.2 | -11.9 | -12.2 | -6.0 |
+| FAST | -8.2 | -9.0 | -9.3 | never (39% at best) |
+| NORMAL | -11.4 | -12.4 | -12.7 | -8.0 |
+| DUP | -12.6 | -12.8 | -13.0 | -7.9 |
+| `fsk16r25-r1/3`, one data codeword | -8.6 | -8.5 | -9.0 | 3.0 (7% at best) |
+| the same, control sent twice | -12.2 | -11.9 | -12.2 | -5.5 |
 | A Hand | -16.3 | 0.3 (5% at best) | -1.2 (6% at best) | never (no Hand decoded) |
 
 On fast fading the round's limit is the Hand, not the call: a 6.25 Hz tone spacing doesn't survive a 10 Hz spread well, or a 30 Hz one at all. There a round that nobody answers doesn't mean that nobody heard the call.

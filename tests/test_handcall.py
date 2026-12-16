@@ -126,6 +126,23 @@ def test_dup_reads_without_its_first_head():
 
 
 @hf
+def test_a_call_locks_only_for_who_asked_and_never_as_an_expected_reply(native_or_none):
+    for form in handcall.FORMS:
+        x = handcall.tx_audio(P, form)
+        y = hfchannel.awgn(np.concatenate([np.zeros(4000), x, np.zeros(4000)]), 0.0, seed=8, s_power=float(np.mean(x ** 2)))
+        hits = [h for h in front.scan(y) if h.kind != "ofdm" and h.lam > 30]
+        assert [h.kind for h in hits] == ["floor", "mid"][:1 + (form == "DUP")]
+        for h in hits:
+            assert front.floor_lock(y, h) is None
+            lock = front.floor_lock(y, h, calls=True)
+            assert (lock["call"], lock["dup"]) == handcall.FORMS[form] and abs(lock["head"] - 4000) <= 40
+            assert lock["end"] - lock["head"] == len(x)
+        assert front.prime_lock(y, 3000, 5000, 0.0) is None  # (the window's gate is lower: a reply is expected)
+        if native_or_none:
+            assert native_or_none.front.prime_score(y, 3000, 5000, 0.0)[1] is None
+
+
+@hf
 def test_round_between_two_stations():
     """HAND CALL to HAND END: the call goes at once, the other station answers in the window it opened, and the
     caller reads the Hand on time."""

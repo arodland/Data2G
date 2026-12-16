@@ -11,9 +11,9 @@ the second head), so a listener needs no setting. 10% failure, dB in 2500 Hz,
 awgn / mpg / mpp / mpd (scripts/handcall_study.py reach, streamed, 300 trials a
 point, seeds 14000..14299; docs/hand-burst.md):
 
-    FAST    162 coded bits  3.24 s  -13.9 / -5.5 /  -9.2 /  -9.4
-    NORMAL  324             4.84 s  -15.1 / -6.0 / -11.0 / -12.1
-    DUP     324             6.44 s  -15.8 / -9.6 / -13.2 / -13.2
+    FAST    162 coded bits  3.24 s  -13.9 / -5.5 /  -9.2 /  -9.5
+    NORMAL  324             4.84 s  -15.4 / -6.3 / -11.8 / -12.5
+    DUP     324             6.44 s  -15.9 / -9.6 / -13.5 / -13.3
 
 The code is the Hand's: CRC-16 (0x1021) and a polar K=79, list decoded, over E
 = 324 or the Hand's own 162. The head gives the timing and CFO, so nothing is

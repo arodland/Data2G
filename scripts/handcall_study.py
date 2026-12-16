@@ -18,9 +18,9 @@ channel 0, landing within 0.2 s and 3 Hz of its slot (hand.decode_window).
 bursts back to back at 10 dB, through the same receiver: call headers read,
 payloads whose CRC passed, and those handcall.unpack took.
 
-Found (2026-12-15, hand-call on 57b05f5, native): reach in docs/hand-burst.md
-("Hand calls"); false, seeds 504000+, 400 h of noise and 406 h of bursts: no call
-header read at all.
+Found (2026-12-16, with front.read_floor_head, native): reach in docs/hand-burst.md
+("Hand calls"); false, seeds 504000+, 100 h of noise and 102 h of bursts: no call
+header read at all (nor in 400 h and 406 h with the read before it).
 """
 
 from data2g import threads

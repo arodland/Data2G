@@ -41,6 +41,7 @@ threads.cap_env(1)
 
 import os
 import logging  # noqa: E402
+from dataclasses import replace  # noqa: E402
 from collections import deque  # noqa: E402
 
 import numpy as np  # noqa: E402
@@ -1114,13 +1115,14 @@ class Receiver:
                     if c is not None and c["start"] < front.ofdm_end(loc) - w0 + 2 * modem.NSYM + modem.LEADIN_SAMPLES:
                         return dict(_shift(c, w0), head=loc.start)
                 continue
-            if end < h.start + front.floor_head_samples():  # its header (a mid hit's: the second copy's)
+            last = h.start + front.floor_head_samples()  # its header (a mid hit's: the second copy's)
+            if end < last + front.FLOOR_MID_AT * h.tried:
                 continue
-            last = (h.start if h.kind == "mid" else h.start + front.FLOOR_MID_AT) + front.floor_head_samples()
-            lock = front.floor_lock(self.buf, loc, self.calls)
-            if lock is None and end < last:
-                continue  # (a FLOOR hit's dup copy, or a mid hit's, still arriving)
+            lock = front.floor_lock(self.buf, loc, front.FLOOR_LLR, self.calls)
             self.front_wait.remove(h)
+            if lock is None and h.kind == "floor" and end < last + front.FLOOR_MID_AT:
+                self.front_wait.append(replace(h, tried=True))  # its dup copy still arriving: read again only with it
+                continue
             if lock is not None and lock["band"] in {g.name for g in self.grids}:
                 return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"])
         return None
