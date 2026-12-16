@@ -1,54 +1,51 @@
-r"""The 200 Hz head (#508) in the receiver as built: front.scan(narrow=True),
-front.narrow_head and receiver.Receiver, against scripts/front200_gate.py's
-study of the same head (arm p7x24+z7), and whether its two thresholds have
-room (front.NARROW_LAMBDA_THR on the front, NARROW_THR on front + header).
+"""The 200 Hz head (#508) in the receiver as built: front.scan(narrow=True),
+front.narrow_head and receiver.Receiver, and the gates it is read with.
 
 detect  front200_gate.trial's head on its channels, seeds and header words
         (sent NARROW_OFFSET_HZ up), fed in 20 ms to a Receiver listening to
         everything. A failure is a Receiver whose narrow_head is not that
         header within half a symbol of its start.
 sense   the same audio through reads(): the Receiver's scan, HOP starts at a
-        time, the front gate opened to GATE_MIN and no total threshold. Each
-        true read's lam and lh are written, so any pair can be applied after.
+        time, with the gates opened. Each true read's share, lam, score where
+        found, score refined and margin are written, so any gates can be
+        applied after.
 false   the same on 10 s chunks of front200_gate's and front_false's sources
-        (data at 20 dB) and of recordings/ (rec, spread over every file).
-        False accepts/s are estimated as reads/s x 2^-8 (CRC-8). --i0 picks
-        fresh audio.
-report  per front gate, the lowest total meeting F.FALSE_PER_S on --out's
-        reads, its rate on --held's, and the 10% and 1% points on --sense's.
+        (data at 20 dB) and of recordings/ (rec, spread over every file). A
+        read over the gates is a false accept: its word's CRC is right by
+        construction. --i0 picks fresh audio.
+report  per set of --gates, the 10% points on --sense's reads and the worst
+        sources' false accepts/s on --out's.
 
 reads() must scan in the Receiver's steps: a scan keeps the best share score
 per front length within the span it is given, so one over a whole chunk sends
 the second stage a quarter of the candidates a stream does.
 
     python tools/with_native.py scripts/front200_rx.py detect --out runs/front200_rx_detect.csv
-    python -m scripts.front200_rx sense --out runs/front200_rx_sense.csv
-    python -m scripts.front200_rx false --out runs/front200_rx_sel.csv
-    python -m scripts.front200_rx false --i0 300000 --out runs/front200_rx_held.csv \
-        --sources noise own ws625 mid data:c8r50 data:c16r25 data:c32r62 heads:c16
-    python -m scripts.front200_rx report --out runs/front200_rx_sel.csv --held runs/front200_rx_held.csv \
-        --sense runs/front200_rx_sense.csv
+    python -m scripts.front200_rx sense --seed0 377000 --trials 1000 --out runs/front200_rx_sense.csv
+    python -m scripts.front200_rx false --i0 2000000 --scale 4 --sources own ws625 --out runs/front200_rx_false.csv
+    python -m scripts.front200_rx report --out runs/front200_rx_false.csv --sense runs/front200_rx_sense.csv \\
+        --gates 0.068,4,16,36,12 0.068,4,16,40,0
 
 Found (2026-12-16; 10% points, dB, mean power in 2500 Hz, AWGN / MPG / MPP /
-MPD):
-  Receiver (native), 400 trials, seeds 375000..375399  -16.0 / -7.6 / -12.1 / -13.1
-  front200_gate's study, the same seeds                -16.1 / -7.8 / -12.0 / -13.2
-  reads() against the Receiver at (10, 34), seed by seed: 1 of 26000 differ
-Thresholds, (front gate, total): 10% points on fresh seeds 376000..376999
-(1000 trials), the paired gain over (10, 34) with its bootstrap SE, and the
-worst source's false accepts/s over three sets of audio (--i0 200000,
-300000, 400000; recordings in the first), the target 1e-5:
-  (10, 34)  -15.97 / -7.55 / -11.64 / -13.38                                  2.0e-7
-  (10, 20)  0.04+-0.02 / 0.23+-0.08 / 0.04+-0.03 / 0.03+-0.01                 2.0e-6
-  (9, 34)   0.14+-0.05 / 0.16+-0.07 / 0.30+-0.06 / 0.24+-0.04                 1.4e-6
-  (8, 34)   0.21+-0.05 / 0.22+-0.09 / 0.42+-0.06 / 0.46+-0.06                 3.3e-6
-  (8, 28)   0.30+-0.05 / 0.49+-0.10 / 0.47+-0.06 / 0.59+-0.05                 4.9e-6
-  (7, 34)   0.25+-0.05 / 0.30+-0.09 / 0.66+-0.08 / 0.64+-0.06                 7.1e-6
-  (7, 30)   0.34+-0.05 / 0.53+-0.11 / 0.71+-0.07 / 0.72+-0.05                 1.0e-5
-The worst source is ws625 from gate 9 down. At gate 8 it costs 0.003 header
-reads/s, noise 0.0006. Taken: (8, 28), NARROW_LAMBDA_THR and NARROW_THR. With
-it the Receiver's 10% points are -16.3 / -8.0 / -12.4 / -13.7 on the first
-seeds and -16.3 / -8.0 / -12.1 / -14.0 on the fresh ones.
+MPD). Receiver, native: -16.3 / -8.1 / -12.9 / -14.0 (400 trials, seeds
+375000..375399), -16.3 / -8.0 / -12.8 / -14.2 (1000, 376000..376999). Read
+over 2^20 words and the CRC checked after, as it was before #513's read, at
+its own best gates: -16.3 / -8.0 / -12.4 / -13.7 and -16.3 / -8.0 / -12.1 /
+-14.0.
+
+Gates (score, margin), chosen on seeds 376000.. and --i0 1000000 (279360 s of
+each in-band source), then confirmed on seeds 377000..377999 and --i0 2000000
+(ws625 1105920 s, own 1117440 s, noise 279360 s; recordings 815094 s are the
+same both times), the worst source and its count:
+  (36, 12)  -16.34 / -7.96 / -12.52 / -14.16   ws625 4.5e-6/s (5)   taken
+  (34, 12)  -16.39 / -8.11 / -12.58 / -14.24   ws625 7.2e-6/s (8)
+  (32, 12)  -16.43 / -8.18 / -12.62 / -14.30   ws625 9.9e-6/s (11)
+  (36, 10)  -16.42 / -8.04 / -12.71 / -14.27   ws625 8.1e-6/s (9)
+  (40, 0)   -16.27 / -7.85 / -12.83 / -14.16   rec 8.6e-6/s (7)
+Top scores: noise 32.3 in 155 h, ws625 41.5, own 40.9, recordings 47.3. A
+false read of 34 or more leads the next word by a median 4 to 5, a true one
+of 34 to 50 by 17 (its 10th percentile 8). The front's gates (0.068, 4) pass
+0.14 candidates/s on noise, 0.82 on n10 data, and 0.009 and 0.042 are refined.
 """
 
 from data2g import threads  # noqa: E402
@@ -68,14 +65,13 @@ from data2g.config import FS
 from scripts import front200_gate as GT
 from scripts import front_false as FF
 from scripts import front_floor as F
-from scripts.front200_code import Z7, z7_matrix
 
 FEED = FS // 50
 CHUNK_S = 10
 ARM = "p7x24+z7"
 HOP = receiver.Receiver.HOP  # starts a Receiver scans at a time
-GATE_MIN = 5.0  # front.NARROW_LAMBDA_THR while reads are recorded
-SECONDS = {"noise": 20000, "own": 20000, "ws625": 20000}  # (the binding sources); else --seconds
+SHARE_MIN, LAM_MIN, COARSE_MIN = 0.065, 4.0, 16.0  # the gates while reads are recorded
+SECONDS = {"noise": 360000, "own": 360000, "ws625": 360000}  # (the binding sources); else --seconds
 
 
 def head_audio(chan, snr, seed):
@@ -104,39 +100,34 @@ def detect(args) -> int:
     return 0
 
 
-_Z7 = None
-
-
 def reads(x: np.ndarray) -> list[tuple]:
-    """Every read of x as Receiver._find_narrow takes them, scanning HOP starts at a time, with the second stage
-    opened to GATE_MIN and no score threshold: (start, cfo, lam, lh, ML word index)."""
-    global _Z7
-    if _Z7 is None:
-        _Z7 = Z7(z7_matrix(0))
-    g, nf, nh = GT.G, len(front.NARROW), front.NARROW_HDR_SYMS
-    was, front.NARROW_LAMBDA_THR = front.NARROW_LAMBDA_THR, GATE_MIN
+    """Every candidate of x as Receiver._find_narrow takes them, scanning HOP starts at a time, with the front's gates
+    opened to SHARE_MIN and LAM_MIN: (share, lam, score where found, score refined (-1: under COARSE_MIN), its
+    margin, header's value, start). As front.narrow_head reads them, but that it stops at its gates."""
+    g, n = GT.G, front.narrow_head_samples()
+    was = front.THRESHOLD["narrow"], front.NARROW_LAMBDA_THR
+    front.THRESHOLD["narrow"], front.NARROW_LAMBDA_THR = SHARE_MIN, LAM_MIN
     out = []
     try:
-        last = len(x) - (nf + nh) * g.T
-        for lo in range(0, max(0, last), HOP):
+        for lo in range(0, max(0, len(x) - n), HOP):
             a = max(0, lo - g.T)  # (a Receiver's buffer, cut to what this hop's scan reads)
-            y = x[a:lo + HOP + front.NARROW_TAIL]
-            for h in front.scan(y, lo - a, lo - a + HOP, narrow=True):
+            for h in front.scan(x[a:lo + HOP + front.NARROW_TAIL], lo - a, lo - a + HOP, narrow=True):
                 s = a + h.start
-                if not 0 <= s <= last:
+                if s + n > len(x):
                     continue
-                E = cpm._energies(g, x, s + nf * g.T, nh, h.cfo)
-                m = cpm.tone_metric(g, E, "lock")[:, front.NARROW_LO:front.NARROW_LO + front.NARROW_M]
-                idx = int(np.argmax(_Z7.scores(m)))
-                lh = float(cpm.tone_llr(g, E)[np.arange(nh), front._narrow_book()[idx]].sum())
-                out.append((s, h.cfo, h.lam, lh, idx))
+                w, coarse, margin = front.read_narrow_head(x, s, h.cfo)
+                fine = -1.0
+                if coarse >= COARSE_MIN:
+                    s, f = front.refine(g, front.narrow_head_symbols(w), x, s, h.cfo)
+                    w, fine, margin = front.read_narrow_head(x, s, f)
+                out.append((h.score, h.lam * 16 / len(front.NARROW), coarse, fine, margin, front._value(w), s))
     finally:
-        front.NARROW_LAMBDA_THR = was
+        front.THRESHOLD["narrow"], front.NARROW_LAMBDA_THR = was
     return out
 
 
 def false(args) -> tuple[str, float, list]:
-    """(source, chunk index) -> (source, seconds, [(lam, lh, CRC passed)])"""
+    """(source, chunk index) -> (source, seconds, [COLS])"""
     src, i = args
     if "@" in src:
         path, off = src.split("@")
@@ -148,14 +139,13 @@ def false(args) -> tuple[str, float, list]:
         x = GT.source(src, i, ARM)
     else:
         x = ofdm(src[5:], i)
-    return src, len(x) / FS, [(lam, lh, int(GT.crc_ok()[w])) for _, _, lam, lh, w in reads(x)]
+    return src, max(0.0, (len(x) - front.narrow_head_samples()) / FS), [r[:5] for r in reads(x)]
 
 
 def sense(args) -> list:
-    """detect's audio -> [(lam, lh)] of the reads that are the sent header in its place."""
+    """detect's audio -> [COLS] of the reads that are the sent header in its place."""
     y, h, lead, _ = head_audio(*args)
-    w = front._word(h)
-    return [(lam, lh) for s, _, lam, lh, idx in reads(y) if idx == w and abs(s - lead) <= GT.G.T // 2]
+    return [r[:5] for r in reads(y) if r[5] == front._value(h) and abs(r[6] - lead) <= GT.G.T // 2]
 
 
 def ofdm(band: str, i: int) -> np.ndarray:
@@ -188,80 +178,85 @@ def cmd_detect(a, pool):
                   flush=True)
 
 
+COLS = ["share", "lam", "coarse", "fine", "margin"]
+
+
 def cmd_false(a, pool):
     srcs = a.sources or (list(SECONDS) + FF.PRESETS + [f"data:{g}" for g in FF.DATA_GRIDS]
                          + [f"data:{b}" for b in FF.DATA_MODES] + ["heads:c16", "rec"])
     with open(a.out, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["source", "seconds", "lam", "lh", "crc"])
+        w.writerow(["source", "seconds"] + COLS)
         for src in srcs:
             jobs = ([(c, 0) for c in FF.rec_chunks(a.rec_hours)] if src == "rec"
-                    else [(src, a.i0 + i) for i in range(SECONDS.get(src, a.seconds) // CHUNK_S)])
-            res = pool.map(false, jobs, chunksize=2)
+                    else [(src, a.i0 + i) for i in range(int(SECONDS.get(src, a.seconds) * a.scale) // CHUNK_S)])
+            res = pool.map(false, jobs, chunksize=4)
             secs = round(sum(r[1] for r in res))
-            w.writerow([src, secs, "", "", ""])  # (the source's length, reads or none)
-            w.writerows([src, secs, round(lam, 3), round(lh, 3), c] for r in res for lam, lh, c in r[2])
+            rows = [r for q in res for r in q[2]]
+            w.writerow([src, secs] + [""] * len(COLS))  # (the source's length, reads or none)
+            w.writerows([src, secs, *(round(v, 4) for v in r)] for r in rows)
             f.flush()
-            print(f"{src:12s}{secs:9d} s  {sum(len(r[2]) for r in res):6d} reads over lam {GATE_MIN * 1.5:g}", flush=True)
+            top = np.sort([r[3] for r in rows] or [-1.0])[-5:].round(1)
+            print(f"{src:12s}{secs:9d} s  {len(rows) / secs:.3f} candidates/s, top scores {top}", flush=True)
 
 
 def cmd_sense(a, pool):
     with open(a.out, "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["channel", "snr_db", "seed", "lam", "lh"])
+        w.writerow(["channel", "snr_db", "seed"] + COLS)
         for chan in F.CHANNELS:
             for snr in range(-4, -25, -1):
                 res = pool.map(sense, [(chan, snr, a.seed0 + k) for k in range(a.trials)], chunksize=4)
                 for k, r in enumerate(res):
-                    w.writerows([chan, snr, a.seed0 + k, round(p, 3), round(q, 3)] for p, q in r or [(-1e9, 0.0)])
+                    w.writerows([chan, snr, a.seed0 + k, *(round(v, 4) for v in q)] for q in r or [(-1.0,) * len(COLS)])
                 f.flush()
                 if sum(not r for r in res) >= F.STOP * len(res):
                     break
             print(f"{chan} done", flush=True)
 
 
+def table(path):
+    """A false run's CSV -> (source, (reads, 4) of COLS, {source: seconds})"""
+    src, v, secs = [], [], {}
+    for r in csv.reader(open(path)):
+        if r[0] == "source":
+            continue
+        secs[r[0]] = int(r[1])
+        if r[2]:
+            src.append(r[0])
+            v.append([float(q) for q in r[2:]])
+    return np.array(src), np.array(v), secs
+
+
+def passing(v, share, lam, coarse, gate, margin):
+    return (v[:, 0] > share) & (v[:, 1] > lam) & (v[:, 2] >= coarse) & (v[:, 3] >= gate) & (v[:, 4] >= margin)
+
+
 def cmd_report(a, _):
-    """Per front gate: the lowest total meeting F.FALSE_PER_S on every source of --out's reads, its rate on
-    --held's, and the 10% points on --sense's heads; and the shipped pair."""
-    def table(path):
-        rows = list(csv.DictReader(open(path)))
-        secs = {r["source"]: int(r["seconds"]) for r in rows}
-        rows = [r for r in rows if r["lam"]]
-        return (np.array([r["source"] for r in rows]), *(np.array([float(r[k]) for r in rows]) for k in ("lam", "lh", "crc")),
-                secs)
-
-    def rates(t, g, thr):
-        src, lam, lh, crc, secs = t
-        v = (lam > 1.5 * g) & (lam + lh > thr)
-        return {s: (int((v & (src == s)).sum()) / n / 256, int((v & (src == s) & (crc > 0)).sum())) for s, n in secs.items()}
-
+    """Per (share, lam, coarse, gate, margin) of --gates: the 10% points on --sense's heads, the candidates/s past the
+    front's gates and refined, and the worst sources' false accepts/s (--out's reads)."""
     rows = list(csv.DictReader(open(a.sense)))
-    ch, snr, seed = (np.array([r[k] for r in rows]) for k in ("channel", "snr_db", "seed"))
-    lam, lh = (np.array([float(r[k]) for r in rows]) for k in ("lam", "lh"))
-
-    def points(g, thr, p=0.10):
-        out = []
-        v = (lam > 1.5 * g) & (lam + lh > thr)
+    key = np.array([(r["channel"], r["snr_db"], r["seed"]) for r in rows])
+    v = np.array([[float(r[k]) for k in COLS] for r in rows])
+    src, fv, secs = table(a.out)
+    for gates in a.gates:
+        g = tuple(float(q) for q in gates.split(","))
+        ok = passing(v, *g)
+        pts = []
         for c in F.CHANNELS:
             fail = {}
-            for s in sorted({int(x) for x in snr[ch == c]}):
-                m = (ch == c) & (snr == str(s))
-                fail[s] = 1 - len(set(seed[m & v])) / len(set(seed[m]))
-            out.append(F.crossing(fail, p))
-        return " / ".join("-" if x is None else f"{x:.2f}" for x in out)
-
-    sel, held = table(a.out), table(a.held) if a.held else None
-    for name, t in (("selection", sel), ("held-out", held)):
-        if t:
-            print(f"{name}: reads/s past the front gate (each costs a header read): " + "; ".join(
-                f"gate {g:g}: " + ", ".join(f"{s} {((t[0] == s) & (t[1] > 1.5 * g)).sum() / n:.2g}" for s, n in t[4].items()
-                                             if s in ("noise", "own", "ws625", "rec")) for g in (10, 8, 6, 5)))
-    for g in (10.0, 9.0, 8.0, 7.0, 6.0, 5.0):
-        for thr in [t for t in (next((t for t in range(8, 81) if max(v[0] for v in rates(sel, g, t).values())
-                                      <= F.FALSE_PER_S), None), front.NARROW_THR) if t is not None]:
-            w = {n: max(rates(t, g, thr).items(), key=lambda kv: kv[1][0]) for n, t in (("sel", sel), ("held", held)) if t}
-            print(f"gate {g:g} total {thr:g}: 10% {points(g, thr)}; 1% {points(g, thr, 0.01)}; " + "; ".join(
-                f"{n} worst {k} {v[0]:.2g}/s [{v[1]}]" for n, (k, v) in w.items()))
+            for s in {k[1] for k in key[key[:, 0] == c]}:
+                m = (key[:, 0] == c) & (key[:, 1] == s)
+                fail[int(s)] = 1 - len(set(key[m & ok, 2])) / len(set(key[m, 2]))
+            pts.append(f"{F.crossing(fail, 0.10):.2f}")
+        fa = {s: int((passing(fv, *g) & (src == s)).sum()) for s in secs}
+        worst = sorted(secs, key=lambda s: -fa[s] / secs[s])[:3]
+        cand = (fv[:, 0] > g[0]) & (fv[:, 1] > g[1])
+        per = {s: ((cand & (src == s)).sum() / n, (cand & (src == s) & (fv[:, 2] >= g[2])).sum() / n) for s, n in secs.items()}
+        most = max(per, key=lambda s: per[s][0])
+        print(f"{gates}: " + " / ".join(pts) + "; false " + ", ".join(f"{s} {fa[s] / secs[s]:.1e} ({fa[s]})" for s in worst)
+              + f"; read, refined/s: noise {per['noise'][0]:.3f}, {per['noise'][1]:.4f}, {most} {per[most][0]:.3f}, {per[most][1]:.4f}",
+              flush=True)
 
 
 def main():
@@ -272,9 +267,10 @@ def main():
     ap.add_argument("--seed0", type=int, default=375000)
     ap.add_argument("--sources", nargs="+")
     ap.add_argument("--seconds", type=int, default=3000, help="per source but SECONDS'")
+    ap.add_argument("--scale", type=float, default=1.0, help="of every source's length but rec")
     ap.add_argument("--rec-hours", type=float, default=40.0)
     ap.add_argument("--i0", type=int, default=200000)
-    ap.add_argument("--held", help="report: another false run's reads")
+    ap.add_argument("--gates", nargs="+", help="report: share,lam,coarse,gate,margin ...")
     ap.add_argument("--sense", help="report: a sense run's reads")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
@@ -282,7 +278,7 @@ def main():
     if a.cmd == "report":
         return cmd_report(a, None)
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    GT.book(ARM), GT.crc_ok(), front._narrow_book()  # before the fork: shared pages
+    front._narrow_words()  # before the fork: shared pages
     with Pool(a.jobs) as pool:
         dict(detect=cmd_detect, false=cmd_false, sense=cmd_sense)[a.cmd](a, pool)
 

@@ -17,7 +17,7 @@
 //   data2g-bench-rx --cwid                          (cwid::audio of a long ID: #134)
 //   data2g-bench-rx --nod N                         (nod::detect over a reply slot, N runs per case: the CPU a
 //                                                    station spends listening for a nod after each of its bursts)
-//   data2g-bench-rx --headers N                     (the floor header's and the 200 Hz head's ML reads, N runs each:
+//   data2g-bench-rx --headers N                     (the floor head's and the 200 Hz head's reads, N runs each:
 //                                                    what a front hit costs, #508)
 //   data2g-bench-rx --stream [--no-early] BURST.d2gb ...  (OFDM: the streaming Receiver in 20 ms feeds, decoded as
 //                                                    arq::Engine does, decoding while the burst arrives unless
@@ -659,26 +659,26 @@ void nod_bench(int n) {
     }
 }
 
-// front::read_floor_header and read_narrow_header on noise metrics, ms per read.
+// front::read_floor_head and read_narrow_head on noise, ms per read.
 void header_bench(int n) {
     std::mt19937_64 rng(1);
     std::normal_distribution<double> noise;
-    const auto run = [&](const char* name, int rows, auto read) {
+    std::vector<double> x(static_cast<std::size_t>(front::narrow_head_samples()));
+    const auto run = [&](const char* name, auto read) {
         std::vector<double> ms;
-        double sink = 0.0;
+        double sink = read().score;  // (its tables built)
         for (int k = 0; k < n; ++k) {
-            Mat<double> m(static_cast<std::size_t>(rows), 16);
-            for (auto& v : m.data) v = noise(rng);
+            for (auto& v : x) v = noise(rng);
             const auto t0 = std::chrono::steady_clock::now();
-            sink += read(m).margin;
+            sink += read().score;
             ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
         }
         std::sort(ms.begin(), ms.end());
-        std::printf("header %-7s p50 %.1f ms max %.1f ms over %d reads (%d threads, margin %.2f)\n", name, ms[ms.size() / 2],
-                    ms.back(), n, pool::threads(), sink / n);
+        std::printf("head %-7s p50 %.2f ms max %.2f ms over %d reads (%d threads, mean score %.2f)\n", name,
+                    ms[ms.size() / 2], ms.back(), n, pool::threads(), sink / (n + 1));
     };
-    run("floor", front::FLOOR_HDR_SYMS, front::read_floor_header);
-    run("200 Hz", front::NARROW_HDR_SYMS, front::read_narrow_header);
+    run("floor", [&] { return front::read_floor_head(x, 0, std::nullopt, 0.0); });
+    run("200 Hz", [&] { return front::read_narrow_head(x, 0, 0.0); });
 }
 
 int main(int argc, char** argv) {

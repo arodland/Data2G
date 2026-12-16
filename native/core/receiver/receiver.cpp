@@ -983,11 +983,13 @@ std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
             }
             continue;
         }
-        if (end < h.start + front::floor_head_samples()) { ++i; continue; }  // its header (a mid hit's: copy 2's)
-        const int64_t last = (h.kind == front::Kind::mid ? h.start : h.start + front::FLOOR_MID_AT) +
-                             front::floor_head_samples();
+        const int64_t last = h.start + front::floor_head_samples();  // its header (a mid hit's: the second copy's)
+        if (end < last + (h.tried ? front::FLOOR_MID_AT : 0)) { ++i; continue; }
         const auto lock = front::floor_lock(buf_, loc);
-        if (!lock && end < last) { ++i; continue; }  // (a FLOOR hit's dup copy, or a mid hit's, still arriving)
+        if (!lock && h.kind == front::Kind::floor && end < last + front::FLOOR_MID_AT) {
+            front_wait_[i++].tried = true;  // its dup copy still arriving: read again only with it
+            continue;
+        }
         take();
         if (lock && listened(*lock)) return Pending{*lock};
     }

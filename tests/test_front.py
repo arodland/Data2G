@@ -23,7 +23,7 @@ def test_floor_header_code_is_the_frozen_one():
 
     G = front.floor_code()
     assert hashlib.sha256(G.tobytes()).hexdigest() == "64235a1823a34655704b40d780b2c140bdf8f82184efd89a93070701f6006353"
-    assert (front._book()[0] == 0).all() and len(np.unique(front._book(), axis=0)) == 1 << 20
+    assert len(np.unique(front._words(), axis=0)) == 1 << front.HDR_K
 
 
 def test_narrow_header_code_is_the_frozen_one():
@@ -32,9 +32,9 @@ def test_narrow_header_code_is_the_frozen_one():
 
     A = front.narrow_code()
     assert hashlib.sha256(A.tobytes()).hexdigest() == "e48ea47638efc65166250d21249fd821d68580e3150d8f1844e25a78da165f5d"
-    B = front._narrow_book()
-    assert (B[0] == front.NARROW_LO).all() and len(np.unique(B, axis=0)) == 1 << 20
-    assert B.max() == front.NARROW_LO + front.NARROW_M - 1
+    W = front._narrow_words()
+    assert len(np.unique(W, axis=0)) == 1 << front.HDR_K
+    assert (W.min(), W.max()) == (front.NARROW_LO, front.NARROW_LO + front.NARROW_M - 1)
 
 
 def _narrow(h, snr, cfo, seed):
@@ -45,10 +45,10 @@ def _narrow(h, snr, cfo, seed):
 def test_narrow_head_reads_back(cfo):
     h = front.FloorHeader(9, 11, True, reserved=1)
     y = _narrow(h, -8.0, cfo, 21)
-    hit, = front.scan(y, narrow=True)
+    hit = max(front.scan(y, narrow=True), key=lambda k: k.lam)
     r = front.narrow_head(y, hit)
     assert r["header"] == h and abs(r["head"] - LEAD) <= front.FLOOR_GRID.T // 8 and abs(r["cfo"] - cfo) < 5
-    assert r["score"] > front.NARROW_THR
+    assert r["score"] > 2 * front.NARROW_LLR
     assert front.narrow_head(y[:LEAD + front.narrow_head_samples() - 400], hit) is None  # not whole yet
 
 
@@ -61,28 +61,31 @@ def test_narrow_head_is_centred_with_the_floor_grid():
     assert np.argmax(np.abs(np.fft.rfft(x, 2 * FS))) / 2 == pytest.approx(1487.5, abs=0.5)
 
 
-def test_narrow_head_under_its_score_or_with_a_bad_crc_is_none():
-    from dataclasses import replace
-
-    h = front.FloorHeader(9, 11, True)
+def test_narrow_head_reads_every_header_and_scores_noise_under_its_gate(monkeypatch):
+    for v in range(0, 1 << front.HDR_K, 61):
+        h = front._header(v)
+        got, score, margin = front.read_narrow_head(_narrow(h, 0.0, 0.0, v), LEAD, front.NARROW_OFFSET_HZ)
+        assert got == h and score > 2 * front.NARROW_LLR and margin > 2 * front.NARROW_MARGIN
+    noise = np.random.default_rng(1).normal(size=60 * FS)
+    T = front.FLOOR_GRID.T
+    top = max(front.read_narrow_head(noise, s, 0.0)[1] for s in range(0, len(noise) - front.narrow_head_samples(), 4 * T))
+    assert top < front.NARROW_LLR
     y = _narrow(h, 0.0, 0.0, 22)
-    hit, = front.scan(y, narrow=True)
-    over = front.narrow_head(y, hit)["score"] - front.NARROW_THR
-    assert front.narrow_head(y, replace(hit, lam=hit.lam - over + 0.1)) is not None
-    assert front.narrow_head(y, replace(hit, lam=hit.lam - over - 0.1)) is None
-    sym = front.narrow_head_symbols(h)
-    sym[-front.NARROW_HDR_SYMS:] = front._narrow_book()[front._word(h) ^ 1]  # a word whose CRC is wrong by a bit
-    y = _air(cpm.tones(front.FLOOR_GRID, sym, offset_hz=front.NARROW_OFFSET_HZ), 0.0, 0.0, 22)
-    hit, = front.scan(y, narrow=True)
-    assert front.narrow_head(y, hit) is None
+    hit, = [k for k in front.scan(y, narrow=True) if abs(k.start - LEAD) < T]
+    score = front.narrow_head(y, hit)["score"]
+    for gate, v in (("NARROW_LLR", score + 0.1), ("NARROW_MARGIN", score)):  # (no word leads by its whole score)
+        with monkeypatch.context() as m:
+            m.setattr(front, gate, v)
+            assert front.narrow_head(y, hit) is None
 
 
 def test_the_narrow_head_and_the_burst_fronts_do_not_read_as_each_other():
-    assert front.scan(_narrow(front.FloorHeader(9, 11, True), 10.0, 0.0, 23)) == []
+    y = _narrow(front.FloorHeader(9, 11, True), 10.0, 0.0, 23)
+    assert not [h for h in front.scan(y) if h.kind == "ofdm" or front.floor_lock(y, h) is not None]
     for sym in (front.floor_head_symbols(front.FloorHeader(1, 3, True)), front.floor_copy_symbols(
             front.FloorHeader(1, 3, True))):
         y = _air(front.tones_audio(front.FLOOR_GRID, sym, 1.0), 10.0, 0.0, 24)
-        assert front.scan(y, narrow=True) == []
+        assert all(front.narrow_head(y, h) is None for h in front.scan(y, narrow=True))
 
 
 def test_streaming_receiver_reads_a_narrow_head_and_the_burst_after_it():
@@ -109,15 +112,69 @@ def test_floor_header_bits_round_trip():
         assert front.FloorHeader.from_bits(h.bits()) == h
 
 
-def test_floor_header_reads_clean_and_rejects_noise():
+def _head(h, snr, seed, cfo=0.0):
+    """A floor head alone (its second copy too, if it says dup), starting at LEAD."""
     g = front.FLOOR_GRID
-    h = front.FloorHeader(3, 5, True)
-    E = np.full((front.FLOOR_HDR_SYMS, g.m), 0.01)
-    E[np.arange(front.FLOOR_HDR_SYMS), front.floor_header_tones(h)] = 1.0
-    assert front.read_floor_header(np.log(E))[0] == h
-    rng = np.random.default_rng(1)
-    passed = sum(front.read_floor_header(rng.exponential(size=E.shape))[0] is not None for _ in range(64))
-    assert passed <= 3  # CRC-8: 1 in 256
+    x = front.tones_audio(g, front.floor_head_symbols(h), 1.0)
+    if h.dup:
+        x = np.concatenate([x, np.zeros(front.FLOOR_MID_AT - len(x)), front.tones_audio(g, front.floor_copy_symbols(h), 1.0)])
+    return _air(x, snr, cfo, seed)
+
+
+def test_floor_head_reads_every_known_header_and_scores_noise_under_the_gates():
+    sent = [front.FloorHeader.from_bits((v >> np.arange(11, -1, -1) & 1).astype(np.uint8)) for v in range(1 << front.HDR_K)]
+    sent = [h for h in sent if front.known(h)]
+    assert len(sent) == len(front.FLOOR_MODES) * (cpm.MAX_DATA + 1) * 2 + 2 * (len(front.CONNECT_GRIDS) << cpm.CONNECT_HASH_BITS)
+    for i, h in enumerate(sent[::17]):
+        got, score = front.read_floor_head(_head(h, 0.0, i), LEAD, None, 0.0)
+        assert got == h and score > 2 * front.FLOOR_LLR
+    noise = np.random.default_rng(1).normal(size=60 * FS)
+    T = front.FLOOR_GRID.T
+    top = max(front.read_floor_head(noise, s, None, 0.0)[1] for s in range(0, len(noise) - front.floor_head_samples(), 4 * T))
+    assert top < front.PRIME_THR < front.FLOOR_LLR
+
+
+@pytest.mark.parametrize("h", [front.FloorHeader(14, 1, False), front.FloorHeader(12, 8, True), front.FloorHeader(2, 12, False),
+                               front.FloorHeader(1, 3, True, version=1), front.FloorHeader(1, 3, False, reserved=1)])
+def test_a_newer_stations_header_locks_nothing(h):
+    """Read strong and weak: it must not be taken for the known header nearest it."""
+    assert not front.known(h)
+    for snr in (10.0, -8.0, -12.0):
+        for seed in range(4):
+            y = _head(h, snr, seed)
+            hits = [k for k in front.scan(y) if k.kind in ("floor", "mid")]
+            assert hits and all(front.floor_lock(y, k) is None for k in hits)
+
+
+def test_a_weak_head_locks_below_the_old_front_gate():
+    """At -16 dB some heads' fronts fall short of the gate they once had to clear alone (share 0.092, LLR 10), and
+    the head read whole finds them."""
+    h = front.FloorHeader(1, 0, False)
+    won = 0
+    for seed in range(60):
+        y = _head(h, -16.0, seed)
+        for k in front.scan(y, 0, LEAD + FS):
+            lock = front.floor_lock(y, k) if k.kind == "floor" else None
+            if lock is not None:
+                assert abs(lock["head"] - LEAD) <= front.FLOOR_GRID.T // 4 and lock["n_data"] == 0
+                won += k.score <= 0.092 or k.lam <= 10.0
+    assert won >= 3
+
+
+@pytest.mark.python_only("it spies on front.floor_lock, which the C++ receiver never calls")
+def test_a_stream_reads_a_waiting_front_only_when_there_is_more_to_read(monkeypatch):
+    """A front on noise: its own copy once, then both once the second could be in, not on every feed between."""
+    calls = []
+    lock = front.floor_lock
+    monkeypatch.setattr(front, "floor_lock", lambda x, hit, *a: calls.append(hit) or lock(x, hit, *a))
+    x = front.tones_audio(front.FLOOR_GRID, front.FLOOR, 1.0)  # no header after it
+    y = np.concatenate([np.zeros(FS), x, np.zeros(6 * FS)])
+    y = hfchannel.awgn(y, -3.0, seed=5, s_power=1.0)
+    rx = receiver.Receiver(modem.Accept.of(), cpm_grids=tuple(cpm.GRIDS))
+    for i in range(0, len(y), 160):
+        assert not [k for k, _ in rx.feed(y[i:i + 160]) if k == "burst"]
+    ours = [h for h in calls if h.kind == "floor" and h.lam > 20]
+    assert [h.tried for h in ours] == [False, True]
 
 
 def test_floor_copy_rows_fit_every_grid():
@@ -138,7 +195,8 @@ def test_scan_finds_and_names_each_family_front(i):
 
 def test_scan_on_noise_is_quiet():
     hits = front.scan(np.random.default_rng(2).normal(size=120 * FS))
-    assert len(hits) <= 4  # 10 templates at 0.002-0.003 reads/s each: ~3 expected in 120 s
+    assert sum(h.kind == "ofdm" for h in hits) <= 4  # 8 templates at 0.0026 reads/s each: 2.5 expected in 120 s
+    assert sum(h.kind != "ofdm" for h in hits) <= 60  # 0.23/s: 28 expected
 
 
 @pytest.mark.parametrize("mode", ["ack-1f", "n10-ack-4f", "n4-ack-2f", "qpsk-r1/2"])

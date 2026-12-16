@@ -77,17 +77,18 @@ void bind_front(py::module_& m) {
         const auto t = front::floor_header_tones(header_of(mode, n_data, dup, version, reserved));
         return np<std::uint8_t>(std::span<const std::uint8_t>(t));
     }, py::arg("mode"), py::arg("n_data"), py::arg("dup"), py::arg("version") = 0, py::arg("reserved") = 0);
-    f.def("read_floor_header", [](const In<double>& metric) {
-        const auto r = front::read_floor_header(mat(metric));
-        return py::make_tuple(header_obj(r.header), r.margin);
+    f.def("read_floor_head", [](const In<double>& x, std::optional<std::int64_t> s1, std::optional<std::int64_t> s2,
+                                double cfo) {
+        const auto r = front::read_floor_head(view(x), s1, s2, cfo);
+        return py::make_tuple(header_obj(r.header), r.score);
     });
     f.def("narrow_header_tones", [](int mode, int n_data, bool dup, int version, int reserved) {
         const auto t = front::narrow_header_tones(header_of(mode, n_data, dup, version, reserved));
         return np<std::uint8_t>(std::span<const std::uint8_t>(t));
     }, py::arg("mode"), py::arg("n_data"), py::arg("dup"), py::arg("version") = 0, py::arg("reserved") = 0);
-    f.def("read_narrow_header", [](const In<double>& metric) {
-        const auto r = front::read_narrow_header(mat(metric));
-        return py::make_tuple(header_obj(r.header), r.margin);
+    f.def("read_narrow_head", [](const In<double>& x, std::int64_t s, double cfo) {
+        const auto r = front::read_narrow_head(view(x), s, cfo);
+        return py::make_tuple(header_obj(r.header), r.score, r.margin);
     });
     f.def("narrow_head", [](const In<double>& x, const py::dict& hit) {
         return narrow_obj(front::narrow_head(view(x), hit_of(hit)));

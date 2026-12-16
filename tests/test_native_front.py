@@ -1,5 +1,5 @@
 """native/core/front against data2g/front.py (#375): the floor header (every
-12-bit value's CRC and tones, ML reads of noisy and random metrics), the
+12-bit value's CRC and tones, reads of one and both copies), the
 detector's stages (lam, refine) and scan over fronts at fractional starts and
 CFOs in noise, and the primed floor score."""
 
@@ -35,42 +35,35 @@ def test_header_tables(native):
                                                                              ("w", "n10", "n4", "w48")]
 
 
-def _same_read(a, b):
-    h, m = b
-    assert a[0] == (None if h is None else (h.mode, h.n_data, h.dup, h.version, h.reserved))
-    assert a[1] == pytest.approx(m, rel=1e-9, abs=1e-9)
-
-
-def test_read_floor_header(native):
-    g = F.FLOOR_GRID
-    rng = np.random.default_rng(3)
-    for i in range(6):
-        h = F.FloorHeader(i % 9, (5 * i) % 16, bool(i & 1))
-        t = F.floor_header_tones(h)
-        E = rng.exponential(1.0, (F.FLOOR_HDR_SYMS, g.m))
-        E[np.arange(F.FLOOR_HDR_SYMS), t] += rng.exponential(1.5 + i, F.FLOOR_HDR_SYMS)  # weak to clean
-        M = cpm.tone_metric(g, E, "lock")
-        _same_read(native.front.read_floor_header(M), F.read_floor_header(M))
-    for _ in range(3):  # noise: the ML word mostly fails its CRC
-        M = rng.normal(size=(F.FLOOR_HDR_SYMS, g.m))
-        _same_read(native.front.read_floor_header(M), F.read_floor_header(M))
+def test_read_floor_head(native):
+    g, mid = F.FLOOR_GRID, 2000 + F.FLOOR_MID_AT
+    for i, snr in enumerate((-18.0, -15.0, -12.0, -6.0, 5.0)):  # noise wins to clean
+        for h in (F.FloorHeader(i, 2 * i, True), F.FloorHeader(14, i, False)):  # (mode 14: not known)
+            y = np.zeros(mid + F.floor_head_samples() + 500)
+            for s, sym in ((2000, F.floor_head_symbols(h)), (mid, F.floor_copy_symbols(h))):
+                y[s:s + F.floor_head_samples()] = F.tones_audio(g, sym, 1.0)
+            y = hfchannel.awgn(y, snr, seed=i, s_power=0.5)
+            for s1, s2 in ((2000, None), (None, mid), (2000, mid), (2040, None)):
+                got, score = native.front.read_floor_head(y, s1, s2, 1.5)
+                want, sc = F.read_floor_head(y, s1, s2, 1.5)
+                assert got == (None if want is None else (want.mode, want.n_data, want.dup, want.version, want.reserved))
+                assert score == pytest.approx(sc, rel=1e-9, abs=1e-9)
 
 
 def test_narrow_header(native):
-    """The 200 Hz head (#508): every header's tones, and ML reads weak to clean and on noise."""
+    """The 200 Hz head (#508): every header's tones, and reads on noise to clean."""
     for v in range(0, 1 << F.HDR_K, 7):
         h = _hdr(v)
         np.testing.assert_array_equal(native.front.narrow_header_tones(h.mode, h.n_data, h.dup, h.version, h.reserved),
                                       F.narrow_header_tones(h))
-    rng = np.random.default_rng(5)
-    for i in range(6):
-        E = rng.exponential(1.0, (F.NARROW_HDR_SYMS, F.FLOOR_GRID.m))
-        E[np.arange(F.NARROW_HDR_SYMS), F.narrow_header_tones(_hdr(611 * i))] += rng.exponential(1.0 + i, F.NARROW_HDR_SYMS)
-        M = cpm.tone_metric(F.FLOOR_GRID, E, "lock")
-        _same_read(native.front.read_narrow_header(M), F.read_narrow_header(M))
-    for _ in range(3):
-        M = rng.normal(size=(F.NARROW_HDR_SYMS, F.FLOOR_GRID.m))
-        _same_read(native.front.read_narrow_header(M), F.read_narrow_header(M))
+    for i, snr in enumerate((-18.0, -15.0, -12.0, 0.0)):
+        x = np.concatenate([np.zeros(2000), F.narrow_head_audio(_hdr(611 * i), 1.0), np.zeros(500)])
+        y = hfchannel.awgn(x, snr, seed=i, s_power=0.5)
+        for s in (2000, 2040, 100):
+            got, score, margin = native.front.read_narrow_head(y, s, 11.0)
+            h, sc, m = F.read_narrow_head(y, s, 11.0)
+            assert got == (h.mode, h.n_data, h.dup, h.version, h.reserved)
+            assert (score, margin) == pytest.approx((sc, m), rel=1e-9, abs=1e-9)
 
 
 def _same_narrow(a, b):

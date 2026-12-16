@@ -88,11 +88,11 @@ Per template, on one decimated tone-energy spectrogram per grid:
    pattern, T / 4 hops, quarter-bin CFO, whole bins to +-150 Hz). The
    thresholds below give 0.002-0.003 reads/s on white noise:
    - `F*`: 0.178.
-   - `C`: 0.092.
-   - `C'`: 0.091.
+   - `C`: 0.092 (0.078 since section 7a, where the header's read is the gate).
+   - `C'`: 0.091 (likewise).
 2. Second stage, needed: the pattern's tone LLRs (`cpm.tone_llr`) summed
    at the coarse placement, over 10 (scaled by length for shorter
-   patterns).
+   patterns; `C` and `C'` 6 since section 7a).
    - Without it, other modes' FSK data on the same tones cleared stage 1
      116-146 times a second per pattern. A hard-decided row is a share of
      1 or 0, so 3 coincidences of 16 pass.
@@ -105,10 +105,11 @@ Per template, on one decimated tone-energy spectrogram per grid:
    when the OFDM receiver used it directly, hence the preamble refine in
    section 4.
 
-`N` is one more template on the floor grid's spectrogram: share threshold
-0.079, second stage 8 scaled by its length (12). It is longer than
-the others, so a stream scans it further behind its newest sample (25
-symbols, not 17), and the burst fronts are found as early as before.
+`N` is one more template on the floor grid's spectrogram. Its gates are
+loose (share 0.068, second stage 4 scaled by its length), as `C`'s are
+since section 7a. It is longer than the others, so a stream scans it
+further behind its newest sample (25 symbols, not 17), and the burst fronts
+are found as early as before.
 
 A hit on a reserved pattern is logged as "unknown waveform" and holds BUSY
 by energy; no header is read.
@@ -161,8 +162,10 @@ Floor header, 12 info bits + CRC-8 on 24 symbols of the 16-tone grid:
 | 1 | reserved, 0 |
 
 - The code is a fixed binary linear code of 20 bits on 96 bits (Gray onto
-  24 tones). It is read by exhaustive symbol-wise ML over 2^20 words, then
-  the CRC checked.
+  24 tones). It is read with its front, over the 2^12 words whose CRC is
+  right (section 7a). Until 2026-12-15 it was read alone, by exhaustive
+  symbol-wise ML over 2^20 words, then the CRC checked; the numbers here
+  are that read's.
   - That matched the random-codebook bound exactly (-15.3 / -8.4 / -12.0
     / -12.6).
   - Polar SCL lost 0.5-1.5 dB to bit LLRs on 16 tones.
@@ -226,36 +229,35 @@ symbols of the same 7 tones (1.28 s). 2.24 s in all.
   bits' entries in column j of a 20 x 32 table of 0..6. The table is
   `codes_data/narrow_header_code.npy`, a seeded draw and on-air format. It
   is level with a random codebook (`scripts/front200_code.py`: within 0.04
-  dB at the 10% points). Read by exhaustive ML, as the floor header.
-- A read is accepted when `N`'s tone LLRs plus the header's clear 28
-  (`NARROW_THR`), then on the CRC. FSK data in the head's own band is what
-  sets it: the second stage alone let 6e-5 false accepts/s through. The
-  alternatives (a stricter front gate, a margin on the ML read) cost up to
-  1 dB more on fading (`scripts/front200_gate.py`).
+  dB at the 10% points).
+- It is read whole, as the floor head is (section 7a): `N`'s 24 symbols and
+  the header's 32 summed for each of the 4096 words whose CRC is right, at
+  the placement found, then over 16 (`NARROW_COARSE_LLR`) again where they
+  fit best. The best word must score 36 (`NARROW_LLR`) and lead the next by
+  12 (`NARROW_MARGIN`).
+- The margin is there for FSK data on the head's own tones. Such data
+  scores up to 47 by chance matches, where noise reached 32 in 155 h. But
+  it leads the next word by a median 5, and a real head of the same score
+  by 17. Without the margin the score gate would have to be 40, which costs
+  0.1 dB on AWGN and 0.1 to 0.35 on MPG.
 - The receiver logs a read and keeps it (`Receiver.narrow_head`). It holds
   nothing yet: BUSY goes by energy until #507's hold rule.
 
-Measured (2026-12-16):
+Measured (2026-12-16, `scripts/front200_rx.py`):
 
-- Streamed through `Receiver` (`scripts/front200_rx.py detect`, native), 10%
-  points: -16.3 / -8.0 / -12.4 / -13.7 (400 trials a point, seeds
-  375000..375399; the floor header read alone, the same seeds: -15.6 / -8.4
-  / -12.1 / -12.8), and -16.3 / -8.0 / -12.1 / -14.0 on 1000 fresh ones
-  (376000..376999).
-- False accepts (`front200_rx.py false`, scanned in the receiver's 0.25 s
-  steps), as reads x 2^-8: at most 4.9e-6/s on any source (6.25 Hz FSK),
-  2.6e-6/s on 139536 s of recordings, against the 1e-5/s target.
-- The thresholds were (10, 34) from `scripts/front200_gate.py`, which scores
-  every hop; a scan step passes only its best candidate, so they had room.
-  (8, 28) gains 0.30 / 0.49 / 0.47 / 0.59 dB over them (1000 trials, the
-  fresh seeds). (7, 30) gains 0.34 / 0.53 / 0.71 / 0.72 but sits on the
-  target. The total alone gives 0.04 dB, 0.23 on MPG: the front gate binds.
+- Streamed through `Receiver`, native, 10% points: -16.3 / -8.1 / -12.9 /
+  -14.0 (400 trials a point, seeds 375000..375399; the floor header read
+  over 2^20 words, the same seeds: -15.6 / -8.4 / -12.1 / -12.8), and -16.3
+  / -8.0 / -12.8 / -14.2 on 1000 others (376000..376999).
+- False accepts, counted, not estimated: 4.5e-6/s on 6.25 Hz FSK at 20 dB
+  (5 in 1105920 s), none on random data on the head's own tones (1117440
+  s), noise (558720 s) or 815094 s of recordings. The target is 1e-5/s.
 - Pi (minstrel: Raspberry Pi Compute Module 4 Rev 1.1, `data2g-bench-rx
-  --threads 2`, without and with the 200 Hz head):
-  - Listening on noise, all bands, 25 alternating runs of 60 s: median 1.66%
-    and 1.71% of a core, worst feed 11.9 and 12.0 ms (medians).
-  - One header read (`--headers`, best of 6 rounds): 66.9 ms on 1 thread,
-    33.5 ms on 2. The floor header's is 48.3 and 24.2 ms.
+  --threads 2`, without and with the 200 Hz head, both with section 7a's
+  read):
+  - Listening on noise, all bands, 25 alternating runs of 60 s: median 1.82%
+    and 1.91% of a core, worst feed 12.0 and 17.5 ms.
+  - One read of the head (`--headers`): 1.7 ms. The floor head's is 1.2 ms.
 
 ## 6. Extensibility
 
@@ -294,6 +296,48 @@ Stays, unchanged unless measured otherwise:
 Open: `modem.find_copy` (an OFDM burst found from its pilots and header
 copy once its head has faded). Without it, a burst whose front fades is
 lost. Keep or drop by its own measurement.
+
+## 7a. Reading the floor head whole (2026-12-15)
+
+TLDR: the receiver scores a floor front and its header together, over the 4096 words whose CRC is right, and gates on that one score. The read is far cheaper, and a head is found 0.1 to 1.3 dB lower. Sessions carry no more data for it, because the control codeword fails first. No change on air.
+
+Before, a front had to clear its own gates (share 0.092, LLR 10), then the best of the header code's 2^20 words had to pass its CRC-8. Now (`front.read_floor_head`):
+
+- The front's gates are loose (0.078 and 6) and only pick what is worth reading.
+- The tone LLRs of the front's 16 symbols and the header's 24 are summed for each word. The best word must score 29 (`FLOOR_LLR`), or 18 in an expected reply's window (`PRIME_THR`).
+- The head is first read where the coarse search put it. Only over 16 (`COARSE_LLR`) is the placement refined, on the word's 40 symbols, and the head read again (`front.fit_floor_head`). Refining every candidate first took 15 to 18 ms each on a Pi 4 and raised idle listening by a quarter.
+- All 4096 words compete, then the winner must be a header this version sends. A newer station's header wins as itself and locks nothing: 1 of 6000 was misread, at mpp -18 dB.
+- A dup burst's second copy adds its own 40 symbols.
+- A stream reads a front's own copy once, then both copies when the second could be in. Before, it read again on every hop in between.
+
+Measured:
+
+- False locks: none from noise (100 h) or other modes' signals (80 h); the top scores were 25.7 and 22.6 (`scripts/floor_lock_study.py`). None in `front_rx_study hold` (160 sources a kind).
+- Streamed, blind (`front_rx_study valid`, 300 a cell, average power, 10% points), header received | control decoded, before -> now:
+
+  | | awgn | mpg | mps | mpa | mpp | mpd |
+  |---|---|---|---|---|---|---|
+  | fsk16r25-r1/2, header | -14.7 -> -15.7 | -7.6 -> -8.4 | -10.2 -> -10.6 | -10.0 -> -10.7 | -10.9 -> -12.2 | -12.4 -> -13.1 |
+  | fsk16r25-r1/2, control | -12.6 -> -12.6 | -4.6 -> -4.8 | -7.0 -> -7.4 | -8.0 -> -8.2 | -9.0 -> -9.1 | -8.9 -> -8.9 |
+  | fsk8w50-r1/2, header | -14.6 -> -15.4 | -6.7 -> -7.4 | -10.1 -> -10.2 | -10.2 -> -10.8 | -11.1 -> -12.2 | -12.0 -> -12.6 |
+  | fsk8w50-r1/2, control | -13.7 -> -13.7 | -5.4 -> -5.8 | -7.6 -> -7.6 | -8.4 -> -8.6 | -9.8 -> -10.0 | -9.4 -> -9.5 |
+
+- Sessions (paired loss study, PEP 5, `shift+cpm`, 64 seeds x 600 s, seeds 2700..2763, with looser gates than these: 2 for the front's LLR, 27.5 for the lock): floor bursts missed 1016 -> 819 of about 11000. Throughput: mpg -16 +3.4% (SE 8.3), -14 -5.2 (2.5), -12 +1.1 (1.9), -10 +0.3 (0.4), mpp -16 +0.1 (1.3), mps -16 +1.3 (3.4). Replies already have a primed slot, and short ones go as nods.
+- Headroom left: a coherent score on top gained another 0 to 0.6 dB of lock. The control codeword has to improve before any of this shows.
+
+- Raspberry Pi Compute Module 4 Rev 1.1 (2026-12-16, schedutil, generic aarch64 build). Reads are the best of 3 runs on 1 thread; listening is the median of 10 alternating rounds of 60 s of noise (`data2g-bench-rx --threads 4 --listen 60 --engine`, and `--expect 1`: a reply expected every 8 s):
+
+  | | Before | Now |
+  |---|---|---|
+  | A front that isn't a head: read by its own copy, then by both | 97 ms | 4.4 ms |
+  | An expected reply's window (`prime_lock`) | 233 ms | 29 ms |
+  | Listening, idle | 1.76% of a core | 1.88% |
+  | Listening, replies expected | 3.12% | 2.19% |
+  | Slowest 20 ms feed, replies expected | 125 ms | 31 ms |
+
+  Part of the window's gain is separate from the new read, and in C++ only. The window is searched at many start
+  times, and starts a whole symbol apart cover nearly the same symbols. Each symbol's FFT is now done once and
+  reused, not redone for every start.
 
 ## 8. Versions
 

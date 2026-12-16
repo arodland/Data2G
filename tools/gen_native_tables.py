@@ -628,10 +628,10 @@ def front_hpp() -> str:
     out = [HEADER.format(src="data2g/front.py"),
            "#pragma once\n\n#include <array>\n#include <cstdint>\n#include <string_view>\n\n"
            '#include "tables/cpm.hpp"\n\nnamespace data2g::front {\n\n']
-    for name in ("REACH_HZ", "LAMBDA_THR", "FLOOR_MID_AT", "FLOOR_HDR_SYMS", "HDR_K", "HDR_CRC", "CRC8_POLY",
+    for name in ("REACH_HZ", "LAMBDA_THR", "FLOOR_LAMBDA_THR", "FLOOR_LLR", "COARSE_LLR", "FLOOR_MID_AT", "FLOOR_HDR_SYMS", "HDR_K", "HDR_CRC", "CRC8_POLY",
                  "CRC8_INIT", "MODE_CONNECT", "VERSION", "PRIME_TOP", "PRIME_THR", "NARROW_LO", "NARROW_M",
-                 "NARROW_HDR_SYMS", "NARROW_OFFSET_HZ",
-                 "NARROW_LAMBDA_THR", "NARROW_THR"):
+                 "NARROW_HDR_SYMS", "NARROW_OFFSET_HZ", "NARROW_LAMBDA_THR", "NARROW_LLR", "NARROW_MARGIN",
+                 "NARROW_COARSE_LLR"):
         v = getattr(F, name)
         out.append(f"inline constexpr {'double' if isinstance(v, float) else 'int'} {name} = {cxx(v)};\n")
     out.append("".join(f"inline constexpr double THRESHOLD_{k_.upper()} = {cxx(v)};\n" for k_, v in F.THRESHOLD.items()))
