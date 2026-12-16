@@ -48,8 +48,8 @@ def shift_counts(tmpl: np.ndarray, seq: np.ndarray, skip_zero: bool) -> np.ndarr
 def scores(p: np.ndarray) -> dict:
     """name -> per-shift coincidence shares (the detector's mean share on a clean signal)."""
     return {"self": shift_counts(p, p, True) / N, "on_floor": shift_counts(p, FLOOR, False) / N,
-            "on_mid": shift_counts(p, FLOOR_MID, False) / N, "floor_on": shift_counts(FLOOR, p, False) / N,
-            "mid_on": shift_counts(FLOOR_MID, p, False) / N}
+            "on_mid": shift_counts(p, FLOOR_MID, False) / N, "floor_on": shift_counts(FLOOR, p, False) / len(FLOOR),
+            "mid_on": shift_counts(FLOOR_MID, p, False) / len(FLOOR_MID)}
 
 
 NO_RUNS = False  # --no-runs: no tone twice in a row (a repeat matches slow-symbol data: front200_study's ws625)
@@ -64,8 +64,8 @@ def cost(p: np.ndarray) -> tuple:
 
 
 def anneal(args):
-    global NO_RUNS, M8, LO
-    seed, seconds, NO_RUNS, M8, LO = args
+    global NO_RUNS, M8, LO, N
+    seed, seconds, NO_RUNS, M8, LO, N = args
     rng = np.random.default_rng(seed)
     best = None
     t_end = time.time() + seconds
@@ -89,23 +89,27 @@ def anneal(args):
 
 
 def main():
+    global N
     ap = argparse.ArgumentParser()
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--seconds", type=float, default=120.0)
     ap.add_argument("--seed0", type=int, default=200_000)
     ap.add_argument("--no-runs", action="store_true", help="no tone twice in a row")
     ap.add_argument("--tones", type=int, default=M8, help="tones used, centred in the floor grid's 16")
+    ap.add_argument("--symbols", type=int, default=N)
     a = ap.parse_args()
     with Pool(a.workers) as pool:
-        res = pool.map(anneal, [(a.seed0 + k, a.seconds, a.no_runs, a.tones, (16 - a.tones) // 2) for k in range(a.workers)])
+        res = pool.map(anneal, [(a.seed0 + k, a.seconds, a.no_runs, a.tones, (16 - a.tones) // 2, a.symbols)
+                                for k in range(a.workers)])
+    N = a.symbols
     res.sort()
     for c, p in res:
         print(c, tuple(p))
     c, p = res[0]
     print("\nbest:", tuple(p), "cost", c)
     for k, v in scores(np.asarray(p)).items():
-        print(f"  {k:9s} worst {int(round(v.max() * N))} of {N}")
-    print("  FLOOR on itself (reference):", int(shift_counts(FLOOR, FLOOR, True).max()), "of", N)
+        print(f"  {k:9s} worst share {v.max():.3f}")
+    print("  FLOOR on itself (reference):", int(shift_counts(FLOOR, FLOOR, True).max()), "of", len(FLOOR))
 
 
 if __name__ == "__main__":

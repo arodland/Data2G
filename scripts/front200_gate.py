@@ -1,0 +1,252 @@
+"""How a 200 Hz head (#508) should accept a read: fewest false accepts on
+in-band FSK data for the least sensitivity.
+
+Every read is recorded with its statistics, and the acceptance rules are
+applied afterwards to the same records:
+  lf      the front's second stage (front.lam: its tone LLRs at the coarse
+          placement, as front.scan scores it)
+  lh      the decoded header's tone LLRs (cpm.tone_llr at the ML word's tones)
+  margin  the ML word's metric over the runner-up's (read_floor_header's)
+  crc     the ML word passes CRC-8
+Rules (each also needs the CRC):
+  lf>t        the second stage alone, t scaled by the front's length / 16
+              (front.scan's LAMBDA_THR * n / 16)
+  tot>T       lf over 10 (scaled), then lf + lh over T: the front and header's
+              evidence together, as priming's PRIME_THR does
+  mar>M       lf over 10 (scaled), then the header's ML margin over M
+
+The header is a random codebook (2^20 words of HDR symbols, uniform over the
+head's tones, seeded per arm), read by exhaustive ML on cpm.tone_metric: a
+stand-in for a real code (on 16 and 8 tones the floor header's real code
+matched the random-codebook bound). Word index = 12 info bits + CRC-8.
+
+Arms (heads of 2.24 s, 56 symbols, on the floor grid's tones, 25 Hz, 40 ms):
+  p6x16+h40   #508's: 16 symbols on tones 5..10, a 40-symbol header
+  p6x24+h32   24 symbols on tones 5..10, a 32-symbol header
+  p7x16+h40   16 symbols on tones 4..10 (7 tones), a 40-symbol header
+
+    python -m scripts.front200_gate --out runs/front200_gate
+"""
+
+from data2g import threads  # noqa: E402
+
+threads.limit(1)
+
+import argparse
+import csv
+from functools import lru_cache
+from multiprocessing import Pool
+from pathlib import Path
+
+import numpy as np
+
+import data2g
+from data2g import cpm, front, hfchannel, interference
+from data2g.config import FS
+from scripts import front_floor as F
+
+G = F.front_grid(16, 25.0)  # the floor grid's tones (f0 1300 Hz, as c16r25)
+K = front.HDR_K + front.HDR_CRC  # 20
+# scripts/front200_search.py --no-runs: (pattern, lowest tone, tones, header symbols)
+ARMS = {
+    "p6x16+h40": ((7, 6, 9, 8, 5, 7, 5, 8, 9, 7, 8, 10, 6, 5, 10, 6), 5, 6, 40),
+    "p6x24+h32": ((9, 6, 8, 9, 8, 7, 10, 7, 10, 6, 8, 7, 5, 10, 5, 6, 7, 5, 10, 9, 5, 8, 6, 9), 5, 6, 32),
+    "p7x16+h40": ((5, 8, 5, 4, 10, 6, 8, 7, 10, 5, 9, 4, 6, 7, 4, 9), 4, 7, 40),
+}
+LF_MIN = 6.0  # reads recorded in full (header read) from this second-stage score, scaled by length / 16
+CHUNK = 1 << 16
+
+
+@lru_cache(maxsize=1)
+def crc_ok() -> np.ndarray:
+    """(2^20,) bool: word index i (12 info bits, then CRC-8) passes its CRC."""
+    i = np.arange(1 << K)
+    info = i >> front.HDR_CRC
+    bits = ((info[:, None] >> np.arange(front.HDR_K - 1, -1, -1)) & 1).astype(np.uint8)
+    reg = np.full(len(i), front.CRC8_INIT, np.int64)
+    for b in bits.T:
+        fb = ((reg >> 7) & 1) ^ b
+        reg = ((reg << 1) & 0xFF) ^ np.where(fb == 1, front.CRC8_POLY, 0)
+    return reg == (i & 0xFF)
+
+
+@lru_cache(maxsize=1)
+def book(arm: str) -> np.ndarray:
+    """(2^20, nh) uint16 flat indices (tone + m * symbol) of the arm's random codebook."""
+    _, _, m, nh = ARMS[arm]
+    rng = np.random.default_rng([508, m, nh])
+    b = rng.integers(0, m, (1 << K, nh), dtype=np.uint16)
+    return b + (m * np.arange(nh, dtype=np.uint16))[None]
+
+
+def ml_read(arm: str, metric: np.ndarray) -> tuple[int, float]:
+    """(nh, m) tone metrics -> (ML word index, its score over the runner-up's)."""
+    bk = book(arm)
+    flat = metric.astype(np.float32).ravel()
+    v1, v2, i1 = -np.inf, -np.inf, -1
+    for c in range(0, 1 << K, CHUNK):
+        s = flat[bk[c:c + CHUNK]].sum(axis=1)
+        j = int(np.argmax(s))
+        a = float(s[j])
+        s[j] = -np.inf
+        b = float(s.max())
+        if a > v1:
+            v1, v2, i1 = a, max(v1, b), c + j
+        else:
+            v2 = max(v2, a)
+    return i1, v1 - v2
+
+
+def header_stats(arm: str, x: np.ndarray, s0: int, f: float) -> tuple[int, float, float]:
+    """At a refined placement: (ML word index, lh, margin)."""
+    pat, lo, m, nh = ARMS[arm]
+    n = len(pat)
+    E = cpm._energies(G, x, s0 + n * G.T, nh, f)
+    metric = cpm.tone_metric(G, E, "lock")[:, lo:lo + m]
+    idx, margin = ml_read(arm, metric)
+    tones = ((book(arm)[idx] - m * np.arange(nh)).astype(int)) + lo
+    lh = float(cpm.tone_llr(G, E)[np.arange(nh), tones].sum())
+    return idx, lh, margin
+
+
+def trial(args):
+    """One true head -> its record: found (placed, over the share threshold), lf, lh, margin, ok."""
+    arm, thr, chan, snr, seed = args
+    pat, lo, m, nh = ARMS[arm]
+    pat = np.asarray(pat)
+    n = len(pat)
+    rng = np.random.default_rng(seed)
+    lead = int(rng.uniform(0.3, 1.0) * FS)
+    info = int(rng.integers(0, 1 << front.HDR_K))
+    w = int(np.flatnonzero(crc_ok()[info << front.HDR_CRC:(info + 1) << front.HDR_CRC])[0]) + (info << front.HDR_CRC)
+    hdr = (book(arm)[w] - m * np.arange(nh)).astype(int) + lo
+    sym = np.concatenate([pat, hdr, rng.integers(lo, lo + m, int(F.BODY_S * G.rate))])
+    y, cfo = F._channel(cpm.tones(G, sym), lead, chan, snr, seed, rng)
+    a0 = lead - G.T
+    score, s0, f = F.front_detect(G, pat, y[a0:lead + (n + 1) * G.T])
+    s0 += a0
+    if not (abs(s0 - lead) <= G.T // 2 and abs(f - cfo) <= G.rate / 2) or score < thr:
+        return dict(found=0, lf=0.0, lh=0.0, margin=0.0, ok=0)
+    lf = front.lam(G, pat, y, s0, f)
+    s1, f1 = F.refine(G, pat, y, s0, f)
+    idx, lh, margin = header_stats(arm, y, s1, f1)
+    return dict(found=1, lf=lf, lh=lh, margin=margin, ok=int(idx == w))
+
+
+# --- false reads ---------------------------------------------------------------------------------------------------
+
+def source(src: str, i: int, arm: str) -> np.ndarray:
+    pat, lo, m, nh = ARMS[arm]
+    rng = np.random.default_rng([508, i, sum(map(ord, src))])
+    n = 10 * FS
+    if src == "noise":
+        return rng.normal(size=n)
+    if src in interference.PRESETS:
+        return rng.normal(size=n) + interference.Interference(interference.PRESETS[src], i, 100.0).render(0.0, n, 1.0)
+    if src == "own":  # random data on the head's own tones, 20 dB
+        return hfchannel.awgn(cpm.tones(G, rng.integers(lo, lo + m, n // G.T)), 20.0, seed=i)
+    if src == "ws625":  # 16 tones 6.25 Hz apart, 160 ms: WS-200's data grid, 20 dB
+        g = cpm.Grid("w16r6", 16, 6.25)
+        return hfchannel.awgn(cpm.tones(g, rng.integers(0, 16, n // g.T)), 20.0, seed=i)
+    if src.startswith("data:"):
+        g = cpm.GRIDS[src[5:]]
+        return hfchannel.awgn(cpm.tones(g, rng.integers(0, g.m, n // g.T)), 20.0, seed=i)
+    if src == "heads:c16":  # floor heads with random headers and data, 20 dB
+        parts, tot = [], 0
+        while tot < n:
+            sym = np.concatenate([front.FLOOR, rng.integers(0, 16, 24 + 60)])
+            parts.append(cpm.tones(G, sym))
+            tot += len(parts[-1])
+        return hfchannel.awgn(np.concatenate(parts)[:n], 20.0, seed=i)
+    raise ValueError(src)
+
+
+def false_chunk(args):
+    """(arm, threshold, source, index) -> a record per read (per T / 4 hop over the share threshold, its best CFO's
+    second stage; front_false's rule), header read when lf is over LF_MIN."""
+    arm, thr, src, i = args
+    pat, lo, m, nh = ARMS[arm]
+    pat = np.asarray(pat)
+    n = len(pat)
+    x = source(src, i, arm)
+    extra = int(np.ceil(front.REACH_HZ / G.rate))
+    best = {}
+    for off, q, S in F._coarse(G, pat, x):
+        for j in np.flatnonzero(S.max(axis=0) > thr):
+            dk = int(np.argmax(S[:, j]))
+            s0 = off + j * G.T
+            f = (dk - extra + q / 4) * G.rate
+            lf = front.lam(G, pat, x, s0, f)
+            if lf > best.get(s0, (-np.inf,))[0]:
+                best[s0] = (lf, f)
+    out = []
+    for s0, (lf, f) in best.items():
+        rec = dict(lf=lf, lh=np.nan, margin=np.nan, crc=0)
+        if lf > LF_MIN * n / 16 and s0 + (n + nh) * G.T <= len(x):
+            s1, f1 = F.refine(G, pat, x, s0, f)
+            idx, lh, margin = header_stats(arm, x, s1, f1)
+            rec.update(lh=lh, margin=margin, crc=int(crc_ok()[idx]))
+        out.append(rec)
+    return out
+
+
+def thresholds(pool, noise_s: int) -> dict:
+    out = {}
+    for arm, (pat, *_r) in ARMS.items():
+        sc = np.concatenate([np.asarray(v) for v in pool.map(
+            F.hop_scores, [((16, 25.0, len(pat)), tuple(pat), s) for s in range(noise_s // 10)], chunksize=10)])
+        allowed = int(min(F.FALSE_PER_S * 2 ** front.HDR_CRC, F.READS_PER_S) * noise_s)
+        out[arm] = float(np.sort(sc)[::-1][allowed])
+        print(f"{arm}: share threshold {out[arm]:.4f}", flush=True)
+    return out
+
+
+SOURCES = {"noise": 1000, "own": 3000, "ws625": 3000, "data:c8r50": 1000, "data:c16r25": 1000, "mid": 1000,
+           "heads:c16": 1000}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--trials", type=int, default=400)
+    ap.add_argument("--seed0", type=int, default=375000)
+    ap.add_argument("--arms", nargs="+", default=list(ARMS))
+    ap.add_argument("--channels", nargs="+", default=F.CHANNELS)
+    ap.add_argument("--noise-s", type=int, default=20000)
+    ap.add_argument("--thr", nargs="+", type=float, default=None, help="share thresholds in ARMS' order")
+    ap.add_argument("--kinds", nargs="+", default=["false", "detect"])
+    ap.add_argument("--out", required=True, help="prefix: <out>_<arm>_false.csv, <out>_<arm>_detect.csv")
+    a = ap.parse_args()
+    print("data2g:", data2g.__file__, flush=True)
+    with Pool(a.jobs) as pool:
+        thr = dict(zip(ARMS, a.thr)) if a.thr else thresholds(pool, a.noise_s)
+        for arm in a.arms:
+            if "false" in a.kinds:
+                with open(f"{a.out}_{arm}_false.csv", "w", newline="") as f:
+                    w = csv.writer(f)
+                    w.writerow(["source", "seconds", "lf", "lh", "margin", "crc"])
+                    for src, secs in SOURCES.items():
+                        res = pool.map(false_chunk, [(arm, thr[arm], src, i) for i in range(secs // 10)], chunksize=2)
+                        for r in (r for rs in res for r in rs):
+                            w.writerow([src, secs, round(r["lf"], 3), r["lh"], r["margin"], r["crc"]])
+                        f.flush()
+                        print(f"false {arm} {src} done", flush=True)
+            if "detect" in a.kinds:
+                with open(f"{a.out}_{arm}_detect.csv", "w", newline="") as f:
+                    w = csv.writer(f)
+                    w.writerow(["channel", "snr_db", "seed", "found", "lf", "lh", "margin", "ok"])
+                    for chan in a.channels:
+                        for snr in range(-4, -25, -1):
+                            res = pool.map(trial, [(arm, thr[arm], chan, snr, a.seed0 + k) for k in range(a.trials)],
+                                           chunksize=4)
+                            for k, r in enumerate(res):
+                                w.writerow([chan, snr, a.seed0 + k, r["found"], round(r["lf"], 3), round(r["lh"], 3),
+                                            round(r["margin"], 3), r["ok"]])
+                            f.flush()
+                            if sum(r["ok"] for r in res) <= (1 - F.STOP) * len(res):
+                                break
+                        print(f"detect {arm} {chan} done", flush=True)
+
+
+if __name__ == "__main__":
+    main()
