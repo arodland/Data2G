@@ -42,5 +42,5 @@ if __name__ == "__main__":
     for k in dict.fromkeys(r[0] for r in res):
         v = np.array([s for kk, s in res if kk == k and np.isfinite(s)])
         n = sum(1 for kk, _ in res if kk == k)
-        print(f"{k:7s} {n} windows, {len(v)} with a CRC pass: max {v.max() if len(v) else float('nan'):.1f}, "
+        print(f"{k:7s} {n} windows, {len(v)} with a known header: max {v.max() if len(v) else float('nan'):.1f}, "
               f"99th {np.percentile(v, 99) if len(v) else float('nan'):.1f}")
