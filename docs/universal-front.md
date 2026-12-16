@@ -106,7 +106,7 @@ Per template, on one decimated tone-energy spectrogram per grid:
    section 4.
 
 `N` is one more template on the floor grid's spectrogram: share threshold
-0.079, the same second stage scaled by its length (15). It is longer than
+0.079, second stage 8 scaled by its length (12). It is longer than
 the others, so a stream scans it further behind its newest sample (25
 symbols, not 17), and the burst fronts are found as early as before.
 
@@ -227,7 +227,7 @@ symbols of the same 7 tones (1.28 s). 2.24 s in all.
   `codes_data/narrow_header_code.npy`, a seeded draw and on-air format. It
   is level with a random codebook (`scripts/front200_code.py`: within 0.04
   dB at the 10% points). Read by exhaustive ML, as the floor header.
-- A read is accepted when `N`'s tone LLRs plus the header's clear 34
+- A read is accepted when `N`'s tone LLRs plus the header's clear 28
   (`NARROW_THR`), then on the CRC. FSK data in the head's own band is what
   sets it: the second stage alone let 6e-5 false accepts/s through. The
   alternatives (a stricter front gate, a margin on the ML read) cost up to
@@ -237,20 +237,19 @@ symbols of the same 7 tones (1.28 s). 2.24 s in all.
 
 Measured (2026-12-16):
 
-- Streamed through `Receiver` (`scripts/front200_rx.py detect`, native, 400
-  trials a point, seeds 375000..375399), 10% points: -16.0 / -7.6 / -12.1 /
-  -13.1. The study of the same head had -16.1 / -7.8 / -12.0 / -13.2.
+- Streamed through `Receiver` (`scripts/front200_rx.py detect`, native), 10%
+  points: -16.3 / -8.0 / -12.4 / -13.7 (400 trials a point, seeds
+  375000..375399; the floor header read alone, the same seeds: -15.6 / -8.4
+  / -12.1 / -12.8), and -16.3 / -8.0 / -12.1 / -14.0 on 1000 fresh ones
+  (376000..376999).
 - False accepts (`front200_rx.py false`, scanned in the receiver's 0.25 s
-  steps), as reads over 34 x 2^-8: at most 2.0e-7/s on any source (6.25 Hz
-  FSK), 1.4e-7/s on 139536 s of recordings. Far under the 1e-5/s target:
-  a scan step passes one candidate to the second stage, where the study
-  scored every hop.
-- Room in the thresholds (1000 trials, seeds 376000..376999, gain over the
-  shipped pair at the 10% points). The total alone is worth 0.04 dB on AWGN,
-  MPP and MPD, 0.23 on MPG (34 to 20). The front gate is what binds: 8 (scaled by length)
-  with a total of 28 gains 0.30 / 0.49 / 0.47 / 0.59 dB at 4.9e-6 false
-  accepts/s at worst. 7 with 30 gains 0.34 / 0.53 / 0.71 / 0.72 at 1.0e-5,
-  the target itself.
+  steps), as reads x 2^-8: at most 4.9e-6/s on any source (6.25 Hz FSK),
+  2.6e-6/s on 139536 s of recordings, against the 1e-5/s target.
+- The thresholds were (10, 34) from `scripts/front200_gate.py`, which scores
+  every hop; a scan step passes only its best candidate, so they had room.
+  (8, 28) gains 0.30 / 0.49 / 0.47 / 0.59 dB over them (1000 trials, the
+  fresh seeds). (7, 30) gains 0.34 / 0.53 / 0.71 / 0.72 but sits on the
+  target. The total alone gives 0.04 dB, 0.23 on MPG: the front gate binds.
 - Pi (minstrel: Raspberry Pi Compute Module 4 Rev 1.1, `data2g-bench-rx
   --threads 2`, without and with the 200 Hz head):
   - Listening on noise, all bands, 25 alternating runs of 60 s: median 1.66%

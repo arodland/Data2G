@@ -93,10 +93,11 @@ NARROW_OFFSET_HZ = FLOOR_GRID.rate / 2
 # 2.5.3: the first draw, within 0.04 dB of a random codebook at the 10% points (scripts/front200_code.py). On-air
 # format, as the floor's.
 NARROW_HDR_SYMS = 32
-# A read is accepted when the front's lam plus the header's tone LLRs clear this, then the CRC: 1e-5 false accepts/s
-# on FSK data in the head's own band, 0.5-0.9 dB under taking every read; lam alone cost up to 1 dB more on fading
-# (scripts/front200_gate.py, p7x24+z7)
-NARROW_THR = 34.0
+# Its own second stage (LAMBDA_THR's role, scaled by length alike), then a read is accepted when the front's lam plus
+# the header's tone LLRs clear NARROW_THR, then the CRC. Set in the receiver's scan steps (scripts/front200_rx.py): at
+# most 4.9e-6 false accepts/s on any source (6.25 Hz FSK), and 0.3-0.6 dB over (10, 34)
+NARROW_LAMBDA_THR = 8.0
+NARROW_THR = 28.0
 FLOOR_MODES = tuple(cpm.SPECS)  # mode field 0..8; 15 is CONNECT; the rest reserved
 MODE_CONNECT = 15
 # Under MODE_CONNECT the n_data field is (CONNECT_GRIDS index << 3) | the callee hash (cpm.CONNECT_HASH_BITS)
@@ -405,7 +406,7 @@ def scan(x: np.ndarray, lo: int = 0, hi: int | None = None, narrow: bool = False
                     continue
                 taken.append(s0)
                 v = lam(g, pat, x, s0, f)
-                if v > LAMBDA_THR * n / 16:
+                if v > (NARROW_LAMBDA_THR if kind == "narrow" else LAMBDA_THR) * n / 16:
                     s, fr = refine(g, pat, x, s0, f)
                     out.append(Hit(kind, i, s, fr, score, v))
     return sorted(out, key=lambda h: h.start)

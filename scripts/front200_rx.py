@@ -1,7 +1,7 @@
 r"""The 200 Hz head (#508) in the receiver as built: front.scan(narrow=True),
 front.narrow_head and receiver.Receiver, against scripts/front200_gate.py's
 study of the same head (arm p7x24+z7), and whether its two thresholds have
-room (front.LAMBDA_THR on the front, NARROW_THR on front + header).
+room (front.NARROW_LAMBDA_THR on the front, NARROW_THR on front + header).
 
 detect  front200_gate.trial's head on its channels, seeds and header words
         (sent NARROW_OFFSET_HZ up), fed in 20 ms to a Receiver listening to
@@ -46,7 +46,9 @@ worst source's false accepts/s over three sets of audio (--i0 200000,
   (7, 34)   0.25+-0.05 / 0.30+-0.09 / 0.66+-0.08 / 0.64+-0.06                 7.1e-6
   (7, 30)   0.34+-0.05 / 0.53+-0.11 / 0.71+-0.07 / 0.72+-0.05                 1.0e-5
 The worst source is ws625 from gate 9 down. At gate 8 it costs 0.003 header
-reads/s, noise 0.0006.
+reads/s, noise 0.0006. Taken: (8, 28), NARROW_LAMBDA_THR and NARROW_THR. With
+it the Receiver's 10% points are -16.3 / -8.0 / -12.4 / -13.7 on the first
+seeds and -16.3 / -8.0 / -12.1 / -14.0 on the fresh ones.
 """
 
 from data2g import threads  # noqa: E402
@@ -72,7 +74,7 @@ FEED = FS // 50
 CHUNK_S = 10
 ARM = "p7x24+z7"
 HOP = receiver.Receiver.HOP  # starts a Receiver scans at a time
-GATE_MIN = 5.0  # front.LAMBDA_THR while reads are recorded
+GATE_MIN = 5.0  # front.NARROW_LAMBDA_THR while reads are recorded
 SECONDS = {"noise": 20000, "own": 20000, "ws625": 20000}  # (the binding sources); else --seconds
 
 
@@ -112,7 +114,7 @@ def reads(x: np.ndarray) -> list[tuple]:
     if _Z7 is None:
         _Z7 = Z7(z7_matrix(0))
     g, nf, nh = GT.G, len(front.NARROW), front.NARROW_HDR_SYMS
-    was, front.LAMBDA_THR = front.LAMBDA_THR, GATE_MIN
+    was, front.NARROW_LAMBDA_THR = front.NARROW_LAMBDA_THR, GATE_MIN
     out = []
     try:
         last = len(x) - (nf + nh) * g.T
@@ -129,7 +131,7 @@ def reads(x: np.ndarray) -> list[tuple]:
                 lh = float(cpm.tone_llr(g, E)[np.arange(nh), front._narrow_book()[idx]].sum())
                 out.append((s, h.cfo, h.lam, lh, idx))
     finally:
-        front.LAMBDA_THR = was
+        front.NARROW_LAMBDA_THR = was
     return out
 
 

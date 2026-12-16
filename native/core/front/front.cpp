@@ -202,7 +202,7 @@ std::vector<Hit> scan(std::span<const double> x, std::int64_t lo, std::int64_t h
                     continue;
                 taken.push_back(s0);
                 const double v = lam(*g, t.pat, x, s0, f);
-                if (v > LAMBDA_THR * n / 16) {
+                if (v > (t.kind == Kind::narrow ? NARROW_LAMBDA_THR : LAMBDA_THR) * n / 16) {
                     const auto [s, fr] = refine(*g, t.pat, x, s0, f);
                     out.push_back({t.kind, t.index, s, fr, score, v});
                 }
