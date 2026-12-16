@@ -68,6 +68,15 @@ It is 1.1/1.0/1.0/1.3 dB better than 6x16 under its own best rule, and
 0.5-0.9 dB short of its unfiltered read. The header here is a random
 codebook: a real 7-ary 32-symbol code still needs building and checking
 against it, as the floor header's was.
+
+The real code (2026-12-16): arm p7x24+z7, the same head with front200_code's
+z7:0 header (tone_j = sum_i bit_i * z7_matrix(0)[i, j] mod 7), same seeds.
+  no 2nd stage    -16.5/-8.4/-12.9/-14.2  (random codebook -16.6/-8.3/-12.8/-14.1)
+  lf>10 & tot>34  -16.1/-7.8/-12.0/-13.2  (random codebook -16.1/-7.6/-11.9/-13.2)
+False accepts at tot>34: own 5.2e-6, ws625 5.2e-6, every other source 0;
+held-out (4000 s each) own 5.9e-6, ws625 5.9e-6; no CRC pass. The first
+passing setting on its own reads was tot>32 (one grid step, within noise),
+so #508's rule stands: lf > 10 * 24 / 16, then lf + lh > 34.
 """
 
 from data2g import threads  # noqa: E402
