@@ -355,8 +355,12 @@ is unknown.
 - **More words may follow the call** in a later version: a client reads the second word
   and ignores the rest.
 - KISS has no reply, and a host without this logs `RXFROM ON` as a bad SetHardware: its
-  client never gets an RXFROM frame, so it should keep its own call in what it sends
-  until it has seen one. Clients that never send `RXFROM ON` see nothing new.
+  client just never gets an RXFROM frame. Clients that never send `RXFROM ON` see
+  nothing new.
+- **Leaving your call out of your frames:** only on a port opened with `FROM`, and only
+  if every client that receives them is known to use RXFROM. Getting RXFROM frames
+  yourself shows that your own host sends them, not that the other stations' do. Even
+  then, a burst whose control is lost arrives with no sender.
 
 As hex: `C0 06 52 58 46 52 4F 4D 20 4F 4E C0`; a frame from W1AW on port 1 then arrives as
 `C0 16 13 52 58 46 52 4F 4D 20 57 31 41 57 C0`, then the frame.
