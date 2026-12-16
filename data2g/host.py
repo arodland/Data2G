@@ -55,8 +55,9 @@ OK followed by REGISTERED call for each call). Notifications: CONNECTED src
 dst bw, DISCONNECTED (DATA2G ON: DISCONNECTED reason [detail], docs/arq.md
 §9), PTT ON|OFF, BUSY ON|OFF, PENDING and CANCELPENDING (--pending), BUFFER n, IAMALIVE (every 60 s), and (Data2G)
 MODE submode; to a VARA client (one that gets no REF lines, below), as VARA sends
-them: SN snr for each burst decoded, ahead of its CQFRAME or CONNECTED, and
-BITRATE (level) bps TX at each keydown in a data mode (bitrates); broadcast
+them: BITRATE (level) bps RX (data modes: bitrates) and SN snr for each burst
+decoded, ahead of its CQFRAME or CONNECTED, and BITRATE (level) bps TX at each
+keydown in a data mode; broadcast
 statuses (BCAST n HEARD [call] snr, BCAST n LOST k,
 BCAST * MISSED submode n_cw [snr], BCAST n DROPPED k, BCAST n NEWER [call] snr
 [ver=N]; key=value words may follow any of them, docs/broadcast.md section 5) once the client has
@@ -432,6 +433,12 @@ class Host:
         # 7x its next write (it waited forever on a 6-byte B2F line)
         self._buffer = None
 
+    def _bitrate(self, mode: str | None, way: str):
+        """BITRATE for a burst in a data mode, TX or RX, in VARA's layout
+        (`BITRATE (4)  88 bps TX`: two spaces)."""
+        if b := bitrates().get(mode):
+            self.out_cmd.append(f"BITRATE ({b[0]}) {b[1]:3d} bps {way}")
+
     def after_step(self, ptt: bool):
         e = self.engine
         if e.now - self._alive >= ALIVE_S:  # some VARA clients count on it
@@ -444,9 +451,10 @@ class Host:
             st.tx.cleaned = None
         refs = e.take_hand_events()  # always drained; REF and HAND lines for Data2G clients, further down
         vara = not (self._hand or self.data2g)  # a client that gets no REF lines: VARA's SN and BITRATE instead
-        if vara:  # as VARA: unasked, ahead of the line the burst brings (CQFRAME, CONNECTED). A LOST burst has none
-            self.out_cmd += [f"SN {w[4]}" for w in map(str.split, refs)
-                             if w[0] == "REF" and len(w) == 5 and not w[4].endswith("nan")]
+        for mode, snr in e.take_heard():  # always drained
+            if vara:  # as VARA: unasked, ahead of the line the burst brings (CQFRAME, CONNECTED)
+                self._bitrate(mode, "RX")
+                self.out_cmd.append(f"SN {snr:.1f}")
         for ev in e.events():
             if ev.startswith("CONNECTED"):
                 peer = ev.split()[1]
@@ -483,8 +491,8 @@ class Host:
             if ptt and e.tx_submode is not None and e.tx_submode != self._mode:
                 self._mode = e.tx_submode
                 self.out_cmd.append(f"MODE {self._mode}")
-            if ptt and vara and (b := bitrates().get(e.tx_submode)):  # per keydown, in VARA's layout (two spaces)
-                self.out_cmd.append(f"BITRATE ({b[0]}) {b[1]:3d} bps TX")
+            if ptt and vara:  # per keydown
+                self._bitrate(e.tx_submode, "TX")
         if e.channel_busy != self._busy:
             self._busy = e.channel_busy
             self.out_cmd.append("BUSY ON" if self._busy else "BUSY OFF")

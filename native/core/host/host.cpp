@@ -472,6 +472,11 @@ std::optional<std::int64_t> Host::next_capacity() {
     return g->next_capacity(*s.station);
 }
 
+// BITRATE for a burst in a data mode, TX or RX, in VARA's layout (`BITRATE (4)  88 bps TX`: two spaces)
+void Host::bitrate_line(std::string_view mode, const char* way) {
+    if (const auto b = bitrate(mode)) out_cmd.push_back(arq::format("BITRATE (%d) %3d bps %s", b->first, b->second, way));
+}
+
 void Host::after_step(bool ptt) {
     auto& e = engine;
     if (e.now() - alive_ >= ALIVE_S) {  // some VARA clients count on it
@@ -484,10 +489,11 @@ void Host::after_step(bool ptt) {
     }
     auto hand = e.take_hand_events();  // always drained; REF and HAND lines for Data2G clients, further down
     const bool vara = !(hand_ || data2g);  // a client that gets no REF lines: VARA's SN and BITRATE instead
-    if (vara)  // as VARA: unasked, ahead of the line the burst brings (CQFRAME, CONNECTED). A LOST burst has none
-        for (const auto& l : hand)
-            if (const auto w = split(l); w.size() == 5 && w[0] == "REF" && !w[4].ends_with("nan"))
-                out_cmd.push_back("SN " + w[4]);
+    for (const auto& [mode, snr] : e.take_heard())  // always drained
+        if (vara) {  // as VARA: unasked, ahead of the line the burst brings (CQFRAME, CONNECTED)
+            bitrate_line(mode, "RX");
+            out_cmd.push_back(arq::format("SN %.1f", snr));
+        }
     for (const auto& ev : e.events()) {
         const auto w = split(ev);
         if (ev.starts_with("CONNECTED")) {
@@ -529,8 +535,7 @@ void Host::after_step(bool ptt) {
             mode_ = *m;
             out_cmd.push_back("MODE " + *mode_);
         }
-        if (const auto* m = e.tx_submode(); ptt && vara && m)  // per keydown, in VARA's layout (two spaces)
-            if (const auto b = bitrate(*m)) out_cmd.push_back(arq::format("BITRATE (%d) %3d bps TX", b->first, b->second));
+        if (const auto* m = e.tx_submode(); ptt && vara && m) bitrate_line(*m, "TX");  // per keydown
     }
     if (e.channel_busy() != busy_) {
         busy_ = e.channel_busy();

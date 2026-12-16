@@ -1611,6 +1611,10 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
         hand_refs_[++hand_ref_n_] = {end, cfo, snr_};
         if (hand_refs_.size() > HAND_REFS_KEPT) hand_refs_.erase(hand_refs_.begin());
         hand_event(format("REF %d %.2f %.1f %.1f%s", hand_ref_n_, end, cfo, snr_, r ? "" : " LOST"));
+        if (meas) {
+            if (heard_.size() >= 1000) heard_.erase(heard_.begin());  // a bare Engine with no host to drain it
+            heard_.emplace_back(spec_name(ev.header), snr_);
+        }
     }
     if (!r) {
         if (log_enabled(LOG, INFO))

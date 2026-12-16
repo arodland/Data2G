@@ -293,10 +293,12 @@ def test_a_vara_client_gets_sn_and_bitrate_unasked():
     sn_before(b.out_cmd, "CONNECTED W1AW K2XYZ 500")
     sn_before(a.out_cmd, "CONNECTED W1AW K2XYZ 500")
     # each keydown in a data mode: its level and bit/s, in VARA's layout
-    rates = [x for x in a.out_cmd if x.startswith("BITRATE")]
+    rates = [x for x in a.out_cmd if x.startswith("BITRATE") and x.endswith("TX")]
     assert rates and all(re.fullmatch(r"BITRATE \([0-9]+\) [ 0-9]{2}[0-9]+ bps TX", x) for x in rates), rates
     level, bps = host.bitrates()[a.out_cmd[a.out_cmd.index(rates[0]) - 1].split()[1]]  # the MODE line before it
     assert rates[0] == f"BITRATE ({level}) {bps:3d} bps TX"
+    # ... and the same line, RX, for the CQ as B decoded it, ahead of its SN
+    assert b.out_cmd[b.out_cmd.index("CQFRAME W1AW 500") - 2] == rates[0].replace("TX", "RX")
     assert not any(x.startswith("REF") for x in a.out_cmd + b.out_cmd)
     # a client that knows Data2G: REF lines, and no SN or BITRATE
     for h, line in ((a, "DATA2G ON"), (b, "HAND CANCEL")):

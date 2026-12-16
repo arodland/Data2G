@@ -97,7 +97,8 @@ def test_cpp_host_matches_python(classes, credit):
     for want in (f"VERSION {host.VERSION}", "CQFRAME W1AW 500", "CONNECTED W1AW K2XYZ-1 500", "DISCONNECTED", "BUSY ON",
                  "PTT ON", "IAMALIVE", "WRONG"):
         assert want in flat, want
-    assert any(line.startswith("SN ") for line in flat) and any(line.startswith("BITRATE (") for line in flat)
+    assert any(line.startswith("SN ") for line in flat) and all(
+        any(line.startswith("BITRATE (") and line.endswith(way) for line in flat) for way in ("TX", "RX"))
     assert any(line.startswith("MODE ") for line in flat) and any(line.startswith("BUFFER ") for line in flat)
     for i, (x, y) in enumerate(zip(py, cpp)):
         assert x == y, (i, x, y)

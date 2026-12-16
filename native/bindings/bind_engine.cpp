@@ -155,6 +155,7 @@ void bind_engine(py::module_& m) {
         .def("hand_tx", &PyEngine::hand_tx)
         .def_property("tx_kiss", &PyEngine::tx_kiss, &PyEngine::set_tx_kiss)
         .def("take_hand_events", &PyEngine::take_hand_events)
+        .def("take_heard", &PyEngine::take_heard)
         .def_property_readonly("now", &PyEngine::now)
         .def_property("n", &PyEngine::n, &PyEngine::set_n)
         .def_readwrite("id_interval_s", &PyEngine::id_interval_s)

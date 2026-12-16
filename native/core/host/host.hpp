@@ -19,9 +19,9 @@
 // [FROM call], BCAST CLOSE n, BCAST MODE n [AUTO] [DUP] mode, MODES. Replies OK /
 // WRONG (MYCALL's OK followed by REGISTERED call for each call). Notifications: CONNECTED src dst bw, DISCONNECTED, PTT ON|OFF, BUSY
 // ON|OFF, BUFFER n, IAMALIVE, MODE; to a VARA client (one that gets no REF
-// lines), as VARA sends them: SN snr for each burst decoded, ahead of its
-// CQFRAME or CONNECTED, and BITRATE (level) bps TX at each keydown in a data
-// mode (bitrate); broadcast statuses (BCAST ...) once the
+// lines), as VARA sends them: BITRATE (level) bps RX (data modes: bitrate) and
+// SN snr for each burst decoded, ahead of its CQFRAME or CONNECTED, and BITRATE
+// (level) bps TX at each keydown in a data mode; broadcast statuses (BCAST ...) once the
 // client has sent a BCAST command. Hand bursts (docs/arq.md §9): HAND SEND ref
 // tag d channel hex16, HAND LISTEN d tag ack channel..., HAND CANCEL; REF / HAND
 // lines (REF, HAND SENT/DROPPED, HAND c hex16 snr dt, HAND SHORT ms, HAND END [EXPIRED])
@@ -118,6 +118,7 @@ private:
     std::optional<std::string> bcast_command(const std::vector<std::string>& args);
     bool accept_connect(const std::string& caller, const std::string& callee);
     std::string clean(std::optional<std::int64_t> upto);  // CLEANTXBUFFER [n] -> the reply
+    void bitrate_line(std::string_view mode, const char* way);
     void session_over();  // the session is ending: an unsettled limbo goes as SETTLED from split to UNKNOWN
 
     bool bcast_ = false;  // the client has sent BCAST: broadcast statuses go to it

@@ -1215,11 +1215,13 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
     goes out on another connection: its order against the SN is not fixed
     (REFS ON pairs them, for clients that know it).
   - **BITRATE** (VARA clients): `BITRATE (level) bps TX` at each keydown in a
-    data mode, in VARA's layout (the rate right-aligned in three columns). bps
+    data mode, and `BITRATE (level) bps RX` for each burst decoded in one, just
+    before its SN (VARA sends a CQ's or broadcast's at the start of the burst,
+    and a session frame's after its SN), in VARA's layout (the rate right-aligned in three columns). bps
     is the payload of a burst of the most codewords over its airtime, MODES'
     figures; level is the mode's rank by that among all data modes, from 1
     (`host.bitrates`). ACK-only modes send none, so a client's speed display
-    holds the data rate. There is no `RX` line yet.
+    holds the data rate.
   - **TUNE ?** answers `TUNE dB`: the output volume (TXPOWER's), to the nearest
     dB, where VARA gives its drive level. **TUNE OFF** is OK. There is no tune
     tone: `TUNE -X`, which starts VARA's, is WRONG.
@@ -1294,7 +1296,7 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
   BUFFER n (host bytes the peer has not acked, as VARA counts them; less the
   next-burst credit for VARA clients), PTT ON/OFF, BUSY ON/OFF, PENDING /
   CANCELPENDING, and a Data2G-specific `MODE name`; to VARA clients also
-  `SN snr` and `BITRATE (level) bps TX`, unasked (above).
+  `SN snr` and `BITRATE (level) bps TX|RX`, unasked (above).
 - **PENDING:** while listening, a CONNECT header (`docs/pending-header.md`,
   pseudo-submode carrying an FNV-1a callee-callsign hash: 6 bits on `w`, 5 bits
   on `n10`, 3 bits on `c16r25` and `c8w50`) whose hash matches any registered
