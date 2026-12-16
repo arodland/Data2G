@@ -52,6 +52,8 @@ ARMS = {
     "p6x16+h40": ((7, 6, 9, 8, 5, 7, 5, 8, 9, 7, 8, 10, 6, 5, 10, 6), 5, 6, 40),
     "p6x24+h32": ((9, 6, 8, 9, 8, 7, 10, 7, 10, 6, 8, 7, 5, 10, 5, 6, 7, 5, 10, 9, 5, 8, 6, 9), 5, 6, 32),
     "p7x16+h40": ((5, 8, 5, 4, 10, 6, 8, 7, 10, 5, 9, 4, 6, 7, 4, 9), 4, 7, 40),
+    # front200_search --no-runs --tones 7 --symbols 24 --seconds 240: self 4/24, FLOOR and FLOOR_MID on it 3/16
+    "p7x24+h32": ((8, 7, 10, 8, 6, 4, 5, 10, 4, 10, 9, 5, 7, 5, 6, 8, 4, 5, 4, 9, 6, 7, 9, 6), 4, 7, 32),
 }
 LF_MIN = 6.0  # reads recorded in full (header read) from this second-stage score, scaled by length / 16
 CHUNK = 1 << 16
@@ -190,9 +192,10 @@ def false_chunk(args):
     return out
 
 
-def thresholds(pool, noise_s: int) -> dict:
+def thresholds(pool, noise_s: int, arms) -> dict:
     out = {}
-    for arm, (pat, *_r) in ARMS.items():
+    for arm in arms:
+        pat = ARMS[arm][0]
         sc = np.concatenate([np.asarray(v) for v in pool.map(
             F.hop_scores, [((16, 25.0, len(pat)), tuple(pat), s) for s in range(noise_s // 10)], chunksize=10)])
         allowed = int(min(F.FALSE_PER_S * 2 ** front.HDR_CRC, F.READS_PER_S) * noise_s)
@@ -205,10 +208,13 @@ FA_TARGET = F.FALSE_PER_S  # false accepts per second, per source (about one a d
 RULES = {"lf": np.arange(10.0, 20.01, 0.5), "tot": np.arange(10.0, 80.01, 2.0), "mar": np.arange(0.0, 40.01, 1.0)}
 
 
-def passes(rule: str, t: float, n: int, lf, lh, margin):
-    """The rule's verdict per read (CRC aside), front length n."""
+GATES = np.arange(10.0, 16.01, 1.0)  # front lambda gates (per 16 symbols) tried under "tot"
+
+
+def passes(rule: str, t: float, n: int, lf, lh, margin, gate_at: float = 10.0):
+    """The rule's verdict per read (CRC aside), front length n; gate_at is the front gate under tot and mar."""
     lf, lh, margin = (np.asarray(v, float) for v in (lf, lh, margin))
-    gate = lf > 10.0 * n / 16
+    gate = lf > gate_at * n / 16
     if rule == "lf":
         return lf > t * n / 16
     if rule == "tot":
@@ -216,28 +222,36 @@ def passes(rule: str, t: float, n: int, lf, lh, margin):
     return gate & (np.nan_to_num(margin, nan=-np.inf) > t)
 
 
-def report(prefix: str, arms, channels):
+def report(prefix: str, arms, channels, held: str | None = None):
     import csv as _csv
 
     for arm in arms:
         n = len(ARMS[arm][0])
         fr = list(_csv.DictReader(open(f"{prefix}_{arm}_false.csv")))
         dr = list(_csv.DictReader(open(f"{prefix}_{arm}_detect.csv")))
-        srcs = list(dict.fromkeys(r["source"] for r in fr)) or list(SOURCES)
-        secs = {s: SOURCES[s] for s in SOURCES}
         print(f"\n== {arm}: false accepts per second, estimated as reads passing / s x 2^-8 (CRC-8); "
               f"observed CRC passes in brackets")
-        col = {k: np.array([float(r[k]) for r in fr]) for k in ("lf", "lh", "margin", "crc")}
-        src = np.array([r["source"] for r in fr])
+        def columns(rows):
+            return ({k: np.array([float(r[k]) for r in rows]) for k in ("lf", "lh", "margin", "crc")},
+                    np.array([r["source"] for r in rows]), {r["source"]: int(r["seconds"]) for r in rows})
+
+        col, src, secs = columns(fr)
+        hold = columns(list(_csv.DictReader(open(f"{held}_{arm}_false.csv")))) if held else None
         det = {k: np.array([float(r[k]) for r in dr]) for k in ("snr_db", "found", "lf", "lh", "margin", "ok")}
         ch = np.array([r["channel"] for r in dr])
 
-        def fa(rule, t):
-            v = passes(rule, t, n, col["lf"], col["lh"], col["margin"])
-            return {s: (v[src == s].sum() / secs[s] / 256, int((v & (col["crc"] > 0))[src == s].sum())) for s in secs}
+        def fa(rule, t, g=10.0, data=None):
+            c, so, se = data or (col, src, secs)
+            v = passes(rule, t, n, c["lf"], c["lh"], c["margin"], g)
+            return {s: (v[so == s].sum() / se[s] / 256, int((v & (c["crc"] > 0))[so == s].sum())) for s in se}
 
-        def sens(rule, t):
-            v = det["found"].astype(bool) & (det["ok"] > 0) & passes(rule, t, n, det["lf"], det["lh"], det["margin"])
+        def held_note(rule, t, g=10.0):
+            if not hold:
+                return ""
+            return "   held-out " + ", ".join(f"{k} {v[0]:.2g} [{v[1]}]" for k, v in fa(rule, t, g, hold).items())
+
+        def sens(rule, t, g=10.0):
+            v = det["found"].astype(bool) & (det["ok"] > 0) & passes(rule, t, n, det["lf"], det["lh"], det["margin"], g)
             out = []
             for c in channels:
                 m = ch == c
@@ -261,7 +275,16 @@ def report(prefix: str, arms, channels):
             sv = sens(rule, t)
             worst = max(f, key=lambda k: f[k][0])
             print(f"  {rule}>{t:g}: " + " / ".join("-" if b is None else f"{b:.1f}" for b in sv)
-                  + f"   worst source {worst} {f[worst][0]:.2g}/s [{f[worst][1]}]")
+                  + f"   worst source {worst} {f[worst][0]:.2g}/s [{f[worst][1]}]" + held_note(rule, t))
+        print("  tot under a stricter front gate (gate: first total meeting the target):")
+        for g in GATES:
+            t = next((t for t in RULES["tot"] if max(v[0] for v in fa("tot", t, g).values()) <= FA_TARGET), None)
+            if t is None:
+                continue
+            f = fa("tot", t, g)
+            worst = max(f, key=lambda k: f[k][0])
+            print(f"    lf>{g:g} & tot>{t:g}: " + " / ".join("-" if b is None else f"{b:.1f}" for b in sens("tot", t, g))
+                  + f"   worst source {worst} {f[worst][0]:.2g}/s [{f[worst][1]}]" + held_note("tot", t, g))
         for rule, t in (("lf", 10.0), ("lf", 14.0)):
             f = fa(rule, t)
             print(f"  {rule}>{t:g} for reference: " + " / ".join("-" if b is None else f"{b:.1f}" for b in sens(rule, t))
@@ -282,21 +305,27 @@ def main():
     ap.add_argument("--noise-s", type=int, default=20000)
     ap.add_argument("--thr", nargs="+", type=float, default=None, help="share thresholds in ARMS' order")
     ap.add_argument("--kinds", nargs="+", default=["false", "detect"], help="false, detect, report")
+    ap.add_argument("--sources", nargs="+", default=list(SOURCES), help="false-read sources")
+    ap.add_argument("--seconds", type=int, default=None, help="seconds per source (default: SOURCES')")
+    ap.add_argument("--i0", type=int, default=0, help="first 10 s chunk index of the false sources (held-out audio)")
+    ap.add_argument("--held", default=None, help="report: prefix of held-out false reads (--i0) to check settings on")
     ap.add_argument("--out", required=True, help="prefix: <out>_<arm>_false.csv, <out>_<arm>_detect.csv")
     a = ap.parse_args()
     print("data2g:", data2g.__file__, flush=True)
     if a.kinds == ["report"]:
-        report(a.out, a.arms, a.channels)
+        report(a.out, a.arms, a.channels, a.held)
         return
     with Pool(a.jobs) as pool:
-        thr = dict(zip(ARMS, a.thr)) if a.thr else thresholds(pool, a.noise_s)
+        thr = dict(zip(ARMS, a.thr)) if a.thr else thresholds(pool, a.noise_s, a.arms)
         for arm in a.arms:
             if "false" in a.kinds:
                 with open(f"{a.out}_{arm}_false.csv", "w", newline="") as f:
                     w = csv.writer(f)
                     w.writerow(["source", "seconds", "lf", "lh", "margin", "crc"])
-                    for src, secs in SOURCES.items():
-                        res = pool.map(false_chunk, [(arm, thr[arm], src, i) for i in range(secs // 10)], chunksize=2)
+                    for src in a.sources:
+                        secs = a.seconds or SOURCES[src]
+                        res = pool.map(false_chunk, [(arm, thr[arm], src, a.i0 + i) for i in range(secs // 10)],
+                                       chunksize=2)
                         for r in (r for rs in res for r in rs):
                             w.writerow([src, secs, round(r["lf"], 3), r["lh"], r["margin"], r["crc"]])
                         f.flush()
