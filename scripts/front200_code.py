@@ -38,6 +38,26 @@ of the high half's value times a table over the low half's. rand is a gather.
 
     python -m scripts.front200_code mc --trials 4000 --out runs/front200_code/mc.npz
     python -m scripts.front200_code report runs/front200_code/mc.npz
+
+Found (2026-12-16, 4000 trials a point, seeds 508000..511999; Es/N0 per
+symbol, dB; 10% / 1% points, log-linear between grid points):
+
+  code    awgn          ray           slow
+  rand    2.69 / 3.84   3.67 / 5.14   6.37 / 10.42
+  z7:0    2.68 / 3.82   3.70 / 5.18   6.33 / 10.50
+  z7:1    2.70 / 3.84   3.70 / 5.18   6.37 / 10.46
+  z7:2    2.72 / 3.75   3.69 / 5.14   6.31 / 10.58
+  z7:3    2.70 / 3.83   3.71 / 5.18   6.31 / 10.50
+  pair5   2.71 / 3.80   3.78 / 5.26   6.46 / 10.74
+  ctl30   2.88 / -      4.01 / 5.54   6.65 / 10.85
+
+Every z7 draw matches the random codebook: 10% points within 0.04 dB, and
+paired differences within about 2 SE at every point (the largest, z7:2 awgn
+3.25 dB, +0.005 +- 0.0026). pair5 loses up to 0.11 dB (ray, slow), the
+control 0.2-0.34 dB, so the study sees that size of loss. Undetected
+failures (a wrong word passing CRC-8) are about 1/256 of failures in every
+code. z7:0, the first draw, taken unselected; front200_gate's p7x24+z7 arm
+checks it on the whole head.
 """
 
 from data2g import threads  # noqa: E402
