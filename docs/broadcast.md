@@ -135,7 +135,7 @@ and reads any codeword. A mask only decides whose CRC check passes.
   | group (1) | packed group, 8 B | every burst except port 0's (absent means "KISS 0", and its key) |
   | group+from (2) | group and sender, 15 B (120 bits packed together) | in place of group, when the port asks for it |
   | reports (3) | sender hash (2 B), then per station [hash 2 B][mode code << 2 \| size hint] | a port with rate shifting on (§4) |
-  | frames (128) | the burst's last frames (Inline frames, below) | when that saves a data codeword |
+  | frames (128) | the burst's last frames (Inline frames, below) | OFDM, when that saves a data codeword |
 
   - group+from on CPM: 1 + 2 + 15 = 18 B, which fits 20 B. Separate group and from TLVs
     would be 1 + 10 + 10 = 21 B, which doesn't fit.
@@ -170,7 +170,10 @@ and reads any codeword. A mask only decides whose CRC check passes.
 - **Inline frames** (`T_FRAMES`, issue #509): the control is whole codewords in the burst's mode, and
   the header and group use only part of them. The burst's last frames go in that room when that takes
   a data codeword off the burst. A short frame's burst is then its control alone: 1.97 s in place of
-  3.12 on `qpsk-r1/5`, 2.28 in place of 3.72 on the n10 modes, 5.22 in place of 14.82 on `fsk16r25`.
+  3.12 on `qpsk-r1/5`, 2.28 in place of 3.72 on the n10 modes.
+  - **Not on CPM:** a sender never does it there. CPM data often decodes when the control is lost, which an
+    inline frame can't, and those modes are for the lowest SNR. In a first look (8 seeds, 6 B frame)
+    inlining cost about 1-2 dB on awgn, and about 4 on mpp with `fsk32r62`. A receiver reads `T_FRAMES` in any mode.
   - **Value:** the frames as in the data (COBS, the command tag if its nibble is non-zero), a zero byte
     between two. None ends the last, whose end is the TLV's, and none goes before one: there is no
     codeword to find it in, the control is read whole. At most 255 bytes, a TLV's value.
@@ -178,8 +181,8 @@ and reads any codeword. A mask only decides whose CRC check passes.
     It never adds a control codeword, nor displaces the group or reports. No host command: a KISS
     client sees nothing of it, and acks come as for any frame.
   - **Room**, for one command 0 frame: control bytes - 4, less the group's 10
-    (group+from: 17). So 32 B on `qpsk-r1/5`, 9 on `n10-qpsk-r1/5`, 46 on `n10-qpsk-r1/2`, 6 on CPM; with
-    group+from 25, 2, 39 and none.
+    (group+from: 17). So 32 B on `qpsk-r1/5`, 9 on `n10-qpsk-r1/5`, 46 on `n10-qpsk-r1/2`; with
+    group+from 25, 2 and 39.
   - **Receiver:** these frames follow the data's. One that isn't COBS (its CRC passed, so its sender's
     fault) counts as LOST.
   - **Lost with the control:** the data's frames are still found without it (§2), these aren't, and

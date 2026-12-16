@@ -620,7 +620,9 @@ arq::TxBurstPtr KissLink::next_burst() {
         }
         const std::size_t ctl_size = static_cast<std::size_t>(n_ctl) * ctl_pb;
         const std::size_t used = ctl.size() + 2;  // 2: the TLV's type and length
-        const auto [n_data, inl] = split_inline(frames, cmds, ctl_size > used ? ctl_size - used : 0, pb);
+        // not on CPM: its data often decodes with the control lost, which an inline frame can't (docs/broadcast.md section 3)
+        const std::size_t inline_room = m.is_cpm() || ctl_size <= used ? 0 : ctl_size - used;
+        const auto [n_data, inl] = split_inline(frames, cmds, inline_room, pb);
         if (!inl.empty()) {
             const Bytes t = tlv(T_FRAMES, inl);
             ctl.insert(ctl.end(), t.begin(), t.end());

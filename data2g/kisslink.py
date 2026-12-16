@@ -20,7 +20,7 @@ trailing command tag (CMD_TAG | cmd, 0xF1..0xFF) when its KISS command nibble
 is non-zero (0 bytes overhead for command 0), and ended by a zero byte, back
 to back, zero padded, with a zero byte more wherever a frame would start a
 codeword (pack_frames, unpack_frames). The last frames go in the control's
-spare room instead (T_FRAMES) when that saves a data codeword, so a short
+spare room instead (T_FRAMES, OFDM only) when that saves a data codeword, so a short
 frame's burst may be its control alone; each data codeword's mask carries the
 slot the data starts at (data_start_mask). A
 failed codeword loses only the frames it touches: the next zero byte in a
@@ -643,7 +643,7 @@ class KissLink:
         """The next burst to send: the first queued frame's port and mode,
         with every queued frame of that port that goes in the same mode, in
         queue order, as many as fit. The last go in the control's spare room
-        (T_FRAMES) when that saves a data codeword. None: nothing queued."""
+        (T_FRAMES) when that saves a data codeword (OFDM). None: nothing queued."""
         if not self.queue:
             return None
         n, first, _, first_cmd = self.queue[0]
@@ -681,7 +681,9 @@ class KissLink:
             self.events.append(f"BCAST {n} DROPPED 1")
             return self.next_burst()
         self.queue = rest
-        in_data, inline = self._split_inline(taken, n_ctl * ctl_pb - len(ctl) - 2, pb)  # 2: the TLV's type and length
+        # not on CPM: its data often decodes with the control lost, which an inline frame can't (docs/broadcast.md §3)
+        room = 0 if is_cpm(spec) else n_ctl * ctl_pb - len(ctl) - 2  # 2: the TLV's type and length
+        in_data, inline = self._split_inline(taken, room, pb)
         if inline:
             ctl += _tlv(T_FRAMES, inline)
         ctl += bytes(n_ctl * ctl_pb - len(ctl))

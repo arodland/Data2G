@@ -612,7 +612,7 @@ def test_kiss_command_nibble_roundtrips_mixed_and_without_control():
 
 # --- frames in the control's spare room (T_FRAMES, docs/broadcast.md section 3; issue #509) ---
 
-INLINE_MODES = ("qpsk-r1/5", "n10-qpsk-r1/2") if FM else ("qpsk-r1/5", "n10-qpsk-r1/2", "fsk16r25-r1/3")
+INLINE_MODES = ("qpsk-r1/5", "n10-qpsk-r1/2")
 
 
 def n_slots(mode: str, *frames, **kw) -> int:
@@ -634,7 +634,7 @@ def test_a_short_frame_goes_in_the_control_alone():
         a, b = KissLink(), KissLink()
         na, nb = a.open("CHAT"), b.open("CHAT")
         a.set_mode(na, mode)
-        sent = [(b"\0a", 0)] if mode.startswith("fsk") else [(b"hi\0there", 0), (b"two", 2)]
+        sent = [(b"hi\0there", 0), (b"two", 2)]
         for i, (f, cmd) in enumerate(sent):
             a.enqueue(f, na, ack=i, cmd=cmd)
         burst, got = over_air(a, b, seed=91)
@@ -653,6 +653,25 @@ def test_inline_frames_fill_the_control_exactly():
         assert n_slots("qpsk-r1/5", (b"x" * most, 1), **kw) == ctl + 1, kw  # the command tag's byte
     # a control with no room for the TLV at all: ACK modes' 4 B codewords
     assert n_slots(NARROW_ACK, (b"h", 0)) == 4
+
+
+@pytest.mark.skipif(FM, reason="FM has no CPM")
+def test_no_inline_frames_on_cpm():
+    """A frame that would fit the control still gets a data codeword on CPM; received, one in the control is read."""
+    from data2g import kisslink as K
+    from data2g.arq.burst import Slot, TxBurst
+
+    for mode in ("fsk16r25-r1/3", "fsk32r62-r1/3"):
+        a, b = KissLink(), KissLink()
+        na, nb = a.open("CHAT"), b.open("CHAT")
+        a.set_mode(na, mode)
+        a.enqueue(b"hi", na)
+        burst = a.next_burst()
+        assert len(burst.slots) == 2, mode
+        s0 = burst.slots[0]
+        ctl = (s0.payload[:11] + K._tlv(K.T_FRAMES, K.pack_inline([b"hi"], [0]))).ljust(len(s0.payload), b"\0")
+        _, got = heard(TxBurst(mode, [Slot(s0.mask_id, 0, ctl)], 1), b, seed=96)
+        assert got == [(nb, b"hi", 0)], mode
 
 
 def test_the_last_frames_go_in_the_control_only_to_save_a_data_codeword():

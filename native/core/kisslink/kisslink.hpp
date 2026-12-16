@@ -183,7 +183,7 @@ public:
     void missed(const std::string& submode, int n_cw, std::optional<double> snr = std::nullopt);
     // The first queued frame's port and mode, with every queued frame of that
     // port that goes in it, as many as fit; the last in the control's spare
-    // room (T_FRAMES) when that saves a data codeword. nullptr: nothing queued.
+    // room (T_FRAMES) when that saves a data codeword (OFDM). nullptr: nothing queued.
     arq::TxBurstPtr next_burst();
     // Every queued frame, in bursts to go back to back on one PTT (no listening
     // between them); their acks are due when the last has gone.
