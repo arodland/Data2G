@@ -180,14 +180,19 @@ history" (the inputs' flag 0).
 
 ### Available, not yet in a set
 
-- `--agc` (issue #257): each station's receiver AGC drawn from
-  `data2g.agc.draw()` (none 1/4 of the time, else threshold 0-6 dB over the
-  floor, depth 10-30 dB, attack 5-50 ms, release 0.1-3 s), applied to every
-  burst it hears with its noise (`phy_session.ContinuousChannel(agc=)`). The
-  range runs from none to a bit more than two volunteer nodes showed on air:
-  the gain under a burst fell about as far as its `snr_est` within 0.1 s and
-  came back over 1-3 s. Rows get an `agc` column (the receiving station's,
-  empty for none). Off by default: without the flag nothing changes.
+- `--agc` (issues #257, #500): each station's receiver AGC drawn from
+  `data2g.agc.draw()`, applied to every burst it hears with its noise
+  (`phy_session.ContinuousChannel(agc=)`). Since #500 it models post-1990
+  rigs: a peak detector on the 300-2700 Hz passband, attack 1-3 ms, knee
+  -10..+25 dB against the idle in-band noise, no depth cap, FAST/MID/SLOW
+  decay and hang; none 1/5 of the time. Sets made before #500 (every
+  `+ AGC` set above) used the earlier model: a 10 ms power follower over the
+  whole audio band, attack 5-50 ms, threshold 0-6 dB, depth 10-30 dB, none
+  1/4. Its gain wobbled inside a burst (AWGN 16 dB: frame power sd 0.07 ->
+  0.66 dB, `spread_est` 0.13 -> 0.9 Hz, first frame -2.5 dB); the #500
+  model's FAST decay ripples less (0.20 dB, 0.46 Hz, -0.55 dB). Rows
+  get an `agc` column (the receiving station's, empty for none). Off by
+  default: without the flag nothing changes.
 - The energy reading (`NoiseProfile.span_snr_db`) scales its floor by the
   out-of-band level's fall under the burst (#257). Without AGC it changes the
   sims' readings by little (see the PR); sets made before it carry the

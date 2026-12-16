@@ -469,7 +469,7 @@ constexpr double LISTEN_WARMUP_S = 5.0;  // listen()'s first 250 feeds, left out
 
 void listen(double seconds, bool cpm_only, int expect) {
     std::vector<std::string_view> grids;
-    for (const auto* g : cpm::grids()) grids.push_back(g->name);  // DATA2G_CPM_ONAIR's too
+    for (const auto* g : cpm::grids()) grids.push_back(g->name);
     if (engine_rx) grids = arq::all_grids();
     std::vector<std::string_view> names;
     for (const auto& m : config::SUBMODES)
