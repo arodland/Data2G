@@ -397,6 +397,30 @@ def test_fast_ofdm_rule_is_what_keeps_ofdm_off(monkeypatch):
     assert _fast_pick(10.0) == at10
 
 
+def _after_cpm_bursts(snr_db=-6.0):
+    """A shifter that heard G.CPM_FLOOR_HIST fsk8r50 bursts on a flat channel."""
+    g = G.GearShifter()
+    for t in range(G.CPM_FLOOR_HIST):
+        g.observe(measured(snr_db, 0.05, "n10"), "fsk8r50-r1/2", float(t))
+    return g
+
+
+def test_cpm_floor_is_off_by_default():
+    """CPM_FLOOR_DEFAULT is None: flat-channel CPM bursts under -4 dB leave
+    OFDM data allowed (the 2026-12-14 sweep's BW500 AWGN -5 latch)."""
+    assert G.CPM_FLOOR_DEFAULT is None
+    assert not _after_cpm_bursts().cpm_floor()
+
+
+@pytest.mark.python_only("DATA2G_CPM_FLOOR, a study switch, is Python's alone")
+def test_cpm_floor_when_on_latches_cpm_on_a_flat_channel(monkeypatch):
+    """Turned on (snr:-4:1), a CPM burst counts as FLOOR_CPM_SPREAD_HZ, so on a
+    flat channel the floor holds once CPM bursts read under -4 dB."""
+    monkeypatch.setattr(G, "CPM_FLOOR", ("snr", -4.0, 1.0))
+    assert _after_cpm_bursts().cpm_floor()
+    assert not _after_cpm_bursts(-2.0).cpm_floor()
+
+
 def test_cnp_outcome_model_takes_one_input_or_many(tmp_path):
     """predictor.OutcomeCNP (scripts/cnp_outcome.py): one input row gives one
     row of logits, as OutcomeMlp does, and agrees with the batched call."""

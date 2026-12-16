@@ -93,7 +93,16 @@ NOD_PROBE_AFTER = 3
 # 2400; MPG -8..-4 +20-35% and MPP -6 +29% at 500 Hz; MPD unchanged; MPP -10
 # at 500 Hz -9% on both seed sets (2 of 25 bps). Off cost MPP -10 36% and MPD
 # -10/-8 20% at 500 Hz; snr:-6/-8 no better than off.
-CPM_FLOOR_DEFAULT = ("snr", -4.0, 1.0)
+# Off by default since 2026-12-14: the OFDM floor caught up, and a CPM burst
+# counts as FLOOR_CPM_SPREAD_HZ, so the floor latched CPM on flat channels
+# (the speed sweep's BW500 AWGN -5: fsk8r50-r1/2 403 B/min, 893 off). Off
+# against snr:-4:1, installed r2s_lcb05, Python shifter, 12 x 600 s, PEP 5
+# (runs/r3/floor*.sh): at 500 Hz, seeds 19000+ / 20000+, AWGN -11 +48/+54%,
+# -9 +147/+129%, MPG -8..-4 +2..+12%; behind at MPD -8 -3.7/-5.3% and MPP
+# -10 -0.8/-4.6%; at 2400 every cell within 1.5%. Speed sweep's BW500 MPP -5
+# 362 -> 327 B/min. snr:-6:1 kept AWGN -9 but not -11; CPM bursts at their
+# measured spread (floor on) +5.4% mean, MPP -8 -7.3%.
+CPM_FLOOR_DEFAULT = None
 CPM_FLOOR_HIST = 3
 # What a CPM burst counts as in the floor's spread condition (floor_spreads).
 # CPM's spread_est read 3.0 on every channel until 2026-11-18 (cpm.spread),
@@ -224,7 +233,7 @@ HARQ_CREDIT = os.environ.get("DATA2G_HARQ_CREDIT", "1") != "0"
 
 
 def _env_cpm_floor():
-    """DATA2G_CPM_FLOOR: unset, CPM_FLOOR_DEFAULT; "snr:X[:S]" or
+    """DATA2G_CPM_FLOOR: unset, CPM_FLOOR_DEFAULT (off); "snr:X[:S]" or
     "energy:X[:S]" (S default 0); '' turns the floor off (None)."""
     v = os.environ.get("DATA2G_CPM_FLOOR")
     if v is None:

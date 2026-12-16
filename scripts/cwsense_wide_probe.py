@@ -15,7 +15,7 @@ import numpy as np  # noqa: E402
 from data2g import codes, cpm, cwid, hfchannel  # noqa: E402
 from data2g.config import FS  # noqa: E402
 
-MODES = ["fsk8r50-r1/3", "fsk16r25-r1/3", "fsk8w50-r1/3", "fsk16w125-r1/3", "fsk32r62-r1/3"]
+MODES = ["fsk8r50-r1/3", "fsk16r25-r1/3", "fsk8w50-r1/3", "fsk32r62-r1/3"]
 CELLS = [(None, -10.0), (None, 0.0), (None, 10.0), (None, 20.0), ("mpg", 10.0), ("mpp", 10.0), ("mpg", 20.0)]
 
 

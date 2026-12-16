@@ -175,19 +175,19 @@ def constellation_cpp() -> str:
 FILES["constellation.cpp"] = constellation_cpp
 
 
-def _cpm_tables(grids, specs, ctls, tag: str = "") -> list:
-    """The arrays behind a CpmGrid / CpmSpec table (cpm_cpp's, cpm_wide_cpp's):
-    per grid its sync blocks and header tones, per spec its interleaver and
-    GF(M) code, then the rows (grids{tag}, specs{tag}, ctl{tag})."""
+def _cpm_tables(grids, specs, ctls) -> list:
+    """The arrays behind cpm_cpp's CpmGrid / CpmSpec tables: per grid its
+    sync blocks and header tones, per spec its interleaver and GF(M) code,
+    then the rows (grids, specs, ctl)."""
     from data2g import cpm, modem
 
     out, rows = [], []
     for i, g in enumerate(grids):
         assert g.m <= 256
         tones = [cpm.header_symbols(g.name, (v << 6) | modem.crc6(v)) for v in range(1024)]
-        out.append(f"constexpr std::uint8_t pre{tag}_{i}[] = {{{ints(cpm.preamble_pattern(g))}}};\n")
-        out.append(f"constexpr std::uint8_t mid{tag}_{i}[] = {{{ints(cpm.mid_block(g))}}};\n")
-        out.append(f"constexpr std::uint8_t hdr{tag}_{i}[] = {{{ints(np.concatenate(tones))}}};\n")
+        out.append(f"constexpr std::uint8_t pre_{i}[] = {{{ints(cpm.preamble_pattern(g))}}};\n")
+        out.append(f"constexpr std::uint8_t mid_{i}[] = {{{ints(cpm.mid_block(g))}}};\n")
+        out.append(f"constexpr std::uint8_t hdr_{i}[] = {{{ints(np.concatenate(tones))}}};\n")
         # a wide grid's sub-windows (L, guard) and its k-sum statistics (cpm._noise_median, _median_se) follow
         # the on-air fields; an on-air grid leaves them at their defaults (tables/cpm.hpp)
         wide = (f", {g.L}, {g.guard}, {cxx(float(cpm._noise_median(g.k)))}, {cxx(float(cpm._median_se(g.k)))}"
@@ -198,7 +198,7 @@ def _cpm_tables(grids, specs, ctls, tag: str = "") -> list:
                     f"{cxx(float(cpm.LOCK_LLR[g.name][0]))}, {cxx(float(cpm.LOCK_LLR[g.name][1]))}, "
                     f"{cxx(float(cpm.WAIT_LLR[g.name]))}, {cxx(float(cpm.MID_LLR[g.name]))}, "
                     f"{cxx(float(cpm.PRESENCE[g.name][0]))}, {cxx(float(cpm.PRESENCE[g.name][1]))}, "
-                    f"{cpm.hdr_len(g)}, pre{tag}_{i}, mid{tag}_{i}, hdr{tag}_{i}, "
+                    f"{cpm.hdr_len(g)}, pre_{i}, mid_{i}, hdr_{i}, "
                     f"{{{', '.join(f'{{{cxx(float(f.bp))}, {cxx(float(f.glide))}, {f.passes}}}' for f in cpm.TX_FILTERS[g.name])}}}"
                     f"{wide}}},\n")
 
@@ -208,22 +208,22 @@ def _cpm_tables(grids, specs, ctls, tag: str = "") -> list:
     for j, s in enumerate(all_specs):
         perm = codes.interleaver(s)
         assert sorted(perm) == list(range(codes.n_sym(s) if s.code == "gf" else s.coded_bits))
-        out.append(f"constexpr std::uint16_t perm{tag}_{j}[] = {{{ints(perm)}}};\n")
+        out.append(f"constexpr std::uint16_t perm_{j}[] = {{{ints(perm)}}};\n")
         if s.code == "gf":
             c = codes.gf_code(s)
-            out.append(f"constexpr std::int16_t gf_var{tag}_{j}[] = {{{ints(c.chk_var.reshape(-1))}}};\n")
-            out.append(f"constexpr std::uint8_t gf_h{tag}_{j}[] = {{{ints(c.chk_h.reshape(-1))}}};\n")
+            out.append(f"constexpr std::int16_t gf_var_{j}[] = {{{ints(c.chk_var.reshape(-1))}}};\n")
+            out.append(f"constexpr std::uint8_t gf_h_{j}[] = {{{ints(c.chk_h.reshape(-1))}}};\n")
 
     def spec(s):
         j = all_specs.index(s)
-        gf = (f"{{{codes.gf_code(s).n}, {codes.gf_code(s).core_n}, {codes.gf_code(s).chk_var.shape[1]}, gf_var{tag}_{j}, "
-              f"gf_h{tag}_{j}}}" if s.code == "gf" else "{}")
+        gf = (f"{{{codes.gf_code(s).n}, {codes.gf_code(s).core_n}, {codes.gf_code(s).chk_var.shape[1]}, gf_var_{j}, "
+              f"gf_h_{j}}}" if s.code == "gf" else "{}")
         return (f'    {{"{s.name}", "{s.grid}", "{s.code}", {s.index}, {s.k}, {s.coded_bits}, {s.n_sym}, '
-                f"perm{tag}_{j}, {gf}}},\n")
+                f"perm_{j}, {gf}}},\n")
 
-    out.append(f"\nconstexpr CpmGrid grids{tag}[] = {{\n{''.join(rows)}}};\n")
-    out.append(f"constexpr CpmSpec specs{tag}[] = {{\n{''.join(spec(s) for s in specs)}}};\n")
-    out.append(f"constexpr CpmSpec ctl{tag}[] = {{\n{''.join(spec(s) for s in ctls)}}};\n")
+    out.append(f"\nconstexpr CpmGrid grids[] = {{\n{''.join(rows)}}};\n")
+    out.append(f"constexpr CpmSpec specs[] = {{\n{''.join(spec(s) for s in specs)}}};\n")
+    out.append(f"constexpr CpmSpec ctl[] = {{\n{''.join(spec(s) for s in ctls)}}};\n")
     return out
 
 
@@ -231,8 +231,7 @@ def cpm_cpp() -> str:
     """CPM grids, specs, and every on-air tone pattern: the sync blocks
     (Costas / Welch arrays) and the header tones, which data2g.cpm draws
     from numpy's PCG64 (frozen per grid for all 1024 header values, so no
-    RNG is ported). The on-air grids only (cpm.GRIDS' iteration, no
-    DATA2G_CPM_ONAIR): the wide toolbox grids are cpm_wide.cpp's."""
+    RNG is ported)."""
     from data2g import cpm
 
     out = [HEADER.format(src="data2g/cpm.py"), '#include "tables/cpm.hpp"\n\n',
@@ -249,40 +248,7 @@ def cpm_cpp() -> str:
     return "".join(out)
 
 
-def cpm_wide_cpp() -> str:
-    """The wide-bin toolbox grids (cpm.WIDE_GRIDS, WIDE_SPECS, WIDE_CTL):
-    compiled in always, on air only as DATA2G_CPM_ONAIR names them (read at
-    run time, cpm::grids()), and their modes' burst peaks (arq/phy.py
-    peak_db, as mode_peaks.cpp's)."""
-    from data2g import cpm
-    from data2g.arq import modes as MD
-    from data2g.arq import phy as PHY
-
-    out = [HEADER.format(src="data2g/cpm.py (WIDE_GRIDS), data2g/arq/phy.py (peak_db)"),
-           '#include "tables/cpm.hpp"\n#include "tables/predictor.hpp"\n\n',
-           "namespace data2g::tables {\nnamespace {\n\n"]
-    out += _cpm_tables(list(cpm.WIDE_GRIDS.values()), list(cpm.WIDE_SPECS.values()), list(cpm.WIDE_CTL.values()),
-                       "_w")
-    added = {n: s for n, s in cpm.WIDE_SPECS.items() if n not in MD.MODES}
-    MD.MODES.update(added)  # peak_db looks a mode up in MODES: the wide ones for this table only
-    try:  # (without the universal front: a toolbox grid has no floor header to send behind one)
-        peaks = _front(False, lambda: ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(PHY.peak_db(m, c)) for c in range(3))}}}}}"
-                                                 for m in cpm.WIDE_SPECS))
-    finally:
-        for n in added:
-            del MD.MODES[n]
-    out.append(f"constexpr ModePeak peaks_w[] = {{\n{peaks}}};\n")
-    out.append("\n}  // namespace\n\n")
-    out.append("const std::span<const CpmGrid> CPM_WIDE_GRIDS = grids_w;\n"
-               "const std::span<const CpmSpec> CPM_WIDE_SPECS = specs_w;\n"
-               "const std::span<const CpmSpec> CPM_WIDE_CTL = ctl_w;\n"
-               "const std::span<const ModePeak> MODE_PEAK_DB_WIDE = peaks_w;\n\n")
-    out.append("}  // namespace data2g::tables\n")
-    return "".join(out)
-
-
 FILES["cpm.cpp"] = cpm_cpp
-FILES["cpm_wide.cpp"] = cpm_wide_cpp
 
 
 def polar_ga_cpp() -> str:
@@ -309,7 +275,7 @@ def polar_ga_cpp() -> str:
     rows.append(f"    {{{hand.K}, {hand.E}, ga_{len(rows)}}},\n")
     out.append(f"\nconstexpr PolarDesign designs[] = {{\n{''.join(rows)}}};\n\n")
     ord_rows, seen_ord = [], set()
-    for s in [*config.SUBMODES.values(), *cpm.CTL.values(), *cpm.WIDE_CTL.values()]:
+    for s in [*config.SUBMODES.values(), *cpm.CTL.values()]:
         if s.code != "polar" or s.name in seen_ord:
             continue
         seen_ord.add(s.name)
@@ -512,28 +478,6 @@ def predictor_cpp() -> str:
 FILES["predictor.cpp"] = predictor_cpp
 
 
-def _front(on: bool, fn):
-    """fn() with data2g.front.ENABLED set (every data2g cache cleared on the way in and out): a table generated as
-    if the profile had no fronts (cpm_wide's toolbox grids)."""
-    from data2g import front
-
-    def clear():
-        for name, mod in list(sys.modules.items()):
-            if name == "data2g" or name.startswith("data2g."):
-                for v in list(vars(mod).values()):
-                    if callable(getattr(v, "cache_clear", None)):
-                        v.cache_clear()
-
-    was = front.ENABLED
-    front.ENABLED = on and config.PROFILE == "hf"
-    clear()
-    try:
-        return fn()
-    finally:
-        front.ENABLED = was
-        clear()
-
-
 def mode_peaks_cpp() -> str:
     """Each mode's burst peak-to-average by bandwidth cap (arq.phy.peak_db),
     apart from predictor.cpp because it depends on the sample rate (a profile
@@ -684,7 +628,7 @@ def front_hpp() -> str:
     out = [HEADER.format(src="data2g/front.py"),
            "#pragma once\n\n#include <array>\n#include <cstdint>\n#include <string_view>\n\n"
            '#include "tables/cpm.hpp"\n\nnamespace data2g::front {\n\n']
-    for name in ("REACH_HZ", "LAMBDA_THR", "FLOOR_MID_AT", "FLOOR_HDR_SYMS", "HDR_K", "HDR_CRC", "CRC8_POLY",
+    for name in ("REACH_HZ", "LAMBDA_THR", "FLOOR_LAMBDA_THR", "FLOOR_LLR", "COARSE_LLR", "FLOOR_MID_AT", "FLOOR_HDR_SYMS", "HDR_K", "HDR_CRC", "CRC8_POLY",
                  "CRC8_INIT", "MODE_CONNECT", "VERSION", "PRIME_TOP", "PRIME_THR"):
         v = getattr(F, name)
         out.append(f"inline constexpr {'double' if isinstance(v, float) else 'int'} {name} = {cxx(v)};\n")

@@ -105,8 +105,8 @@ FIELDS = FIELDS + NOISE_COLS + ["intf"] + LINK_COLS + ENERGY_COLS + HIST_COLS
 # --interference [DRAWS]: each station's interference drawn from data2g.interference.draw()
 INTERFERENCE = None
 WANDER_DB = 0.0  # --wander: each station's floor wanders (phy_session.ContinuousChannel)
-# --agc: each station's receiver AGC drawn from data2g.agc.draw() (none to a bit more than
-# two volunteer nodes showed on air, issue #257); off: no AGC, as before
+# --agc: each station's receiver AGC drawn from data2g.agc.draw() (post-1990 rigs' AGC,
+# issues #257 and #500); off: no AGC, as before
 AGC_ON = False
 FIELDS = FIELDS + ["agc"]
 # --cells: sessions held at loss-study cells (channel preset, SNR fixed within CELL_DB of the cell's, 600 s), for

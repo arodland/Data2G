@@ -217,6 +217,7 @@ void card_stops() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    check::report_crashes_instead_of_prompting();
     QCoreApplication app(argc, argv);
     check::Watchdog dog(300, "test_station_tx");
     run(false);
