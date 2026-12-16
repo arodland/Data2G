@@ -97,6 +97,13 @@ ARMS = {
     # front200_search --no-runs --tones 7 --symbols 24 --seconds 240: self 4/24, FLOOR and FLOOR_MID on it 3/16
     "p7x24+h32": ((8, 7, 10, 8, 6, 4, 5, 10, 4, 10, 9, 5, 7, 5, 6, 8, 4, 5, 4, 9, 6, 7, 9, 6), 4, 7, 32),
 }
+ARMS["p7x24+z7"] = ARMS["p7x24+h32"]  # the same head, header by z7_matrix(Z7_SEED) (front200_code.py)
+Z7_SEED = {"p7x24+z7": 0}
+
+
+def z7_matrix(seed: int, m: int = 7, nh: int = 32) -> np.ndarray:
+    """The binary-input, mod-m header map (front200_code.py): tone_j = sum_i bit_i * A[i, j] mod m."""
+    return np.random.default_rng([508, m, nh, seed]).integers(0, m, (K, nh)).astype(np.int64)
 LF_MIN = 6.0  # reads recorded in full (header read) from this second-stage score, scaled by length / 16
 CHUNK = 1 << 16
 
@@ -116,8 +123,12 @@ def crc_ok() -> np.ndarray:
 
 @lru_cache(maxsize=1)
 def book(arm: str) -> np.ndarray:
-    """(2^20, nh) uint16 flat indices (tone + m * symbol) of the arm's random codebook."""
+    """(2^20, nh) uint16 flat indices (tone + m * symbol) of the arm's codebook: random, or z7's."""
     _, _, m, nh = ARMS[arm]
+    if arm in Z7_SEED:
+        bits = ((np.arange(1 << K)[:, None] >> np.arange(K - 1, -1, -1)) & 1).astype(np.int16)
+        b = ((bits @ z7_matrix(Z7_SEED[arm], m, nh).astype(np.int16)) % m).astype(np.uint16)
+        return b + (m * np.arange(nh, dtype=np.uint16))[None]
     rng = np.random.default_rng([508, m, nh])
     b = rng.integers(0, m, (1 << K, nh), dtype=np.uint16)
     return b + (m * np.arange(nh, dtype=np.uint16))[None]
