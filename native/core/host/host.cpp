@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <iterator>
 #include <locale>
+#include <map>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -112,6 +113,28 @@ std::vector<std::string> mode_lines(int cap) {
         out.push_back(std::move(t));
     }
     return out;
+}
+
+std::optional<std::pair<int, int>> bitrate(std::string_view mode) {
+    static const std::map<std::string, std::pair<int, int>, std::less<>> table = [] {
+        const auto rx = arq::receive_accept();
+        std::vector<std::pair<int, std::string>> by_rate;  // (bit/s, name): host.py's sort key
+        for (const auto* m : arq::allowed(2)) {
+            if (m->name.find("ack-") != std::string_view::npos) continue;
+            int n = 1 + tables::CPM.max_data;
+            if (!m->is_cpm())
+                for (const auto& [s, cw] : rx.max_cw)
+                    if (s->name == m->name) n = cw;
+            by_rate.emplace_back(static_cast<int>(8.0 * arq::payload_bytes(*m) * n / arq::burst_seconds(*m, n, false) + 0.5),
+                                 std::string(m->name));
+        }
+        std::sort(by_rate.begin(), by_rate.end());
+        std::map<std::string, std::pair<int, int>, std::less<>> t;
+        for (std::size_t i = 0; i < by_rate.size(); ++i) t[by_rate[i].second] = {static_cast<int>(i) + 1, by_rate[i].first};
+        return t;
+    }();
+    const auto it = table.find(mode);
+    return it == table.end() ? std::nullopt : std::optional(it->second);
 }
 
 std::optional<Addr> parse_addr(std::string_view s, std::string_view default_host) {
@@ -363,6 +386,12 @@ void Host::command(std::string_view line, std::string_view peer) {
     } else if (cmd == "VERSION") {
         out_cmd.push_back("VERSION " + std::string(VERSION));
         return;
+    } else if (cmd == "TUNE" && args.size() == 1 && args[0] == "?") {
+        // VARA's drive level, dB: here the output volume (TXPOWER's), to the nearest dB as VARA's is whole
+        out_cmd.push_back("TUNE " + std::to_string(static_cast<long>(std::floor(output_volume + 0.5))));
+        return;
+    } else if (cmd == "TUNE" && args.size() == 1 && a0 == "OFF") {
+        // no tune tone to stop (TUNE -X, which starts VARA's, is WRONG)
     } else if (const auto snr = e.session_snr(); cmd == "SN" && snr) {
         out_cmd.push_back(arq::format("SN %.1f", *snr));
         return;
@@ -450,6 +479,11 @@ std::optional<std::int64_t> Host::next_capacity() {
     return g->next_capacity(*s.station);
 }
 
+// BITRATE for a burst in a data mode, TX or RX, in VARA's layout (`BITRATE (4)  88 bps TX`: two spaces)
+void Host::bitrate_line(std::string_view mode, const char* way) {
+    if (const auto b = bitrate(mode)) out_cmd.push_back(arq::format("BITRATE (%d) %3d bps %s", b->first, b->second, way));
+}
+
 void Host::after_step(bool ptt) {
     auto& e = engine;
     if (e.now() - alive_ >= ALIVE_S) {  // some VARA clients count on it
@@ -460,6 +494,13 @@ void Host::after_step(bool ptt) {
         if (data2g) out_cmd.push_back(settled(*st->tx.cleaned));
         st->tx.cleaned.reset();
     }
+    auto hand = e.take_hand_events();  // always drained; REF and HAND lines for Data2G clients, further down
+    const bool vara = !(hand_ || data2g);  // a client that gets no REF lines: VARA's SN and BITRATE instead
+    for (const auto& [mode, snr] : e.take_heard())  // always drained
+        if (vara) {  // as VARA: unasked, ahead of the line the burst brings (CQFRAME, CONNECTED)
+            bitrate_line(mode, "RX");
+            out_cmd.push_back(arq::format("SN %.1f", snr));
+        }
     for (const auto& ev : e.events()) {
         const auto w = split(ev);
         if (ev.starts_with("CONNECTED")) {
@@ -489,10 +530,10 @@ void Host::after_step(bool ptt) {
         if (bcast_) out_cmd.insert(out_cmd.end(), std::make_move_iterator(events.begin()), std::make_move_iterator(events.end()));
     }
     {
-        auto hand = e.take_hand_events();  // REF and HAND lines (docs/arq.md §9): Data2G-aware clients only
-        for (const auto& l : hand)  // ... and the REF lines again for the KISS port (Station::flush)
+        for (const auto& l : hand)  // the REF lines again for the KISS port (Station::flush)
             if (l.starts_with("REF ")) out_kiss_refs.push_back(l);
-        if (hand_ || data2g) out_cmd.insert(out_cmd.end(), std::make_move_iterator(hand.begin()), std::make_move_iterator(hand.end()));
+        if (!vara)  // REF and HAND lines (docs/arq.md §9): Data2G-aware clients only
+            out_cmd.insert(out_cmd.end(), std::make_move_iterator(hand.begin()), std::make_move_iterator(hand.end()));
     }
     if (ptt != ptt_) {
         ptt_ = ptt;
@@ -501,6 +542,7 @@ void Host::after_step(bool ptt) {
             mode_ = *m;
             out_cmd.push_back("MODE " + *mode_);
         }
+        if (const auto* m = e.tx_submode(); ptt && vara && m) bitrate_line(*m, "TX");  // per keydown
     }
     if (e.channel_busy() != busy_) {
         busy_ = e.channel_busy();

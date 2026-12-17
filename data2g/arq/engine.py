@@ -295,6 +295,7 @@ class Engine:
         self._tx_end = None  # when my last burst ended (a timeout's expected reply follows it)
         self.hand_refs: dict[int, tuple[float, float, float]] = {}  # heard burst id -> (end s, cfo Hz, snr dB)
         self._hand_ref_n = 0
+        self._heard: list[tuple[str, float]] = []  # take_heard
         self._hand_tx = None  # a scheduled Hand (docs/arq.md §9): [first audio sample, audio, channel]
         self._hand_listen = None  # an armed or open Hand window: dict(d, tag, channels, armed, open, ...)
         self._hand_hold = 0.0  # no CQ/broadcast/CW starts before this (an open Hand window)
@@ -610,6 +611,12 @@ class Engine:
         thread, hence the lock)."""
         with self._hand_lock:
             out, self._hand_out = self._hand_out, []
+        return out
+
+    def take_heard(self) -> list[tuple[str, float]]:
+        """(submode, snr_est dB) of each burst decoded since the last call:
+        the host's SN and BITRATE RX lines (docs/arq.md §9)."""
+        out, self._heard = self._heard, []
         return out
 
     def _hand_event(self, line: str):
@@ -1135,6 +1142,8 @@ class Engine:
             cfo = (r if r is not None else h).get("cfo", 0.0)
             snr = meas["snr_est"] if meas else self._span_snr(*span) if span else None
             self._add_ref(end, cfo, snr, r is None)
+            if meas:
+                self._heard = [*self._heard[-999:], (h["spec"].name, snr)]  # take_heard (bounded: a bare Engine has no host)
             if span is not None and self.session.state in (S.CONNECTED, S.DISCONNECTING):
                 # heard (decoded or not): the peer's, most likely
                 self._energy(*span, t, floor_db=meas["snr_est"] if meas else None)

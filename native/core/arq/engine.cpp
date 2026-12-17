@@ -1666,6 +1666,10 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
         const double cfo = !r ? ev.header.cfo() : r->cpm ? r->cpm->cfo : r->ofdm ? r->ofdm->cfo : 0.0;
         const double snr_ = meas ? meas->snr_est : span ? span_snr(*span).value_or(NAN) : NAN;
         add_ref(end, cfo, snr_, !r);
+        if (meas) {
+            if (heard_.size() >= 1000) heard_.erase(heard_.begin());  // take_heard: a bare Engine with no host to drain it
+            heard_.emplace_back(spec_name(ev.header), snr_);
+        }
     }
     if (!r) {
         if (log_enabled(LOG, INFO))

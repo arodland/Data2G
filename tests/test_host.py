@@ -239,6 +239,88 @@ def test_txpower_gets_and_sets_the_output_volume():
     assert h.output_volume == -1.2
 
 
+def test_tune_answers_the_output_volume():
+    """VARA's TUNE ? (VarAC asks at start, #484): the drive level, here the
+    output volume to the nearest dB. TUNE OFF is OK; TUNE -X, which would
+    start a tune tone, stays WRONG."""
+    from data2g.arq.engine import Engine
+
+    h = host.Host(Engine("W1AW", seed=1))
+    h.command("TUNE ?")
+    h.output_volume = -7.4
+    h.command("TUNE ?")
+    h.output_volume = -7.5
+    h.command("tune ?")
+    h.command("TUNE off")
+    for bad in ("TUNE", "TUNE -10", "TUNE ON", "TUNE ? ?"):
+        h.command(bad)
+    assert h.out_cmd == ["TUNE 0", "TUNE -7", "TUNE -7", "OK"] + ["WRONG"] * 4
+
+
+def test_a_vara_client_gets_sn_and_bitrate_unasked():
+    """#484: VARA sends SN by itself, ahead of the line a burst brings, and
+    BITRATE at each keydown; VarAC builds its reports, its ping and its speed
+    display on them. A client that gets REF lines (DATA2G ON, or a HAND
+    command) gets neither: the same figure is in its REF."""
+    import re
+
+    from data2g.arq import session as S
+    from data2g.arq.engine import Engine
+    from test_engine import link
+
+    a, b = host.Host(Engine("NOCALL", seed=4)), host.Host(Engine("NOCALL", seed=5))
+    for line in ("MYCALL K2XYZ", "LISTEN ON", "BW500"):
+        b.command(line)
+    a.command("BW500")
+    a.command("CQFRAME W1AW 500")
+
+    def pump(until):
+        def f():
+            a.after_step(bool(a.engine.tx))
+            b.after_step(bool(b.engine.tx))
+            return until()
+        return f
+
+    def sn_before(lines, what):
+        i = lines.index(what)
+        assert re.fullmatch(r"SN -?[0-9]+\.[0-9]", lines[i - 1]), lines[max(0, i - 2):i + 1]
+
+    assert link(a.engine, b.engine, 12, 30, pump(lambda: "CQFRAME W1AW 500" in b.out_cmd), seed=1)
+    sn_before(b.out_cmd, "CQFRAME W1AW 500")
+    a.command("CONNECT W1AW K2XYZ")
+    assert link(a.engine, b.engine, 12, 60, pump(lambda: a.engine.session.state == S.CONNECTED
+                                                 and b.engine.session.state == S.CONNECTED), seed=2)
+    sn_before(b.out_cmd, "CONNECTED W1AW K2XYZ 500")
+    sn_before(a.out_cmd, "CONNECTED W1AW K2XYZ 500")
+    # each keydown in a data mode: its level and bit/s, in VARA's layout
+    rates = [x for x in a.out_cmd if x.startswith("BITRATE") and x.endswith("TX")]
+    assert rates and all(re.fullmatch(r"BITRATE \([0-9]+\) [ 0-9]{2}[0-9]+ bps TX", x) for x in rates), rates
+    level, bps = host.bitrates()[a.out_cmd[a.out_cmd.index(rates[0]) - 1].split()[1]]  # the MODE line before it
+    assert rates[0] == f"BITRATE ({level}) {bps:3d} bps TX"
+    # ... and the same line, RX, for the CQ as B decoded it, ahead of its SN
+    assert b.out_cmd[b.out_cmd.index("CQFRAME W1AW 500") - 2] == rates[0].replace("TX", "RX")
+    assert not any(x.startswith("REF") for x in a.out_cmd + b.out_cmd)
+    # a client that knows Data2G: REF lines, and no SN or BITRATE
+    for h, line in ((a, "DATA2G ON"), (b, "HAND CANCEL")):
+        h.command(line)
+        h.out_cmd.clear()
+    a.data_in(b"x" * 300)
+    b.data_in(b"y" * 300)
+    assert link(a.engine, b.engine, 12, 120, pump(lambda: len(a.out_data) >= 300 and len(b.out_data) >= 300), seed=3)
+    for h in (a, b):
+        assert any(x.startswith("REF ") for x in h.out_cmd)
+        assert not any(x.startswith(("SN ", "BITRATE")) for x in h.out_cmd), h.out_cmd
+
+
+def test_bitrates_rank_the_data_modes():
+    """BITRATE's table: every data mode once, levels 1..n by bit/s, no ACK-only mode."""
+    t = host.bitrates()
+    by_level = sorted(t.values())
+    assert [lv for lv, _ in by_level] == list(range(1, len(t) + 1))
+    assert [bps for _, bps in by_level] == sorted(bps for _, bps in by_level) and by_level[0][1] > 0
+    assert not any("ack-" in name for name in t) and "n10-qpsk-r1/3" in t
+
+
 def test_cwid_sets_the_cw_id_with_data2g_on():
     """CWID OFF|ON|ONLY [wpm] (docs/arq.md §7b): a VARA client's CWID is
     accepted and ignored (the operator's --cw-id stands); DATA2G ON sets it."""

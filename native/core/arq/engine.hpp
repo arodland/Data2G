@@ -396,6 +396,8 @@ public:
     void set_tx_kiss(bool k) { tx_kiss_ = k; }
     // REF and HAND lines since the last call (any thread: a round's lines come from its decoder thread).
     std::vector<std::string> take_hand_events();
+    // (submode, snr_est dB) of each burst decoded since the last call: the host's SN and BITRATE RX lines
+    std::vector<std::pair<std::string, double>> take_heard() { return std::exchange(heard_, {}); }
     const modem::Accept& accept() const { return accept_; }
     SoftStore& store() { return store_; }
     const EngineConfig& config() const { return cfg_; }
@@ -615,6 +617,7 @@ private:
     };
     std::map<int, HandRef> hand_refs_;  // the last HAND_REFS_KEPT heard bursts, by id
     int hand_ref_n_ = 0;
+    std::vector<std::pair<std::string, double>> heard_;  // take_heard
     struct HandTx {
         std::int64_t first;  // its first sample (the PTT delay's included)
         std::vector<double> audio;
