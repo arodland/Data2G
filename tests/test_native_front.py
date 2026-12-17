@@ -1,5 +1,5 @@
 """native/core/front against data2g/front.py (#375): the floor header (every
-12-bit value's CRC and tones, ML reads of noisy and random metrics), the
+12-bit value's CRC and tones, reads of one and both copies), the
 detector's stages (lam, refine) and scan over fronts at fractional starts and
 CFOs in noise, and the primed floor score."""
 
@@ -35,25 +35,99 @@ def test_header_tables(native):
                                                                              ("w", "n10", "n4", "w48")]
 
 
-def _same_read(a, b):
-    h, m = b
-    assert a[0] == (None if h is None else (h.mode, h.n_data, h.dup, h.version, h.reserved))
-    assert a[1] == pytest.approx(m, rel=1e-9, abs=1e-9)
+def test_read_floor_head(native):
+    g, mid = F.FLOOR_GRID, 2000 + F.FLOOR_MID_AT
+    for i, snr in enumerate((-18.0, -15.0, -12.0, -6.0, 5.0)):  # noise wins to clean
+        for h in (F.FloorHeader(i, 2 * i, True), F.FloorHeader(14, i, False)):  # (a Hand call; formats 2 on: not known)
+            y = np.zeros(mid + F.floor_head_samples() + 500)
+            for s, sym in ((2000, F.floor_head_symbols(h)), (mid, F.floor_copy_symbols(h))):
+                y[s:s + F.floor_head_samples()] = F.tones_audio(g, sym, 1.0)
+            y = hfchannel.awgn(y, snr, seed=i, s_power=0.5)
+            for s1, s2 in ((2000, None), (None, mid), (2000, mid), (2040, None)):
+                got, score, lead = native.front.read_floor_head(y, s1, s2, 1.5)
+                want, sc, m = F.read_floor_head(y, s1, s2, 1.5)
+                assert got == (None if want is None else (want.mode, want.n_data, want.dup, want.version, want.reserved))
+                assert (score, lead) == pytest.approx((sc, m), rel=1e-9, abs=1e-9)
 
 
-def test_read_floor_header(native):
-    g = F.FLOOR_GRID
-    rng = np.random.default_rng(3)
-    for i in range(6):
-        h = F.FloorHeader(i % 9, (5 * i) % 16, bool(i & 1))
-        t = F.floor_header_tones(h)
-        E = rng.exponential(1.0, (F.FLOOR_HDR_SYMS, g.m))
-        E[np.arange(F.FLOOR_HDR_SYMS), t] += rng.exponential(1.5 + i, F.FLOOR_HDR_SYMS)  # weak to clean
-        M = cpm.tone_metric(g, E, "lock")
-        _same_read(native.front.read_floor_header(M), F.read_floor_header(M))
-    for _ in range(3):  # noise: the ML word mostly fails its CRC
-        M = rng.normal(size=(F.FLOOR_HDR_SYMS, g.m))
-        _same_read(native.front.read_floor_header(M), F.read_floor_header(M))
+def test_narrow_header(native):
+    """The 200 Hz head (#508): every header's tones, and reads on noise to clean."""
+    for v in range(0, 1 << F.HDR_K, 7):
+        h = _hdr(v)
+        np.testing.assert_array_equal(native.front.narrow_header_tones(h.mode, h.n_data, h.dup, h.version, h.reserved),
+                                      F.narrow_header_tones(h))
+    for i, snr in enumerate((-18.0, -15.0, -12.0, 0.0)):
+        x = np.concatenate([np.zeros(2000), F.narrow_head_audio(_hdr(611 * i), 1.0), np.zeros(500)])
+        y = hfchannel.awgn(x, snr, seed=i, s_power=0.5)
+        for s in (2000, 2040, 100):
+            got, score, margin = native.front.read_narrow_head(y, s, 11.0)
+            h, sc, m = F.read_narrow_head(y, s, 11.0)
+            assert got == (h.mode, h.n_data, h.dup, h.version, h.reserved)
+            assert (score, margin) == pytest.approx((sc, m), rel=1e-9, abs=1e-9)
+
+
+def test_hold_s(native):
+    for v in range(1 << F.HDR_K):
+        h = _hdr(v)
+        for narrow in (False, True):
+            assert native.front.hold_s(h.mode, h.n_data, h.dup, h.version, h.reserved, narrow) == F.hold_s(h, narrow)
+
+
+def test_unknown_head(native, reference):
+    from data2g import receiver
+
+    Py = reference(receiver, "Receiver")
+    held = 0
+    for seed, (snr, h) in enumerate(((0.0, F.FloorHeader(9, 11, True)), (-13.0, F.FloorHeader(12, 3, False)),
+                                     (-14.0, F.FloorHeader(2, 1, False, version=1)), (-5.0, F.FloorHeader(9, 1, True, version=3)),
+                                     (-5.0, F.FloorHeader(1, 2, False)))):
+        x = np.concatenate([np.zeros(9001), F.tones_audio(F.FLOOR_GRID, F.floor_head_symbols(h), 1.0), np.zeros(24000)])
+        y = hfchannel.apply_channel(x, snr_db=snr, freq_offset_hz=-20.0, seed=seed)
+        for k in F.scan(y):
+            _same_narrow(native.front.unknown_head(y, _hit(k)), F.unknown_head(y, k))
+        a = native.receiver.Receiver(modem.Accept.of(), list(cpm.GRIDS))
+        b = Py(modem.Accept.of(), tuple(cpm.GRIDS))
+        for i in range(0, len(y), 333):
+            a.feed(y[i:i + 333])
+            b.feed(y[i:i + 333])
+            ua, ub = a.take_unknown(), b.take_unknown()
+            assert [(u["narrow"], u["left"]) for u in ua] == [(u["narrow"], u["left"]) for u in ub]
+            assert [F.FloorHeader(*u["header"]) for u in ua] == [u["header"] for u in ub]
+            assert a.channel_busy == b.channel_busy
+            held += b.channel_busy
+    assert held
+
+
+def _same_narrow(a, b):
+    if b is None:
+        assert a is None
+        return
+    h = b["header"]
+    assert a["header"] == (h.mode, h.n_data, h.dup, h.version, h.reserved) and a["head"] == b["head"]
+    assert (a["cfo"], a["score"]) == pytest.approx((b["cfo"], b["score"]), rel=1e-9)
+
+
+def test_narrow_head(native, reference):
+    from data2g import receiver
+
+    Py = reference(receiver, "Receiver")
+    read = 0
+    for seed, snr in ((1, 0.0), (2, -14.0), (3, -15.0), (4, -16.0)):
+        h = _hdr(2500 + seed)
+        x = np.concatenate([np.zeros(9001), F.narrow_head_audio(h, 1.0), np.zeros(9000)])
+        y = hfchannel.apply_channel(x, snr_db=snr, freq_offset_hz=33.0, seed=seed)
+        py = F.scan(y, narrow=True)
+        _same_hits(native.front.scan(y, narrow=True), py)
+        for k in py:
+            _same_narrow(native.front.narrow_head(y, _hit(k)), F.narrow_head(y, k))
+        a = native.receiver.Receiver(modem.Accept.of(), list(cpm.GRIDS))
+        b = Py(modem.Accept.of(), tuple(cpm.GRIDS))
+        for i in range(0, len(y), 333):  # (off the tracks' T / 4 grid too)
+            a.feed(y[i:i + 333])
+            b.feed(y[i:i + 333])
+        _same_narrow(a.narrow_head, b.narrow_head)
+        read += b.narrow_head is not None and b.narrow_head["header"] == h
+    assert read >= 2
 
 
 def _air(seed):

@@ -139,6 +139,71 @@ Roughly:
 
 The exact commands are in docs/arq.md §9.
 
+## Hand calls: opening a round
+
+A round needs a heard burst to answer, and a net's call in a broadcast frame costs a whole burst: 14.8 s for one codeword in `fsk16r25-r1/3`. A Hand call (issue #504, `data2g/handcall.py`, HAND CALL in docs/arq.md §9) carries only what an answerer needs, the caller's callsign, the tag, the delay, the channel count and 16 bits of the client's own, in the floor head with mode 14 and the Hand's code. HF only.
+
+It has three forms. 10% failure, dB in 2500 Hz average power, each through the streaming receiver as sent, and the record burst offline (`scripts/handcall_study.py reach`: 300 trials a point, seeds 14000-14299, native):
+
+| Burst | Length | Noise only | mpg | mpp | mpd |
+| --- | --- | --- | --- | --- | --- |
+| FAST: 162 coded bits | 3.24 s | -13.9 | -5.5 | -9.2 | -9.5 |
+| NORMAL: 324 | 4.84 s | -15.4 | -6.3 | -11.4 | -12.4 |
+| DUP: 324 and a second head | 6.44 s | -15.9 | -9.6 | -13.5 | -13.3 |
+| `fsk16r25-r1/3`, one data codeword | 14.8 s | -13.3 | -4.6 | -9.6 | -9.3 |
+| the same, control sent twice | 20.0 s | -15.0 | -9.6 | -12.8 | -13.0 |
+
+- The mpg column moves by 1 dB or more between fading draws at 300 trials. An offline run of the same seeds gave FAST, NORMAL and DUP -5.0, -6.9 and -8.2 there. That run had the floor head's earlier read; the table has the one that reads front and header together (docs/universal-front.md section 7a, with the margin over the next word of #518), worth 0 to 0.5 dB here.
+- DUP's second head goes 2.48 s into the burst, where a dup floor burst's is. A fade over the first head then doesn't lose the call.
+- The call is still weaker than the Hands that answer it (the noise-only 10% point is -19.2 dB), so a station can miss the call and yet be heard. A second call catches some of those.
+- False calls: none in 100 h of noise and 102 h of floor bursts (`scripts/handcall_study.py false`), not even a header. None in 400 h and 406 h with the earlier read.
+
+On the ITU severe profiles (`reach --severe`: 300 trials a point, same seeds, -18 to +15 dB), with the Hand that answers on the same terms, landing within 0.2 s and 3 Hz of its slot. 10% failure, dB; "never" is over 10% at every SNR:
+
+| Burst | nvis-d (1 Hz, 7 ms) | lowlat-d (10 Hz, 6 ms) | hilat-m (10 Hz, 3 ms) | hilat-d (30 Hz, 7 ms) |
+| --- | --- | --- | --- | --- |
+| FAST | -8.1 | -9.0 | -9.3 | never (39% at best) |
+| NORMAL | -11.2 | -12.4 | -12.7 | -7.8 |
+| DUP | -12.6 | -12.8 | -13.0 | -7.9 |
+| `fsk16r25-r1/3`, one data codeword | -8.6 | -8.5 | -9.0 | 3.0 (7% at best) |
+| the same, control sent twice | -12.2 | -11.9 | -12.2 | -5.5 |
+| A Hand | -16.3 | 0.3 (5% at best) | -1.2 (6% at best) | never (no Hand decoded) |
+
+On fast fading the round's limit is the Hand, not the call: a 6.25 Hz tone spacing doesn't survive a 10 Hz spread well, or a 30 Hz one at all. There a round that nobody answers doesn't mean that nobody heard the call. WIDE Hands, below, are for that.
+
+Not measured yet: a Raspberry Pi's time from the call's end to its CALL line, and the air.
+
+## WIDE Hands
+
+TLDR: a second form of Hand for fast fading (issue #505, HF only). It reaches as far as the other on ordinary fading or further, about -15 dB at 10 Hz of Doppler spread, and -7.7 dB at 30 Hz, where the other never decodes. It costs half the channels, and 0.8 dB on noise alone.
+
+8 tones at 12.5 Hz, twice the other's spacing. The frame's `[Costas 6][data 27]` block goes four times instead of twice, so it lasts the same 10.56 s, and the same 79 bits go into 324 coded bits instead of 162. Tags, channel numbers in the CRC, timing and search are the same. A channel is 100 Hz wide on a 120 Hz pitch: 20 of them, 4 within 500 Hz and 10 within 1200. Its tones sit exactly where the channel map says. The other form's move to multiples of the tone spacing, which here would leave some neighbours 12.5 Hz apart instead of 20.
+
+Net control picks the form for the round, with `WIDE` on the host commands (docs/arq.md §9), and a Hand call says so: its channel count is 40 + n for n WIDE channels. A Hand in the other form isn't decoded.
+
+10% failure, dB in 2500 Hz average power, through the C++ decoder a station runs (`scripts/hand_form_study.py alone`: 400 trials a point, seeds [505000, k], a random channel, landing within 0.2 s and 3 Hz, up to -6 dB, or +15 on the last three):
+
+| Form | Noise only | mpg | mpp | mpd | nvis-d (1 Hz) | lowlat-d (10 Hz) | hilat-m (10 Hz) | hilat-d (30 Hz) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 40 channels | -19.3 | -13.8 | -16.4 | -16.6 | -16.6 | -0.5 | 2.2 | never (none decoded) |
+| WIDE | -18.5 | -14.0 | -17.2 | -17.3 | -17.2 | -15.4 | -15.4 | -7.7 |
+
+With a Hand each side, stronger by this much (`crowd`: 300 trials, 2 dB steps, up to +6 dB; "never" with the least failure at any SNR):
+
+| Neighbours | 40 channels, mpp | WIDE, mpp | 40 channels, hilat-m | WIDE, hilat-m |
+| --- | --- | --- | --- | --- |
+| +5 dB | -16.0 | -16.6 | never (27%) | -14.9 |
+| +10 dB | -14.8 | -16.3 | never (73%) | -14.5 |
+| +15 dB | 2.0 | -15.5 | never (99%) | -13.3 |
+| +20 dB | never (61%) | never (12%) | never (100%) | never (34%) |
+
+- So the rule of an empty channel at a jump of more than 5 dB can stretch to about 15 dB with WIDE.
+- False Hands: 15 in 40,000 empty channels, against 20 for the other form (`false`). That is under 1% of 20-channel rounds and 2% of 40-channel ones, so the callsign check above still matters.
+- A round costs half as much CPU: 20 WIDE channels take 146 ms on a desktop when all answer and 234 ms when none does, against 282 and 478 ms for 40 of the others (`time`, one thread).
+- The form came from a study of other tones and spacings in the same 10.56 s (`scripts/hand_wide_study.py` on the hand-wide branch). 4 tones at 12.5 Hz keep 40 channels, but lost 2 dB to WIDE at 10 Hz of spread and fell to a 15 dB stronger neighbour. 8 tones at 25 Hz did 6 dB better at 30 Hz of spread, for 10 channels and 1 dB on everything slower.
+
+Not measured: a Raspberry Pi, and the air.
+
 ## How these were measured
 
 The simulation is `scripts/hand_study.py` on the hand-burst-sim branch. Each trial puts the Hand within ±0.2 s and ±3 Hz of nominal, and the receiver searches ±0.25 s and ±5 Hz (the timing test: ±0.5 s and ±0.6 s). Fading is a two-path Watterson model (CCIR good, poor and disturbed), plus a slow, selective profile measured on a real 4000 km path. LDPC(174,91) itself wasn't simulated, so the polar code's gain over it is the literature's figure (roughly 0.5-1 dB), not measured.

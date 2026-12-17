@@ -70,6 +70,9 @@ public:
     // The submode a burst was received in, as "RXMODE mode" to the clients that sent RXMODE ON: the
     // frames broadcast() next, until the next call, are that burst's (docs/broadcast.md §5).
     void send_rxmode(const std::string& mode);
+    // A heard burst's sender on its group's port, as "RXFROM call" ("RXFROM" if its control was lost) to the
+    // clients that sent RXFROM ON, ahead of its frames (docs/broadcast.md §5).
+    void send_from(const std::string& call, int port);
     // An ACKMODE frame went out: its tag back to the client that sent it.
     void send_ack(std::int64_t id, int port);
     void close_clients();
@@ -77,11 +80,12 @@ public:
 private:
     QTcpServer srv_;
     std::map<QTcpSocket*, tnc::KissDecoder> clients_;
-    // A SETHARDWARE subcommand frame (port 0) to the clients in `asked`.
-    void send_sub(const std::set<QTcpSocket*>& asked, std::uint8_t sub, const std::string& text);
+    // A SETHARDWARE subcommand frame (port 0 unless said) to the clients in `asked`.
+    void send_sub(const std::set<QTcpSocket*>& asked, std::uint8_t sub, const std::string& text, int port = 0);
 
     std::set<QTcpSocket*> refs_;  // clients that sent REFS ON
     std::set<QTcpSocket*> rxmodes_;  // clients that sent RXMODE ON
+    std::set<QTcpSocket*> rxfroms_;  // clients that sent RXFROM ON
     std::map<std::int64_t, std::pair<QTcpSocket*, tnc::Bytes>> acks_;  // ACKMODE id -> (client, tag)
     std::int64_t n_acks_ = 0;
     std::function<void(int, tnc::Bytes, std::optional<std::int64_t>, int)> on_packet_;

@@ -41,7 +41,7 @@ inline constexpr double NOISE_RULE = 1.0;  // the noise rule's tail weight (poli
 inline constexpr int LADDER_AFTER = 2;
 inline constexpr double LADDER_STEP_DB = 3.0;
 inline constexpr std::size_t ENERGY_HIST = 4;  // the energy inputs' window: the peer's last bursts
-// The CPM floor (policy.py CPM_FLOOR, default snr:-4:1): data in CPM modes only
+// The CPM floor (policy.py CPM_FLOOR; off by default, cpm_floor_on): data in CPM modes only
 // while the median snr_est of the peer's last CPM_FLOOR_HIST bursts is under
 // CPM_FLOOR_SNR_DB and their median spread_est at least CPM_FLOOR_SPREAD_HZ.
 inline constexpr std::size_t CPM_FLOOR_HIST = 3;
@@ -171,7 +171,7 @@ public:
     std::optional<double> heard_spread;  // the last burst's own spread_est; nullopt: unmeasured (weak_path)
     std::vector<double> energies;  // the peer's last ENERGY_HIST bursts' energy SNR, dB (policy.py)
     std::vector<double> snrs;  // the peer's last CPM_FLOOR_HIST bursts' snr_est (the CPM floor)
-    bool cpm_floor_on = true;  // DATA2G_CPM_FLOOR='' (Python, studies) turns it off
+    bool cpm_floor_on = false;  // policy.py CPM_FLOOR_DEFAULT None; on: DATA2G_CPM_FLOOR=snr:-4:1 (Python, studies)
 
     std::pair<std::string_view, int> choose(const StationView& st, int escalation) const;
     int next_capacity(const StationView& st) const;
