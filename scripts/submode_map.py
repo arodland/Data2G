@@ -1,6 +1,7 @@
 """The submode map (HTML): every mode on one raw-bps axis, by band, then modulation.
 
     uv run python scripts/submode_map.py --out <page.html> [--compact] [--csv runs/ladder_dd_10pct.csv]
+        [--p1 runs/ladder_dd_1pct.csv] [--source "where the thresholds came from"]
 
 Rows: the four bands (the FSK modes count as their nearest: fsk8r50 and fsk16r25 at 500,
 fsk32r62 at 2400). Within a band, one lane per modulation: a bar over its bps
@@ -39,9 +40,9 @@ FADE_LEAD = 5
 FADED = ' class="faded"'
 BANDS = (200, 500, 1200, 2400)
 # lane order inside a band, top to bottom
-MODS = ("Specialty", "16-FSK", "8-FSK", "32-FSK", "QPSK", "QAM16", "QAM64", "QAM256")
+MODS = ("Specialty", "16-FSK", "8-FSK", "8-FSK wide", "32-FSK", "QPSK", "QAM16", "QAM64", "QAM256")
 MOD_VAR = {"QPSK": "qpsk", "QAM16": "q16", "QAM64": "q64", "QAM256": "q256",
-           "8-FSK": "f8", "16-FSK": "f16", "32-FSK": "f32", "Specialty": "spec"}
+           "8-FSK": "f8", "8-FSK wide": "f8", "16-FSK": "f16", "32-FSK": "f32", "Specialty": "spec"}
 MOD_NOTE = {"QAM64": "learned", "QAM256": "learned", "Specialty": "polar acks, short blocks"}
 
 # geometry (SVG user units)
@@ -63,6 +64,8 @@ def band(s) -> int:
 def mod(m, s) -> str:
     if s.code == "polar":
         return "Specialty"
+    if m.startswith("fsk8w"):
+        return "8-FSK wide"
     return L.const_name(s).split(" ")[0]
 
 
@@ -199,7 +202,9 @@ def compact_svg(modes):
     return svg, y - gap + 6
 
 
-def build(th: dict, compact: bool = False) -> str:
+def build(th: dict, compact: bool = False, p1: dict | None = None, source: str = "") -> str:
+    """p1: the 1% points (ladder_study --fail 0.01), shown on hover and in the table.
+    source: a sentence on where the thresholds came from, opening the notes."""
     w, x0, x1 = (CW, CX0, CX1) if compact else (W, X0, X1)
     rk = ranks(th)
     n = len(th)
@@ -214,11 +219,12 @@ def build(th: dict, compact: bool = False) -> str:
         modes.append({
             "name": m, "band": band(s), "mod": mod(m, s), "bps": L.bps(s), "x": x_of(L.bps(s), x0, x1), "rate": rtxt,
             "hz": L.width(s), "th": {c: th[m][c] for c in CH}, "rk": {c: rk[(m, c)] for c in CH},
-            "fade": best if lead[best] >= FADE_LEAD else None, "lead": lead[best]})
+            "fade": best if lead[best] >= FADE_LEAD else None, "lead": lead[best],
+            "p1": {c: p1.get(m, {}).get(c, math.nan) for c in CH} if p1 else None})
 
     if compact:
         svg, H = compact_svg(modes)
-        return finish(modes, n, svg, H, w, x0, x1, compact)
+        return finish(modes, n, svg, H, w, x0, x1, compact, source)
     svg, y = [], 46
     for b in BANDS:
         lanes = lanes_of(modes, b)
@@ -276,10 +282,10 @@ def build(th: dict, compact: bool = False) -> str:
                 g.append("</g>")
                 svg.append("".join(g))
         y = bottom + BAND_GAP
-    return finish(modes, n, svg, y + 24, w, x0, x1, compact)
+    return finish(modes, n, svg, y + 24, w, x0, x1, compact, source)
 
 
-def finish(modes, n, svg, H, w, x0, x1, compact) -> str:
+def finish(modes, n, svg, H, w, x0, x1, compact, source="") -> str:
     """Axis, the page around the chart, the hover data and the table."""
     # gridlines behind everything; ticks on top, and at the bottom unless compact
     grid, ticks = [], []
@@ -304,19 +310,24 @@ def finish(modes, n, svg, H, w, x0, x1, compact) -> str:
     svgdoc = (f'<svg viewBox="0 0 {w} {H}" width="{w}" height="{H}" role="img" '
               f'aria-label="Data2G submodes by band and modulation against raw bits per second">{body}</svg>')
 
-    data = {d["name"]: {k: d[k] for k in ("band", "mod", "bps", "rate", "hz", "th", "rk", "fade", "lead")}
+    data = {d["name"]: {k: d[k] for k in ("band", "mod", "bps", "rate", "hz", "th", "rk", "fade", "lead", "p1")}
             for d in modes}
     for d in data.values():
-        d["th"] = {c: (None if math.isnan(v) else v) for c, v in d["th"].items()}
+        for k in ("th", "p1"):
+            if d[k]:
+                d[k] = {c: (None if math.isnan(v) else v) for c, v in d[k].items()}
 
     table = []
     for d in sorted(modes, key=lambda d: (d["band"], MODS.index(d["mod"]), d["bps"])):
         cells = "".join(f'<td>{snr_txt(d["th"][c])}<span class="rk">{d["rk"][c]}</span></td>' for c in CH)
+        if d["p1"]:
+            cells += "".join(f'<td class="p1">{snr_txt(d["p1"][c])}</td>' for c in CH)
         table.append(f'<tr{FADED if d["fade"] else ""}><td class="nm">{html.escape(d["name"])}</td>'
                      f'<td>{d["band"]}</td><td class="tl">{d["mod"]}</td><td>{d["rate"]}</td>'
                      f'<td>{d["bps"]:.0f}</td>{cells}</tr>')
     nf = sum(1 for d in modes if d["fade"])
-    page = TEMPLATE
+    p1head = "".join(f'<th class="p1">{c.upper()} 1%</th>' for c in CH) if modes and modes[0]["p1"] else ""
+    page = TEMPLATE.replace("{SOURCE}", source + " " if source else "").replace("{P1HEAD}", p1head)
     for k, v in (COMPACT if compact else FULL).items():
         page = page.replace(k, v)
     return (page.replace("{SVG}", svgdoc).replace("{DATA}", json.dumps(data))
@@ -336,7 +347,7 @@ FULL = {
     "{SPEC}": "Specialty (polar), labeled by name",
 }
 COMPACT = {
-    "{TITLE}": "Data2G Submode Map, Compact",
+    "{TITLE}": "Data2G Submode Map, 1.0 beta",
     "{MAXW}": "1760px",
     "{MAINCLS}": ' class="c"',
     "{FADENOTE}": "A ring marks a gain of {LEAD} or more places over the mode's AWGN rank; the tooltip names the channel.",
@@ -416,6 +427,7 @@ summary{cursor:pointer;font-weight:600;font-size:14px}
 .twrap th,.twrap td{padding:5px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid var(--rule)}
 .twrap th{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);background:var(--band)}
 .twrap td{font-family:var(--mono);font-size:12.5px}
+.twrap td.p1{color:var(--muted)}
 .twrap td.nm,.twrap td.tl,.twrap th.tl{text-align:left}
 .twrap td.tl{font-family:var(--sans)}
 .rk{color:var(--faint);font-size:10.5px;margin-left:6px;display:inline-block;min-width:2ch}
@@ -439,13 +451,13 @@ tr.faded td.nm{color:var(--fadeink);font-weight:600}
 </div>
 <div class="wrap svgwrap" id="chart">{SVG}<div id="tip" hidden></div></div>
 <div class="notes">
-<p>Thresholds: the smallest ARQ data burst (a control codeword plus one data codeword) through the receiver the ARQ uses, 200 trials a point, 10% failure. SNR is average transmitted power over noise in 2500 Hz. MPG, MPP and MPD are ITU-R F.1487 channels: 0.1/0.5, 1/2 and 2/4 Hz Doppler / ms delay.</p>
+<p>{SOURCE}Thresholds: the smallest ARQ data burst (a control codeword plus one data codeword) through the receiver the ARQ uses, 200 trials a point at 10% failure (400 at 1%). SNR is average transmitted power over noise in 2500 Hz. MPG, MPP and MPD are ITU-R F.1487 channels: 0.1/0.5, 1/2 and 2/4 Hz Doppler / ms delay.</p>
 <p>Fading rank: every mode is ranked 1 to {N} by threshold on each channel (1 is most robust). {FADENOTE} Hover or focus a dot for all four channels.</p>
-<p>Raw bps is payload rate without CRC or burst overhead, as on the submode ladder. Bands: the FSK modes sit with their nearest neighbor (8-FSK and 16-FSK at 500 Hz, 32-FSK, 2300 Hz wide, at 2400 Hz). QAM64 and QAM256 are learned, non-square constellations.</p>
+<p>Raw bps is payload rate without CRC or burst overhead, as on the submode ladder. Bands: the FSK modes sit with their nearest neighbor (8-FSK, wide-bin 8-FSK and 16-FSK at 500 Hz, 32-FSK, 2300 Hz wide, at 2400 Hz). QAM64 and QAM256 are learned, non-square constellations.</p>
 </div>
 <details><summary>Table view</summary>
 <div class="twrap"><table>
-<thead><tr><th class="tl">Mode</th><th>Hz</th><th class="tl">Modulation</th><th>Rate</th><th>bps</th><th>AWGN · rank</th><th>MPG · rank</th><th>MPP · rank</th><th>MPD · rank</th></tr></thead>
+<thead><tr><th class="tl">Mode</th><th>Hz</th><th class="tl">Modulation</th><th>Rate</th><th>bps</th><th>AWGN · rank</th><th>MPG · rank</th><th>MPP · rank</th><th>MPD · rank</th>{P1HEAD}</tr></thead>
 <tbody>
 {ROWS}
 </tbody></table></div>
@@ -458,9 +470,9 @@ const wrap=document.getElementById("chart"),tip=document.getElementById("tip");
 const f=v=>v==null?"never":v.toFixed(2).replace("-","\\u2212");
 function show(g){
   const m=g.dataset.m,d=D[m];if(!d)return;
-  const rows=CHS.map(c=>`<tr class="${d.fade===c?"hl":""}"><td>${c.toUpperCase()}</td><td>${f(d.th[c])} dB</td><td>#${d.rk[c]}</td></tr>`).join("");
+  const rows=CHS.map(c=>`<tr class="${d.fade===c?"hl":""}"><td>${c.toUpperCase()}</td><td>${f(d.th[c])} dB</td>${d.p1?`<td>${f(d.p1[c])} dB</td>`:""}<td>#${d.rk[c]}</td></tr>`).join("");
   tip.innerHTML=`<h3>${m}</h3><div class="sub">${d.hz} Hz · ${d.mod} · rate ${d.rate} · ${Math.round(d.bps)} bps</div>`+
-    `<table><tr><th></th><th>10% point</th><th>rank</th></tr>${rows}</table>`+
+    `<table><tr><th></th><th>10% point</th>${d.p1?"<th>1% point</th>":""}<th>rank</th></tr>${rows}</table>`+
     (d.fade?`<div class="fadenote">Ranks ${d.lead} places higher on ${d.fade.toUpperCase()} than on AWGN</div>`:"");
   tip.hidden=false;
   const r=g.getBoundingClientRect(),w=wrap.getBoundingClientRect();
@@ -482,8 +494,10 @@ def main():
     ap.add_argument("--csv", default="runs/ladder_dd_10pct.csv", help="ladder_study's 10%% csv")
     ap.add_argument("--out", required=True)
     ap.add_argument("--compact", action="store_true", help="one screen high; bps and fading tags on hover only")
+    ap.add_argument("--p1", help="ladder_study's 1%% csv: a 1%% column on hover and in the table")
+    ap.add_argument("--source", default="", help="a sentence on where the thresholds came from, for the notes")
     a = ap.parse_args()
-    Path(a.out).write_text(build(load(a.csv), a.compact))
+    Path(a.out).write_text(build(load(a.csv), a.compact, load(a.p1) if a.p1 else None, a.source))
 
 
 if __name__ == "__main__":
