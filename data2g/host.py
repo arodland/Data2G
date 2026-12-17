@@ -192,6 +192,7 @@ class Host:
         self._ptt = self._busy = False
         self._buffer = 0
         self._buffer_t = 0.0  # engine time of the last BUFFER line
+        self._held = False  # a session ended with bytes unacked: BUFFER stays at that count until the next write or CONNECTED (#492)
         self._mode = None
         self._alive = 0.0  # engine time of the last IAMALIVE
 
@@ -406,10 +407,17 @@ class Host:
 
     def _session_over(self):
         """The session is ending (the engine replaces it next): a limbo still
-        unsettled goes as CLEANTXBUFFER SETTLED from split to UNKNOWN."""
+        unsettled goes as CLEANTXBUFFER SETTLED from split to UNKNOWN, and
+        bytes the peer never acked as a last BUFFER line, held there (the
+        next, empty session would report 0, as if they had gone, #492)."""
+        left = self.engine.session.queued_bytes(not self.data2g)[1]
         st = self.engine.session.station
         if st is not None and (r := st.tx.end_limbo()) is not None and self.data2g:
             self.out_cmd.append(f"CLEANTXBUFFER SETTLED {r[0]} {r[1]} {r[2]} UNKNOWN")
+        self._held = left > 0
+        if left and left != self._buffer:
+            self._buffer, self._buffer_t = left, self.engine.now
+            self.out_cmd.append(f"BUFFER {left}")
 
     def client_gone(self):
         """The command client's TCP connection closed: it owned the session.
@@ -445,6 +453,7 @@ class Host:
             log.info("DATA2G: %d B before CONNECTED dropped", len(data))
         else:
             self.engine.session.write(data)
+        self._held = False
         # always answer data with a BUFFER line, changed or not: Pat counts
         # what it wrote until one arrives, and blocks once that count passes
         # 7x its next write (it waited forever on a 6-byte B2F line)
@@ -478,7 +487,7 @@ class Host:
                 me = e.session.call  # the call dialed, when MYCALL gave several
                 src, dst = (me, peer) if e.session.master else (peer, me)
                 self.out_cmd.append(f"CONNECTED {src} {dst} {BW_NAME[e.session.cap]}")
-                self._up = True
+                self._up, self._held = True, False
             elif ev in ("PENDING", "CANCELPENDING"):
                 self.out_cmd.append(ev)
             elif ev.startswith(("PING ", "PINGACK ", "PINGVERDICT ")):
@@ -535,7 +544,8 @@ class Host:
                 credit = min(credit, self.buffer_credit)
             buffered = unsent - credit if unsent > credit else min(unacked, 1)
         # Pat's write and Flush give up after a minute without a BUFFER line
-        if buffered != self._buffer or (buffered and e.now - self._buffer_t >= BUFFER_REPEAT_S):
+        # (not while _held: the closed session's last count stands, unrepeated)
+        if not self._held and (buffered != self._buffer or (buffered and e.now - self._buffer_t >= BUFFER_REPEAT_S)):
             self._buffer = buffered
             self._buffer_t = e.now
             self.out_cmd.append(f"BUFFER {buffered}")
