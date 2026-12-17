@@ -1,6 +1,8 @@
 # The Android TNC (native/android-app/): a debug-signed APK on every run; with
-# `release`, also the Play bundle, signed with the upload key and sent to
-# Google Play. Called by ci.yml (no inputs) and release.yml (all of them),
+# `release`, also the Play bundle, signed with the upload key and attached
+# to the release. The v0.6 branch does not upload to Google Play: 1.x
+# builds hold every Play track with higher version codes, and Play refuses
+# a lower one. Called by ci.yml (no inputs) and release.yml (all of them),
 # like native-build.yml, so a release runs the job CI runs.
 #
 # Secrets for a release (a missing one fails the release, never skips it):
@@ -8,9 +10,6 @@
 #   ANDROID_KEYSTORE_PASSWORD  its store password
 #   ANDROID_KEY_ALIAS          the upload key's alias in it
 #   ANDROID_KEY_PASSWORD       that key's password
-#   PLAY_SERVICE_ACCOUNT_JSON  service-account JSON key with release rights on the app
-# Repository variables: PLAY_TRACK (default internal), PLAY_STATUS (default
-# completed; `draft` while the Play app itself is still a draft).
 
 name: Android build
 
@@ -26,7 +25,7 @@ on:
         type: string
         default: ""
       release:
-        description: Sign the bundle and upload it to Google Play.
+        description: Sign the bundle (not uploaded to Google Play on v0.6).
         type: boolean
         default: false
 
@@ -132,7 +131,7 @@ jobs:
           path: ${{ env.pkg }}-debug.apk
           archive: false
           if-no-files-found: error
-      # --- release: sign the bundle, upload to Play ---------------------------
+      # --- release: sign the bundle -------------------------------------------
       - name: Sign the bundle
         if: inputs.release
         shell: bash
@@ -163,19 +162,3 @@ jobs:
           path: ${{ env.pkg }}.aab
           archive: false
           if-no-files-found: error
-      - name: Play service account is set
-        if: inputs.release
-        shell: bash
-        env:
-          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-        run: '[ -n "$PLAY_SERVICE_ACCOUNT_JSON" ] || { echo "::error::secret PLAY_SERVICE_ACCOUNT_JSON is not set"; exit 1; }'
-      - name: Upload to Google Play
-        if: inputs.release
-        uses: r0adkll/upload-google-play@v1
-        with:
-          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
-          packageName: org.cleverdomain.data2g
-          releaseFiles: ${{ env.pkg }}.aab
-          releaseName: ${{ inputs.version }}
-          track: ${{ vars.PLAY_TRACK || 'internal' }}
-          status: ${{ vars.PLAY_STATUS || 'completed' }}
