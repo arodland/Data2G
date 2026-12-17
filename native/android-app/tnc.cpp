@@ -224,3 +224,14 @@ void Tnc::start_service() {
 void Tnc::stop() { call_static("org/cleverdomain/data2g/TncService", "stopModem"); }
 
 void Tnc::moveToBackground() { call_static("org/cleverdomain/data2g/Background", "moveToBack"); }
+
+double Tnc::fontScale() const {
+    constexpr double MIN_SCALE = 0.5, MAX_SCALE = 3.0;  // Android offers 0.85 to 2.0; anything else is a bad read
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    QJniObject resources = context.callObjectMethod("getResources", "()Landroid/content/res/Resources;");
+    QJniObject config = resources.isValid() ? resources.callObjectMethod("getConfiguration", "()Landroid/content/res/Configuration;") : QJniObject();
+    const double scale = config.isValid() ? config.getField<jfloat>("fontScale") : 1.0;
+    QJniEnvironment env;
+    if (env.checkAndClearExceptions() || !(scale >= MIN_SCALE && scale <= MAX_SCALE)) return 1.0;
+    return scale;
+}
