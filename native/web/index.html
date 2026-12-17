@@ -769,7 +769,15 @@ $("cm108-refresh").onclick = async () => {  // re-list, keeping the choice (mark
   cfg.cm108 = (await r.json()).cm108;
   options($("cm108_device"), [["", "(the only one plugged in)"], ...cfg.cm108], $("cm108_device").value);
 };
-$("logout").onclick = async () => { await post("/api/logout", {}); location.reload(); };
+// Unsaved settings are kept across a tab change (the page only hides them),
+// but leaving the page or logging out would lose them: ask first.
+addEventListener("beforeunload", e => { if (dirty.size) { e.preventDefault(); e.returnValue = ""; } });
+$("logout").onclick = async () => {
+  if (dirty.size && !confirm("Log out and lose the settings you haven't saved?")) return;
+  dirty.clear();  // asked already: no second question from beforeunload
+  await post("/api/logout", {});
+  location.reload();
+};
 
 // ---- start
 try { const t = localStorage.getItem("data2g-tab"), b = t && document.querySelector(`nav [data-tab=${t}]`); if (b) selectTab(b); } catch (e) {}
