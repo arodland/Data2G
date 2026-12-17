@@ -95,8 +95,9 @@ def test_modulate(native, reference):
             stream = np.concatenate([ref(reference, "to_tones")(g, c) for c in coded])
             np.testing.assert_array_equal(np.concatenate([native.cpm.to_tones(g.name, c) for c in coded]), stream)
             sym = rng.integers(0, g.m, 50)
-            np.testing.assert_allclose(native.cpm.tones(g.name, sym), ref(reference, "tones")(g, sym), rtol=0,
-                                       atol=1e-12)
+            for kw in ({}, dict(glide=0.2, offset_hz=12.5), dict(offset_hz=-7.0)):
+                np.testing.assert_allclose(native.cpm.tones(g.name, sym, **kw), ref(reference, "tones")(g, sym, **kw),
+                                           rtol=0, atol=1e-11)
             from data2g import front
 
             if front.ENABLED and spec.name not in front.FLOOR_MODES:

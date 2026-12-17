@@ -660,9 +660,10 @@ def _send_cmd(port, host, asker=None):
 
 def serve(a, pa, stop: threading.Event | None = None):
     """Run until SIGINT/SIGTERM (or `stop` is set)."""
-    from .kisslink import KissLink
+    from .kisslink import FROM, KissLink
 
     link = KissLink(cap=KISS_BW_CAP[a.kiss_bw], broadcast=a.broadcast_mode, busy_limit_s=a.kiss_busy_limit)
+    link.senders = True  # each burst's sender, for the KISS port's RXFROM ON clients (docs/broadcast.md §5)
     engine = Engine(a.mycall or "NOCALL", ptt_delay_s=a.ptt_on_delay_ms / 1000, record_dir=a.record_dir,
                     min_header_score=a.min_header_score, kiss=link, stats_interval_s=a.stats_interval)
     engine.cw_id, engine.cw_wpm = getattr(a, "cw_id", "off"), getattr(a, "cw_wpm", cwid.WPM)  # (a test's args may lack them)
@@ -765,7 +766,10 @@ def serve(a, pa, stop: threading.Event | None = None):
             for mode, frames in engine.take_kiss_bursts():
                 kiss.send_rxmode(mode)  # to its RXMODE ON clients, ahead of the burst's frames
                 for port, f, kcmd in frames:
-                    kiss.broadcast(f, port, kcmd)
+                    if kcmd == FROM:  # the burst's sender: to its RXFROM ON clients (docs/broadcast.md §5)
+                        kiss.send_from(f.decode("ascii", "replace"), port)
+                    else:
+                        kiss.broadcast(f, port, kcmd)
             for port, ack in link.take_acks():
                 kiss.send_ack(ack, port)
     finally:

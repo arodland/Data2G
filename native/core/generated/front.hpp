@@ -14,6 +14,8 @@ inline constexpr double LAMBDA_THR = 10.0;
 inline constexpr double FLOOR_LAMBDA_THR = 6.0;
 inline constexpr double FLOOR_LLR = 29.0;
 inline constexpr double COARSE_LLR = 16.0;
+inline constexpr double FLOOR_MARGIN = 8.0;
+inline constexpr double PRIME_MARGIN = 4.0;
 inline constexpr int FLOOR_MID_AT = 19840;
 inline constexpr int FLOOR_HDR_SYMS = 24;
 inline constexpr int HDR_K = 12;
@@ -25,9 +27,18 @@ inline constexpr int MODE_CALL = 14;
 inline constexpr int VERSION = 0;
 inline constexpr int PRIME_TOP = 3;
 inline constexpr double PRIME_THR = 18.0;
+inline constexpr int NARROW_LO = 4;
+inline constexpr int NARROW_M = 7;
+inline constexpr int NARROW_HDR_SYMS = 32;
+inline constexpr double NARROW_OFFSET_HZ = 12.5;
+inline constexpr double NARROW_LAMBDA_THR = 4.0;
+inline constexpr double NARROW_LLR = 36.0;
+inline constexpr double NARROW_MARGIN = 12.0;
+inline constexpr double NARROW_COARSE_LLR = 16.0;
 inline constexpr double THRESHOLD_OFDM = 0.178;
 inline constexpr double THRESHOLD_FLOOR = 0.078;
 inline constexpr double THRESHOLD_MID = 0.078;
+inline constexpr double THRESHOLD_NARROW = 0.068;
 inline constexpr std::array<double, 3> PRIME_CFO = {-0.0625, 0.0, 0.0625};
 inline constexpr std::array<std::string_view, 3> FAMILY_BAND = {"w", "n10", "w48"};
 inline constexpr std::array<std::string_view, 1> LIGHT_GRIDS = {"c32r62"};
@@ -67,6 +78,30 @@ inline constexpr std::array<std::array<std::uint8_t, 24>, 20> GEN = {{
     {1,11,3,1,9,1,8,15,10,1,13,2,14,3,9,2,6,5,1,3,10,5,1,12},
     {11,10,12,6,11,7,14,12,9,10,1,15,11,0,12,6,11,8,15,15,7,13,12,14},
     {2,3,6,13,4,7,9,0,2,9,8,10,13,0,9,2,8,0,5,14,14,14,13,1},
+}};
+inline constexpr std::array<std::uint8_t, 24> NARROW = {8, 7, 10, 8, 6, 4, 5, 10, 4, 10, 9, 5, 7, 5, 6, 8, 4, 5, 4, 9, 6, 7, 9, 6};
+// the 200 Hz header: word bit i's row, added mod NARROW_M
+inline constexpr std::array<std::array<std::uint8_t, 32>, 20> NARROW_GEN = {{
+    {5,3,1,1,4,4,1,2,4,1,0,3,6,2,3,6,1,2,1,2,2,2,5,5,1,6,1,3,6,6,3,3},
+    {0,0,6,4,4,1,0,5,6,6,0,4,2,1,1,3,1,5,2,5,4,0,6,1,3,5,0,0,4,2,3,6},
+    {4,1,0,1,2,4,0,1,3,0,0,0,4,2,6,5,4,2,1,3,5,1,5,0,4,6,2,0,3,3,6,6},
+    {0,5,0,1,2,4,2,6,5,1,6,5,2,2,2,3,1,2,3,6,5,0,5,2,0,2,6,2,0,3,3,3},
+    {2,0,5,4,6,4,4,4,1,6,0,2,0,4,4,2,0,0,4,2,5,0,3,3,1,0,6,6,4,6,3,2},
+    {4,1,2,1,4,1,3,5,3,6,5,5,6,2,1,4,6,0,2,2,3,1,3,6,4,2,2,3,0,1,2,4},
+    {4,6,1,3,3,2,5,3,3,3,2,6,4,2,0,6,4,0,0,6,5,4,5,4,6,2,0,6,6,6,1,1},
+    {5,4,5,0,1,2,3,0,2,5,5,2,1,6,0,2,4,1,1,4,1,3,6,1,0,5,0,4,5,0,1,3},
+    {1,0,5,4,0,5,3,3,6,3,0,0,2,2,3,0,3,3,6,5,5,0,6,2,3,5,2,1,5,2,6,5},
+    {1,6,2,6,4,4,2,1,5,5,5,0,1,6,3,3,3,2,0,0,5,6,4,4,4,1,2,3,6,4,1,5},
+    {0,3,3,4,5,2,0,4,6,6,4,4,0,6,6,0,3,4,5,3,1,2,5,1,6,3,4,5,1,1,0,3},
+    {5,6,5,1,1,4,5,3,4,6,0,6,3,0,2,5,5,6,0,2,3,2,0,6,1,6,4,4,5,1,1,2},
+    {2,5,1,3,3,6,4,3,0,0,3,4,4,5,1,2,1,0,1,6,1,4,3,5,4,6,6,0,3,2,5,4},
+    {5,6,5,1,0,6,4,4,6,2,3,3,3,2,0,0,2,5,1,5,1,6,5,0,3,2,5,0,0,1,4,1},
+    {2,6,5,2,3,3,6,5,3,2,4,4,4,0,6,3,6,6,3,2,2,1,4,4,3,3,0,1,1,6,0,1},
+    {4,6,1,0,1,0,3,1,5,1,3,4,3,4,3,1,6,4,4,3,3,4,0,3,3,4,1,5,3,5,3,5},
+    {6,3,5,0,0,4,4,3,3,6,2,0,0,2,4,6,4,0,2,0,6,1,2,6,3,4,4,0,3,5,3,4},
+    {0,6,0,4,5,2,1,1,3,4,3,6,3,6,4,5,4,6,4,6,6,3,0,5,6,4,6,0,4,4,2,4},
+    {5,1,6,1,2,4,4,1,1,1,1,5,6,3,1,4,1,3,5,1,5,2,4,1,1,5,4,4,6,4,2,1},
+    {4,3,1,3,1,2,5,0,4,1,0,1,1,0,6,3,3,3,5,4,0,2,4,1,1,1,0,6,5,4,5,3},
 }};
 // OFDM_GRID: the family's tones (cpm.Grid("f8r50", 8, 50.0); no thresholds or tables of its own)
 inline constexpr tables::CpmGrid OFDM_GRID = {"f8r50", 8, 50.0, 1500.0, 50.0, 0.0, 160, 3, 1300.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {}, {}, {}, {}};

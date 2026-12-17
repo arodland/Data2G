@@ -513,6 +513,9 @@ class Receiver:
         # waiting for their header (front.Hit, stream indices)
         self.front_lo = 0
         self.front_wait: list = []
+        self.narrow_lo = 0  # ... and the 200 Hz head's (front.NARROW), its own scan
+        self.narrow_wait: list = []
+        self.narrow_head = None  # the latest 200 Hz head read (front.narrow_head's dict, head a stream index)
         self.expected = None  # expect()'s window, until it is looked at
         self._present = False  # data2g_on_air's latest reading with nothing locked
         # after a reset (our own transmission, unheard), data2g_on_air holds
@@ -1057,6 +1060,30 @@ class Receiver:
         lock, k = best
         return _shift(lock, k)
 
+    def _find_narrow(self):
+        """The 200 Hz head (#508): scan the starts not yet scanned, and read each hit once its header is in. Every
+        mode under it is reserved, so a read is logged and kept (narrow_head) and changes nothing else: BUSY goes
+        by energy, as for a reserved front, until #507's hold."""
+        from . import front
+
+        end = self.off + len(self.buf)
+        lo, hi = max(self.narrow_lo, self.off), end - front.NARROW_TAIL
+        if hi > lo:
+            for h in front.scan(self.buf, lo - self.off, hi - self.off, narrow=True):
+                self.narrow_wait.append(front.shifted(h, self.off))
+            self.narrow_lo = hi
+        wait = []
+        for h in self.narrow_wait:
+            if end < h.start + front.narrow_head_samples():
+                wait.append(h)
+                continue
+            r = front.narrow_head(self.buf, front.shifted(h, -self.off))
+            if r is not None:
+                self.narrow_head = r = dict(r, head=r["head"] + self.off)
+                log.info("front: 200 Hz head at %.2f s, unknown mode %d (version %d)", r["head"] / FS,
+                         r["header"].mode, r["header"].version)
+        self.narrow_wait = wait
+
     def _find_front(self, before: int | None = None) -> dict | None:
         """Under the universal front (data2g.front): scan the starts not yet scanned, and return the first waiting
         hit whose header reads, as find_burst's / cpm's lock dict (buffer indices), or None. An OFDM hit waits for
@@ -1071,6 +1098,7 @@ class Receiver:
             for h in front.scan(self.buf, lo - self.off, hi - self.off):
                 self.front_wait.append(front.shifted(h, self.off))
             self.front_lo = hi
+        self._find_narrow()
         self.front_wait = [h for h in self.front_wait if h.start >= self.off]
         for h in sorted(self.front_wait, key=lambda h: h.start):
             if before is not None and h.start >= before:
@@ -1118,7 +1146,7 @@ class Receiver:
             last = h.start + front.floor_head_samples()  # its header (a mid hit's: the second copy's)
             if end < last + front.FLOOR_MID_AT * h.tried:
                 continue
-            lock = front.floor_lock(self.buf, loc, front.FLOOR_LLR, self.calls)
+            lock = front.floor_lock(self.buf, loc, front.FLOOR_LLR, front.FLOOR_MARGIN, self.calls)
             self.front_wait.remove(h)
             if lock is None and h.kind == "floor" and end < last + front.FLOOR_MID_AT:
                 self.front_wait.append(replace(h, tried=True))  # its dup copy still arriving: read again only with it

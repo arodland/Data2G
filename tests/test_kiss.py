@@ -741,3 +741,25 @@ def test_a_later_formats_data_is_never_decoded():
         b = KissLink(cap=2)
         b.open("CHAT"), b.open("OTHER")
         assert b.on_burst(r, rx) == [] and set(slots) <= {0}, (mode, slots)
+
+
+def test_senders_lead_each_bursts_frames():
+    """With `senders` set (the host's RXFROM, docs/broadcast.md §5), a burst's frames for each port start with
+    its sender (cmd FROM), the call from the control; b"" when the control was lost. Unset (the default),
+    on_burst gives what it always did."""
+    from data2g.kisslink import FROM
+
+    a, b = KissLink(cap=0), KissLink(cap=0)
+    na, nb = a.open("CHAT", from_call="VE3/W1AW"), b.open("CHAT")
+    a.set_mode(na, "n10-qpsk-r1/2")
+    b.senders = True
+    a.enqueue(b"hello", na)
+    _, got = over_air(a, b, seed=90)
+    assert got == [(nb, b"VE3/W1AW", FROM), (nb, b"hello", 0)]
+    a.enqueue(b"x" * 40, na)
+    r, rx = soft_rx(a.next_burst(), {0: None})  # the control lost: whose it is, unknown
+    assert b.on_burst(r, rx) == [(nb, b"", FROM), (nb, b"x" * 40, 0)]
+    b.senders = False
+    a.enqueue(b"again", na)
+    _, got = over_air(a, b, seed=92)
+    assert got == [(nb, b"again", 0)]

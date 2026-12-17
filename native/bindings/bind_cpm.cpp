@@ -106,9 +106,9 @@ void bind_cpm(py::module_& m) {
     c.def("to_tones", [](const std::string& g, const In<std::uint8_t>& bits) {
         return ints(cpm::to_tones(grid(g), {bits.data(), static_cast<std::size_t>(bits.size())}));
     });
-    c.def("tones", [](const std::string& g, const In<int>& sym, double glide) {
-        return np(cpm::tones(grid(g), {sym.data(), static_cast<std::size_t>(sym.size())}, glide));
-    }, py::arg("g"), py::arg("sym"), py::arg("glide") = 0.0);
+    c.def("tones", [](const std::string& g, const In<int>& sym, double glide, double offset_hz) {
+        return np(cpm::tones(grid(g), {sym.data(), static_cast<std::size_t>(sym.size())}, glide, offset_hz));
+    }, py::arg("g"), py::arg("sym"), py::arg("glide") = 0.0, py::arg("offset_hz") = 0.0);
     c.def("modulate", [](const std::string& s, const std::vector<In<std::uint8_t>>& coded, bool dup, int cap,
                          std::optional<int> connect_hash) {
         std::vector<std::vector<std::uint8_t>> v;

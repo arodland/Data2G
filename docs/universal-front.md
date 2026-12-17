@@ -62,6 +62,7 @@ Two grids, both inside the 500 Hz core around 1500 Hz:
 | `F0`..`F7` | 8 tones, 50 Hz apart (20 ms symbols) | 16 symbols, 0.32 s | OFDM bursts: `F0` w, `F1` n10 (and n4), `F2` w48. Light front: `F3` c32r62. `F4`..`F7` reserved |
 | `C` | 16 tones, 25 Hz apart (40 ms symbols) | 16 symbols, 0.64 s | Floor bursts (c16r25, c8r50, c8w50): c16r25's front as today |
 | `C'` | the same grid | 16 symbols, 0.64 s | Mid front, dup floor bursts only: `C` reversed |
+| `N` | tones 4..10 of the same grid (181 Hz), sent 12.5 Hz up | 24 symbols, 0.96 s | The 200 Hz head (section 5a). Nothing sends it in 1.0 |
 
 - The family (`front_ofdm.FAMILY`, `front_search.py --family 8`): no
   pattern matches itself at another placement, or another pattern at any
@@ -103,6 +104,12 @@ Per template, on one decimated tone-energy spectrogram per grid:
    noise-limited: 90% within 3 Hz at -7 dB. That cost n10 and n4 1-2 dB
    when the OFDM receiver used it directly, hence the preamble refine in
    section 4.
+
+`N` is one more template on the floor grid's spectrogram. Its gates are
+loose (share 0.068, second stage 4 scaled by its length), as `C`'s are
+since section 7a. It is longer than the others, so a stream scans it
+further behind its newest sample (25 symbols, not 17), and the burst fronts
+are found as early as before.
 
 A hit on a reserved pattern is logged as "unknown waveform" and holds BUSY
 by energy; no header is read.
@@ -205,6 +212,57 @@ End to end, the burst's own sync removed (control codeword decoded, seeds
   - First lock after the head: 1.6 s, against today's 0.72-1.12 s.
   - Second copy: 4.1 s, against today's late lock at 3.6-4.3 s.
 
+## 5a. The 200 Hz head (#508)
+
+A head for waveforms a later release may send in a 200 Hz band-plan
+segment, so that a 1.0 station can recognise one. 1.0 scans for it and
+reads it, and never sends it. Every mode under it is reserved.
+
+On air: `N` (0.96 s), then the floor header's 12-bit word and CRC-8 on 32
+symbols of the same 7 tones (1.28 s). 2.24 s in all.
+
+- `N` is `front.NARROW`, from `scripts/front200_search.py --no-runs --tones
+  7 --symbols 24`. Within +-150 Hz it matches itself at another placement
+  on at most 4 of 24 symbols, and `C` or `C'` on at most 3 of 16.
+- The whole head is sent half a bin (`NARROW_OFFSET_HZ`, 12.5 Hz) above
+  those tones, so it centres on 1487.5 Hz as `C` does. The scan's
+  quarter-bin CFO steps hold that placement, so it costs the receiver
+  nothing, and its reach still covers +-150 Hz. The CFO reported for a head
+  is the sender's, the offset taken off.
+- Header code: symbol j's tone is 4 plus the sum, mod 7, of the word's set
+  bits' entries in column j of a 20 x 32 table of 0..6. The table is
+  `codes_data/narrow_header_code.npy`, a seeded draw and on-air format. It
+  is level with a random codebook (`scripts/front200_code.py`: within 0.04
+  dB at the 10% points).
+- It is read whole, as the floor head is (section 7a): `N`'s 24 symbols and
+  the header's 32 summed for each of the 4096 words whose CRC is right, at
+  the placement found, then over 16 (`NARROW_COARSE_LLR`) again where they
+  fit best. The best word must score 36 (`NARROW_LLR`) and lead the next by
+  12 (`NARROW_MARGIN`).
+- The margin is there for FSK data on the head's own tones. Such data
+  scores up to 47 by chance matches, where noise reached 32 in 155 h. But
+  it leads the next word by a median 5, and a real head of the same score
+  by 17. Without the margin the score gate would have to be 40, which costs
+  0.1 dB on AWGN and 0.1 to 0.35 on MPG.
+- The receiver logs a read and keeps it (`Receiver.narrow_head`). It holds
+  nothing yet: BUSY goes by energy until #507's hold rule.
+
+Measured (2026-12-16, `scripts/front200_rx.py`):
+
+- Streamed through `Receiver`, native, 10% points: -16.3 / -8.1 / -12.9 /
+  -14.0 (400 trials a point, seeds 375000..375399; the floor header read
+  over 2^20 words, the same seeds: -15.6 / -8.4 / -12.1 / -12.8), and -16.3
+  / -8.0 / -12.8 / -14.2 on 1000 others (376000..376999).
+- False accepts, counted, not estimated: 4.5e-6/s on 6.25 Hz FSK at 20 dB
+  (5 in 1105920 s), none on random data on the head's own tones (1117440
+  s), noise (558720 s) or 815094 s of recordings. The target is 1e-5/s.
+- Pi (minstrel: Raspberry Pi Compute Module 4 Rev 1.1, `data2g-bench-rx
+  --threads 2`, without and with the 200 Hz head, both with section 7a's
+  read):
+  - Listening on noise, all bands, 25 alternating runs of 60 s: median 1.82%
+    and 1.91% of a core, worst feed 12.0 and 17.5 ms.
+  - One read of the head (`--headers`): 1.7 ms. The floor head's is 1.2 ms.
+
 ## 6. Extensibility
 
 - An unknown OFDM waveform uses a reserved pattern (`F4`..`F7`). A 1.0
@@ -212,6 +270,8 @@ End to end, the burst's own sync removed (control codeword decoded, seeds
   (energy BUSY).
 - Floor bursts carry the version in the clear and reserved mode values.
   An unknown mode is skipped by energy, as above.
+- A waveform for a 200 Hz segment can open with `N` (section 5a), whose
+  header names its mode.
 - What this does not give: a duration for an unknown OFDM waveform. That
   needed the universal 20-bit header (section 4), and was traded away for
   0.3 s a burst.
@@ -249,6 +309,7 @@ Before, a front had to clear its own gates (share 0.092, LLR 10), then the best 
 
 - The front's gates are loose (0.078 and 6) and only pick what is worth reading.
 - The tone LLRs of the front's 16 symbols and the header's 24 are summed for each word. The best word must score 29 (`FLOOR_LLR`), or 18 in an expected reply's window (`PRIME_THR`).
+- It must also lead the next word by 8 (`FLOOR_MARGIN`), or 4 in that window (`PRIME_MARGIN`) (#518). A front can clear the score by itself, and if its header faded any word wins, 4% of them a header 1.0 sends: a lock on a burst that isn't there, 23 s long in the median and up to 115 s. Of 12000 fronts with only noise after them, 834 locked without the margin and 4 with it (556 and 32 in the window). It costs 0.3% of real locks (0.9% in the window; `scripts/floor_lock_study.py`). Streamed (`front_rx_study valid`, 300 a cell), a header is received 0.06 to 0.23 dB higher at 10% failure than in the table below, and its control codeword decoded within 0.05.
 - The head is first read where the coarse search put it. Only over 16 (`COARSE_LLR`) is the placement refined, on the word's 40 symbols, and the head read again (`front.fit_floor_head`). Refining every candidate first took 15 to 18 ms each on a Pi 4 and raised idle listening by a quarter.
 - All 4096 words compete, then the winner must be a header this version sends. A newer station's header wins as itself and locks nothing: 1 of 6000 was misread, at mpp -18 dB.
 - A Hand call's header (mode 14, formats 0 and 1) is one this version sends, and is read the same way under the same gate. It locks only where calls are listened for (`floor_lock`'s `calls`), and never in an expected reply's window.
