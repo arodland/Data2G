@@ -516,6 +516,9 @@ class Receiver:
         self.narrow_lo = 0  # ... and the 200 Hz head's (front.NARROW), its own scan
         self.narrow_wait: list = []
         self.narrow_head = None  # the latest 200 Hz head read (front.narrow_head's dict, head a stream index)
+        self._unknown: list = []  # take_unknown's
+        self._unknown_at = None  # the latest one's head, a stream index
+        self._hold_to = 0  # the stream index the latest hold ends at (#507)
         self.expected = None  # expect()'s window, until it is looked at
         self._present = False  # data2g_on_air's latest reading with nothing locked
         # after a reset (our own transmission, unheard), data2g_on_air holds
@@ -601,10 +604,13 @@ class Receiver:
     def channel_busy(self) -> bool:
         """What the host reports as BUSY: a burst is being received and its
         frame pilots say it is really there, or with nothing locked one is on
-        the air anyway (data2g_on_air: its start missed). A false lock (a weak
+        the air anyway (data2g_on_air: its start missed), or a head this version
+        doesn't know asked for the channel until now (_hear_unknown). A false lock (a weak
         header off noise or a missed burst's data) held BUSY for the whole
         length it claimed, up to 12 s, and a VARA client doesn't transmit under
         BUSY."""
+        if self._hold_to > self.off + len(self.buf):
+            return True
         if self.pending is None:
             return self._present
         return self.pilots_ok or self.on_air
@@ -1062,8 +1068,8 @@ class Receiver:
 
     def _find_narrow(self):
         """The 200 Hz head (#508): scan the starts not yet scanned, and read each hit once its header is in. Every
-        mode under it is reserved, so a read is logged and kept (narrow_head) and changes nothing else: BUSY goes
-        by energy, as for a reserved front, until #507's hold."""
+        mode under it is reserved, so a read is kept (narrow_head) and holds BUSY for the time it states
+        (_hear_unknown)."""
         from . import front
 
         end = self.off + len(self.buf)
@@ -1079,10 +1085,29 @@ class Receiver:
                 continue
             r = front.narrow_head(self.buf, front.shifted(h, -self.off))
             if r is not None:
-                self.narrow_head = r = dict(r, head=r["head"] + self.off)
-                log.info("front: 200 Hz head at %.2f s, unknown mode %d (version %d)", r["head"] / FS,
-                         r["header"].mode, r["header"].version)
+                self.narrow_head = dict(r, head=r["head"] + self.off)
+                self._hear_unknown(r, True)
         self.narrow_wait = wait
+
+    def _hear_unknown(self, r: dict, narrow: bool):
+        """A head this version doesn't know (front.narrow_head's or unknown_head's dict, a buffer index): BUSY for the
+        time it states, if it states one (front.hold_s), from its start. Nothing else: no lock, no event."""
+        from . import front
+
+        at = self.off + r["head"]
+        if self._unknown_at is not None and abs(at - self._unknown_at) < front.FLOOR_GRID.T:
+            return  # the same head, found in two scans' windows
+        self._unknown_at = at
+        s = front.hold_s(r["header"], narrow)
+        to = at + (0 if s is None else round(s * FS))
+        self._hold_to = max(self._hold_to, to)
+        self._unknown.append(dict(header=r["header"], narrow=narrow, left=max(0, to - self.off - len(self.buf))))
+
+    def take_unknown(self) -> list[dict]:
+        """The heads heard since the last call whose mode or version this one doesn't know: header, narrow (a 200 Hz
+        head) and left, how many samples past the audio fed its hold still runs (0: none, or over)."""
+        out, self._unknown = self._unknown, []
+        return out
 
     def _find_front(self, before: int | None = None) -> dict | None:
         """Under the universal front (data2g.front): scan the starts not yet scanned, and return the first waiting
@@ -1148,6 +1173,10 @@ class Receiver:
                 continue
             lock = front.floor_lock(self.buf, loc, front.FLOOR_LLR, front.FLOOR_MARGIN, self.calls)
             self.front_wait.remove(h)
+            if lock is None and h.kind == "floor" and not h.tried:
+                u = front.unknown_head(self.buf, loc)
+                if u is not None:
+                    self._hear_unknown(u, False)  # (and its second copy still gets its read: a known one misread)
             if lock is None and h.kind == "floor" and end < last + front.FLOOR_MID_AT:
                 self.front_wait.append(replace(h, tried=True))  # its dup copy still arriving: read again only with it
                 continue

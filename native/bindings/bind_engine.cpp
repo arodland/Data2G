@@ -47,6 +47,12 @@ protected:
     bool receiver_data2g_on_air() override {
         return receiver.is_none() ? Engine::receiver_data2g_on_air() : receiver.attr("data2g_on_air").cast<bool>();
     }
+    std::vector<receiver::Receiver::Unknown> receiver_take_unknown() override {
+        if (receiver.is_none()) return Engine::receiver_take_unknown();
+        if (py::len(receiver.attr("take_unknown")()))
+            throw std::logic_error("a Python receiver's heads can't cross into the C++ engine");
+        return {};
+    }
     void receiver_reset() override {
         if (receiver.is_none()) return Engine::receiver_reset();
         receiver.attr("reset")();

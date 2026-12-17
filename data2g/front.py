@@ -115,11 +115,20 @@ FLOOR_MODES = tuple(cpm.SPECS)  # mode field 0..8; 14 is a Hand call, 15 CONNECT
 MODE_CONNECT = 15
 # A Hand call (data2g.handcall, #504): no CPM mode's burst. n_data is its payload's format, CALL_SYMS[format] symbols
 # on FLOOR_GRID (the rest reserved); dup its second head, where a dup floor burst's is.
-MODE_CALL = 14
+MODE_CALL = 14  # no hold under it (hold_s)
 CALL_SYMS = (81, 41)
 # Under MODE_CONNECT the n_data field is (CONNECT_GRIDS index << 3) | the callee hash (cpm.CONNECT_HASH_BITS)
 CONNECT_GRIDS = tuple(cpm.CONNECT_HEADER)
 VERSION = 0  # the header's 2-bit version; 3 reserved as an escape
+# The hold (#507): a header this version doesn't know says how long to stay off the channel, from its head's start, in
+# its low HOLD_BITS (n_data, dup, reserved): HOLD_S[them]. On-air format, frozen with 1.0: log-spaced, 9% a step, up
+# to a weak-signal exchange (about 70 s) with room.
+HOLD_BITS = 6
+HOLD_S = tuple(0.5 * 240.0 ** (i / 63) for i in range(1 << HOLD_BITS))  # 0.5 to 120 s
+# A floor head states a hold only if its word leads the next by this (unknown_head): a front alone can score
+# FLOOR_LLR, and a header that faded, or a pre-1.0 burst's behind the same front, then reads as any word. In 40 h of
+# recordings such words led by 0 to 10, the heads really sent by 29 and more (scripts/hold_study.py).
+HOLD_MARGIN = 12.0
 
 
 def band_front(sync_band: str) -> int:
@@ -238,6 +247,24 @@ def known(h: FloorHeader) -> bool:
     return h.mode < len(FLOOR_MODES) and h.n_data <= cpm.MAX_DATA
 
 
+def hold_s(h: FloorHeader, narrow: bool = False) -> float | None:
+    """The time a head asks for, seconds from its start: a mode this version doesn't know (under a 200 Hz head,
+    `narrow`, every one), or any under versions 1 and 2. None: a known mode (a length or bit it doesn't know
+    included), a Hand call, or version 3, which says nothing."""
+    if h.version == VERSION:
+        if not narrow and (h.mode < len(FLOOR_MODES) or h.mode in (MODE_CALL, MODE_CONNECT)):
+            return None
+    elif h.version == 3:
+        return None
+    return HOLD_S[_value(h) & ((1 << HOLD_BITS) - 1)]
+
+
+def hold_header(mode: int, seconds: float, version: int = VERSION) -> FloorHeader:
+    """The header whose hold is the shortest that covers `seconds` (nothing in 1.0 sends one)."""
+    i = next(i for i, s in enumerate(HOLD_S) if s >= seconds)
+    return _header((version << 10) | (mode << 6) | i)
+
+
 def best_word(w: np.ndarray) -> tuple[FloorHeader | None, float, float]:
     """Every word's score (_words) -> the best one's header, None if it isn't known(), its score, and that less the
     next one's. All 4096 compete, so a header only a newer station sends wins over the known one nearest it, and reads as nothing."""
@@ -246,16 +273,21 @@ def best_word(w: np.ndarray) -> tuple[FloorHeader | None, float, float]:
     return (h if known(h) else None), float(w[i]), float(w[i] - np.partition(w, -2)[-2])
 
 
-def read_floor_head(x: np.ndarray, s1: int | None, s2: int | None, cfo: float) -> tuple[FloorHeader | None, float, float]:
-    """The header of a floor head at s1, a dup burst's second copy at s2, or both -> best_word's, on the tone LLRs of
-    each copy's front and header summed, 0 expected on noise; the score and the lead gated by the caller (FLOOR_LLR
-    and FLOOR_MARGIN, PRIME_THR and PRIME_MARGIN). With s2, only words that say dup."""
+def _floor_scores(x: np.ndarray, s1: int | None, s2: int | None, cfo: float) -> np.ndarray:
+    """read_floor_head's score of every word."""
     w = np.zeros(len(_words())) if s2 is None else np.where(_DUP, 0.0, -np.inf)
     for s, pat in ((s1, FLOOR), (s2, FLOOR_MID)):
         if s is not None:
             L = cpm.tone_llr(FLOOR_GRID, cpm._energies(FLOOR_GRID, x, s, len(pat) + FLOOR_HDR_SYMS, cfo))
             w += L[np.arange(len(pat)), pat].sum() + L[len(pat) + np.arange(FLOOR_HDR_SYMS), _words()].sum(axis=1)
-    return best_word(w)
+    return w
+
+
+def read_floor_head(x: np.ndarray, s1: int | None, s2: int | None, cfo: float) -> tuple[FloorHeader | None, float, float]:
+    """The header of a floor head at s1, a dup burst's second copy at s2, or both -> best_word's, on the tone LLRs of
+    each copy's front and header summed, 0 expected on noise; the score and the lead gated by the caller (FLOOR_LLR
+    and FLOOR_MARGIN, PRIME_THR and PRIME_MARGIN). With s2, only words that say dup."""
+    return best_word(_floor_scores(x, s1, s2, cfo))
 
 
 def floor_header_for(spec, n_data: int, dup: bool, connect_hash: int | None = None) -> FloorHeader:
@@ -517,6 +549,25 @@ def floor_lock(x: np.ndarray, hit: Hit, gate: float = FLOOR_LLR, margin: float =
     if call:
         out["call"] = h.n_data
     return out
+
+
+def unknown_head(x: np.ndarray, hit: Hit) -> dict | None:
+    """A FLOOR hit whose head names a mode, length or version this one doesn't know -> narrow_head's dict, or None.
+    Read by its own copy only (dup may mean anything there), gated and refined as floor_lock reads a known one, and
+    the word HOLD_MARGIN ahead of the next."""
+    s, f, n = hit.start, hit.cfo, floor_head_samples()
+    if hit.kind != "floor" or s < 0 or s + n > len(x):
+        return None
+    w = _floor_scores(x, s, None, f)
+    h = _header(int(w.argmax()))
+    if known(h) or w.max() < COARSE_LLR:
+        return None
+    s, f = refine(FLOOR_GRID, floor_head_symbols(h), x, s, f)
+    w = _floor_scores(x, s, None, f)
+    h, sc = _header(int(w.argmax())), float(w.max())
+    if known(h) or sc < FLOOR_LLR or sc - np.partition(w, -2)[-2] < HOLD_MARGIN:
+        return None
+    return dict(header=h, head=s, cfo=f, score=sc)
 
 
 # Priming (the expected reply, receiver.Receiver.expect / cpm.prime_lock's role): in the expected window, the

@@ -636,13 +636,14 @@ def front_hpp() -> str:
            "#pragma once\n\n#include <array>\n#include <cstdint>\n#include <string_view>\n\n"
            '#include "tables/cpm.hpp"\n\nnamespace data2g::front {\n\n']
     for name in ("REACH_HZ", "LAMBDA_THR", "FLOOR_LAMBDA_THR", "FLOOR_LLR", "COARSE_LLR", "FLOOR_MARGIN", "PRIME_MARGIN", "FLOOR_MID_AT", "FLOOR_HDR_SYMS", "HDR_K", "HDR_CRC", "CRC8_POLY",
-                 "CRC8_INIT", "MODE_CONNECT", "MODE_CALL", "VERSION", "PRIME_TOP", "PRIME_THR", "NARROW_LO", "NARROW_M",
+                 "CRC8_INIT", "MODE_CALL", "MODE_CONNECT", "VERSION", "HOLD_BITS", "HOLD_MARGIN", "PRIME_TOP", "PRIME_THR", "NARROW_LO", "NARROW_M",
                  "NARROW_HDR_SYMS", "NARROW_OFFSET_HZ", "NARROW_LAMBDA_THR", "NARROW_LLR", "NARROW_MARGIN",
                  "NARROW_COARSE_LLR"):
         v = getattr(F, name)
         out.append(f"inline constexpr {'double' if isinstance(v, float) else 'int'} {name} = {cxx(v)};\n")
     out.append("".join(f"inline constexpr double THRESHOLD_{k_.upper()} = {cxx(v)};\n" for k_, v in F.THRESHOLD.items()))
     out.append(array("PRIME_CFO", F.PRIME_CFO, "double"))
+    out.append(array("HOLD_S", F.HOLD_S, "double"))
     out.append(array("FAMILY_BAND", F.FAMILY_BAND, "std::string_view"))
     out.append(array("LIGHT_GRIDS", F.LIGHT_GRIDS, "std::string_view"))
     out.append(array("FLOOR_MODES", F.FLOOR_MODES, "std::string_view"))

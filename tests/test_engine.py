@@ -4,6 +4,7 @@ on the sample clock: connect, data both ways, disconnect."""
 import numpy as np
 import pytest
 
+from data2g import front
 from data2g.arq import frames as F
 from data2g.arq import phy as PHY
 from data2g.arq import session as S
@@ -944,6 +945,9 @@ class _Busy:
     def reset(self):
         pass
 
+    def take_unknown(self):
+        return []
+
 
 def _first_tx(e: Engine, seconds: float) -> float | None:
     for i in range(int(seconds * FS / BLOCK)):
@@ -1391,6 +1395,87 @@ def test_pending_on_a_connect_header_then_connected_or_cancelled():
     assert link(a, b, 20, 60, lambda: drain() or b.session.state == S.CONNECTED, seed=74)
     drain()
     assert seen == ["PENDING", "CONNECTED W1AW"], seen
+
+
+def _unknown_head(seconds: float, narrow: bool, version: int = 0, snr: float = -8.0, tail: float = 4.0):
+    """Noise with a head of a mode nobody knows 2 s in and nothing after it: its burst faded out, or a gap -> (audio,
+    when the hold it states ends)."""
+    from data2g import hfchannel
+
+    h = front.hold_header(9, seconds, version)
+    x = front.narrow_head_audio(h, 1.0) if narrow else front.tones_audio(front.FLOOR_GRID, front.floor_head_symbols(h), 1.0)
+    end = 2.0 + front.hold_s(h, narrow)
+    y = np.concatenate([np.zeros(2 * FS), x])
+    return hfchannel.awgn(np.pad(y, (0, int((end + tail) * FS) - len(y))), snr, seed=5, s_power=1.0), end
+
+
+@pytest.mark.skipif(not front.ENABLED, reason="FM has no fronts")
+@pytest.mark.parametrize("narrow", [False, True])
+def test_an_unknown_heads_hold_keeps_busy_to_its_stated_end(narrow):
+    """#507: BUSY from when the head is read until the time it states, with nothing on air to keep it, and no longer;
+    no header, burst or session event."""
+    y, end = _unknown_head(8.0, narrow)
+    e = Engine("W1AW", seed=1)
+    busy = []
+    for i in range(0, len(y) - BLOCK + 1, BLOCK):
+        e.step(y[i:i + BLOCK])
+        busy.append(e.channel_busy)
+    t = (np.arange(len(busy)) + 1) * BLOCK / FS
+    read = 2.0 + 2.24 + 0.5  # the head is in and read (sensing may light BUSY on the head itself before)
+    assert all(b for b, at in zip(busy, t) if read < at < end - 0.1)
+    assert not any(b for b, at in zip(busy, t) if at < 2.0 or at > end + 0.1)
+    assert e.events() == []
+
+
+@pytest.mark.skipif(not front.ENABLED, reason="FM has no fronts")
+def test_a_head_that_states_no_hold_holds_nothing():
+    """Version 3 says nothing to this version: energy BUSY only, and there is none once the head is over."""
+    from data2g import hfchannel
+
+    h = front.FloorHeader(9, 15, True, version=3)
+    x = front.tones_audio(front.FLOOR_GRID, front.floor_head_symbols(h), 1.0)
+    y = hfchannel.awgn(np.concatenate([np.zeros(2 * FS), x, np.zeros(8 * FS)]), -8.0, seed=5, s_power=1.0)
+    e = Engine("W1AW", seed=1)
+    for i in range(0, len(y) - BLOCK + 1, BLOCK):
+        e.step(y[i:i + BLOCK])
+        assert not e.channel_busy or i < 7 * FS  # (sensing has the head in its window till then)
+
+
+@pytest.mark.skipif(not front.ENABLED, reason="FM has no fronts")
+def test_kiss_waits_out_a_stated_hold_past_the_busy_limit():
+    """The limit is for a BUSY that may be stuck; a hold a head states ends by itself."""
+    from data2g.kisslink import KissLink
+
+    y, end = _unknown_head(12.0, True)
+    e = Engine("W1AW", seed=1, kiss=KissLink(busy_limit_s=3.0, persist=255, slot_s=0.1))
+    tx = None
+    for i in range(0, len(y) - BLOCK + 1, BLOCK):
+        if i == 6 * FS:
+            e.kiss.enqueue(b"frame")
+        if e.step(y[i:i + BLOCK])[1] and tx is None:
+            tx = i / FS
+    assert tx is not None and end - 0.1 <= tx <= end + 0.5
+
+
+@pytest.mark.skipif(not front.ENABLED, reason="FM has no fronts")
+def test_a_stated_hold_outlasts_our_own_burst_and_does_not_stop_a_call():
+    """A session's bursts go under a hold (#507: BUSY only), and the hold is still there after them, though the
+    receiver was reset; BUSY is off while we transmit."""
+    y, end = _unknown_head(30.0, True)
+    e = Engine("W1AW", seed=1)
+    seen = []
+    for i in range(0, len(y) - BLOCK + 1, BLOCK):
+        if i == 6 * FS:
+            assert e.channel_busy
+            e.connect("K2XYZ", 2, tries=1)
+        ptt = e.step(y[i:i + BLOCK])[1]
+        seen.append((i / FS, ptt, e.channel_busy))
+    on = [t for t, ptt, _ in seen if ptt]
+    assert on and on[0] < 8.0
+    last = max(t for t in on if t < end)
+    assert last < end - 2.0  # (the call is over before the hold is)
+    assert all(busy for t, ptt, busy in seen if last + 0.3 < t < end - 0.2)
+    assert not any(busy for t, ptt, busy in seen if t > end + 0.1)
 
 
 def test_kiss_waits_for_a_data2g_burst_joined_partway():

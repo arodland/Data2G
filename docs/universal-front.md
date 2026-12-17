@@ -144,6 +144,19 @@ today:
 - Not chosen: a universal 20-bit OFDM header. It decoded, with polar SCL
   L32 0.5-0.7 dB off the bound, but cost +0.6 s a burst against +0.32 s.
 
+### Without the front, in a session (CAP_NOFRONT)
+
+A station that sets `CAP_NOFRONT` in its CONNECT or CONNECT_ACK lets its
+peer leave the front off the OFDM bursts of that session, 0.32 s saved on
+each. HF stations set it by default.
+
+- Each direction goes by the receiving station's bit, so the two can differ.
+- The station that set it also runs the band searches, every band, until the
+  session ends. A CPU-constrained one can leave the bit off ("Drop fronts in
+  sessions", `--no-drop-fronts`), and its peer keeps the fronts.
+- Floor bursts always keep their fronts. So do the session frames (CONNECT,
+  DISC and their answers), broadcast, CQ and ID.
+
 ## 5. Floor bursts
 
 On air: `C` (0.64 s), the floor header (24 symbols, 0.96 s), then the
@@ -244,8 +257,7 @@ symbols of the same 7 tones (1.28 s). 2.24 s in all.
   it leads the next word by a median 5, and a real head of the same score
   by 17. Without the margin the score gate would have to be 40, which costs
   0.1 dB on AWGN and 0.1 to 0.35 on MPG.
-- The receiver logs a read and keeps it (`Receiver.narrow_head`). It holds
-  nothing yet: BUSY goes by energy until #507's hold rule.
+- Every mode under it states a hold (section 6): BUSY until then.
 
 Measured (2026-12-16, `scripts/front200_rx.py`):
 
@@ -268,21 +280,49 @@ Measured (2026-12-16, `scripts/front200_rx.py`):
 - An unknown OFDM waveform uses a reserved pattern (`F4`..`F7`). A 1.0
   receiver knows something is on air and holds off, but not for how long
   (energy BUSY).
-- Floor bursts carry the version in the clear and reserved mode values.
-  An unknown mode is skipped by energy, as above.
+- Floor bursts and the 200 Hz head carry the version in the clear and
+  reserved mode values, and a head 1.0 doesn't know says how long to stay
+  off the channel: the hold, below.
 - A waveform for a 200 Hz segment can open with `N` (section 5a), whose
   header names its mode.
 - What this does not give: a duration for an unknown OFDM waveform. That
   needed the universal 20-bit header (section 4), and was traded away for
   0.3 s a burst.
 
-Later, by negotiation (not in 1.0): session peers may agree to drop the
-OFDM fronts where conditions allow. That saves 0.32 s a burst, but the
-receiving peer then runs that band's detector for the link (the
-expected-reply window keeps it narrow). Floor bursts and broadcast always
-keep their fronts, and so do CQ, ID and CONNECT. A CPU-constrained peer can
-refuse, so that its only detector stays the front one. Acquisition stays
-full either way: anything a third party may send carries a front.
+### The hold (#507)
+
+On-air format, frozen with 1.0. A floor or 200 Hz head that reads but whose
+mode or version 1.0 doesn't know states a time in its six low bits
+(`n_data`, `dup`, `reserved`), most significant first. 1.0 holds BUSY until
+then, counted from the head's first sample. It never sends such a head.
+
+| Version | Mode | What 1.0 does |
+|---|---|---|
+| 0 | 0..8, 15 | its own burst (a length or bit it doesn't know: nothing, energy BUSY) |
+| 0 | 14 | nothing: #504's Hand call |
+| 0 | 9..13, and any under the 200 Hz head | hold |
+| 1, 2 | any | hold |
+| 3 | any | nothing: the escape, for a header whose low bits mean something else |
+
+- The time is `HOLD_S[i]` = 0.5 x 240^(i / 63) s: 0.5 to 120 s, 9% a step. A
+  sender takes the first entry that covers it. It may cover a reply slot or
+  a gap, not only the burst.
+- It is BUSY to the host, and it holds queued KISS and broadcast bursts to
+  its end: the `--kiss-busy-limit` is for a BUSY that may be stuck, and a hold
+  ends by itself. A session's own bursts still go, so a wrong hold can't
+  stall or drop one. Nothing else: no lock, no event for the host.
+- The latest end wins. The hold outlasts a burst of our own.
+- Read from the head's own copy only. A floor head's word must also lead the
+  next by 12 (`HOLD_MARGIN`), as a 200 Hz one's does. A front alone can score
+  as a whole head, and then any of the 4096 words wins: a faded header, or a
+  pre-1.0 station's c16r25 burst, whose front is the same. In 40 h of
+  recordings such words led by 0 to 10 and the heads really sent by 29 and
+  more. It costs 0.1 to 0.35 dB: 10% points -15.7 / -8.2 / -11.9 / -13.1
+  (600 trials).
+- False holds (`scripts/hold_study.py`, the receiver as built): none in 100 h
+  of noise; 2 in 250 h of FSK data on the heads' own tones and finer grids at
+  20 dB (2 and 6 s long); none in 35 h of 1.0's own data; 1 of 19 s in 298 h
+  of recordings. None from 26400 real floor bursts near their floor.
 
 ## 7. What goes away, what stays
 
