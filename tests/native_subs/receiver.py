@@ -9,7 +9,7 @@ def substitutions(native):
     constants. Specs come back by name and are restored here."""
     import numpy as np
 
-    from data2g import config, cpm, front, modem, receiver
+    from data2g import config, cpm, front, handcall, modem, receiver
     from data2g.arq import engine
     from data2g.waveform import sync
 
@@ -23,6 +23,8 @@ def substitutions(native):
                 and native.front.enabled() == front.ENABLED)
 
     def header(d):
+        if "call" in d:
+            return dict(d, spec=handcall.SPEC)
         return dict(d, spec=(cpm.SPECS if d.get("family") == "cpm" else config.SUBMODES)[d["spec"]])
 
     def rx(d):
@@ -118,6 +120,17 @@ def substitutions(native):
                 self.__dict__["_sense_on"] = bool(v)
             else:
                 self._n.sense = bool(v)
+
+        @property
+        def calls(self):
+            return self.__dict__.get("_calls", False) if self._n is None else self._n.calls
+
+        @calls.setter
+        def calls(self, v):
+            if self._n is None:
+                self.__dict__["_calls"] = bool(v)
+            else:
+                self._n.calls = bool(v)
 
     def receive_any(y, lead=0, cpm_grids=None, band_search=False):
         if not same_config():

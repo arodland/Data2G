@@ -111,12 +111,15 @@ NARROW_HDR_SYMS = 32
 # front200_rx.py). FSK data on the head's own tones is what sets them, not noise (its top was 32 in 155 h): it scores
 # up to 47, but by chance matches, a median 5 ahead of the next word where a real head of the same score is 17 ahead.
 NARROW_LLR, NARROW_MARGIN, NARROW_COARSE_LLR = 36.0, 12.0, 16.0
-FLOOR_MODES = tuple(cpm.SPECS)  # mode field 0..8; 15 is CONNECT; the rest reserved
+FLOOR_MODES = tuple(cpm.SPECS)  # mode field 0..8; 14 is a Hand call, 15 CONNECT; the rest reserved
 MODE_CONNECT = 15
+# A Hand call (data2g.handcall, #504): no CPM mode's burst. n_data is its payload's format, CALL_SYMS[format] symbols
+# on FLOOR_GRID (the rest reserved); dup its second head, where a dup floor burst's is.
+MODE_CALL = 14  # no hold under it (hold_s)
+CALL_SYMS = (81, 41)
 # Under MODE_CONNECT the n_data field is (CONNECT_GRIDS index << 3) | the callee hash (cpm.CONNECT_HASH_BITS)
 CONNECT_GRIDS = tuple(cpm.CONNECT_HEADER)
 VERSION = 0  # the header's 2-bit version; 3 reserved as an escape
-MODE_CALL = 14  # #504's Hand call: no hold under it
 # The hold (#507): a header this version doesn't know says how long to stay off the channel, from its head's start, in
 # its low HOLD_BITS (n_data, dup, reserved): HOLD_S[them]. On-air format, frozen with 1.0: log-spaced, 9% a step, up
 # to a weak-signal exchange (about 70 s) with room.
@@ -170,8 +173,8 @@ def cpm_lead(grid: str) -> int:
 
 @dataclass(frozen=True)
 class FloorHeader:
-    mode: int  # FLOOR_MODES index, or MODE_CONNECT
-    n_data: int  # 0..15 (MAX_DATA used); the callee hash under MODE_CONNECT
+    mode: int  # FLOOR_MODES index, MODE_CALL or MODE_CONNECT
+    n_data: int  # 0..15 (MAX_DATA used); the callee hash under MODE_CONNECT, the format under MODE_CALL
     dup: bool
     version: int = VERSION
     reserved: int = 0
@@ -239,6 +242,8 @@ def known(h: FloorHeader) -> bool:
         return False
     if h.mode == MODE_CONNECT:
         return h.n_data >> cpm.CONNECT_HASH_BITS < len(CONNECT_GRIDS)
+    if h.mode == MODE_CALL:
+        return h.n_data < len(CALL_SYMS)
     return h.mode < len(FLOOR_MODES) and h.n_data <= cpm.MAX_DATA
 
 
@@ -496,11 +501,13 @@ def fit_floor_head(x: np.ndarray, s0: int, cfo: float, own: bool, both: bool) ->
     return h, sc, lead, s - at, f
 
 
-def floor_lock(x: np.ndarray, hit: Hit, gate: float = FLOOR_LLR, margin: float = FLOOR_MARGIN) -> dict | None:
+def floor_lock(x: np.ndarray, hit: Hit, gate: float = FLOOR_LLR, margin: float = FLOOR_MARGIN,
+               calls: bool = False) -> dict | None:
     """A FLOOR or FLOOR_MID hit -> cpm's lock dict for the burst it heads (cpm.receive reads it), or None (its
     head scores under `gate`, leads the next word by less than `margin`, or names a mode, length or version this one doesn't know: fit_floor_head). A FLOOR
     hit reads copy 1, else (x holding copy 2) both as a dup burst's; a mid hit both, or copy 2 alone if the head
-    starts before x."""
+    starts before x. `calls`: a Hand call locks too (handcall.SPEC, its format under "call"; handcall.receive
+    reads it), else it locks nothing."""
     if hit.kind not in ("floor", "mid"):
         raise ValueError(hit.kind)
     own = hit.kind == "floor"
@@ -517,21 +524,30 @@ def floor_lock(x: np.ndarray, hit: Hit, gate: float = FLOOR_LLR, margin: float =
     if h is None or sc < gate or lead < margin:
         return None
     s0 = start
-    connect = h.mode == MODE_CONNECT
-    if connect:
+    connect, call = h.mode == MODE_CONNECT, h.mode == MODE_CALL
+    if call:
+        if not calls:
+            return None
+        from . import handcall
+
+        spec = handcall.SPEC
+    elif connect:
         spec = cpm.SPECS[cpm.CONNECT_HEADER[CONNECT_GRIDS[h.n_data >> cpm.CONNECT_HASH_BITS]]]
     else:
         spec = cpm.SPECS[FLOOR_MODES[h.mode]]
-    n_data, dup = (0, False) if connect else (h.n_data, h.dup)
+    n_data, dup = (0, False) if connect else (0 if call else h.n_data, h.dup)
     start = s0 + floor_head_samples()
     gr = cpm.GRIDS[spec.grid]
-    lay = cpm.layout(spec.grid, cpm.stream_symbols(spec.grid, n_data, dup))
+    n_rows = (CALL_SYMS[h.n_data] + dup * floor_copy_rows(spec.grid)[1] if call
+              else cpm.layout(spec.grid, cpm.stream_symbols(spec.grid, n_data, dup)).n)
     out = dict(spec=spec, n_data=n_data, dup=dup, start=int(start), cfo=float(f), score=hit.score,
-               header_score=hit.lam, header_margin=0.0, end=int(start + lay.n * gr.T),
+               header_score=hit.lam, header_margin=0.0, end=int(start + n_rows * gr.T),
                header_end=int(s2 + floor_head_samples() if both else start), band=spec.grid,
                family="cpm", copies=2 if both else 1, head=int(s0))  # head: its transmission's start
     if connect:
         out["connect_hash"] = h.n_data & ((1 << cpm.CONNECT_HASH_BITS) - 1)
+    if call:
+        out["call"] = h.n_data
     return out
 
 
@@ -569,7 +585,7 @@ PRIME_MARGIN = 4.0
 
 def prime_score(x: np.ndarray, lo: int, hi: int, cfo: float) -> tuple[float, Hit | None]:
     """(best primed score, its FLOOR hit) for a floor head starting in [lo, hi] at a CFO near `cfo`; (-inf, None)
-    if no candidate's header is known(). x must hold the head of a start at hi."""
+    if no candidate's header is known() and a reply's: a Hand call is none. x must hold the head of a start at hi."""
     g, T = FLOOR_GRID, FLOOR_GRID.T
     nf, n = len(FLOOR), len(FLOOR) + FLOOR_HDR_SYMS
     cands = []
@@ -580,7 +596,7 @@ def prime_score(x: np.ndarray, lo: int, hi: int, cfo: float) -> tuple[float, Hit
     best = (-np.inf, None)
     for fl, s0, f, L in sorted(cands, key=lambda c: -c[0])[:PRIME_TOP]:
         h, sc, _ = best_word(fl + L[nf + np.arange(FLOOR_HDR_SYMS), _words()].sum(axis=1))
-        if h is not None and sc > best[0]:
+        if h is not None and h.mode != MODE_CALL and sc > best[0]:
             best = (sc, Hit("floor", 0, s0, f, 0.0, fl))
     return best
 

@@ -28,8 +28,9 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import codes, config, cpm, cwid, front, hand, modem
+from .. import codes, config, cpm, cwid, front, hand, handcall, modem
 from ..config import FS, LEADIN_SAMPLES, PROFILE, SPREAD_WINDOW, max_codewords
+from ..kisslink import KissLink
 from ..receiver import NoiseProfile, Receiver, ReplySlot
 from . import burst as B
 from . import frames as F
@@ -235,6 +236,7 @@ class Engine:
         self.accept = receive_accept(min_header_score)
         # FM has no CPM modes (plan Q2): no CPM lock search either
         self.receiver = Receiver(self.accept, cpm_grids=() if PROFILE == "fm" else tuple(cpm.GRIDS))
+        self.receiver.calls = front.ENABLED  # (FM has no fronts, so no Hand calls)
         self.noise = NoiseProfile()  # the passband's noise between bursts (recorded with each burst heard)
         self.ptt_delay = int(ptt_delay_s * FS)
         # seconds from this engine's sample clock to RF for my own audio: keying, the TX lead, the
@@ -296,6 +298,8 @@ class Engine:
         self._hand_tx = None  # a scheduled Hand (docs/arq.md §9): [first audio sample, audio, channel]
         self._hand_listen = None  # an armed or open Hand window: dict(d, tag, channels, armed, open, ...)
         self._hand_hold = 0.0  # no CQ/broadcast/CW starts before this (an open Hand window)
+        self._call_hold = 0.0  # ... nor before this (a heard Hand call's window): HAND CANCEL leaves it
+        self._call_span = None  # a Hand call arriving: its (start s, end s)
         self._test_acks = []  # tests: (port, ack) the burst on air carries, as KissLink.on_sent's (native: test_tx's)
         self._hand_out: list[str] = []  # REF/HAND lines for the host; the decoder thread appends (lock)
         self._hand_lock = threading.Lock()
@@ -525,6 +529,31 @@ class Engine:
             raise ValueError("a Hand window is already waiting")
         self._hand_listen = dict(d=int(round(d_s * FS)), tag=tag, ack=ack, channels=channels,
                                  armed=self.n, open=False, buf=[], first=0, next=0, lo=0, hi=0, anchor=0)
+
+    def hand_call(self, d_s: float, tag: int, channels: int, client: int, form: str, cap: int = 0):
+        """Queue a Hand call (data2g.handcall; `form`: one of its FORMS) and arm
+        the window it opens: channels 0 to `channels` - 1, d_s seconds (to the
+        nearest 0.5) after its own end. It goes ahead of queued KISS frames,
+        when a broadcast burst could; HAND CALLED says it has keyed. One
+        window at a time, as hand_listen. `cap`: the bandwidth code its TX
+        filter is for. ValueError: FM (no fronts), bad numbers, my callsign
+        not packable, or a window armed or open."""
+        if not front.ENABLED:
+            raise ValueError("no Hand calls on FM")
+        if form not in handcall.FORMS:
+            raise ValueError("bad form")
+        payload = handcall.pack(self.call, tag, d_s, channels, client)
+        self._overhear_end()
+        if self._hand_listen is not None:
+            raise ValueError("a Hand window is already waiting")
+        self._hand_listen = dict(d=int(handcall.unpack(payload).delay_s * FS), tag=tag, ack=None,
+                                 channels=list(range(channels)), armed=self.n, open=False, buf=[], first=0, next=0,
+                                 lo=0, hi=0, anchor=0, call=handcall.CallBurst(payload, form, cap))
+
+    def _call_waiting(self):
+        """hand_call's burst until its window opens, None without one."""
+        hl = self._hand_listen
+        return hl.get("call") if hl is not None and not hl["open"] else None
 
     def hand_overhear(self, ref: int, d_s: float, channels: list[int]):
         """A bystander's Hand window (issue #210): d_s seconds after heard
@@ -877,7 +906,8 @@ class Engine:
                 self._probe_check(t)
             self._hand_collect(x, k)
             self._cw_false_lock()
-            cw = cw and not (self._hand_hold and t < self._hand_hold + HAND_CW_TAIL_S)  # Hands, not an ID
+            hand_hold = max(self._hand_hold, self._call_hold)
+            cw = cw and not (hand_hold and t < hand_hold + HAND_CW_TAIL_S)  # Hands, not an ID
             if cw:
                 self._cw_hold(t)
             self._cw_heard = cw
@@ -887,7 +917,9 @@ class Engine:
             held = (t < self._hold or t < self._peer_id_hold) and self.session.state == S.CONNECTING
             # for anything outside a session; a waiting Hand holds them all, so none runs into its slot
             # (ponytail: up to HAND_ARM_EXPIRE_S of hold; from the slot minus the longest burst if that bites)
-            hand_free = t >= self._hand_hold and self._hand_tx is None
+            hand_free = t >= hand_hold and self._hand_tx is None
+            if t < self._call_hold:  # every station that heard the call holds to the same moment: p-persistent after it
+                self._kiss_deferred = True
             free = (t >= self._hold and t >= self._cw_until and hand_free
                     and t >= self._peer_id_hold and self._id_pending is None)
             busy = self.receiver.busy or cw
@@ -918,9 +950,16 @@ class Engine:
                 elif self._extra and free:
                     main = self._extra.pop(0)
                     bursts = self._cw_ahead([main], t)
-            if (bursts is None and self.kiss is not None and free
+            call = self._call_waiting()
+            if (bursts is None and (call is not None or self.kiss is not None) and free
                     and (self.session.state in (S.IDLE, S.LISTEN, S.CLOSED) or self.session.idle())):
-                kb = self._kiss_burst(k, busy)  # KISS between ARQ sessions, or while one is idle
+                if call is not None:  # HAND CALL, ahead of the KISS queue
+                    kb = [call] if self._clear(k, busy) else None
+                    if kb:
+                        log.info("TX hand call (%s)", call.form)
+                        self._hand_event("HAND CALLED")
+                else:
+                    kb = self._kiss_burst(k, busy)  # KISS between ARQ sessions, or while one is idle
                 bursts, main = (self._cw_ahead(kb, t), kb[-1]) if kb else (None, None)
                 self._tx_kiss = bool(kb)
             else:
@@ -964,8 +1003,9 @@ class Engine:
                 sent = (self.kiss.on_sent(burst) if self.kiss is not None else []) + self._test_acks  # a broadcast burst's frames are acked
                 self._test_acks = []
                 hl = self._hand_listen
-                if hl is not None and not hl["open"] and any(a is not None and ack_tag(a) == hl["ack"] for _, a in sent):
-                    # the burst carrying the listen's named frame ended: its window opens
+                if hl is not None and not hl["open"] and (burst is hl.get("call") or any(
+                        a is not None and ack_tag(a) == hl["ack"] for _, a in sent)):
+                    # the burst carrying the listen's named frame, or its own Hand call, ended: its window opens
                     a = self.n + n + int(round(self.tx_latency_s * FS))  # its end on air (self.n advances at the step's end)
                     hl.update(open=True, buf=[], anchor=a,
                               lo=a + hl["d"] - hand.SEARCH_SAMPLES,
@@ -1051,6 +1091,9 @@ class Engine:
         if front.ENABLED:  # (CAP_NOFRONT: the peer may drop its fronts)
             self.receiver.band_search = self.session.band_search()
         for kind, ev in self.receiver.feed(x):
+            if "call" in (ev if kind == "header" else ev["header"]):
+                self._hear_call(kind, ev, t)
+                continue
             if kind == "header":
                 self.session.on_header(ev["spec"].name, ev["n_cw"], t)
                 # the burst's span: its lead-in (the header's start, stream_end
@@ -1083,15 +1126,10 @@ class Engine:
             meas = PHY.measure(r) if r is not None else None
             # every burst heard is a Hand reference (docs/arq.md §9); one whose header was heard but
             # not its data (the bursts behind BUSY and BCAST * MISSED) is LOST, its snr from power alone
-            self._hand_ref_n += 1
             end = span[1] if span else t
             cfo = (r if r is not None else h).get("cfo", 0.0)
             snr = meas["snr_est"] if meas else self._span_snr(*span) if span else None
-            snr = float("nan") if snr is None else snr
-            self.hand_refs[self._hand_ref_n] = (end, cfo, snr)
-            if len(self.hand_refs) > HAND_REFS_KEPT:
-                self.hand_refs.pop(min(self.hand_refs))
-            self._hand_event(f"REF {self._hand_ref_n} {end:.2f} {cfo:.1f} {snr:.1f}" + ("" if r is not None else " LOST"))
+            self._add_ref(end, cfo, snr, r is None)
             if span is not None and self.session.state in (S.CONNECTED, S.DISCONNECTING):
                 # heard (decoded or not): the peer's, most likely
                 self._energy(*span, t, floor_db=meas["snr_est"] if meas else None)
@@ -1139,6 +1177,49 @@ class Engine:
             # the noise profile too (a model with its inputs reads it; recorded apart, with the rx event)
             self.session.policy.observe(dict(meas, noise=self.noise.snapshot()), r["spec"].name, t)
             self.session.on_rx(rx, t)
+
+    def _add_ref(self, end: float, cfo: float, snr: float | None, lost: bool) -> int:
+        """A burst heard as a Hand reference, and its REF line; -> its id."""
+        snr = float("nan") if snr is None else snr
+        self._hand_ref_n += 1
+        self.hand_refs[self._hand_ref_n] = (end, cfo, snr)
+        if len(self.hand_refs) > HAND_REFS_KEPT:
+            self.hand_refs.pop(min(self.hand_refs))
+        self._hand_event(f"REF {self._hand_ref_n} {end:.2f} {cfo:.1f} {snr:.1f}" + (" LOST" if lost else ""))
+        return self._hand_ref_n
+
+    def _hear_call(self, kind: str, ev: dict, t: float):
+        """A Hand call's header, then its burst: REF, then CALL id call tag d
+        n client, and nothing of mine outside a session (but a Hand) till the
+        window it opens is over, HAND CANCEL or not. Its CRC failed, or no
+        sender packs what it says: REF ... LOST."""
+        if kind == "header":
+            start = t - (ev["stream_end"] - ev["head"]) / FS
+            self._call_span = (start, start + (ev["end"] - ev["head"]) / FS)
+            self.noise.mark(*self._call_span)
+            self._span = None
+            self._pending_resolve()
+            return
+        if self._pend is not None:
+            self._pend[1] = True
+        h, got, (start, end) = ev["header"], ev["call"], self._call_span
+        c = handcall.unpack(got["payload"]) if got is not None else None
+        if c is not None:
+            snr = got["snr_est"]
+        else:
+            g = handcall.GRID
+            snr = self.noise.span_snr_db(self.noise.span_spectra(start, end), g.f0 - g.rate / 2,
+                                         g.f0 + (g.m - 0.5) * g.rate)
+        ref = self._add_ref(end, h["cfo"], snr, c is None)
+        if self.rec:
+            self.rec.event("hand_call", t=t, cfo=h["cfo"], score=h["score"], snr=snr,
+                           payload=None if got is None else f"{got['payload']:016x}")
+        if c is None:
+            log.info("RX hand call: header heard (score %.2f), burst lost", h["score"])
+            return
+        log.info("RX hand call from %s: tag %d, %d channel(s) in %.1f s", c.call, c.tag, c.channels, c.delay_s)
+        self._hand_event(f"CALL {ref} {c.call} {c.tag} {c.delay_s:.1f} {c.channels} {c.client}")
+        self._call_hold = max(self._call_hold, end + c.delay_s + hand.SEARCH_S + hand.LEN_S)
 
     def _aborted_disc(self, rx, t: float) -> bool:
         """`rx` is a DISC for the session ABORT dropped: its DISC_ACK is
@@ -1243,29 +1324,36 @@ class Engine:
         if not link.queue:
             self._kiss_busy, self._kiss_deferred = 0, False
             return None
-        if self._stated_hold:
-            self._kiss_busy, self._kiss_deferred = 0, True
+        if not self._clear(k, busy):
             return None
-        if busy or self.receiver.data2g_on_air:
-            self._kiss_busy += k
-            self._kiss_deferred = True
-            if self._kiss_busy < link.busy_limit_s * FS:
-                return None
-            log.warning("KISS: BUSY for %.0f s, sending anyway", self._kiss_busy / FS)
-        else:
-            self._kiss_busy = 0
-            if self._kiss_deferred:
-                if self.n < self._kiss_slot:
-                    return None
-                if self.rng.random() >= (link.persist + 1) / 256:
-                    self._kiss_slot = self.n + int(link.slot_s * FS)
-                    return None
-        self._kiss_busy, self._kiss_deferred = 0, False
         hl = self._hand_listen
         if hl is not None and not hl["open"]:
             b = link.next_burst()
             return [b] if b is not None else None
         return link.next_bursts()
+
+    def _clear(self, k: int, busy: bool) -> bool:
+        """_kiss_burst's channel access, for it and a Hand call: whether a burst that waits may go now."""
+        link = self.kiss if self.kiss is not None else KissLink  # (no KISS: its defaults)
+        if self._stated_hold:
+            self._kiss_busy, self._kiss_deferred = 0, True
+            return False
+        if busy or self.receiver.data2g_on_air:
+            self._kiss_busy += k
+            self._kiss_deferred = True
+            if self._kiss_busy < link.busy_limit_s * FS:
+                return False
+            log.warning("KISS: BUSY for %.0f s, sending anyway", self._kiss_busy / FS)
+        else:
+            self._kiss_busy = 0
+            if self._kiss_deferred:
+                if self.n < self._kiss_slot:
+                    return False
+                if self.rng.random() >= (link.persist + 1) / 256:
+                    self._kiss_slot = self.n + int(link.slot_s * FS)
+                    return False
+        self._kiss_busy, self._kiss_deferred = 0, False
+        return True
 
     def _cq(self, rx, ev: dict | None = None) -> bool:
         """A CQ frame (notified: CQFRAME call cap), an ID frame (ID call key)
@@ -1309,10 +1397,13 @@ class Engine:
         # wrecked). The envelope, not the samples: w48's crests fall up to
         # 1.8 dB between 8 kHz samples, which went out over full scale (clipped
         # at 48 kHz) and above the PEP that the sim and PHY.peak_db assume.
-        # A CW ID is built at that peak.
-        xs = [cwid.audio(b.text, b.wpm) if isinstance(b, cwid.CwBurst) else PHY.tx_audio(b) for b in bursts]
+        # A CW ID and a Hand call are built at that peak.
+        xs = [cwid.audio(b.text, b.wpm) if isinstance(b, cwid.CwBurst)
+              else handcall.tx_audio(b.payload, b.form, b.cap) if isinstance(b, handcall.CallBurst)
+              else PHY.tx_audio(b) for b in bursts]
         audio = np.concatenate([np.zeros(self.ptt_delay)] + [
-            PHY.tone_scale(x) if isinstance(b, cwid.CwBurst) else PHY.full_scale(x, b) for b, x in zip(bursts, xs)])
+            PHY.tone_scale(x) if isinstance(b, (cwid.CwBurst, handcall.CallBurst)) else PHY.full_scale(x, b)
+            for b, x in zip(bursts, xs)])
         self._cw_plan(bursts, [len(x) for x in xs], t)
         self.tx = [main, audio, 0]
         if self.rec:

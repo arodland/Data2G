@@ -218,7 +218,9 @@ and reads any codeword. A mask only decides whose CRC check passes.
 - **One PTT for the queue:** nothing is heard between queued bursts, so they all go
   back to back on one key-up, and every frame's ack comes when the last has gone.
   While a HAND LISTEN waits for its named frame's burst, each burst goes alone: the
-  window opens at that burst's end, and nothing of mine may run into it.
+  window opens at that burst's end, and nothing of mine may run into it. A HAND CALL
+  goes ahead of the queue, and a Hand call heard holds it until that call's window is
+  over (arq.md §9).
 
 ## 5. Host interface
 

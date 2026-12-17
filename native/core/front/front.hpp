@@ -71,8 +71,8 @@ std::vector<Hit> scan(std::span<const double> x, std::int64_t lo = 0, std::int64
                       bool narrow = false);
 
 struct FloorHeader {
-    int mode = 0;    // FLOOR_MODES index, or MODE_CONNECT
-    int n_data = 0;  // 0..15; the callee hash under MODE_CONNECT
+    int mode = 0;    // FLOOR_MODES index, MODE_CALL or MODE_CONNECT
+    int n_data = 0;  // 0..15; the callee hash under MODE_CONNECT, the format under MODE_CALL
     bool dup = false;
     int version = VERSION, reserved = 0;
     int value() const;  // the 12 info bits, MSB first
@@ -130,7 +130,7 @@ std::vector<std::uint8_t> floor_head_symbols(const FloorHeader& h);
 std::vector<std::uint8_t> floor_copy_symbols(const FloorHeader& h);
 
 // The best primed score for a floor head starting in [lo, hi] near `cfo` and its FLOOR hit;
-// (-inf, nullopt) if no candidate's header is known().
+// (-inf, nullopt) if no candidate's header is known() and a reply's (a Hand call is none).
 std::pair<double, std::optional<Hit>> prime_score(std::span<const double> x, std::int64_t lo, std::int64_t hi,
                                                   double cfo);
 
@@ -145,10 +145,11 @@ struct HeadFit {
 HeadFit fit_floor_head(std::span<const double> x, std::int64_t s0, double cfo, bool own, bool both);
 
 // A FLOOR or FLOOR_MID hit -> the lock of the burst it heads (cpm::receive reads it), or nullopt (fit_floor_head
-// scores under `gate`, leads the next word by less than `margin`, or knows no such header). A FLOOR hit reads copy 1, else (x holding copy 2) both as a dup
-// burst's; a mid hit both, or copy 2 alone if the head starts before x.
+// scores under `gate`, leads the next word by less than `margin`, or knows no such header). A FLOOR hit reads copy 1,
+// else (x holding copy 2) both as a dup burst's; a mid hit both, or copy 2 alone if the head starts before x. `calls`:
+// a Hand call locks too (Lock::call; handcall::receive reads it), else it locks nothing.
 std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, double gate = FLOOR_LLR,
-                                    double margin = FLOOR_MARGIN);
+                                    double margin = FLOOR_MARGIN, bool calls = false);
 // A LIGHT_GRIDS front's burst (it starts after the front): cpm's lock from its first header copy, or with
 // copies=2 (x holding the second) from both; nullopt if the header doesn't read.
 std::optional<cpm::Lock> light_lock(std::span<const double> x, const Hit& hit, int copies = 1);

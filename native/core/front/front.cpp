@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "hand/handcall.hpp"
 #include "config/config.hpp"
 #include "dsp/dsp.hpp"
 #include "waveform/dsp.hpp"
@@ -292,6 +293,7 @@ HeadRead best_word(bool dup_only, Score score) {
 bool known(const FloorHeader& h) {
     if (h.version != VERSION || h.reserved) return false;
     if (h.mode == MODE_CONNECT) return (h.n_data >> cpm::CONNECT_HASH_BITS) < static_cast<int>(CONNECT_GRIDS.size());
+    if (h.mode == MODE_CALL) return h.n_data < static_cast<int>(CALL_SYMS.size());
     return h.mode < static_cast<int>(FLOOR_MODES.size()) && h.n_data <= tables::CPM.max_data;
 }
 
@@ -439,7 +441,7 @@ std::pair<double, std::optional<Hit>> prime_score(std::span<const double> x, std
     for (std::size_t i = 0; i < cands.size() && i < static_cast<std::size_t>(PRIME_TOP); ++i) {
         const auto& c = cands[i];
         const auto r = best_word(false, [&](int w) { return c.fl + word_sum(c.L, words()[static_cast<std::size_t>(w)], FRONT_LEN); });
-        if (r.header && r.score > best.first) best = {r.score, Hit{Kind::floor, 0, c.s0, c.f, 0.0, c.fl}};
+        if (r.header && r.header->mode != MODE_CALL && r.score > best.first) best = {r.score, Hit{Kind::floor, 0, c.s0, c.f, 0.0, c.fl}};
     }
     return best;
 }
@@ -463,7 +465,8 @@ HeadFit fit_floor_head(std::span<const double> x, std::int64_t s0, double cfo, b
     return {q.header, q.score, q.margin, s - at, f};
 }
 
-std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, double gate, double margin) {
+std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, double gate, double margin,
+                                    bool calls) {
     if (hit.kind != Kind::floor && hit.kind != Kind::mid) throw std::invalid_argument("floor_lock: not a floor hit");
     const bool own = hit.kind == Kind::floor;
     bool both = !own;  // the header read from copies 1 and 2 combined
@@ -481,19 +484,23 @@ std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, d
     s0 = r.start;
     const double f = r.cfo;
     const FloorHeader* h = &*r.header;
-    const bool connect = h->mode == MODE_CONNECT;
-    const cpm::Spec* spec = connect ? cpm::connect_spec_for(CONNECT_GRIDS[static_cast<std::size_t>(h->n_data >> cpm::CONNECT_HASH_BITS)])
-                                    : cpm::spec(FLOOR_MODES[static_cast<std::size_t>(h->mode)]);
-    const int n_data = connect ? 0 : h->n_data;
+    const bool connect = h->mode == MODE_CONNECT, call = h->mode == MODE_CALL;
+    if (call && !calls) return std::nullopt;
+    const cpm::Spec* spec = call      ? &handcall::spec()
+                            : connect ? cpm::connect_spec_for(CONNECT_GRIDS[static_cast<std::size_t>(h->n_data >> cpm::CONNECT_HASH_BITS)])
+                                      : cpm::spec(FLOOR_MODES[static_cast<std::size_t>(h->mode)]);
+    const int n_data = connect || call ? 0 : h->n_data;
     const bool dup = connect ? false : h->dup;
     const std::int64_t start = s0 + floor_head_samples();
     const cpm::Grid& gr = cpm::grid_of(*spec);
-    const cpm::Layout lay = cpm::layout(gr, cpm::stream_symbols(gr, n_data, dup));
-    cpm::Lock l{spec, n_data, dup, start, f, hit.score, hit.lam, 0.0, start + static_cast<std::int64_t>(lay.n) * gr.T,
+    const int n_rows = call ? CALL_SYMS[static_cast<std::size_t>(h->n_data)] + (dup ? floor_copy_rows(gr).second : 0)
+                            : cpm::layout(gr, cpm::stream_symbols(gr, n_data, dup)).n;
+    cpm::Lock l{spec, n_data, dup, start, f, hit.score, hit.lam, 0.0, start + static_cast<std::int64_t>(n_rows) * gr.T,
                 both ? s2 + floor_head_samples() : start};
     l.copies = both ? 2 : 1;
     l.head = s0;
     if (connect) l.connect_hash = h->n_data & ((1 << cpm::CONNECT_HASH_BITS) - 1);
+    if (call) l.call = h->n_data;
     return l;
 }
 

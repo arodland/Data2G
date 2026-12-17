@@ -47,6 +47,8 @@ lines: mode_lines); show of hands (Data2G, docs/arq.md §9):
 HAND SEND ref tag d channel hex16 (send a Hand d seconds after the end of
 heard burst ref, shifted by its cfo), HAND LISTEN d tag ack channel [...]
 (decode the window after the burst carrying KISS ACKMODE tag ack ends),
+HAND CALL d tag n client FAST|NORMAL|DUP (HF: a Hand call, data2g.handcall,
+and the window it opens on channels 0 to n - 1),
 HAND OVERHEAR ref d channel [...] (a bystander's window after heard burst
 ref, any tag) and HAND CANCEL (stop a waiting Hand and
 any window). Replies OK / WRONG (MYCALL's
@@ -57,7 +59,8 @@ MODE submode; broadcast statuses (BCAST n HEARD [call] snr, BCAST n LOST k,
 BCAST * MISSED submode n_cw [snr], BCAST n DROPPED k, BCAST n NEWER [call] snr
 [ver=N]; key=value words may follow any of them, docs/broadcast.md section 5) once the client has
 sent a BCAST command; hand lines (REF id end offset snr [LOST] per burst heard,
-HAND SENT/DROPPED c, HAND c hex16 snr dt [tag], HAND SHORT ms, HAND END [EXPIRED]) once it has
+CALL id call tag d n client after a heard Hand call's,
+HAND CALLED, HAND SENT/DROPPED c, HAND c hex16 snr dt [tag], HAND SHORT ms, HAND END [EXPIRED]) once it has
 sent a HAND command or DATA2G ON, so VARA clients never see them.
 
     data2g-host --mycall W1AW --input-device USB --output-device USB --rigctld-port 4532
@@ -226,6 +229,16 @@ class Host:
             try:  # HAND LISTEN d tag ack channel [channel...] (docs/arq.md §9); args strict, see _hand_arg
                 e.hand_listen(float(_hand_arg(args[1], "[0-9.]+")), int(_hand_arg(args[2], "[0-9]+")),
                               int(_hand_arg(args[3], "[0-9a-fA-F]{4}"), 16), [self._hand_channel(a) for a in args[4:]])
+            except (ValueError, OverflowError):
+                ok = False
+        elif cmd == "HAND" and args and args[0].upper() == "CALL" and len(args) == 6:
+            self._hand = True
+            try:  # HAND CALL d tag n client FAST|NORMAL|DUP (docs/arq.md §9); args strict, see _hand_arg
+                n = int(_hand_arg(args[3], "[0-9]+"))
+                if n > hand.channels_within(modes.CAP_HZ[self.cap]):
+                    raise ValueError(f"{n} channels outside {modes.CAP_HZ[self.cap]} Hz")
+                e.hand_call(float(_hand_arg(args[1], "[0-9.]+")), int(_hand_arg(args[2], "[0-9]+")), n,
+                            int(_hand_arg(args[4], "[0-9]+")), args[5].upper(), self.cap)
             except (ValueError, OverflowError):
                 ok = False
         elif cmd == "HAND" and args and args[0].upper() == "OVERHEAR" and len(args) >= 4:

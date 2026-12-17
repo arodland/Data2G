@@ -23,6 +23,7 @@
 #include "audio/filters.hpp"
 #include "cpm/cpm.hpp"
 #include "front/front.hpp"
+#include "hand/handcall.hpp"
 #include "modem/modem.hpp"
 #include "waveform/sync.hpp"
 
@@ -61,6 +62,7 @@ struct Pending {
     bool dup() const { return is_cpm() && cpm().dup; }  // a CPM burst's control twice
     bool copy() const { return !is_cpm() && ofdm().copy.has_value(); }
     std::optional<int> connect_hash() const { return is_cpm() ? cpm().connect_hash : ofdm().connect_hash; }
+    std::optional<int> call() const { return is_cpm() ? cpm().call : std::nullopt; }  // a Hand call: its format
     // a universal front's lock: its transmission's first sample (front.hpp)
     std::optional<std::int64_t> head() const { return is_cpm() ? cpm().head : ofdm().head; }
     void shift(std::int64_t d);  // every position (but a CPM header_end) by d
@@ -72,9 +74,10 @@ struct HeaderEvent {
 };
 struct BurstEvent {
     Pending header;
-    std::optional<Rx> rx;  // nullopt: lost
+    std::optional<Rx> rx;  // nullopt: lost (or a Hand call)
     std::vector<double> audio;  // the segment received
     double receive_ms = 0;      // wall time modem::receive took (sync check, header, channel estimate), for the log
+    std::optional<handcall::Received> call{};  // header.call()'s: what it read, nullopt: lost
 };
 // Decoding while the burst arrives (receiver.Receiver._partial): a pending OFDM burst's frames so far
 // (modem::receive's partial), with codeword groups newly complete (modem::ready_slots). Its BurstEvent follows.
@@ -158,6 +161,7 @@ public:
     bool decode_early = config::DECODE_EARLY;
     // Read data2g_on_air (arq::Engine turns it on; offline searches leave it off).
     bool sense = false;
+    bool calls = false;  // lock on Hand calls (hand/handcall.hpp; arq::Engine turns it on)
     // Under the universal front (front::enabled()): the band searches too (a CAP_NOFRONT session; the engine sets it).
     bool band_search = false;
 

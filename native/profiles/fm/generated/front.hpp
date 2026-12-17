@@ -47,6 +47,7 @@ inline constexpr std::array<std::string_view, 3> FAMILY_BAND = {"w", "n10", "w48
 inline constexpr std::array<std::string_view, 1> LIGHT_GRIDS = {"c32r62"};
 inline constexpr std::array<std::string_view, 9> FLOOR_MODES = {"fsk16r25-r1/3", "fsk16r25-r1/2", "fsk8r50-r1/3", "fsk8r50-r1/2", "fsk32r62-r1/3", "fsk32r62-r1/2", "fsk8w50-r1/3", "fsk8w50-r1/2", "fsk32r62-r2/3"};
 inline constexpr std::array<std::string_view, 2> CONNECT_GRIDS = {"c16r25", "c8w50"};
+inline constexpr std::array<int, 2> CALL_SYMS = {81, 41};
 inline constexpr std::array<std::array<std::uint8_t, 16>, 8> FAMILY = {{
     {4,5,2,7,0,3,3,4,1,1,6,0,7,5,6,2},
     {3,2,0,1,7,0,1,4,3,5,7,5,2,6,6,4},

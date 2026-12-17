@@ -168,7 +168,7 @@ def _head(h, snr, seed, cfo=0.0):
 def test_floor_head_reads_every_known_header_and_scores_noise_under_the_gates():
     sent = [front.FloorHeader.from_bits((v >> np.arange(11, -1, -1) & 1).astype(np.uint8)) for v in range(1 << front.HDR_K)]
     sent = [h for h in sent if front.known(h)]
-    assert len(sent) == len(front.FLOOR_MODES) * (cpm.MAX_DATA + 1) * 2 + 2 * (len(front.CONNECT_GRIDS) << cpm.CONNECT_HASH_BITS)
+    assert len(sent) == len(front.FLOOR_MODES) * (cpm.MAX_DATA + 1) * 2 + 2 * (len(front.CONNECT_GRIDS) << cpm.CONNECT_HASH_BITS) + 2 * len(front.CALL_SYMS)
     for i, h in enumerate(sent[::17]):
         got, score, lead = front.read_floor_head(_head(h, 0.0, i), LEAD, None, 0.0)
         assert got == h and score > 2 * front.FLOOR_LLR and lead > 2 * front.FLOOR_MARGIN
@@ -200,7 +200,7 @@ def test_a_front_whose_header_faded_locks_nothing():
     assert over >= 5 and primed  # (they do lock, but for the margin)
 
 
-@pytest.mark.parametrize("h", [front.FloorHeader(14, 1, False), front.FloorHeader(12, 8, True), front.FloorHeader(2, 12, False),
+@pytest.mark.parametrize("h", [front.FloorHeader(14, 2, False), front.FloorHeader(12, 8, True), front.FloorHeader(2, 12, False),
                                front.FloorHeader(1, 3, True, version=1), front.FloorHeader(1, 3, False, reserved=1)])
 def test_a_newer_stations_header_locks_nothing(h):
     """Read strong and weak: it must not be taken for the known header nearest it."""

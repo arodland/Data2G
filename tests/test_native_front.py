@@ -38,7 +38,7 @@ def test_header_tables(native):
 def test_read_floor_head(native):
     g, mid = F.FLOOR_GRID, 2000 + F.FLOOR_MID_AT
     for i, snr in enumerate((-18.0, -15.0, -12.0, -6.0, 5.0)):  # noise wins to clean
-        for h in (F.FloorHeader(i, 2 * i, True), F.FloorHeader(14, i, False)):  # (mode 14: not known)
+        for h in (F.FloorHeader(i, 2 * i, True), F.FloorHeader(14, i, False)):  # (a Hand call; formats 2 on: not known)
             y = np.zeros(mid + F.floor_head_samples() + 500)
             for s, sym in ((2000, F.floor_head_symbols(h)), (mid, F.floor_copy_symbols(h))):
                 y[s:s + F.floor_head_samples()] = F.tones_audio(g, sym, 1.0)
