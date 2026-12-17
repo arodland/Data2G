@@ -183,7 +183,15 @@ public:
     // once (cpm::prime_lock) when the audio holds every second header copy of a start there and nothing has
     // locked. The window's audio is kept until the last is looked at.
     void expect(std::vector<std::string_view> grids, std::int64_t lo, std::int64_t hi, double cfo);
-    // The latest 200 Hz head read (#508), head a stream index; nothing else acts on it until #507's hold.
+    // Heads heard since the last call whose mode or version this one doesn't know (receiver.py take_unknown): `left`
+    // samples past the audio fed is how long the hold it states still runs (0: none, or over).
+    struct Unknown {
+        front::FloorHeader header;
+        bool narrow;
+        std::int64_t left;
+    };
+    std::vector<Unknown> take_unknown() { return std::exchange(unknown_, {}); }
+    // The latest 200 Hz head read (#508), head a stream index.
     const std::optional<front::NarrowHead>& narrow_head() const { return narrow_head_; }
     std::size_t n_expected() const { return expected_ ? expected_->grids.size() : 0; }  // grids still queued
     // Forget the pending burst: its header was no burst's (a CW ID keyed over its preamble, arq::Engine)
@@ -197,7 +205,7 @@ public:
     }
 
     bool busy() const { return pending_.has_value(); }
-    bool channel_busy() const { return pending_ ? (pilots_ok_ || on_air()) : present_; }
+    bool channel_busy() const { return hold_to_ > stream_end() || (pending_ ? (pilots_ok_ || on_air()) : present_); }
     bool data2g_on_air() const { return pending_.has_value() || present_ || blind_; }
     void clear_presence() { present_ = blind_ = false; }
     bool on_air() const;
@@ -312,6 +320,11 @@ private:
     std::int64_t narrow_lo_ = 0;
     std::vector<front::Hit> narrow_wait_;
     std::optional<front::NarrowHead> narrow_head_;
+    // a head this version doesn't know (r.head a buffer index): BUSY for the time it states, from its start (#507)
+    void hear_unknown(const front::NarrowHead& r, bool narrow);
+    std::vector<Unknown> unknown_;
+    std::optional<std::int64_t> unknown_at_;  // the latest one's head, a stream index
+    std::int64_t hold_to_ = 0;                // the stream index the latest hold ends at
     std::optional<std::array<cpm::CoarseTrack, 2>> front_coarse_;  // OFDM_GRID, floor_grid() search rows (find_front)
 };
 

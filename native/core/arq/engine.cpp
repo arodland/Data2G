@@ -737,7 +737,7 @@ void Engine::apply_reset() {
     }
     if (e && e->gen == gen_) receiver_expect(e->grids, e->lo, e->hi, e->cfo);
     busy_now_ = receiver_busy();
-    channel_busy_now_ = receiver_channel_busy();
+    channel_busy_now_ = receiver_channel_busy() || stated_hold();
 }
 
 void Engine::expect_reply() {
@@ -758,12 +758,23 @@ void Engine::expect_reply() {
                           static_cast<std::int64_t>(std::nearbyint(w->second * config::FS)), *slot_.cfo};
 }
 
+// Take what heads of a mode or version we don't know ask for: BUSY and the KISS hold, nothing of a session's.
+void Engine::hear_unknown() {
+    for (const auto& u : receiver_take_unknown()) {
+        hold_to_ = std::max(hold_to_, stepped_ + u.left);
+        log_write(LOG, INFO, format("RX %shead of a mode we don't know (mode %d, version %d): %s", u.narrow ? "200 Hz " : "",
+                                    u.header.mode, u.header.version,
+                                    u.left ? format("BUSY for %.1f s", static_cast<double>(u.left) / config::FS).c_str() : "no hold"));
+    }
+}
+
 void Engine::request_reset() {
     ++want_gen_;
     if (!cfg_.worker) apply_reset();  // one thread: at once, as Python does
 }
 
 Engine::Out Engine::step(std::span<const double> x) {
+    stepped_ += static_cast<std::int64_t>(x.size());
     if (cfg_.worker && static_cast<double>(queued_.load()) >= cfg_.max_backlog_s * config::FS) {
         // the worker fell behind: drop rather than queue without limit
         if (!gap_) apply_reset();  // nothing is fed across the hole: the receiver resyncs after it
@@ -814,11 +825,13 @@ Engine::Out Engine::step(std::span<const double> x) {
         preview_dropped();
         receiver_.drop();
     }
+    if (!transmitting_) hear_unknown();
+    b.stated = stated_hold();
     b.rx_end = receiver_.stream_end();
     b.busy = receiver_busy();
     b.on_air = receiver_data2g_on_air();
     busy_now_ = b.busy;
-    channel_busy_now_ = (!transmitting_ && receiver_channel_busy()) || b.cw;
+    channel_busy_now_ = (!transmitting_ && (receiver_channel_busy() || b.stated)) || b.cw;
     if (!cfg_.worker) {
         run_posted();
         Done d = process_safe(b);
@@ -970,8 +983,8 @@ Engine::Done Engine::process(Block& b) {
             const bool taken = busy || (fresh && b.on_air);
             std::vector<TxBurstPtr> kb;
             if (!call) {
-                kb = kiss_burst(k, taken);
-            } else if (clear(k, taken)) {  // HAND CALL, ahead of the KISS queue
+                kb = kiss_burst(k, taken, b.stated);
+            } else if (clear(k, taken, b.stated)) {  // HAND CALL, ahead of the KISS queue
                 log_write(LOG, INFO, format("TX hand call (%s)", call->call_form.c_str()));
                 hand_event("HAND CALLED");
                 kb = {call};
@@ -1745,15 +1758,15 @@ void Engine::hear_call(const receiver::BurstEvent& ev, double t) {
 // The queued KISS bursts if they may go now, back to back on one PTT (nothing is
 // heard between them); just the next while a HAND LISTEN waits for its frame's
 // burst to end. After waiting on BUSY, p-persistent slots; on a free channel at
-// once; BUSY holds it, but not past busy_limit_s of it unbroken.
-std::vector<TxBurstPtr> Engine::kiss_burst(std::int64_t k, bool busy) {
+// once; BUSY holds it, but not past busy_limit_s of it unbroken. A stated hold holds it to its end.
+std::vector<TxBurstPtr> Engine::kiss_burst(std::int64_t k, bool busy, bool stated) {
     auto& link = *cfg_.kiss;
     if (link.queue.empty()) {
         kiss_busy_ = 0;
         kiss_deferred_ = false;
         return {};
     }
-    if (!clear(k, busy)) return {};
+    if (!clear(k, busy, stated)) return {};
     if (hand_listen_ && !hand_listen_->open) {
         if (auto b = link.next_burst()) return {b};
         return {};
@@ -1762,9 +1775,14 @@ std::vector<TxBurstPtr> Engine::kiss_burst(std::int64_t k, bool busy) {
 }
 
 // kiss_burst's channel access, for it and a Hand call: whether a burst that waits may go now.
-bool Engine::clear(std::int64_t k, bool busy) {
+bool Engine::clear(std::int64_t k, bool busy, bool stated) {
     static const kisslink::KissLink defaults;  // (no KISS: its settings)
     const auto& link = cfg_.kiss ? *cfg_.kiss : defaults;
+    if (stated) {  // a stated hold (#507): to its end, whatever busy_limit_s says
+        kiss_busy_ = 0;
+        kiss_deferred_ = true;
+        return false;
+    }
     if (busy) {
         kiss_busy_ += k;
         kiss_deferred_ = true;
