@@ -8,24 +8,31 @@
      window and settings dialog as two tabs. Self-contained: no CDN, so it
      works on a shack network with no internet. -->
 <style>
+/* The semantic colours of docs/ui-guidelines.md section 5 (busy, ptt = tx,
+   bad = error, ok = good), contrast-checked: --bad and --busy-text reach 4.5:1
+   as text, --on-bad is the text on a --bad badge. Our own transmissions in the
+   monitor stay #f0a040 on its black, in both schemes. */
 :root {
   --bg: #16181c; --panel: #1f2228; --line: #343841; --text: #e4e6ea; --dim: #9aa0aa;
-  --accent: #4a9eff; --busy: #e6a01e; --ptt: #f03c3c; --bad: #e05050; --ok: #3cb44b; --tx: #f0a040;
+  --accent: #4a9eff; --busy: #e6a01e; --busy-text: #e6a01e; --ptt: #f03c3c; --bad: #ff7a7a; --on-bad: #000; --ok: #3cb44b;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
-  :root { --bg: #f3f4f6; --panel: #ffffff; --line: #d5d8de; --text: #1c1f24; --dim: #5d636e; --accent: #1a6ed8; --bad: #c03030; --tx: #b86400; color-scheme: light; }
+  :root { --bg: #f3f4f6; --panel: #ffffff; --line: #d5d8de; --text: #1c1f24; --dim: #5d636e; --accent: #1a6ed8;
+          --busy-text: #8f5f00; --bad: #c03030; --on-bad: #fff; --ok: #2e7d32; color-scheme: light; }
 }
+/* Nothing animates but the waterfall, which is the content; keep it that way. */
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 0.875rem/1.4 system-ui, sans-serif; }  /* rem: the browser's text size applies */
 header { display: flex; align-items: center; gap: 16px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-header h1 { font-size: 16px; margin: 0; }
+header h1 { font-size: 1rem; margin: 0; }
 nav { display: flex; gap: 4px; }
 nav button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--dim); padding: 6px 12px; font: inherit; cursor: pointer; }
 nav button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
 #station { color: var(--dim); flex: 1; min-width: 200px; }
-#conn { font-size: 12px; padding: 2px 8px; border-radius: 3px; }
-#conn.down { background: var(--bad); color: #fff; }
+#conn { font-size: 0.75rem; padding: 2px 8px; border-radius: 3px; }
+#conn.down { background: var(--bad); color: var(--on-bad); }
 main { padding: 12px 16px; max-width: 1400px; margin: 0 auto; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
 .scope { display: flex; gap: 12px; height: 240px; }
@@ -33,9 +40,12 @@ main { padding: 12px 16px; max-width: 1400px; margin: 0 auto; }
 .wf canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 #wf { image-rendering: auto; }
 #cons { height: 100%; aspect-ratio: 1; max-width: 30%; background: #000; border-radius: 4px; }
-.grid { display: grid; grid-template-columns: max-content 1fr max-content 1fr; gap: 4px 12px; }
-.grid .k { color: var(--dim); }
-.grid .wide { grid-column: 2 / 5; }
+/* label and value pairs that wrap: two to a row, or one, whatever the width and text size */
+.grid { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.grid .kv { flex: 1 1 max(18em, calc(50% - 12px)); display: flex; gap: 12px; min-width: 0; }  /* two to a row at most */
+.grid .kv.wide { flex-basis: 100%; }
+.grid .k { color: var(--dim); flex: 0 0 5.5em; }
+.grid .kv > :last-child { min-width: 0; overflow-wrap: anywhere; }
 .bad { color: var(--bad); }
 .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 .lamp { min-width: 60px; text-align: center; border: 1px solid var(--dim); color: var(--dim); border-radius: 3px; padding: 2px 6px; font-weight: 600; }
@@ -46,34 +56,36 @@ button.act:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .spacer { flex: 1; }
 .cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; }
-@media (max-width: 900px) { .cols { grid-template-columns: 1fr; } .scope { height: 180px; } }
+@media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } .scope { height: 180px; } }
 .log { max-height: 420px; overflow: auto; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 2px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th { position: sticky; top: 0; background: var(--panel); color: var(--dim); font-weight: 500; }
 td.res-lost, td.res-undecoded { color: var(--dim); }
-td.res-incomplete { color: var(--busy); }
-h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+td.res-incomplete { color: var(--busy-text); }
+h2 { font-size: 0.8125rem; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 h2 .spacer { flex: 1; }
-#dumps { background: #000; color: #d8d8d8; font: 12px/1.35 ui-monospace, monospace; height: 420px; overflow: auto; margin: 0; padding: 6px 8px; border-radius: 4px; white-space: pre; }
+#dumps { background: #000; color: #d8d8d8; font: 0.75rem/1.35 ui-monospace, monospace; height: 420px; overflow: auto; margin: 0; padding: 6px 8px; border-radius: 4px; white-space: pre; }
 #dumps .tx { color: #f0a040; }
 /* settings */
-.groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; align-items: start; }
-@media (max-width: 480px) { .groups { grid-template-columns: 1fr; } }
-fieldset { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); margin: 0; padding: 8px 12px 12px; }
-legend { color: var(--dim); font-size: 13px; text-transform: uppercase; letter-spacing: .05em; padding: 0 4px; }
-.row { display: grid; grid-template-columns: 140px 1fr; gap: 8px; align-items: center; margin-top: 8px; }
+.groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; align-items: start; }
+fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); margin: 0; padding: 8px 12px 12px; }
+legend { color: var(--dim); font-size: 0.8125rem; text-transform: uppercase; letter-spacing: .05em; padding: 0 4px; }
+/* label then control; with no room beside it, the control wraps under its label */
+.row { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin-top: 8px; }
+.row > :first-child { flex: 0 0 10rem; }
+.row > :not(:first-child) { flex: 1 1 12rem; min-width: 0; }
+select, input { max-width: 100%; }
 .row > label:first-child { color: var(--dim); }
 .row .inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .check { margin-top: 8px; display: flex; gap: 6px; align-items: center; }
 /* visible help under a setting (docs/ui-guidelines.md section 3): the normal
    text colour, since dimmed text fails contrast; under a checkbox, level with its text */
-.hint { margin: 4px 0 0 148px; font-size: .9em; }
+.hint { margin: 4px 0 0 clamp(0px, calc(100% - 20rem), calc(10rem + 8px)); font-size: .9em; }  /* level with the controls; none when they wrap under their labels */
 .hint.under-check { margin-left: 1.6em; }
-@media (max-width: 480px) { .hint { margin-left: 0; } .hint.under-check { margin-left: 1.6em; } }
 .part { margin-bottom: 16px; }
 .part-title { font-size: 1.07rem; text-transform: none; letter-spacing: 0; color: var(--text); margin: 4px 0 8px; }
-.note { color: var(--dim); font-size: 12px; margin-top: 6px; }
+.note { color: var(--dim); font-size: 0.75rem; margin-top: 6px; }
 input[type=text], input[type=number], input:not([type]), select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; font: inherit; min-width: 0; }
 input[type=number] { width: 7em; }
 input[type=range] { flex: 1; min-width: 120px; }
@@ -81,7 +93,7 @@ input[type=range] { flex: 1; min-width: 120px; }
 [hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .menu { position: fixed; z-index: 10; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 0; min-width: 140px; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
-.menu .title { color: var(--dim); font-size: 12px; padding: 4px 12px; }
+.menu .title { color: var(--dim); font-size: 0.75rem; padding: 4px 12px; }
 .menu button { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--text); font: inherit; padding: 4px 12px 4px 28px; cursor: pointer; position: relative; }
 .menu button:hover, .menu button:focus { background: var(--line); }
 .menu button[aria-disabled=true] { color: var(--dim); cursor: default; }
@@ -90,7 +102,7 @@ input[type=range] { flex: 1; min-width: 120px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .wf:focus-visible { outline-offset: -2px; }
 .menu button[aria-checked=true]::before { content: "\2713"; position: absolute; left: 10px; }
-.dirty { outline: 1px solid var(--busy); }
+.dirty { outline: 1px solid var(--busy-text); }
 .savebar { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; padding: 10px 0; background: var(--bg); }
 #save-msg.err, #restart-warn { color: var(--bad); }
 </style>
@@ -121,12 +133,12 @@ input[type=range] { flex: 1; min-width: 120px; }
       <span class="sr-only" id="wf-desc"></span><span class="sr-only" id="cons-desc">The received symbols of the last burst. No burst yet.</span>
     </div>
     <div class="grid" style="margin-top:10px">
-      <span class="k">Link</span><span id="link">-</span>
-      <span class="k">Received</span><span id="rx">-</span>
-      <span class="k">Mode</span><span id="mode">-</span>
-      <span class="k">Sent</span><span id="tx">-</span>
-      <span class="k">Audio</span><span id="counters" class="wide">-</span>
-      <span class="k" id="dial-k" hidden>Dial</span><span id="dial" class="wide" hidden>-</span>
+      <div class="kv"><span class="k">Link</span><span id="link">-</span></div>
+      <div class="kv"><span class="k">Received</span><span id="rx">-</span></div>
+      <div class="kv"><span class="k">Mode</span><span id="mode">-</span></div>
+      <div class="kv"><span class="k">Sent</span><span id="tx">-</span></div>
+      <div class="kv wide"><span class="k">Audio</span><span id="counters">-</span></div>
+      <div class="kv wide" id="dial-k" hidden><span class="k">Dial</span><span id="dial">-</span></div>
     </div>
     <div class="controls">
       <!-- a lamp's state is in its text for screen readers ("TX: off"), whatever is announced -->
@@ -534,7 +546,7 @@ function show(s) {
   $("counters").textContent = `overflows ${c.overflows}, dropped ${c.dropped}, backlog ${c.backlog_s.toFixed(1)} s (late ${c.late}), underruns ${c.underruns}, decode dropped ${c.decode_dropped}`;
   $("counters").classList.toggle("bad", !!(c.overflows || c.dropped || c.late || c.underruns || c.decode_dropped));
   const polled = "dial" in s;
-  $("dial-k").hidden = $("dial").hidden = !polled;
+  $("dial-k").hidden = !polled;
   if (polled) $("dial").textContent = s.dial === null ? "-" : (s.dial / 1e6).toFixed(4) + " MHz";
   setLamp($("busy"), s.busy);
   setLamp($("ptt"), s.ptt);
@@ -730,7 +742,7 @@ $("settings").onsubmit = async e => {
   const v = cfg.values, had = v.rig && !(v.rig_model === 0 && v.ptt_method === "vox");
   if (rig !== had) Object.assign(changes, {rig, rig_model: read($("rig_model")), ptt_method: read($("ptt_method"))});
   $("save").disabled = true;
-  $("save-msg").className = ""; $("save-msg").textContent = "Saving...";
+  $("save-msg").className = ""; $("save-msg").textContent = "Saving…";
   try {
     const [ok, r] = await post("/api/settings", changes);
     if (!ok) { $("save-msg").className = "err"; $("save-msg").textContent = r.error; $("save").disabled = false; return; }
