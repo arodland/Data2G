@@ -22,6 +22,7 @@
 #include "arq/engine.hpp"
 #include "constellation/constellation.hpp"
 #include "cpm/cpm.hpp"
+#include "front/front.hpp"
 #include "modem/modem.hpp"
 #include "check.hpp"
 
@@ -762,6 +763,58 @@ void live_preview() {
 
 }  // namespace
 
+// A 200 Hz head of a mode nobody knows states 12 s (#507): BUSY to its end from the receiver stage, and the queued
+// KISS burst waits it out past its 3 s busy limit, on the worker.
+void worker_stated_hold() {
+    check::current_step = "worker: a stated hold";
+    const auto index = static_cast<int>(std::find_if(front::HOLD_S.begin(), front::HOLD_S.end(), [](double s) { return s >= 12.0; })
+                                        - front::HOLD_S.begin());
+    const auto sym = front::narrow_head_symbols(front::FloorHeader::of((9 << 6) | index));
+    const auto x = cpm::tones(front::floor_grid(), std::vector<int>(sym.begin(), sym.end()), 0.0, front::NARROW_OFFSET_HZ);
+    const auto end = 2 * config::FS + static_cast<std::size_t>(front::HOLD_S[static_cast<std::size_t>(index)] * config::FS);
+    std::vector<double> y(2 * config::FS, 0.0);
+    y.insert(y.end(), x.begin(), x.end());
+    y.resize(end + 10 * config::FS, 0.0);
+    std::mt19937 rng(11);
+    std::normal_distribution<double> noise(0.0, 1.0);
+    for (double& v : y) v += noise(rng);
+    kisslink::KissLink link;
+    link.busy_limit_s = 3.0;
+    link.persist = 255;
+    EngineConfig c;
+    c.worker = true;
+    c.max_backlog_s = 2.0 * static_cast<double>(y.size()) / config::FS;  // fed flat out: none dropped
+    c.kiss = &link;
+    Engine e("W1AW", c);
+    // the worker's: blocks done, and the audio heard when it first keyed, in its own samples
+    std::mutex mu;
+    std::condition_variable cv;
+    std::size_t done = 0;
+    std::int64_t first = 0;
+    e.set_after_block([&](bool ptt) {
+        std::lock_guard lock(mu);
+        ++done;
+        if (ptt && !first) first = e.n();
+        cv.notify_all();
+    });
+    bool held = true, over = true;
+    for (std::size_t i = 0; i + BLOCK <= y.size(); i += BLOCK) {
+        const std::size_t at = i + BLOCK;
+        if (at == 6 * static_cast<std::size_t>(config::FS)) e.post([&] { link.enqueue(bytes(20, 3)); });
+        e.step(std::span<const double>(y).subspan(i, BLOCK));
+        if (at > 5 * static_cast<std::size_t>(config::FS) && at < end) held = held && e.channel_busy();
+        if (at > end + BLOCK) over = over && !e.channel_busy();
+    }
+    {
+        std::unique_lock lock(mu);  // (only a hang waits this long)
+        check::is_true(cv.wait_for(lock, std::chrono::seconds(300), [&] { return done == y.size() / BLOCK; }), "all of it processed");
+    }
+    e.stop();
+    check::is_true(held, "BUSY to the end it states");
+    check::is_true(over, "and no longer");
+    check::is_true(first >= static_cast<std::int64_t>(end), "the KISS burst goes, and not under it");
+}
+
 int main() {
     check::report_crashes_instead_of_prompting();
     check::Watchdog dog(TSAN ? 1800 : 600, "test_engine");
@@ -780,6 +833,7 @@ int main() {
     sync_kiss();
     worker_hears_during_a_decode();
     worker_backlog();
+    if (front::enabled()) worker_stated_hold();
     worker_session();
     live_preview();
     std::filesystem::remove_all(dir);

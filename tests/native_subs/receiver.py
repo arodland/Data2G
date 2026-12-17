@@ -75,6 +75,11 @@ def substitutions(native):
                 return super().feed(x)
             return [event(k, d) for k, d in self._n.feed(np.asarray(x, dtype=np.float64))]
 
+        def take_unknown(self):
+            if self._n is None:
+                return super().take_unknown()
+            return [dict(u, header=front.FloorHeader(*u["header"])) for u in self._n.take_unknown()]
+
         @property
         def narrow_head(self):
             if self._n is None:

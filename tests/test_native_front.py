@@ -66,6 +66,38 @@ def test_narrow_header(native):
             assert (score, margin) == pytest.approx((sc, m), rel=1e-9, abs=1e-9)
 
 
+def test_hold_s(native):
+    for v in range(1 << F.HDR_K):
+        h = _hdr(v)
+        for narrow in (False, True):
+            assert native.front.hold_s(h.mode, h.n_data, h.dup, h.version, h.reserved, narrow) == F.hold_s(h, narrow)
+
+
+def test_unknown_head(native, reference):
+    from data2g import receiver
+
+    Py = reference(receiver, "Receiver")
+    held = 0
+    for seed, (snr, h) in enumerate(((0.0, F.FloorHeader(9, 11, True)), (-13.0, F.FloorHeader(12, 3, False)),
+                                     (-14.0, F.FloorHeader(2, 1, False, version=1)), (-5.0, F.FloorHeader(9, 1, True, version=3)),
+                                     (-5.0, F.FloorHeader(1, 2, False)))):
+        x = np.concatenate([np.zeros(9001), F.tones_audio(F.FLOOR_GRID, F.floor_head_symbols(h), 1.0), np.zeros(24000)])
+        y = hfchannel.apply_channel(x, snr_db=snr, freq_offset_hz=-20.0, seed=seed)
+        for k in F.scan(y):
+            _same_narrow(native.front.unknown_head(y, _hit(k)), F.unknown_head(y, k))
+        a = native.receiver.Receiver(modem.Accept.of(), list(cpm.GRIDS))
+        b = Py(modem.Accept.of(), tuple(cpm.GRIDS))
+        for i in range(0, len(y), 333):
+            a.feed(y[i:i + 333])
+            b.feed(y[i:i + 333])
+            ua, ub = a.take_unknown(), b.take_unknown()
+            assert [(u["narrow"], u["left"]) for u in ua] == [(u["narrow"], u["left"]) for u in ub]
+            assert [F.FloorHeader(*u["header"]) for u in ua] == [u["header"] for u in ub]
+            assert a.channel_busy == b.channel_busy
+            held += b.channel_busy
+    assert held
+
+
 def _same_narrow(a, b):
     if b is None:
         assert a is None
