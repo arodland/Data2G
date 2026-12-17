@@ -23,6 +23,7 @@
 #include "audio/filters.hpp"
 #include "cpm/cpm.hpp"
 #include "front/front.hpp"
+#include "hand/handcall.hpp"
 #include "modem/modem.hpp"
 #include "waveform/sync.hpp"
 
@@ -61,6 +62,7 @@ struct Pending {
     bool dup() const { return is_cpm() && cpm().dup; }  // a CPM burst's control twice
     bool copy() const { return !is_cpm() && ofdm().copy.has_value(); }
     std::optional<int> connect_hash() const { return is_cpm() ? cpm().connect_hash : ofdm().connect_hash; }
+    std::optional<int> call() const { return is_cpm() ? cpm().call : std::nullopt; }  // a Hand call: its format
     // a universal front's lock: its transmission's first sample (front.hpp)
     std::optional<std::int64_t> head() const { return is_cpm() ? cpm().head : ofdm().head; }
     void shift(std::int64_t d);  // every position (but a CPM header_end) by d
@@ -72,9 +74,10 @@ struct HeaderEvent {
 };
 struct BurstEvent {
     Pending header;
-    std::optional<Rx> rx;  // nullopt: lost
+    std::optional<Rx> rx;  // nullopt: lost (or a Hand call)
     std::vector<double> audio;  // the segment received
     double receive_ms = 0;      // wall time modem::receive took (sync check, header, channel estimate), for the log
+    std::optional<handcall::Received> call{};  // header.call()'s: what it read, nullopt: lost
 };
 // Decoding while the burst arrives (receiver.Receiver._partial): a pending OFDM burst's frames so far
 // (modem::receive's partial), with codeword groups newly complete (modem::ready_slots). Its BurstEvent follows.
@@ -158,6 +161,7 @@ public:
     bool decode_early = config::DECODE_EARLY;
     // Read data2g_on_air (arq::Engine turns it on; offline searches leave it off).
     bool sense = false;
+    bool calls = false;  // lock on Hand calls (hand/handcall.hpp; arq::Engine turns it on)
     // Under the universal front (front::enabled()): the band searches too (a CAP_NOFRONT session; the engine sets it).
     bool band_search = false;
 
@@ -179,6 +183,16 @@ public:
     // once (cpm::prime_lock) when the audio holds every second header copy of a start there and nothing has
     // locked. The window's audio is kept until the last is looked at.
     void expect(std::vector<std::string_view> grids, std::int64_t lo, std::int64_t hi, double cfo);
+    // Heads heard since the last call whose mode or version this one doesn't know (receiver.py take_unknown): `left`
+    // samples past the audio fed is how long the hold it states still runs (0: none, or over).
+    struct Unknown {
+        front::FloorHeader header;
+        bool narrow;
+        std::int64_t left;
+    };
+    std::vector<Unknown> take_unknown() { return std::exchange(unknown_, {}); }
+    // The latest 200 Hz head read (#508), head a stream index.
+    const std::optional<front::NarrowHead>& narrow_head() const { return narrow_head_; }
     std::size_t n_expected() const { return expected_ ? expected_->grids.size() : 0; }  // grids still queued
     // Forget the pending burst: its header was no burst's (a CW ID keyed over its preamble, arq::Engine)
     void drop() {
@@ -191,7 +205,7 @@ public:
     }
 
     bool busy() const { return pending_.has_value(); }
-    bool channel_busy() const { return pending_ ? (pilots_ok_ || on_air()) : present_; }
+    bool channel_busy() const { return hold_to_ > stream_end() || (pending_ ? (pilots_ok_ || on_air()) : present_); }
     bool data2g_on_air() const { return pending_.has_value() || present_ || blind_; }
     void clear_presence() { present_ = blind_ = false; }
     bool on_air() const;
@@ -242,6 +256,7 @@ private:
     std::optional<cpm::Lock> find_cpm();
     // under the universal front: a waiting hit's lock, buffer indices; before (stream index): only hits starting
     // before it (supersede: a later burst's stays waiting)
+    void find_narrow();
     std::optional<Pending> find_front(std::optional<std::int64_t> before = std::nullopt);
     std::optional<cpm::Lock> primed();  // expect()'s lock in its next grid, buffer indices, once its window is complete
     std::int64_t decided(std::string_view key) const;
@@ -301,6 +316,15 @@ private:
     // header (stream indices)
     std::int64_t front_lo_ = 0;
     std::vector<front::Hit> front_wait_;
+    // ... and the 200 Hz head's (front::NARROW), its own scan
+    std::int64_t narrow_lo_ = 0;
+    std::vector<front::Hit> narrow_wait_;
+    std::optional<front::NarrowHead> narrow_head_;
+    // a head this version doesn't know (r.head a buffer index): BUSY for the time it states, from its start (#507)
+    void hear_unknown(const front::NarrowHead& r, bool narrow);
+    std::vector<Unknown> unknown_;
+    std::optional<std::int64_t> unknown_at_;  // the latest one's head, a stream index
+    std::int64_t hold_to_ = 0;                // the stream index the latest hold ends at
     std::optional<std::array<cpm::CoarseTrack, 2>> front_coarse_;  // OFDM_GRID, floor_grid() search rows (find_front)
 };
 

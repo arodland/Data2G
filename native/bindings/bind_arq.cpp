@@ -241,6 +241,7 @@ void bind_arq(py::module_& m) {
         .def_readwrite("start_bound", &Shifter::start_bound)
         .def_readwrite("energies", &Shifter::energies)
         .def_readwrite("snrs", &Shifter::snrs)
+        .def_readwrite("cpm_floor_on", &Shifter::cpm_floor_on)
         .def("cpm_floor", &Shifter::cpm_floor)
         .def("observe_energy", &Shifter::observe_energy)
         .def("observe_nod", &Shifter::observe_nod)

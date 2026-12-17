@@ -16,8 +16,8 @@ def substitutions(native):
                                        "read_header", "soft", "find", "late_lock", "find_mid", "measure", "refine",
                                        "prime_lock", "CoarseTrack")}
 
-    def frozen_grid(name):  # an on-air grid or a wide toolbox one (compiled in either way), or None
-        return cpm.GRIDS.get(name, cpm.WIDE_GRIDS.get(name))
+    def frozen_grid(name):  # a compiled-in grid, or None
+        return cpm.GRIDS.get(name)
 
     uses = ("lock", "ctl", "data", "dd")
 
@@ -25,7 +25,7 @@ def substitutions(native):
         return frozen_grid(g.name) == g and modem.PROTOCOL_VERSION == config.PROTOCOL_VERSION
 
     def own_spec(s):
-        frozen = cpm.SPECS.get(s.name, cpm.WIDE_SPECS.get(s.name, cpm.CTL.get(s.grid, cpm.WIDE_CTL.get(s.grid))))
+        frozen = cpm.SPECS.get(s.name, cpm.CTL.get(s.grid))
         return frozen == s and modem.PROTOCOL_VERSION == config.PROTOCOL_VERSION
 
     def header_symbols(grid, word):

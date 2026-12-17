@@ -47,6 +47,12 @@ protected:
     bool receiver_data2g_on_air() override {
         return receiver.is_none() ? Engine::receiver_data2g_on_air() : receiver.attr("data2g_on_air").cast<bool>();
     }
+    std::vector<receiver::Receiver::Unknown> receiver_take_unknown() override {
+        if (receiver.is_none()) return Engine::receiver_take_unknown();
+        if (py::len(receiver.attr("take_unknown")()))
+            throw std::logic_error("a Python receiver's heads can't cross into the C++ engine");
+        return {};
+    }
     void receiver_reset() override {
         if (receiver.is_none()) return Engine::receiver_reset();
         receiver.attr("reset")();
@@ -143,9 +149,13 @@ void bind_engine(py::module_& m) {
         .def("events", &PyEngine::events)
         .def("send_cq", &PyEngine::send_cq)
         .def("send_ping", &PyEngine::send_ping, py::arg("to"), py::arg("cap") = 1)
-        .def("hand_send", &PyEngine::hand_send)
-        .def("hand_listen", &PyEngine::hand_listen)
-        .def("hand_overhear", &PyEngine::hand_overhear)
+        .def("hand_send", &PyEngine::hand_send, py::arg("ref"), py::arg("tag"), py::arg("d_s"), py::arg("channel"), py::arg("payload"),
+             py::arg("wide") = false)
+        .def("hand_listen", &PyEngine::hand_listen, py::arg("d_s"), py::arg("tag"), py::arg("ack"), py::arg("channels"),
+             py::arg("wide") = false)
+        .def("hand_overhear", &PyEngine::hand_overhear, py::arg("ref"), py::arg("d_s"), py::arg("channels"), py::arg("wide") = false)
+        .def("hand_call", &PyEngine::hand_call, py::arg("d_s"), py::arg("tag"), py::arg("channels"), py::arg("client"), py::arg("form"),
+             py::arg("cap") = 0, py::arg("wide") = false)
         .def("hand_cancel", &PyEngine::hand_cancel)
         .def("hand_refs", &PyEngine::hand_refs)
         .def("hand_ref_set", &PyEngine::hand_ref_set)

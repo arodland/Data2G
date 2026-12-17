@@ -10,6 +10,7 @@ import pytest
 from data2g import fmchannel, hand
 from data2g.arq.engine import Engine
 from data2g.config import FS, PROFILE
+from data2g.host import Host
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_hand import hand_round, ref_at  # noqa: E402
@@ -124,6 +125,14 @@ def test_a_slow_ptt_is_refused():
     with pytest.raises(ValueError, match="PTT"):
         e.hand_send(1, 0x5A, 1.0, 4, 0x123)
     ref_at(Engine("W1AW", seed=1, ptt_delay_s=hand.PTT_MAX_S), 1.0).hand_send(1, 0x5A, 1.0, 4, 0x123)
+
+
+@fm_only
+def test_fm_has_no_wide_hands():
+    h = Host(ref_at(Engine("W1AW", seed=1), 5.0))
+    for line in ("HAND SEND 1 90 3.0 0 1", "HAND LISTEN 3.0 90 1234 0", "HAND OVERHEAR 1 3.0 0"):
+        h.command(line + " WIDE")
+    assert h.out_cmd == ["WRONG"] * 3
 
 
 def _on_air(xs: list[tuple[np.ndarray, int, float]], n: int, cnr_db: float = 30.0, seed: int = 0) -> np.ndarray:

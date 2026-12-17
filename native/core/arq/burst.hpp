@@ -64,6 +64,9 @@ struct TxBurst {
     std::string connect_callee{};
     // the universal front ahead of an OFDM burst (front::enabled()): false to a CAP_NOFRONT peer in a session
     bool front = true;
+    // submode "hand-call": a Hand call's payload and form (handcall::tx_audio), no slots (engine.py's handcall.CallBurst)
+    std::uint64_t call_payload = 0;
+    std::string call_form{};
 };
 using TxBurstPtr = std::shared_ptr<const TxBurst>;
 

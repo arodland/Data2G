@@ -170,7 +170,7 @@ def agc_stream(agc: bool):
     s = np.fft.irfft(b, 5 * FS)
     s *= np.sqrt(sigma ** 2 * 2500 / (FS / 2) * 10 ** 1.5 / np.mean(s ** 2))
     x[30 * FS:35 * FS] += s
-    return AGC.apply(AGC.Spec(0.0, 30.0, 0.005, 0.5) if agc else None, x, sigma ** 2)
+    return AGC.apply(AGC.Spec(0.0, 0.0, 0.002, 0.5) if agc else None, x, sigma ** 2)
 
 
 def test_span_snr_gauges_agc():
