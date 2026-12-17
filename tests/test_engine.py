@@ -349,8 +349,9 @@ def test_a_nod_behind_an_id_goes_as_its_control():
 
 def test_malformed_cq_and_id_frames_are_dropped():
     """A CRC-valid CQ or ID frame that can't be read (callsign codes past the
-    alphabet, a short body) is dropped, not raised out of the receiver; a
-    good ID frame is notified, a name with a space and all."""
+    alphabet, a short body, a CQ's cap code above 2, which the host has no
+    name for) is dropped, not raised out of the receiver; a good ID frame is
+    notified, a name with a space and all."""
     from data2g.arq import link as L
     from data2g.arq.policy import GearShifter
 
@@ -368,7 +369,7 @@ def test_malformed_cq_and_id_frames_are_dropped():
 
     bad_call = b"\xff" * 8  # code 63 everywhere: past the 39-character alphabet
     for ext, body in ((F.T_ID, bad_call + b"\x00\x01"), (F.T_ID, b"\x01"), (F.T_CQ, bad_call + b"\x02"),
-                      (F.T_CQ, b"\x01")):
+                      (F.T_CQ, b"\x01"), (F.T_CQ, F.pack_cq("K2XYZ", 3)), (F.T_CQ, F.pack_cq("K2XYZ", 255))):
         assert heard(ext, body) == [], (ext, body)
     assert heard(F.T_ID, F.pack_call("VARA KISS") + b"\x12\x34") == ["ID VARA KISS 4660"]
 
