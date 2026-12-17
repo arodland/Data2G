@@ -140,6 +140,7 @@ void bind_kisslink(py::module_& m) {
         .def("take_acks", [acks_py](const py::object& self) { return acks_py(self, self.cast<KissLink&>().take_acks(), true); })
         .def_property_readonly("me", [](const KissLink& l) { return l.me; })
         .def_readwrite("n_sent", &KissLink::n_sent)
+        .def_readwrite("senders", &KissLink::senders)
         .def_readonly("broadcast", &KissLink::broadcast)
         .def_readwrite("persist", &KissLink::persist)
         .def_readwrite("slot_s", &KissLink::slot_s)

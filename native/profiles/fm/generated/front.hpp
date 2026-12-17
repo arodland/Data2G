@@ -11,24 +11,43 @@ namespace data2g::front {
 
 inline constexpr double REACH_HZ = 150.0;
 inline constexpr double LAMBDA_THR = 10.0;
+inline constexpr double FLOOR_LAMBDA_THR = 6.0;
+inline constexpr double FLOOR_LLR = 29.0;
+inline constexpr double COARSE_LLR = 16.0;
+inline constexpr double FLOOR_MARGIN = 8.0;
+inline constexpr double PRIME_MARGIN = 4.0;
 inline constexpr int FLOOR_MID_AT = 19840;
 inline constexpr int FLOOR_HDR_SYMS = 24;
 inline constexpr int HDR_K = 12;
 inline constexpr int HDR_CRC = 8;
 inline constexpr int CRC8_POLY = 7;
 inline constexpr int CRC8_INIT = 255;
+inline constexpr int MODE_CALL = 14;
 inline constexpr int MODE_CONNECT = 15;
 inline constexpr int VERSION = 0;
+inline constexpr int HOLD_BITS = 6;
+inline constexpr double HOLD_MARGIN = 12.0;
 inline constexpr int PRIME_TOP = 3;
-inline constexpr double PRIME_THR = 20.0;
+inline constexpr double PRIME_THR = 18.0;
+inline constexpr int NARROW_LO = 4;
+inline constexpr int NARROW_M = 7;
+inline constexpr int NARROW_HDR_SYMS = 32;
+inline constexpr double NARROW_OFFSET_HZ = 12.5;
+inline constexpr double NARROW_LAMBDA_THR = 4.0;
+inline constexpr double NARROW_LLR = 36.0;
+inline constexpr double NARROW_MARGIN = 12.0;
+inline constexpr double NARROW_COARSE_LLR = 16.0;
 inline constexpr double THRESHOLD_OFDM = 0.178;
-inline constexpr double THRESHOLD_FLOOR = 0.092;
-inline constexpr double THRESHOLD_MID = 0.091;
+inline constexpr double THRESHOLD_FLOOR = 0.078;
+inline constexpr double THRESHOLD_MID = 0.078;
+inline constexpr double THRESHOLD_NARROW = 0.068;
 inline constexpr std::array<double, 3> PRIME_CFO = {-0.0625, 0.0, 0.0625};
+inline constexpr std::array<double, 64> HOLD_S = {0.5, 0.5454452136988328, 0.5950209622939309, 0.6491026718673966, 0.7080998911383909, 0.7724593928841998, 0.842668557250786, 0.9192590625738843, 1.002810911660402, 1.0939568240202588, 1.193387027310053, 1.3018544842730935, 1.4201805947582427, 1.5492614159976903, 1.6900744482484331, 1.843686037183607, 2.0112594490903337, 2.1940636800257476, 2.393483065640983, 2.6110277644461672, 2.848345193903851, 3.1072325059538586, 3.3896501964439243, 3.697736951527294, 4.033825843455752, 4.400461998415194, 4.8004218701983365, 5.236734265669765, 5.712703281244491, 6.231933324072849, 6.798356407411586, 7.416261926882884, 8.090329143110305, 8.825662616715393, 9.627830864016254, 10.50290852615913, 11.457522371020316, 12.498901476240672, 13.634931973417498, 14.874216768019515, 16.22614068727033, 17.700941549350986, 19.30978769211259, 21.064862548406897, 22.979456908504673, 25.06806956828491, 27.346517125380732, 29.83205375474418, 32.54350187066301, 35.50139466470431, 38.728131598992476, 42.24814803233796, 46.08810026375699, 50.277067394676344, 54.84677153847971, 59.831818044994264, 65.26995755908314, 71.20237189785573, 77.67398591137935, 84.73380768854491, 92.43529968438834, 100.83678357933373, 110.00188193626525, 120.0};
 inline constexpr std::array<std::string_view, 3> FAMILY_BAND = {"w", "n10", "w48"};
 inline constexpr std::array<std::string_view, 1> LIGHT_GRIDS = {"c32r62"};
 inline constexpr std::array<std::string_view, 9> FLOOR_MODES = {"fsk16r25-r1/3", "fsk16r25-r1/2", "fsk8r50-r1/3", "fsk8r50-r1/2", "fsk32r62-r1/3", "fsk32r62-r1/2", "fsk8w50-r1/3", "fsk8w50-r1/2", "fsk32r62-r2/3"};
 inline constexpr std::array<std::string_view, 2> CONNECT_GRIDS = {"c16r25", "c8w50"};
+inline constexpr std::array<int, 2> CALL_SYMS = {81, 41};
 inline constexpr std::array<std::array<std::uint8_t, 16>, 8> FAMILY = {{
     {4,5,2,7,0,3,3,4,1,1,6,0,7,5,6,2},
     {3,2,0,1,7,0,1,4,3,5,7,5,2,6,6,4},
@@ -62,6 +81,30 @@ inline constexpr std::array<std::array<std::uint8_t, 24>, 20> GEN = {{
     {1,11,3,1,9,1,8,15,10,1,13,2,14,3,9,2,6,5,1,3,10,5,1,12},
     {11,10,12,6,11,7,14,12,9,10,1,15,11,0,12,6,11,8,15,15,7,13,12,14},
     {2,3,6,13,4,7,9,0,2,9,8,10,13,0,9,2,8,0,5,14,14,14,13,1},
+}};
+inline constexpr std::array<std::uint8_t, 24> NARROW = {8, 7, 10, 8, 6, 4, 5, 10, 4, 10, 9, 5, 7, 5, 6, 8, 4, 5, 4, 9, 6, 7, 9, 6};
+// the 200 Hz header: word bit i's row, added mod NARROW_M
+inline constexpr std::array<std::array<std::uint8_t, 32>, 20> NARROW_GEN = {{
+    {5,3,1,1,4,4,1,2,4,1,0,3,6,2,3,6,1,2,1,2,2,2,5,5,1,6,1,3,6,6,3,3},
+    {0,0,6,4,4,1,0,5,6,6,0,4,2,1,1,3,1,5,2,5,4,0,6,1,3,5,0,0,4,2,3,6},
+    {4,1,0,1,2,4,0,1,3,0,0,0,4,2,6,5,4,2,1,3,5,1,5,0,4,6,2,0,3,3,6,6},
+    {0,5,0,1,2,4,2,6,5,1,6,5,2,2,2,3,1,2,3,6,5,0,5,2,0,2,6,2,0,3,3,3},
+    {2,0,5,4,6,4,4,4,1,6,0,2,0,4,4,2,0,0,4,2,5,0,3,3,1,0,6,6,4,6,3,2},
+    {4,1,2,1,4,1,3,5,3,6,5,5,6,2,1,4,6,0,2,2,3,1,3,6,4,2,2,3,0,1,2,4},
+    {4,6,1,3,3,2,5,3,3,3,2,6,4,2,0,6,4,0,0,6,5,4,5,4,6,2,0,6,6,6,1,1},
+    {5,4,5,0,1,2,3,0,2,5,5,2,1,6,0,2,4,1,1,4,1,3,6,1,0,5,0,4,5,0,1,3},
+    {1,0,5,4,0,5,3,3,6,3,0,0,2,2,3,0,3,3,6,5,5,0,6,2,3,5,2,1,5,2,6,5},
+    {1,6,2,6,4,4,2,1,5,5,5,0,1,6,3,3,3,2,0,0,5,6,4,4,4,1,2,3,6,4,1,5},
+    {0,3,3,4,5,2,0,4,6,6,4,4,0,6,6,0,3,4,5,3,1,2,5,1,6,3,4,5,1,1,0,3},
+    {5,6,5,1,1,4,5,3,4,6,0,6,3,0,2,5,5,6,0,2,3,2,0,6,1,6,4,4,5,1,1,2},
+    {2,5,1,3,3,6,4,3,0,0,3,4,4,5,1,2,1,0,1,6,1,4,3,5,4,6,6,0,3,2,5,4},
+    {5,6,5,1,0,6,4,4,6,2,3,3,3,2,0,0,2,5,1,5,1,6,5,0,3,2,5,0,0,1,4,1},
+    {2,6,5,2,3,3,6,5,3,2,4,4,4,0,6,3,6,6,3,2,2,1,4,4,3,3,0,1,1,6,0,1},
+    {4,6,1,0,1,0,3,1,5,1,3,4,3,4,3,1,6,4,4,3,3,4,0,3,3,4,1,5,3,5,3,5},
+    {6,3,5,0,0,4,4,3,3,6,2,0,0,2,4,6,4,0,2,0,6,1,2,6,3,4,4,0,3,5,3,4},
+    {0,6,0,4,5,2,1,1,3,4,3,6,3,6,4,5,4,6,4,6,6,3,0,5,6,4,6,0,4,4,2,4},
+    {5,1,6,1,2,4,4,1,1,1,1,5,6,3,1,4,1,3,5,1,5,2,4,1,1,5,4,4,6,4,2,1},
+    {4,3,1,3,1,2,5,0,4,1,0,1,1,0,6,3,3,3,5,4,0,2,4,1,1,1,0,6,5,4,5,3},
 }};
 // OFDM_GRID: the family's tones (cpm.Grid("f8r50", 8, 50.0); no thresholds or tables of its own)
 inline constexpr tables::CpmGrid OFDM_GRID = {"f8r50", 8, 50.0, 1500.0, 50.0, 0.0, 320, 3, 1300.0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {}, {}, {}, {}};

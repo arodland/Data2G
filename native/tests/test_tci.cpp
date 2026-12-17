@@ -193,6 +193,7 @@ void run(bool chrono) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    check::report_crashes_instead_of_prompting();
     QCoreApplication app(argc, argv);
     check::Watchdog dog(240, "test_tci");
     // A process's first QWebSocket initialises the TLS backend (QSslConfiguration::defaultConfiguration(), even

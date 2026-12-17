@@ -38,6 +38,9 @@ inline constexpr std::size_t TLV_MAX = 255;  // a TLV's value: one length byte
 inline constexpr std::uint8_t CMD_TAG = 0xF0;  // trailing byte CMD_TAG | cmd (0xF1..0xFF) after cobs(frame) for KISS cmd 1..15
 inline constexpr std::string_view PORT0_GROUP = "KISS 0";
 inline constexpr int N_PORTS = 16;  // KISS port numbers 0-15
+// RxFrame::cmd FROM: a burst's sender (docs/broadcast.md §5, RXFROM), ahead of its frames: the call from its
+// control as ASCII, empty if the control was lost. Not a KISS command (those are 0-15). Only with KissLink::senders
+inline constexpr int FROM = 16;
 inline constexpr double REPORT_MAX_S = 180.0;  // a report older than this is not followed
 inline constexpr double HEARD_MAX_S = 600.0;   // stations reported on: heard this recently
 inline constexpr double SLOT_S = 1.0;          // the shortest p-persistence slot
@@ -160,6 +163,7 @@ public:
     std::map<int, Port> ports;                       // port number -> Port; 0 always
     std::vector<std::string> events;                 // statuses for the host, oldest first
     std::vector<std::pair<int, std::int64_t>> acks;  // (port, ack) of frames that went out
+    bool senders = false;  // on_burst's {port, call, FROM} items (docs/broadcast.md §5, RXFROM)
 
     // KISS P, SLOTTIME, and SETHARDWARE "MODE [AUTO] [DUP] mode" (set_mode on
     // `port`; bad ones logged); the rest ignored.

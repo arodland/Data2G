@@ -34,5 +34,9 @@ int main() {
     for (std::size_t i = 0; i < got.size(); ++i)
         check::is_true(got[i].first == 0x30 && got[i].second == frames[i], "kiss frame " + std::to_string(i));
 
+    auto rxfrom = [](const std::string& t) { return tnc::rxfrom_command(std::span(reinterpret_cast<const std::uint8_t*>(t.data()), t.size())); };
+    check::is_true(rxfrom("rxfrom on\r") == true && rxfrom("RXFROM OFF") == false && !rxfrom("RXFROM") && !rxfrom("RXMODE ON"),
+                   "RXFROM");
+
     return check::report("test_tnc");
 }

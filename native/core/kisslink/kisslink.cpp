@@ -827,6 +827,8 @@ std::optional<std::vector<RxFrame>> KissLink::on_burst(const arq::Heard& r, arq:
         for (int i : mine) {
             events.push_back("BCAST " + std::to_string(i) + " HEARD" + (c.call ? " " + *c.call : "") + snr);
             if (lost) events.push_back("BCAST " + std::to_string(i) + " LOST " + std::to_string(lost));
+            if (senders && !frames.empty())  // whose they are, first (RXFROM)
+                out.push_back({i, c.call ? Bytes(c.call->begin(), c.call->end()) : Bytes{}, FROM});
             for (const auto& f : frames) out.push_back({i, f.data, f.cmd});
         }
         return out;
@@ -855,6 +857,7 @@ std::optional<std::vector<RxFrame>> KissLink::on_burst(const arq::Heard& r, arq:
     for (int i : mine) {
         events.push_back("BCAST " + std::to_string(i) + " HEARD" + snr);
         if (lost) events.push_back("BCAST " + std::to_string(i) + " LOST " + std::to_string(lost));
+        if (senders && !frames.empty()) out.push_back({i, {}, FROM});  // the sender went with the control: unknown (RXFROM)
         for (const auto& f : frames) out.push_back({i, f.data, f.cmd});
     }
     return out;
