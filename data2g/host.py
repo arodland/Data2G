@@ -60,7 +60,7 @@ MODE submode; to a VARA client (one that gets no REF lines, below), as VARA send
 them: BITRATE (level) bps RX (data modes: bitrates) and SN snr for each burst
 decoded, ahead of its CQFRAME or CONNECTED, and BITRATE (level) bps TX at each
 keydown in a data mode; broadcast
-statuses (BCAST n HEARD [call] snr, BCAST n LOST k,
+statuses (BCAST n HEARD [call] snr mode=name, BCAST n LOST k,
 BCAST * MISSED submode n_cw [snr], BCAST n DROPPED k, BCAST n NEWER [call] snr
 [ver=N]; key=value words may follow any of them, docs/broadcast.md section 5) once the client has
 sent a BCAST command; hand lines (REF id end offset snr [LOST] per burst heard,

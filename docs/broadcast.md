@@ -289,13 +289,14 @@ gain fields and new kinds can be added without breaking a client:
 - Positional words never contain `=`. Keys are lower case (`[a-z][a-z0-9_]*`),
   values have no spaces, and they come after every positional word, in any order.
 - A client ignores a `WORD` it doesn't know, and a key it doesn't know.
-- No line below carries a key yet but NEWER's `ver`.
+- The keys sent so far: HEARD's `mode` and NEWER's `ver`.
 
-- `BCAST n HEARD [call] snr`: a burst's control checked for port n (call from group+from).
+- `BCAST n HEARD [call] snr mode=name`: a burst's control checked for port n (call from group+from).
   Its frames follow on the KISS port. It's known only at the burst's end: the receiver
   decodes whole bursts. `snr` is the burst's pilot SNR (dB, average power in 2500 Hz,
   as the monitor shows it), always the last positional word: a callsign always has a
-  letter. (Until a client release that reads it so is out, nothing follows it.)
+  letter. `mode` is the burst's mode, named as in a `MODE` line
+  (`BCAST 3 HEARD K2XYZ 12.5 mode=qpsk-r1/2`), the same as the KISS port's `RXMODE`.
 - `BCAST n NEWER [call] snr [ver=N]`: a burst for port n's group in a format this
   station doesn't read (§3), most likely from a newer Data2G. No frames follow, and
   nothing else is said of the burst. `call` and `snr` as in HEARD. `ver=N` is the

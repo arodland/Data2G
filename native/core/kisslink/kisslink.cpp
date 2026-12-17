@@ -784,6 +784,8 @@ std::optional<std::pair<int, int>> KissLink::find_data(arq::PlainRx& rx, const s
 
 // A heard burst's status suffix: its pilot SNR (snr_est, dB), as the monitor shows it.
 static std::string snr_suffix(const arq::Heard& r) { return arq::format(" %.1f", arq::measure(r).snr_est); }
+// HEARD's suffix: the SNR, then the burst's mode as a MODE line names it (docs/broadcast.md section 5).
+static std::string heard_suffix(const arq::Heard& r) { return snr_suffix(r) + " mode=" + std::string(r.mode().name); }
 
 std::optional<std::vector<RxFrame>> KissLink::on_burst(const arq::Heard& r,
                                                        std::shared_ptr<const arq::SlotSoft> soft,
@@ -823,7 +825,7 @@ std::optional<std::vector<RxFrame>> KissLink::on_burst(const arq::Heard& r, arq:
         const auto mine = ports_where([&](const Port& p) { return p.group == c.group; });
         if (c.reports && std::any_of(mine.begin(), mine.end(), [&](int i) { return ports.at(i).shift; }))
             learn(*c.reports, frames, r, rx, ok, now);
-        const std::string snr = mine.empty() ? "" : snr_suffix(r);
+        const std::string snr = mine.empty() ? "" : heard_suffix(r);
         for (int i : mine) {
             events.push_back("BCAST " + std::to_string(i) + " HEARD" + (c.call ? " " + *c.call : "") + snr);
             if (lost) events.push_back("BCAST " + std::to_string(i) + " LOST " + std::to_string(lost));
@@ -853,7 +855,7 @@ std::optional<std::vector<RxFrame>> KissLink::on_burst(const arq::Heard& r, arq:
             events.push_back("BCAST " + std::to_string(i) + " LOST " + std::to_string(frames.size() + static_cast<std::size_t>(lost)));
         return out;
     }
-    const std::string snr = mine.empty() ? "" : snr_suffix(r);
+    const std::string snr = mine.empty() ? "" : heard_suffix(r);
     for (int i : mine) {
         events.push_back("BCAST " + std::to_string(i) + " HEARD" + snr);
         if (lost) events.push_back("BCAST " + std::to_string(i) + " LOST " + std::to_string(lost));
