@@ -176,6 +176,10 @@ class Host:
         cmd, args = words[0].upper(), words[1:]
         e = self.engine
         ok = True
+        # a HAND command's last word WIDE: hand.WIDE's channels (docs/arq.md §9)
+        wide = cmd == "HAND" and len(args) > 1 and args[0].upper() != "CANCEL" and args[-1].upper() == "WIDE"
+        if wide:
+            args = args[:-1]
         if cmd == "MYCALL" and len(args) >= 1:
             try:
                 e.set_call(*args)  # VARA takes several: all answer connects
@@ -221,31 +225,31 @@ class Host:
             self._hand = True
             try:  # HAND SEND ref tag d channel hex16 (docs/arq.md §9); args strict, see _hand_arg
                 e.hand_send(int(_hand_arg(args[1], "[0-9]+")), int(_hand_arg(args[2], "[0-9]+")), float(_hand_arg(args[3], "[0-9.]+")),
-                            self._hand_channel(args[4]), int(_hand_arg(args[5], "[0-9a-fA-F]{1,16}"), 16))
+                            self._hand_channel(args[4], wide), int(_hand_arg(args[5], "[0-9a-fA-F]{1,16}"), 16), wide)
             except (ValueError, OverflowError):
                 ok = False
         elif cmd == "HAND" and args and args[0].upper() == "LISTEN" and len(args) >= 5:
             self._hand = True
             try:  # HAND LISTEN d tag ack channel [channel...] (docs/arq.md §9); args strict, see _hand_arg
                 e.hand_listen(float(_hand_arg(args[1], "[0-9.]+")), int(_hand_arg(args[2], "[0-9]+")),
-                              int(_hand_arg(args[3], "[0-9a-fA-F]{4}"), 16), [self._hand_channel(a) for a in args[4:]])
+                              int(_hand_arg(args[3], "[0-9a-fA-F]{4}"), 16), [self._hand_channel(a, wide) for a in args[4:]], wide)
             except (ValueError, OverflowError):
                 ok = False
         elif cmd == "HAND" and args and args[0].upper() == "CALL" and len(args) == 6:
             self._hand = True
             try:  # HAND CALL d tag n client FAST|NORMAL|DUP (docs/arq.md §9); args strict, see _hand_arg
                 n = int(_hand_arg(args[3], "[0-9]+"))
-                if n > hand.channels_within(modes.CAP_HZ[self.cap]):
+                if n > hand.channels_within(modes.CAP_HZ[self.cap], hand.form_for(wide)):
                     raise ValueError(f"{n} channels outside {modes.CAP_HZ[self.cap]} Hz")
                 e.hand_call(float(_hand_arg(args[1], "[0-9.]+")), int(_hand_arg(args[2], "[0-9]+")), n,
-                            int(_hand_arg(args[4], "[0-9]+")), args[5].upper(), self.cap)
+                            int(_hand_arg(args[4], "[0-9]+")), args[5].upper(), self.cap, wide)
             except (ValueError, OverflowError):
                 ok = False
         elif cmd == "HAND" and args and args[0].upper() == "OVERHEAR" and len(args) >= 4:
             self._hand = True
             try:  # HAND OVERHEAR ref d channel [channel...] (docs/arq.md §9); args strict, see _hand_arg
                 e.hand_overhear(int(_hand_arg(args[1], "[0-9]+")), float(_hand_arg(args[2], "[0-9.]+")),
-                                [self._hand_channel(a) for a in args[3:]])
+                                [self._hand_channel(a, wide) for a in args[3:]], wide)
             except (ValueError, OverflowError):
                 ok = False
         elif cmd == "HAND" and args and args[0].upper() == "CANCEL" and len(args) == 1:
@@ -321,12 +325,12 @@ class Host:
             ok = False
         self.out_cmd.append("OK" if ok else "WRONG")
 
-    def _hand_channel(self, a: str) -> int:
+    def _hand_channel(self, a: str, wide: bool) -> int:
         """A HAND channel argument: ValueError (WRONG) past the channels that fit
         the BW command's width (hand.channels_within: 8 at 500 Hz, 20 at 1200,
-        all 40 at 2400). --kiss-bw is for Port 0 clients and doesn't apply."""
+        all 40 at 2400; WIDE 4, 10 and 20). --kiss-bw is for Port 0 clients and doesn't apply."""
         c = int(_hand_arg(a, "[0-9]+"))
-        if c >= hand.channels_within(modes.CAP_HZ[self.cap]):
+        if c >= hand.channels_within(modes.CAP_HZ[self.cap], hand.form_for(wide)):
             raise ValueError(f"channel {c} outside {modes.CAP_HZ[self.cap]} Hz")
         return c
 

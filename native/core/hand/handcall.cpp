@@ -122,21 +122,22 @@ std::optional<std::string> unpack_call(std::uint32_t n) {
     return s;
 }
 
-std::uint64_t pack(std::string_view call, int tag, double delay_s, int channels, int client) {
-    if (tag < 0 || tag > 255 || channels < 1 || channels > MAX_CHANNELS || client < 0 || client > CLIENT_MAX)
+std::uint64_t pack(std::string_view call, int tag, double delay_s, int channels, int client, bool wide) {
+    if (tag < 0 || tag > 255 || channels < 1 || channels > (wide ? MAX_WIDE : MAX_CHANNELS) || client < 0 || client > CLIENT_MAX)
         throw std::invalid_argument("bad tag, channels or client bits");
     if (!(delay_s >= DELAY_MIN_S && delay_s <= DELAY_MAX_S)) throw std::invalid_argument("bad delay");
     return std::uint64_t{pack_call(call)} << 35 | static_cast<std::uint64_t>(tag) << 27 |
            static_cast<std::uint64_t>(std::nearbyint(delay_s / DELAY_STEP_S)) << 22 |
-           static_cast<std::uint64_t>(channels) << 16 | static_cast<std::uint64_t>(client);
+           static_cast<std::uint64_t>(channels + (wide ? MAX_CHANNELS : 0)) << 16 | static_cast<std::uint64_t>(client);
 }
 
 std::optional<Call> unpack(std::uint64_t p) {
     const auto call = unpack_call(static_cast<std::uint32_t>(p >> 35 & ((1u << 28) - 1)));
     const double delay = static_cast<double>(p >> 22 & 31) * DELAY_STEP_S;
     const int channels = static_cast<int>(p >> 16 & 63);
-    if (!call || delay < DELAY_MIN_S || channels < 1 || channels > MAX_CHANNELS) return std::nullopt;
-    return Call{*call, static_cast<int>(p >> 27 & 255), delay, channels, static_cast<int>(p & 0xFFFF)};
+    if (!call || delay < DELAY_MIN_S || channels < 1 || channels > MAX_CHANNELS + MAX_WIDE) return std::nullopt;
+    const bool wide = channels > MAX_CHANNELS;
+    return Call{*call, static_cast<int>(p >> 27 & 255), delay, channels - (wide ? MAX_CHANNELS : 0), static_cast<int>(p & 0xFFFF), wide};
 }
 
 std::vector<double> tx_audio(std::uint64_t payload, const Form& f, int cap) {

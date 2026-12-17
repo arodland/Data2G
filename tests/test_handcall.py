@@ -63,25 +63,29 @@ def test_payload_limits(native_or_none):
     assert handcall.unpack(P) == handcall.Call("KC2G", 0x5A, 3.0, 8, 0x1234)
     assert handcall.unpack(handcall.pack("W1AW", 0, 15.5, 40, 0xFFFF)) == handcall.Call("W1AW", 0, 15.5, 40, 0xFFFF)
     assert handcall.unpack(handcall.pack("W1AW", 255, 3.3, 1, 0)).delay_s == 3.5  # the nearest half second
+    wide = handcall.pack("W1AW", 1, 3.0, 20, 7, wide=True)
+    assert wide >> 16 & 63 == 60 and handcall.unpack(wide) == handcall.Call("W1AW", 1, 3.0, 20, 7, True)
     good = ("W1AW", 1, 3.0, 8, 1)
     bad = [good[:i] + (v,) + good[i + 1:] for i, vs in ((1, (-1, 256)), (2, (0.9, 15.6, float("nan"), float("inf"))),
                                                        (3, (0, 41)), (4, (-1, 65536))) for v in vs]
+    bad += [("W1AW", 1, 3.0, 0, 1, True), ("W1AW", 1, 3.0, 21, 1, True)]
     for args in bad:
         with pytest.raises(ValueError):
             handcall.pack(*args)
         if native_or_none:
             with pytest.raises(ValueError):
                 native_or_none.handcall.pack(*args)
-    no_one = [P & ~(31 << 22), P & ~(31 << 22) | 1 << 22, P & ~(63 << 16), P | 63 << 16,
-              P & ((1 << 35) - 1) | handcall.STANDARD_CALLS << 35]  # delays 0 and 0.5, channels 0 and over 40, the call
+    no_one = [P & ~(31 << 22), P & ~(31 << 22) | 1 << 22, P & ~(63 << 16), P & ~(63 << 16) | 61 << 16, P | 63 << 16,
+              P & ((1 << 35) - 1) | handcall.STANDARD_CALLS << 35]  # delays 0 and 0.5, channels 0, 61 and 63, the call
     for p in no_one:
         assert handcall.unpack(p) is None, hex(p)
     if native_or_none:
         rng = np.random.default_rng(504)
-        for p in [P, *no_one, *(int(v) for v in rng.integers(0, 2 ** 63, 20000))]:
+        for p in [P, wide, *no_one, *(int(v) for v in rng.integers(0, 2 ** 63, 20000))]:
             c = handcall.unpack(p)
-            assert native_or_none.handcall.unpack(p) == (None if c is None else (c.call, c.tag, c.delay_s, c.channels, c.client))
+            assert native_or_none.handcall.unpack(p) == (None if c is None else (c.call, c.tag, c.delay_s, c.channels, c.client, c.wide))
         assert native_or_none.handcall.pack("KC2G", 0x5A, 3.0, 8, 0x1234) == P
+        assert native_or_none.handcall.pack("W1AW", 1, 3.0, 20, 7, wide=True) == wide
 
 
 @hf
@@ -143,11 +147,12 @@ def test_a_call_locks_only_for_who_asked_and_never_as_an_expected_reply(native_o
 
 
 @hf
-def test_round_between_two_stations():
-    """HAND CALL to HAND END: the call goes at once, the other station answers in the window it opened, and the
+@pytest.mark.parametrize("wide", [False, True])
+def test_round_between_two_stations(wide):
+    """HAND CALL to HAND END, WIDE or not: the call goes at once, the other station answers in the window it opened, and the
     caller reads the Hand on time."""
     a, b = Host(Engine("KC2G", seed=1)), Host(Engine("W1AW", seed=2))
-    a.command("HAND CALL 3 90 8 4660 normal")
+    a.command("HAND CALL 3 90 8 4660 normal" + " wide" * wide)
     b.command("DATA2G ON")
     lines = [[], []]
 
@@ -163,8 +168,8 @@ def test_round_between_two_stations():
     assert lines[0] == ["HAND CALLED"]
     ref, call = lines[1]
     assert ref.startswith("REF 1 ") and not ref.endswith("LOST")
-    assert call == "CALL 1 KC2G 90 3.0 8 4660"
-    b.engine.hand_send(1, 90, 3.0, 5, 0x1234567890ABC)
+    assert call == "CALL 1 KC2G 90 3.0 8 4660" + " WIDE" * wide
+    b.command("HAND SEND 1 90 3.0 5 1234567890ABC" + " WIDE" * wide)
     link(a.engine, b.engine, 0.0, 15.0, drain(lambda: False))
     deadline = time.monotonic() + 30
     while "HAND END" not in lines[0] and time.monotonic() < deadline:  # (the round decodes on its own thread)
@@ -262,6 +267,11 @@ def test_command_replies():
     h.command("BW500")
     assert reply("HAND CALL 3 90 9 0 NORMAL", h) == ["WRONG"]  # 8 channels fit
     assert reply("HAND CALL 3 90 8 0 NORMAL", h) == ["OK"]
+    for bw, n in (("BW500", 4), ("BW1200", 10), ("BW2300", 20)):
+        h2 = Host(Engine("W1AW", seed=1))
+        h2.command(bw)
+        assert reply(f"HAND CALL 3 90 {n + 1} 0 NORMAL WIDE", h2) == ["WRONG"]
+        assert reply(f"HAND CALL 3 90 {n} 0 NORMAL WIDE", h2) == ["OK"]
     # one window at a time, either way round
     assert reply("HAND CALL 3 90 8 0 NORMAL", h) == ["WRONG"]
     assert reply("HAND LISTEN 3 90 1234 0", h) == ["WRONG"]
@@ -282,5 +292,6 @@ def test_a_cancelled_call_never_keys():
 @pytest.mark.skipif(front.ENABLED, reason="FM only")
 def test_fm_has_no_hand_calls():
     h = Host(Engine("W1AW", seed=1))
-    h.command("HAND CALL 3 90 8 0 NORMAL")
-    assert h.out_cmd == ["WRONG"]
+    for wide in ("", " WIDE"):
+        h.command("HAND CALL 3 90 8 0 NORMAL" + wide)
+    assert h.out_cmd == ["WRONG", "WRONG"]

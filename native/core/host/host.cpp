@@ -185,7 +185,10 @@ void Host::command(std::string_view line, std::string_view peer) {
     const auto words = split(line);
     if (words.empty()) return;
     const std::string cmd = upper(words[0]);
-    const std::vector<std::string> args(words.begin() + 1, words.end());
+    std::vector<std::string> args(words.begin() + 1, words.end());
+    // a HAND command's last word WIDE: hand::WIDE's channels (docs/arq.md §9)
+    const bool wide = cmd == "HAND" && args.size() > 1 && upper(args[0]) != "CANCEL" && upper(args.back()) == "WIDE";
+    if (wide) args.pop_back();
     const std::string a0 = args.empty() ? std::string() : upper(args[0]);
     auto& e = engine;
     bool ok = true;
@@ -270,7 +273,7 @@ void Host::command(std::string_view line, std::string_view peer) {
         auto channel = [&](const std::string& s) {  // host.py's _hand_channel: within the BW command's
             // width; --kiss-bw is for Port 0 clients and doesn't apply
             const int c = num(s), w = arq::cap_hz(cap);
-            if (c >= hand::channels_within(w)) throw std::invalid_argument("channel outside the width: " + s);
+            if (c >= hand::channels_within(w, hand::form_for(wide))) throw std::invalid_argument("channel outside the width: " + s);
             return c;
         };
         auto ack = [&](const std::string& s) {  // the ACKMODE tag: exactly 4 hex digits
@@ -286,19 +289,19 @@ void Host::command(std::string_view line, std::string_view peer) {
         try {
             if (upper(args[0]) == "SEND") {  // HAND SEND ref tag d channel hex16 (docs/arq.md §9)
                 if (!hex16(args[5])) throw std::invalid_argument("bad payload: " + args[5]);
-                e.hand_send(num(args[1]), num(args[2]), whole(args[3]), channel(args[4]), std::stoull(args[5], nullptr, 16));
+                e.hand_send(num(args[1]), num(args[2]), whole(args[3]), channel(args[4]), std::stoull(args[5], nullptr, 16), wide);
             } else if (upper(args[0]) == "LISTEN") {  // HAND LISTEN d tag ack channel [channel...]
                 std::vector<int> channels;
                 for (std::size_t i = 4; i < args.size(); ++i) channels.push_back(channel(args[i]));
-                e.hand_listen(whole(args[1]), num(args[2]), ack(args[3]), channels);
+                e.hand_listen(whole(args[1]), num(args[2]), ack(args[3]), channels, wide);
             } else if (upper(args[0]) == "OVERHEAR") {  // HAND OVERHEAR ref d channel [channel...]
                 std::vector<int> channels;
                 for (std::size_t i = 3; i < args.size(); ++i) channels.push_back(channel(args[i]));
-                e.hand_overhear(num(args[1]), whole(args[2]), channels);
+                e.hand_overhear(num(args[1]), whole(args[2]), channels, wide);
             } else if (upper(args[0]) == "CALL") {  // HAND CALL d tag n client FAST|NORMAL|DUP
                 const int n = num(args[3]);
-                if (n > hand::channels_within(arq::cap_hz(cap))) throw std::invalid_argument("channels outside the width: " + args[3]);
-                e.hand_call(whole(args[1]), num(args[2]), n, num(args[4]), upper(args[5]), cap);
+                if (n > hand::channels_within(arq::cap_hz(cap), hand::form_for(wide))) throw std::invalid_argument("channels outside the width: " + args[3]);
+                e.hand_call(whole(args[1]), num(args[2]), n, num(args[4]), upper(args[5]), cap, wide);
             } else e.hand_cancel();  // HAND CANCEL: always OK (docs/arq.md §9)
         } catch (const std::invalid_argument&) {
             ok = false;

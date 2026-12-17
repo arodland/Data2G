@@ -23,10 +23,11 @@ Payload, 63 bits, most significant first:
 
     call 28 | tag 8 | delay 5 (0.5 s steps) | channels 6 | client 16
 
+channels: 1 to 40 of today's Hand, or 40 + n for n (1 to 20) WIDE ones (#505).
 call: a standard callsign as a number below STANDARD_CALLS, any other as
 HASH_BASE plus the top 22 bits of its SHA-256 (Ragtime's packing of a Hand's
 callsign, its docs/PROTOCOL.md "What a Hand says"). client is the client's
-own. What no sender packs (a delay under DELAY_MIN_S, 0 or over 40 channels, a
+own. What no sender packs (a delay under DELAY_MIN_S, 0 or over 60 channels, a
 call between the two ranges) is a false decode.
 
 HF only: FM has no fronts. Older hosts read MODE_CALL as a reserved mode and
@@ -52,6 +53,7 @@ SPEC = cpm.CpmSpec("hand-call", GRID.name, -1, "polar", hand.K, CODED[0])  # wha
 
 DELAY_STEP_S, DELAY_MIN_S, DELAY_MAX_S = 0.5, 1.0, 15.5  # min: HAND LISTEN's (engine.HAND_MIN_D_S)
 MAX_CHANNELS = 40
+MAX_WIDE = 20  # WIDE channels, sent as MAX_CHANNELS + n
 CLIENT_MAX = 0xFFFF
 STANDARD_CALLS = 37 * 36 * 10 * 27 ** 3
 HASH_BITS = 22
@@ -105,23 +107,25 @@ class Call:
     delay_s: float
     channels: int
     client: int
+    wide: bool = False  # `channels` are WIDE ones
 
 
-def pack(call: str, tag: int, delay_s: float, channels: int, client: int) -> int:
+def pack(call: str, tag: int, delay_s: float, channels: int, client: int, wide: bool = False) -> int:
     """-> the 63 bits; the delay to the nearest DELAY_STEP_S. ValueError for anything out of range."""
-    if not 0 <= tag <= 255 or not 1 <= channels <= MAX_CHANNELS or not 0 <= client <= CLIENT_MAX:
+    if not 0 <= tag <= 255 or not 1 <= channels <= (MAX_WIDE if wide else MAX_CHANNELS) or not 0 <= client <= CLIENT_MAX:
         raise ValueError("bad tag, channels or client bits")
     if not DELAY_MIN_S <= delay_s <= DELAY_MAX_S:
         raise ValueError("bad delay")
-    return (pack_call(call) << 35 | tag << 27 | round(delay_s / DELAY_STEP_S) << 22 | channels << 16 | client)
+    return (pack_call(call) << 35 | tag << 27 | round(delay_s / DELAY_STEP_S) << 22 | (channels + MAX_CHANNELS * wide) << 16 | client)
 
 
 def unpack(p: int) -> Call | None:
     """63 bits -> the call, None if no sender packs them."""
     call, delay, channels = unpack_call(p >> 35), (p >> 22 & 31) * DELAY_STEP_S, p >> 16 & 63
-    if call is None or delay < DELAY_MIN_S or not 1 <= channels <= MAX_CHANNELS:
+    if call is None or delay < DELAY_MIN_S or not 1 <= channels <= MAX_CHANNELS + MAX_WIDE:
         return None
-    return Call(call, p >> 27 & 255, delay, channels, p & 0xFFFF)
+    wide = channels > MAX_CHANNELS
+    return Call(call, p >> 27 & 255, delay, channels - MAX_CHANNELS * wide, p & 0xFFFF, wide)
 
 
 # --- the burst ------------------------------------------------------------------------------------------------------
