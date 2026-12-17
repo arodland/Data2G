@@ -27,7 +27,7 @@ ColumnLayout {
     readonly property bool cat: rig.keying === "cat"
     readonly property bool line: rig.keying === "dtr" || rig.keying === "rts"
 
-    Label { id: keyingLabel; text: "Keyed by" }
+    Label { id: keyingLabel; text: qsTr("Keyed by") }
     ComboBox {
         id: keyingBox
         Accessible.name: keyingLabel.text
@@ -36,10 +36,10 @@ ColumnLayout {
         model: ["vox", "cat", "dtr", "rts"]
         function label(v) {
             switch (v) {
-            case "vox": return "None (VOX or the application)"
-            case "cat": return "CAT command"
-            case "dtr": return "DTR line (USB serial)"
-            case "rts": return "RTS line (USB serial)"
+            case "vox": return qsTr("None (VOX or the application)")
+            case "cat": return qsTr("CAT command")
+            case "dtr": return qsTr("DTR line (USB serial)")
+            case "rts": return qsTr("RTS line (USB serial)")
             }
             return v
         }
@@ -56,26 +56,26 @@ ColumnLayout {
     }
     Hint {
         id: keyingHint
-        text: pane.cat ? "A command keys the radio, over USB serial, Bluetooth or the network."
-            : pane.line ? "A serial control line keys the radio, as most interface cables do. Only the "
-                          + "cable's USB serial device is needed; choose a radio as well only for CAT."
-            : "Data2G doesn't key the radio. Its VOX keys it on the transmit audio, or the "
-              + "application keys it on PTT ON and PTT OFF."
+        text: pane.cat ? qsTr("A command keys the radio, over USB serial, Bluetooth or the network.")
+            : pane.line ? qsTr("A serial control line keys the radio, as most interface cables do. Only the "
+                               + "cable's USB serial device is needed; choose a radio as well only for CAT.")
+            : qsTr("Data2G doesn't key the radio. Its VOX keys it on the transmit audio, or the "
+                   + "application keys it on PTT ON and PTT OFF.")
     }
     ComboBox {
         id: otherLineBox
         Accessible.name: displayText
         Layout.fillWidth: true
         visible: pane.line
-        readonly property string line: pane.rig.keying === "dtr" ? "RTS" : "DTR"
+        readonly property string line: pane.rig.keying === "dtr" ? "RTS" : "DTR"  // the line's name: not translated
         model: ["default", "high", "low"]
-        displayText: line + " while connected: " + (currentValue === "high" ? "held high"
-                     : currentValue === "low" ? "held low" : "default (high)")
+        displayText: qsTr("%1 while connected: %2").arg(line)
+                     .arg(currentValue === "high" ? qsTr("held high") : currentValue === "low" ? qsTr("held low") : qsTr("default (high)"))
         delegate: ItemDelegate {
             required property var modelData
             required property int index
             width: otherLineBox.width
-            text: modelData === "default" ? "Default (high)" : "Held " + modelData
+            text: modelData === "high" ? qsTr("Held high") : modelData === "low" ? qsTr("Held low") : qsTr("Default (high)")
             highlighted: otherLineBox.highlightedIndex === index
         }
         function sync() { currentIndex = Math.max(0, model.indexOf(pane.rig.otherLine)) }
@@ -90,7 +90,7 @@ ColumnLayout {
         spacing: 8
         visible: pane.rig.keying !== "vox"
 
-        Label { id: connectionLabel; text: "Connection"; visible: pane.cat }
+        Label { id: connectionLabel; text: qsTr("Connection"); visible: pane.cat }
         ComboBox {
             Accessible.name: connectionLabel.text
             Layout.fillWidth: true
@@ -98,9 +98,9 @@ ColumnLayout {
             textRole: "text"
             valueRole: "value"
             model: [
-                { text: "USB serial", value: "usb" },
-                { text: "Bluetooth", value: "bluetooth" },
-                { text: "Network (rigctld or ser2net)", value: "network" }
+                { text: qsTr("USB serial"), value: "usb" },
+                { text: qsTr("Bluetooth"), value: "bluetooth" },
+                { text: qsTr("Network (rigctld or ser2net)"), value: "network" }
             ]
             function sync() { currentIndex = indexOfValue(pane.rig.connection) }
             Component.onCompleted: sync()
@@ -114,7 +114,7 @@ ColumnLayout {
             spacing: 4
             visible: pane.rig.connection !== "network"
 
-            Label { id: deviceLabel; text: "Device" }
+            Label { id: deviceLabel; text: qsTr("Device") }
             ComboBox {
                 id: deviceCombo
                 Accessible.name: deviceLabel.text
@@ -126,7 +126,7 @@ ColumnLayout {
                 // over the box: nothing to choose, so it doesn't open. The hint
                 // below says why.
                 enabled: count > 0
-                displayText: count > 0 ? currentText : "None found"
+                displayText: count > 0 ? currentText : qsTr("None found")
                 // The index of a device isn't stable across a replug.
                 function sync() { currentIndex = indexOfValue(pane.rig.device) }
                 Component.onCompleted: sync()
@@ -145,9 +145,9 @@ ColumnLayout {
                 }
             }
             RowLayout {
-                Button { text: "Refresh"; onClicked: pane.rig.refreshDevices() }
+                Button { text: qsTr("Refresh"); onClicked: pane.rig.refreshDevices() }
                 Button {
-                    text: "Grant access"
+                    text: qsTr("Grant access")
                     // Bluetooth asks for the permission to list at all, before any device.
                     visible: !pane.rig.devicePermitted
                              && (pane.rig.device !== "" || (pane.rig.connection === "bluetooth" && !pane.rig.bluetoothReady))
@@ -156,23 +156,23 @@ ColumnLayout {
             }
             Hint {
                 text: pane.rig.connection === "bluetooth" && !pane.rig.bluetoothReady
-                      ? "Android needs Bluetooth access before paired radios can be listed."
+                      ? qsTr("Android needs Bluetooth access before paired radios can be listed.")
                       : pane.rig.devices.length === 0
                         ? (pane.rig.connection === "bluetooth"
-                           ? "No paired radios. Pair the radio in Android's Bluetooth settings first."
-                           : "Nothing plugged in. Connect the radio or its serial adapter, then Refresh.")
+                           ? qsTr("No paired radios. Pair the radio in Android's Bluetooth settings first.")
+                           : qsTr("Nothing plugged in. Connect the radio or its serial adapter, then Refresh."))
                         : pane.rig.devicePermitted ? ""
-                        : "Android needs permission before this device can be opened."
+                        : qsTr("Android needs permission before this device can be opened.")
                 visible: text !== ""
             }
 
             // The serial speed is CAT's: line keying with no radio chosen doesn't care.
-            Label { id: speedLabel; text: "Speed"; visible: pane.rig.connection === "usb" && (pane.cat || pane.rig.model !== 0) }
+            Label { id: speedLabel; text: qsTr("Speed"); visible: pane.rig.connection === "usb" && (pane.cat || pane.rig.model !== 0) }
             ComboBox {
                 Accessible.name: speedLabel.text
                 Layout.fillWidth: true
                 visible: pane.rig.connection === "usb" && (pane.cat || pane.rig.model !== 0)
-                model: ["Default", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200"]
+                model: [qsTr("Default"), "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200"]
                 Component.onCompleted: currentIndex = pane.rig.baud === 0 ? 0 : Math.max(0, model.indexOf(String(pane.rig.baud)))
                 onActivated: pane.rig.baud = currentIndex === 0 ? 0 : parseInt(currentText)
             }
@@ -184,7 +184,7 @@ ColumnLayout {
             spacing: 4
             visible: pane.rig.connection === "network"
 
-            Label { id: hostLabel; text: "Host" }
+            Label { id: hostLabel; text: qsTr("Host") }
             TextField {
                 Accessible.name: hostLabel.text
                 Layout.fillWidth: true
@@ -194,13 +194,13 @@ ColumnLayout {
                 onTextEdited: pane.rig.host = text
             }
             Hint {
-                text: "With the radio set to \"Hamlib NET rigctl\" this is a computer running "
-                      + "rigctld. With a real radio chosen instead, it is a serial-over-network "
-                      + "server such as ser2net. For example 192.168.1.10:4532; the port defaults to 4532."
+                text: qsTr("With the radio set to \"Hamlib NET rigctl\" this is a computer running "
+                           + "rigctld. With a real radio chosen instead, it is a serial-over-network "
+                           + "server such as ser2net. For example 192.168.1.10:4532; the port defaults to 4532.")
             }
         }
 
-        Label { id: radioLabel; text: pane.cat ? "Radio" : "Radio (optional, for CAT)" }
+        Label { id: radioLabel; text: pane.cat ? qsTr("Radio") : qsTr("Radio (optional, for CAT)") }
         Button {
             Layout.fillWidth: true
             text: pane.rig.modelLabel
@@ -213,7 +213,7 @@ ColumnLayout {
             Layout.fillWidth: true
             visible: pane.rig.pttAudioSupported && pane.cat
             model: ["mic", "data"]
-            displayText: currentValue === "data" ? "Transmit audio: data / rear input" : "Transmit audio: mic / front input"
+            displayText: currentValue === "data" ? qsTr("Transmit audio: data / rear input") : qsTr("Transmit audio: mic / front input")
             Component.onCompleted: currentIndex = Math.max(0, model.indexOf(pane.rig.pttAudio))
             onActivated: pane.rig.pttAudio = currentValue
         }
@@ -232,7 +232,7 @@ ColumnLayout {
         width: Math.min(parent ? parent.width - 24 : 320, 480)
         height: Math.min(parent ? parent.height - 80 : 400, 560)
         modal: true
-        title: "Radio"
+        title: qsTr("Radio")
         standardButtons: Dialog.Cancel
 
         onOpened: {
@@ -248,7 +248,7 @@ ColumnLayout {
                 id: search
                 Accessible.name: placeholderText
                 Layout.fillWidth: true
-                placeholderText: "Search: maker or model"
+                placeholderText: qsTr("Search: maker or model")
                 inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 onTextChanged: results.model = pane.rig.findModels(text)
             }
