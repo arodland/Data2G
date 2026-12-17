@@ -23,8 +23,11 @@
 #include <vector>
 
 #include "app/station.hpp"
+#include "settings_dialog.hpp"  // Announce
 
 class QCheckBox;
+class QColor;
+class QMenu;
 class QLabel;
 class QPushButton;
 class QSettings;
@@ -52,6 +55,18 @@ public:
     void apply_settings(const app::Args& a);  // Station::update, or restart() when it can't
     void append_bursts(const std::vector<app::BurstLogEntry>& bursts);  // public so a test can drive the burst log
     const app::Station& station() const { return *station_; }
+    void fill_waterfall_menu(QMenu& menu);  // its speeds and Clear CLIP; public so a test can read it
+    const QString& last_announcement() const { return last_announcement_; }  // for a test
+    void set_announce(Announce a);  // and saves it
+
+    // What screen readers were last told about (docs/ui-guidelines.md section 3).
+    struct Said {
+        bool polled = false, running = false, busy = false, tx = false;
+        QString link;
+    };
+    // What changed from `was` to `now` that `level` says to tell, as one
+    // announcement ("" for nothing). `error`: why the modem stopped.
+    static QString news(const Said& was, const Said& now, Announce level, const QString& error);
 
 public Q_SLOTS:
     void poll();  // a slot so a test can drive it
@@ -65,7 +80,9 @@ protected:
 
 private:
     void build_menu();
-    void set_lamp(QLabel* lamp, bool lit, const char* color);
+    void set_lamp(QLabel* lamp, bool lit, const QColor& color);
+    // To screen readers, politely (Qt 6.8 and later; recorded either way).
+    void announce(const QString& text);
 
     QSettings& store_;
     std::unique_ptr<app::Station> station_;
@@ -84,6 +101,9 @@ private:
         std::int64_t rx, tx;
     };
     std::deque<Sample> samples_;  // throughput over the stats interval
+    Said said_;  // the link state, BUSY, TX and whether the modem runs, at the last poll
+    Announce announce_level_;
+    QString last_announcement_;
 };
 
 }  // namespace data2g::gui

@@ -151,7 +151,7 @@ If a `data2g.conf` sits in the same folder as the program, Data2G uses that file
 
 ![The Data2G main window during a contact](user-guide-img/gui-main.png)
 
-Start it from the Start Menu, the Applications folder, or the AppImage. The first time, open **Settings...** and enter your callsign and your radio's details (section 4). Section 7 explains what is on the screen.
+Start it from the Start Menu, the Applications folder, or the AppImage. The first time, open **Settings…** and enter your callsign and your radio's details (section 4). Section 7 explains what is on the screen.
 
 ### The web UI
 
@@ -169,7 +169,7 @@ and browse to `http://<the radio computer's address>:8400/`. `--web-port` change
 
 About the password:
 
-- The page stays locked until a password is set. Set or change it with `data2g-web --set-password` (this works while `data2g-web` is running), or in the GUI under Settings, Station, **Web UI password**.
+- The page stays locked until a password is set. Set or change it with `data2g-web --set-password` (this works while `data2g-web` is running), or in the GUI under Settings, Computer, **Web UI password**.
 - Changing the password logs out every browser.
 - The connection is not encrypted. Use `--web-listen 0.0.0.0` only on a network you trust, such as your home LAN. Don't expose it to the internet.
 
@@ -336,7 +336,7 @@ As an example, Pat's `varahf` section looks like this at the time of writing:
 
 ### Using different ports
 
-If something else on the computer already uses these ports (VARA itself, for example), change Data2G's under Settings, Station, **Ports**, or with `--command-port` and `--kiss-port`. Then enter the same numbers in the application. Remember that the data port follows the command port: command port 8500 means data on 8501.
+If something else on the computer already uses these ports (VARA itself, for example), change Data2G's under Settings, Computer, **Ports**, or with `--command-port` and `--kiss-port`. Then enter the same numbers in the application. Remember that the data port follows the command port: command port 8500 means data on 8501.
 
 RMS Trimode starts the modem itself: give it `data2g-gui.exe` as its Vara program. It passes its own address and command port (`TCPIP 127.0.0.1 8300`), which Data2G uses for that run in place of the saved ones.
 
@@ -344,7 +344,7 @@ RMS Trimode starts the modem itself: give it `data2g-gui.exe` as its Vara progra
 
 By default Data2G only accepts connections from the computer it runs on. To let an application on a laptop reach Data2G on the shack PC:
 
-1. On the Data2G machine, set **Listen address** (Settings, Station, Ports) to `0.0.0.0`, which means "any network interface". From the command line this is `--listen 0.0.0.0`. You can also enter one specific address of the machine to listen on that network only.
+1. On the Data2G machine, set **Listen address** (Settings, Computer, Ports) to `0.0.0.0`, which means "any network interface". From the command line this is `--listen 0.0.0.0`. You can also enter one specific address of the machine to listen on that network only.
 2. If the machine has a firewall, allow incoming TCP on 8300, 8301 and 8100.
 3. In the application, replace `127.0.0.1` with the Data2G machine's address, for example `192.168.1.40`.
 
@@ -482,9 +482,9 @@ The waterfall shows received audio from 0 to 4 kHz, left to right, with time run
 - Signals you receive are drawn in blue through green and yellow to white as they get stronger.
 - Your own transmissions are drawn in a purple and pink palette, so you can tell the two sides of a contact apart at a glance.
 - A Data2G burst looks like a solid block: about 500 Hz wide around 1500 Hz for the narrow modes, and from about 350 to 2700 Hz for the widest. FSK modes show as a single tone hopping around inside its band.
-- Right-click the waterfall to change its speed (1, 2, 5 or 10 lines per second). Slower is easier on a small computer, and on a slow network link in the web UI.
+- Right-click the waterfall to change its speed (1, 2, 5 or 10 lines per second). Slower is easier on a small computer, and on a slow network link in the web UI. In the GUI the same menu opens from the keyboard: Tab to the waterfall, then press the menu key or Shift+F10.
 
-**Level meter.** The thin bar on the right edge of the waterfall is the receive audio level. Green is fine. Amber means you are close to the top. Red means the input is clipping, and the word **CLIP** appears and stays until you click it. Clipping distorts everything you receive, so turn the receive level down (the radio's audio output, or the sound card's input gain) until it stops.
+**Level meter.** The thin bar on the right edge of the waterfall is the receive audio level. Green is fine. Amber means you are close to the top. Red means the input is clipping, and the word **CLIP** appears and stays until you click it, or choose **Clear CLIP** from the waterfall's menu. Clipping distorts everything you receive, so turn the receive level down (the radio's audio output, or the sound card's input gain) until it stops.
 
 ### Constellation
 
@@ -507,8 +507,8 @@ The square plot beside the waterfall shows the last burst as the demodulator saw
 
 - **Abort** drops the current session immediately, with no disconnect handshake. The application is told the link is gone. The other station finds out when it stops hearing you.
 - **Monitor packets** turns packet monitoring on or off.
-- **Monitor...** opens the monitor window. In the web UI the monitor is the **Monitor** panel.
-- **Settings...** opens the settings dialog. In the web UI it is the **Settings** tab.
+- **Monitor…** opens the monitor window. In the web UI the monitor is the **Monitor** panel.
+- **Settings…** opens the settings dialog. In the web UI it is the **Settings** tab.
 
 ### Burst log
 
@@ -548,7 +548,7 @@ The bottom line of the GUI window (the top bar in the web UI) shows your callsig
 
 ## 8. Settings reference
 
-The same settings appear in the GUI's settings dialog (tabs **Station** and **Radio**) and the web UI's **Settings** tab. Each has a matching command-line flag, listed by `data2g-host --help`. Radio settings are covered in section 4.
+The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio** and **Computer**) and the web UI's **Settings** tab. Each has a matching command-line flag, listed by `data2g-host --help`. In the GUI, Station and Session below are on the **Station** tab; Decoding, Main window, Ports, Recording and Web UI password are on the **Computer** tab. Radio settings are covered in section 4.
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
@@ -561,10 +561,7 @@ The web UI's Settings tab has the same fields on one page:
 ### Station
 
 - **Callsign**: your station's callsign.
-- **Decode on a worker thread**: leave on. It lets Data2G keep listening for new signals while it decodes a long burst.
-- **Live constellation**: fills in the constellation plot while a burst is still arriving, at a small cost in CPU. Turn it off on a slow machine.
 - **Mid-burst BUSY**: detects ongoing Data2G transmissions whose start was missed, lights BUSY and holds KISS broadcasts. Leave on; turn it off if passband interference keeps BUSY stuck on.<!-- FM, unhide when it ships: It is off by default on FM, where it hasn't been tested yet. -->
-- **Decoder effort**: how hard the error-correction decoder works on each burst before giving up. Higher values recover slightly more in deep fades and take longer on bursts that fail anyway. The default is 25. On a slow machine such as a Raspberry Pi 4, try 15 or 20.
 - **CW ID**: adds a Morse ID (`DE` and your callsign, on 1500 Hz) to the normal ID bursts, or sends it in their place. The box beside it sets the speed, from 15 to 40 words per minute.
 
 ### Session
@@ -573,6 +570,16 @@ The web UI's Settings tab has the same fields on one page:
 - **Nods**: on the slowest modes, lets a station answer with a nod, a very short reply, in place of a full acknowledgment burst (section 6). Leave it on. Turn it off if the log shows nods repeatedly going unheard, which unsteady audio timing at either station can cause. Turning it off at either station stops nods in both directions. A change takes effect at the next session.
 - **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send its OFDM bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
 - **Constant-envelope TX only (QDX / QMX DIGI)** (`--tx-const-env`): restricts your station's transmissions to constant-envelope FSK/CPM modes, for Class-E or direct-synthesis transceivers such as the QDX or a QMX in DIGI mode. Your station still receives OFDM from linear-rig peers, and tells the other station at connect time to recommend only FSK/CPM modes to you. HF only. A change takes effect at the next session.
+
+### Decoding
+
+- **Decode on a worker thread**: leave on. It lets Data2G keep listening for new signals while it decodes a long burst.
+- **Decoder effort**: how hard the error-correction decoder works on each burst before giving up. Higher values recover slightly more in deep fades and take longer on bursts that fail anyway. The default is 25. On a slow machine such as a Raspberry Pi 4, try 15 or 20.
+
+### Main window
+
+- **Live constellation**: fills in the constellation plot while a burst is still arriving, at a small cost in CPU. Turn it off on a slow machine.
+- **Screen reader announcements** (GUI only): what a screen reader is told as it happens. **Session and errors**, the default, announces changes of the Link state and the modem stopping. **Session, errors, BUSY and TX** adds the BUSY and TX lamps going on and off, which happens every turn. **Off** announces nothing. Whatever you choose, the BUSY and TX lamps report their state ("TX: on") when your screen reader reads them.
 
 ### Ports
 

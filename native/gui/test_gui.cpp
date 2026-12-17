@@ -6,6 +6,8 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QTabBar>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QSlider>
@@ -51,6 +53,7 @@
 #include "check.hpp"
 #include "generated/config.hpp"
 #include "main_window.hpp"
+#include "colors.hpp"
 #include "constellation.hpp"
 #include "waterfall.hpp"
 #include "settings_dialog.hpp"
@@ -152,6 +155,122 @@ app::Args persisted() {
 
 // The noise rule's slider: 0.00-1.50, a detent at 1.00 while dragging, 0 off;
 // a weight past its top (a command line's) is kept when it isn't touched.
+// The letter after a lone '&' (lower case), or 0: none.
+QChar mnemonic(const QString& text) {
+    for (qsizetype i = 0; i + 1 < text.size(); ++i) {
+        if (text[i] != QLatin1Char('&')) continue;
+        if (text[i + 1] != QLatin1Char('&')) return text[i + 1].toLower();
+        ++i;  // "&&" is a literal '&'
+    }
+    return QChar();
+}
+
+// docs/ui-guidelines.md section 2: every labelled button (push, check, radio)
+// in `scope` has a mnemonic, and none is used twice there or in `taken`.
+// The platform's dialog buttons (OK, Cancel) are its own business.
+void check_mnemonics(const QWidget* scope, QString taken, const std::string& where) {
+    for (const QAbstractButton* b : scope->findChildren<QAbstractButton*>()) {
+        if (b->text().isEmpty() || b->window() != scope->window() || qobject_cast<QDialogButtonBox*>(b->parentWidget())) continue;
+        const QChar m = mnemonic(b->text());
+        const std::string name = where + ": " + b->text().toStdString();
+        check::is_true(!m.isNull(), name + " has a mnemonic");
+        if (m.isNull()) continue;
+        check::is_true(!taken.contains(m), name + " has a mnemonic of its own");
+        taken += m;
+    }
+}
+
+// WCAG 2.2 contrast between two colours.
+double contrast(const QColor& a, const QColor& b) {
+    const auto lum = [](const QColor& c) {
+        const auto lin = [](double v) { return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+        return 0.2126 * lin(c.redF()) + 0.7152 * lin(c.greenF()) + 0.0722 * lin(c.blueF());
+    };
+    const double x = lum(a), y = lum(b);
+    return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05);
+}
+
+// colors.hpp's promises, on the windows they were checked against.
+void test_colors() {
+    check::current_step = "colours: contrast";
+    const QColor light_windows[] = {QColor(0xef, 0xef, 0xef), QColor(0xf0, 0xf0, 0xf0), QColor(Qt::white)};
+    const QColor dark_windows[] = {QColor(0x35, 0x35, 0x35), QColor(0x32, 0x32, 0x32), QColor(0x1e, 0x1e, 0x1e)};
+    for (const QColor& w : light_windows) {
+        const std::string on = " on " + w.name().toStdString();
+        check::is_true(contrast(gui::colors::error(false), w) >= 4.5, "error text" + on);
+        check::is_true(contrast(gui::colors::own(false), w) >= 4.5, "own text" + on);
+        check::is_true(contrast(gui::colors::lamp_off(), w) >= 3.0, "an unlit lamp" + on);
+    }
+    for (const QColor& w : dark_windows) {
+        const std::string on = " on " + w.name().toStdString();
+        check::is_true(contrast(gui::colors::error(true), w) >= 4.5, "error text" + on);
+        check::is_true(contrast(gui::colors::lamp_off(), w) >= 3.0, "an unlit lamp" + on);
+    }
+    check::is_true(contrast(gui::colors::own(true), Qt::black) >= 4.5, "own text on the monitor's black");
+    check::is_true(contrast(Qt::black, gui::colors::busy()) >= 4.5 && contrast(Qt::black, gui::colors::tx()) >= 4.5,
+                   "black text on a lit lamp");
+}
+
+// What reaches a screen reader, at each level (docs/ui-guidelines.md section 3).
+void test_announcements() {
+    check::current_step = "announcements";
+    using gui::Announce;
+    using Said = gui::MainWindow::Said;
+    const Said was{true, true, false, false, QStringLiteral("Listening")};
+    Said turn = was;  // a turn: BUSY and TX change, the link doesn't
+    turn.busy = turn.tx = true;
+    check::is_true(gui::MainWindow::news(was, turn, Announce::SESSION, {}).isEmpty(), "SESSION: a turn's BUSY and TX are quiet");
+    check::equal(gui::MainWindow::news(was, turn, Announce::ALL, {}).toStdString(), std::string("BUSY on. TX on"), "ALL: they are told");
+    Said linked = was;
+    linked.link = QStringLiteral("Connected to W1AW (BW2300)");
+    check::equal(gui::MainWindow::news(was, linked, Announce::SESSION, {}).toStdString(), std::string("Connected to W1AW (BW2300)"),
+                 "SESSION: a new link state is told");
+    check::is_true(gui::MainWindow::news(was, linked, Announce::OFF, {}).isEmpty(), "OFF: nothing is");
+    Said stopped = was;
+    stopped.running = false;
+    check::equal(gui::MainWindow::news(was, stopped, Announce::SESSION, QStringLiteral("no audio")).toStdString(),
+                 std::string("The modem stopped: no audio"), "SESSION: the modem stopping is told, with why");
+    check::is_true(gui::MainWindow::news(Said{}, linked, Announce::ALL, {}).isEmpty(), "the first poll only sets the baseline");
+
+    check::is_true(gui::announce_from(QString()) == Announce::SESSION, "unsaved: SESSION, the default");
+    for (Announce a : {Announce::OFF, Announce::SESSION, Announce::ALL})
+        check::is_true(gui::announce_from(gui::announce_name(a)) == a, "saved and read back: " + gui::announce_name(a).toStdString());
+    gui::SettingsDialog d(app::Args{}, {}, {}, false);
+    check::is_true(d.announce() == Announce::SESSION, "the dialog starts at the default");
+    d.set_announce(Announce::ALL);
+    check::is_true(d.announce() == Announce::ALL && d.findChild<QComboBox*>(QStringLiteral("announce"))->currentIndex() == 2,
+                   "and shows what it is given");
+}
+
+void test_settings_mnemonics() {
+    check::current_step = "settings mnemonics";
+    gui::SettingsDialog d(app::Args{}, {}, {}, false);
+    auto* tabs = d.findChild<QTabWidget*>();
+    QString tab_keys;
+    for (int i = 0; i < tabs->count(); ++i) {
+        const QChar m = mnemonic(tabs->tabText(i));
+        check::is_true(!m.isNull() && !tab_keys.contains(m), "tab " + tabs->tabText(i).toStdString() + ": a mnemonic of its own");
+        tab_keys += m;
+    }
+    // The parts of docs/ui-guidelines.md section 5, and no tab taller than the
+    // Radio tab: Station and Computer were one tab, too tall with its help text.
+    check::equal(tabs->count(), 3, "three tabs");
+    const auto page_height = [tabs](int i) { return qobject_cast<QScrollArea*>(tabs->widget(i))->widget()->sizeHint().height(); };
+    check::is_true(page_height(0) <= page_height(1) && page_height(2) <= page_height(1), "Station and Computer no taller than Radio");
+    check::is_true(tabs->widget(2)->findChild<QComboBox*>(QStringLiteral("announce")) &&
+                       tabs->widget(2)->findChild<QLineEdit*>(QStringLiteral("web_password")) &&
+                       tabs->widget(0)->findChild<QCheckBox*>(QStringLiteral("busy_sense")),
+                   "settings on their tabs");
+    // one tab shows at a time: its buttons and the tab bar's must differ
+    for (int i = 0; i < tabs->count(); ++i) check_mnemonics(tabs->widget(i), tab_keys, "tab " + tabs->tabText(i).toStdString());
+
+    // settings a label can't explain carry visible help, not only a tooltip
+    for (const char* name : {"decoder_effort_hint", "tx_path_hint", "noise_rule_hint", "nods_hint", "drop_fronts_hint", "tx_prebuffer_hint"}) {
+        const auto* h = d.findChild<QLabel*>(QLatin1String(name));
+        check::is_true(h && !h->text().isEmpty(), std::string(name) + ": visible help");
+    }
+}
+
 void test_noise_rule_slider() {
     check::current_step = "noise rule slider";
     app::Args a;
@@ -572,8 +691,22 @@ void test_window(const QTemporaryDir& dir) {
                     seen << m->text() + QLatin1Char('>') + e->text();
                     check::is_true(e->menuRole() == QAction::NoRole, "menu entries keep NoRole");
                 }
+#ifdef Q_OS_WIN
+        const std::string exit = "E&xit";
+#else
+        const std::string exit = "&Quit";
+#endif
         check::equal(seen.join(QLatin1Char(' ')).toStdString(),
-                     std::string("&File>&Settings... &File>E&xit &Help>&About Data2G"), "File and Help menus");
+                     "&File>&Settings\xE2\x80\xA6 &File>" + exit + " &Help>&About Data2G", "File and Help menus");
+        QString menus;
+        for (const QAction* m : w.menuBar()->actions()) menus += mnemonic(m->text());
+        check_mnemonics(&w, menus, "main window");
+        check_mnemonics(w.findChild<QWidget*>(QStringLiteral("monitor")), QString(), "monitor window");
+        QMenu wf_menu;
+        w.fill_waterfall_menu(wf_menu);
+        const auto acts = wf_menu.actions();
+        const auto clear = std::find_if(acts.begin(), acts.end(), [](const QAction* x) { return x->text() == QStringLiteral("Clear CLIP"); });
+        check::is_true(clear != acts.end(), "the waterfall menu can clear CLIP (no mouse needed)");
     }
     auto* link = w.findChild<QLabel*>(QStringLiteral("link_state"));
     auto* mode = w.findChild<QLabel*>(QStringLiteral("mode"));
@@ -583,6 +716,8 @@ void test_window(const QTemporaryDir& dir) {
     if (!(link && mode && busy && log)) return;
     w.poll();
     check::equal(link->text().toStdString(), std::string("Not listening"), "link idle at start");
+    check::equal(busy->accessibleName().toStdString(), std::string("BUSY: off"), "a lamp's state is in its accessible name");
+    check::equal(w.findChild<QLabel*>(QStringLiteral("ptt"))->accessibleName().toStdString(), std::string("TX: off"), "TX's too");
     auto* dial = w.findChild<QLabel*>(QStringLiteral("dial"));
     check::is_true(dial && dial->isHidden(), "no dial frequency unless the rig is polled");
     // monitoring on before the CQ arrives (after a second of silence), its window still closed
@@ -601,6 +736,7 @@ void test_window(const QTemporaryDir& dir) {
     check::is_true(client.waitForConnected(5000), "VARA client connected");
     client.write("LISTEN ON\r");
     check::is_true(wait_for([&] { return link->text() == QStringLiteral("Listening"); }, 5000), "link listening");
+    check::is_true(w.last_announcement().contains(QStringLiteral("Listening")), "the new link state is announced");
 
     // a second client on the command port joins the first; neither is dropped, a reply goes to the asker only
     check::current_step = "window: second client";
@@ -790,6 +926,33 @@ void test_waterfall_tx() {
     const QColor rx = top_pixel();
     check::is_true(rx.green() > rx.blue() + 100, "RX row back on the RX ramp");
     check::is_true(wf.peak() > 0.9 && wf.clip_latched(), "full-scale input does latch CLIP");
+
+    check::current_step = "waterfall: keyboard and screen reader";
+    check::is_true(!wf.accessibleName().isEmpty(), "the waterfall has an accessible name");
+    check::is_true(wf.accessibleDescription().contains(QStringLiteral("Receive level 0 dBFS")) &&
+                       wf.accessibleDescription().contains(QStringLiteral("CLIP")),
+                   "its description gives the level and CLIP as text");
+    wf.clear_clip();
+    check::is_true(!wf.accessibleDescription().contains(QStringLiteral("CLIP")), "and drops CLIP once cleared");
+    check::is_true(wf.focusPolicy() & Qt::TabFocus, "it takes focus from the keyboard");
+    int asked = 0;
+    QObject::connect(&wf, &QWidget::customContextMenuRequested, [&asked](const QPoint&) { ++asked; });
+    QKeyEvent shift_f10(QEvent::KeyPress, Qt::Key_F10, Qt::ShiftModifier);
+    QApplication::sendEvent(&wf, &shift_f10);
+    QKeyEvent menu_key(QEvent::KeyPress, Qt::Key_Menu, Qt::NoModifier);
+    QApplication::sendEvent(&wf, &menu_key);
+    QKeyEvent f10(QEvent::KeyPress, Qt::Key_F10, Qt::NoModifier);
+    QApplication::sendEvent(&wf, &f10);
+    check::equal(asked, 2, "Shift+F10 and the menu key ask for its menu, plain F10 doesn't");
+
+    const auto edge = [&wf] { return wf.grab().toImage().pixelColor(1, wf.height() / 2); };
+    wf.show();
+    wf.activateWindow();
+    wf.setFocus();
+    wait_for([&wf] { return wf.hasFocus(); }, 2000);
+    check::is_true(wf.hasFocus() && edge() == wf.palette().color(QPalette::Highlight), "focused: a ring in the highlight colour");
+    wf.clearFocus();
+    check::is_true(edge() != wf.palette().color(QPalette::Highlight), "no ring without focus");
 }
 
 // The plot's width as its window resizes. (Its points: tests/test_rx_plot.cpp.)
@@ -808,6 +971,13 @@ void test_constellation_plot() {
         const std::string at = " at " + std::to_string(s.width()) + "x" + std::to_string(s.height());
         check::equal(c->width(), std::min(c->height(), s.width() * 3 / 10), "as wide as tall, up to 30%" + at);
     }
+    check::is_true(!c->accessibleName().isEmpty(), "the plot has an accessible name");
+    app::RxConstellation rc;
+    rc.mode = "qpsk-r1/2";
+    rc.live = true;
+    c->set(rc);
+    check::is_true(c->accessibleDescription().contains(QStringLiteral("qpsk-r1/2 burst, still arriving")),
+                   "its description names the mode, and that it is live");
 }
 
 // The burst log stays pinned to the top (newest) by default even when a
@@ -908,6 +1078,9 @@ int main(int argc, char** argv) {
     test_config_beside_program(dir);
     test_config_file(dir);
     test_noise_rule_slider();
+    test_settings_mnemonics();
+    test_announcements();
+    test_colors();
     test_decoder_effort();
     test_settings_fit_small_screen();
     test_restart_warning();

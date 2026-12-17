@@ -50,8 +50,8 @@ it doesn't, or where the platforms disagree and one answer serves all three.
   GNOME and Android call it.
 - **Light and dark.** Follow the system's choice. Never hard-code a background
   colour on its own: a colour set for one mode needs its pair for the other,
-  both meeting section 3's contrast rules. The waterfall and the constellation
-  stay black in both, as test equipment does.
+  both meeting section 3's contrast rules. The waterfall, the constellation and
+  the packet monitor stay black in both, as test equipment and terminals do.
 
 ### Desktop (data2g-gui)
 
@@ -152,10 +152,17 @@ mouse. A modem that only sighted mouse users can run keeps them off the air.
   from them (receive level, CLIP, mode) is also available as text.
 - Announce changes that matter, politely and rarely: link state, BUSY on and
   off, TX on and off, the modem stopping, errors. Use `aria-live="polite"` on
-  the web, `QAccessibleEvent` on desktop and `Accessible.announce()` on
-  Android. Don't announce every burst or every counter tick. A screen-reader
-  user should be able to follow a contact without being interrupted every
-  second.
+  the web, `QAccessibleAnnouncementEvent` (Qt 6.8) on desktop and
+  `Accessible.announce()` on Android. Don't announce every burst or every
+  counter tick. A screen-reader user should be able to follow a contact
+  without being interrupted every second.
+- Let the operator choose how much is announced. Screen readers have no
+  switch for one app's announcements, so the app needs its own: **Screen
+  reader announcements**, with Off; Session and errors (the default); and
+  Session, errors, BUSY and TX. BUSY and TX change every turn, so they are
+  off by default.
+- Put a lamp's state in its accessible name ("TX: on", "BUSY: off"), so a
+  screen-reader user can check it at any time, whatever is announced.
 - Tables have header cells (`<th>`, `QTableWidget` headers) so each cell is read
   with its column name.
 
@@ -279,8 +286,8 @@ use the same values in all three.
 |---|---|---|---|
 | busy | The BUSY lamp, levels near the top | `#e6a01e` | `#e6a01e` |
 | tx | The TX lamp, CLIP | `#f03c3c` | `#f03c3c` |
-| own | Our own transmissions in the monitor | `#f0a040` | `#b86400` |
-| error | Errors, Audio counters above zero | `#e05050` | `#c03030` |
+| own | Our own transmissions in the monitor | `#f0a040` | `#9a5200` |
+| error | Errors, Audio counters above zero | `#ff7a7a` | `#c03030` |
 | good | Level in range | `#3cb44b` | `#2e7d32` |
 
 A lit lamp has black text on its colour in both modes. A lamp that is off
@@ -301,10 +308,13 @@ platform doesn't have, but don't reorder:
 5. Status bar (desktop: the window's status bar; web: the header; Android: the
    notification and the status line).
 
-Settings are grouped and ordered the same way in every front end. Groups:
-Station, Audio, Rig control, PTT, Transmit, Session, Ports, Recording, Web UI
-password. A setting that applies only to one front end goes at the end of the
-group it belongs to, never in a group of its own.
+Settings are grouped and ordered the same way in every front end, in three
+parts from the air inward. Station: the Station and Session groups (what goes
+on the air, and how the station behaves there). Radio: Audio, Rig control, PTT,
+Transmit. Computer: Decoding, Main window, Ports, Recording, Web UI password.
+The desktop shows the parts as tabs; a front end with room for one page may run
+them together in that order. A setting that applies only to one front end goes
+at the end of the group it belongs to, never in a group of its own.
 
 Within a group, put the common settings first, and settings that depend on
 another setting right after it. Hide fields that don't apply to the current
@@ -393,28 +403,29 @@ Each is a candidate follow-up change. None is fixed by this document.
 
 Platform conventions:
 
-- The GUI uses three dots ("Settings...", "Browse...") rather than `…`.
-- The exit command is **Exit** on every platform.
-- The GUI's monitor window hard-codes a black background and grey text. It
-  doesn't follow the system palette, so it needs a light-mode pair or an
-  explicit decision that it stays dark.
 - Android text uses `font.pixelSize`, which ignores the system font scale.
   Hints are dimmed with `opacity: 0.7`, which may fail contrast.
 - The Android app doesn't follow the system's dark mode: it sets no style or
   theme, so it always runs light.
 - Semantic colours differ: Android's TX/error red is `#c62828` and its "good"
   green `#2e7d32` on both themes, against `#f03c3c`/`#3cb44b` elsewhere.
+- The web UI's dark-mode error red (`#e05050`) and light-mode orange for our
+  own transmissions (`#b86400`) are the values this table first gave. As text
+  they fall short of 4.5:1 (3.2:1 and 3.9:1). Use the table's values.
 
 Accessibility:
 
-- The waterfall speed menu (GUI and web) and clearing CLIP are reachable only
+- In the web UI, the waterfall speed menu and clearing CLIP are reachable only
   with a mouse.
-- The waterfall and constellation have no accessible names. The web's are
-  bare `<canvas>` elements.
-- No front end announces link state, BUSY or TX changes to screen readers.
-- Several settings are explained only in tooltips or `title` attributes (Nods,
-  Drop fronts, Noise rule, Decoder effort, Build ahead, TX audio path). Android
-  shows hints, desktop and web don't.
+- The web UI's waterfall and constellation are bare `<canvas>` elements, with
+  no accessible names.
+- The web UI and the Android app don't announce link state, BUSY or TX changes
+  to screen readers.
+- The web UI's Settings page still runs its groups in the old single-tab order
+  (Station with decoding and display settings, then Session, Radio interface,
+  and so on). Follow section 5's three parts.
+- In the web UI, several settings are explained only in `title` attributes
+  (Nods, Drop fronts, Noise rule, Decoder effort, Build ahead, TX audio path).
 - QML labels sit beside their controls without `Accessible.name` on the
   control.
 

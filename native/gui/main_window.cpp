@@ -1,5 +1,6 @@
 #include "main_window.hpp"
 
+#include <QAccessible>
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
@@ -33,6 +34,7 @@
 #ifdef DATA2G_HAVE_RIG
 #include "rig/hamlib/hamlib.hpp"  // hamlib_version
 #endif
+#include "colors.hpp"
 #include "settings_dialog.hpp"
 #include "constellation.hpp"
 #include "waterfall.hpp"
@@ -68,8 +70,9 @@ QStringList names(const std::vector<audio::DeviceInfo>& devs) {
 
 }  // namespace
 
-// Every burst heard, and every one we send (in TX_COLOR), as a packet dump,
-// in a terminal-style scrolling view. Made with the main window and fed
+// Every burst heard, and every one we send (in colors::own), as a packet dump,
+// in a terminal-style scrolling view. It stays dark in a light theme, as the
+// waterfall does, on purpose: grey on black is 14.7:1, our orange 9.8:1. Made with the main window and fed
 // while monitoring is on, shown or not: opened, its scrollback is complete.
 class MonitorWindow : public QWidget {
 public:
@@ -83,8 +86,10 @@ public:
         format_ = new QComboBox;
         format_->setObjectName(QStringLiteral("monitor_format"));
         format_->addItems({tr("Text"), tr("Hex dump")});
-        auto* clear = new QPushButton(tr("Clear"));
-        bar->addWidget(new QLabel(tr("Payloads:")));
+        auto* clear = new QPushButton(tr("&Clear"));
+        auto* payloads = new QLabel(tr("&Payloads:"));
+        payloads->setBuddy(format_);
+        bar->addWidget(payloads);
         bar->addWidget(format_);
         bar->addStretch();
         bar->addWidget(clear);
@@ -118,8 +123,6 @@ public:
     }
 
 private:
-    static constexpr const char* TX_COLOR = "#f0a040";
-
     QString text(const monitor::Dump& d) const {
         return qs(monitor::render(d, format_->currentIndex() == 1 ? monitor::Format::HEX : monitor::Format::TEXT));
     }
@@ -132,7 +135,7 @@ private:
         c.movePosition(QTextCursor::End);
         if (!view_->document()->isEmpty()) c.insertBlock();
         QTextCharFormat f;
-        if (d.tx) f.setForeground(QColor(QLatin1String(TX_COLOR)));
+        if (d.tx) f.setForeground(colors::own(true));  // on the view's black
         c.insertText(text(d), f);
         if (at_end) bar->setValue(bar->maximum());
     }
@@ -142,7 +145,8 @@ private:
     std::deque<monitor::Dump> dumps_;
 };
 
-MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent) : QMainWindow(parent), store_(store) {
+MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent)
+    : QMainWindow(parent), store_(store), announce_level_(announce_from(store.value(QStringLiteral("gui/announce")).toString())) {
     setWindowTitle(config::PROFILE == "hf" ? tr("Data2G") : tr("Data2G FM"));
     build_menu();
     auto* central = new QWidget;
@@ -161,19 +165,10 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent) : QMai
     // Audio arrives in 0.1 s engine blocks, so 10 fps is the most rows there are.
     waterfall_->set_fps(store_.value(QStringLiteral("gui/waterfall_fps"), 10).toInt());
     waterfall_->setContextMenuPolicy(Qt::CustomContextMenu);
+    // A right-click, or the menu key or Shift+F10 with the waterfall focused.
     connect(waterfall_, &QWidget::customContextMenuRequested, this, [this](const QPoint& at) {
         QMenu menu;
-        menu.addSection(tr("Waterfall speed"));
-        const int now = store_.value(QStringLiteral("gui/waterfall_fps"), 10).toInt();
-        for (int fps : {1, 2, 5, 10}) {
-            QAction* a = menu.addAction(tr("%n fps", nullptr, fps));
-            a->setCheckable(true);
-            a->setChecked(fps == now);
-            connect(a, &QAction::triggered, this, [this, fps] {
-                store_.setValue(QStringLiteral("gui/waterfall_fps"), fps);
-                waterfall_->set_fps(fps);
-            });
-        }
+        fill_waterfall_menu(menu);
         menu.exec(waterfall_->mapToGlobal(at));
     });
     constellation_ = new ConstellationPlot;
@@ -205,7 +200,7 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent) : QMai
         l->setObjectName(QLatin1String(name));
         l->setAlignment(Qt::AlignCenter);
         l->setMinimumWidth(60);
-        set_lamp(l, false, "");
+        set_lamp(l, false, QColor());
         return l;
     };
     busy_ = lamp("busy", tr("BUSY"));
@@ -214,13 +209,13 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent) : QMai
     lamps->addWidget(busy_);
     lamps->addWidget(ptt_);
     lamps->addStretch();
-    abort_ = new QPushButton(tr("Abort"));
+    abort_ = new QPushButton(tr("&Abort"));
     abort_->setObjectName(QStringLiteral("abort"));
     abort_->setToolTip(tr("Drop the session at once, without a disconnect handshake; the application is told DISCONNECTED"));
     abort_->setEnabled(false);
     connect(abort_, &QPushButton::clicked, this, [this] { station_->abort_session(); });
     lamps->addWidget(abort_);
-    monitoring_ = new QCheckBox(tr("Monitor packets"));
+    monitoring_ = new QCheckBox(tr("Monitor &packets"));
     monitoring_->setObjectName(QStringLiteral("monitoring"));
     monitoring_->setToolTip(tr("Decode every burst heard and sent, whoever it is for, into the monitor window's log, open or not"));
     monitoring_->setChecked(store_.value(QStringLiteral("gui/monitoring"), false).toBool());
@@ -229,12 +224,12 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent) : QMai
         station_->set_monitor(on);
     });
     lamps->addWidget(monitoring_);
-    auto* monitor = new QPushButton(tr("Monitor..."));
+    auto* monitor = new QPushButton(tr("&Monitor\xE2\x80\xA6"));  // U+2026, as in build_menu
     monitor->setObjectName(QStringLiteral("open_monitor"));
     connect(monitor, &QPushButton::clicked, this, &MainWindow::open_monitor);
     lamps->addWidget(monitor);
     monitor_ = new MonitorWindow(this);
-    auto* settings = new QPushButton(tr("Settings..."));
+    auto* settings = new QPushButton(tr("&Settings\xE2\x80\xA6"));
     connect(settings, &QPushButton::clicked, this, &MainWindow::open_settings);
     lamps->addWidget(settings);
     grid->setColumnStretch(1, 1);
@@ -299,19 +294,43 @@ void MainWindow::resizeEvent(QResizeEvent* e) {
     if (geometry_changed_ && isVisible()) geometry_changed_->start();
 }
 
+void MainWindow::fill_waterfall_menu(QMenu& menu) {
+    menu.addSection(tr("Waterfall speed"));
+    const int now = store_.value(QStringLiteral("gui/waterfall_fps"), 10).toInt();
+    for (int fps : {1, 2, 5, 10}) {
+        QAction* a = menu.addAction(tr("%n fps", nullptr, fps));
+        a->setCheckable(true);
+        a->setChecked(fps == now);
+        connect(a, &QAction::triggered, this, [this, fps] {
+            store_.setValue(QStringLiteral("gui/waterfall_fps"), fps);
+            waterfall_->set_fps(fps);
+        });
+    }
+    menu.addSeparator();
+    QAction* clear = menu.addAction(tr("Clear CLIP"));  // as clicking it: a way there without a mouse
+    clear->setEnabled(waterfall_->clip_latched());
+    connect(clear, &QAction::triggered, waterfall_, &Waterfall::clear_clip);
+}
+
 void MainWindow::build_menu() {
     // NoRole on all three is load-bearing on macOS (as in SSTVAE): Qt's Cocoa
     // plugin moves anything whose text looks like Settings, Exit or About into
     // the application menu, which would empty File, and macOS hides an empty
     // menu. The shortcuts are the platform's own (Cmd+, and Cmd+Q on macOS,
     // Ctrl+Q elsewhere), so Settings stays reachable whatever the menu bar does.
+    // "\xE2\x80\xA6" is the ellipsis (U+2026) as UTF-8 bytes: MSVC builds without
+    // /utf-8, so a literal one would only survive by luck of the code page.
     QMenu* file = menuBar()->addMenu(tr("&File"));
-    QAction* settings = file->addAction(tr("&Settings..."));
+    QAction* settings = file->addAction(tr("&Settings\xE2\x80\xA6"));
     settings->setMenuRole(QAction::NoRole);
     settings->setShortcut(QKeySequence::Preferences);
     connect(settings, &QAction::triggered, this, &MainWindow::open_settings);
     file->addSeparator();
-    QAction* exit = file->addAction(tr("E&xit"));
+#ifdef Q_OS_WIN
+    QAction* exit = file->addAction(tr("E&xit"));  // each platform's own word
+#else
+    QAction* exit = file->addAction(tr("&Quit"));
+#endif
     exit->setMenuRole(QAction::NoRole);
     exit->setShortcut(QKeySequence::Quit);
     connect(exit, &QAction::triggered, this, &MainWindow::close);
@@ -358,10 +377,40 @@ void MainWindow::restart(const app::Args& args) {
     poll();
 }
 
-void MainWindow::set_lamp(QLabel* lamp, bool lit, const char* color) {
+void MainWindow::set_lamp(QLabel* lamp, bool lit, const QColor& color) {
     lamp->setProperty("lit", lit);
-    lamp->setStyleSheet(lit ? QStringLiteral("QLabel { background: %1; color: black; border-radius: 3px; padding: 2px; }").arg(color)
-                            : QStringLiteral("QLabel { color: gray; border: 1px solid gray; border-radius: 3px; padding: 2px; }"));
+    // Its state in its name, so a screen reader can look a lamp up whenever,
+    // announcements of it on or off. Set only on a change: each set is an event.
+    const QString name = lit ? tr("%1: on").arg(lamp->text()) : tr("%1: off").arg(lamp->text());
+    if (lamp->accessibleName() != name) lamp->setAccessibleName(name);
+    lamp->setStyleSheet(lit ? QStringLiteral("QLabel { background: %1; color: black; border-radius: 3px; padding: 2px; }").arg(color.name())
+                            : QStringLiteral("QLabel { color: %1; border: 1px solid %1; border-radius: 3px; padding: 2px; }").arg(colors::lamp_off().name()));
+}
+
+void MainWindow::announce(const QString& text) {
+    last_announcement_ = text;
+#if QT_CONFIG(accessibility) && QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    QAccessibleAnnouncementEvent event(this, text);
+    event.setPoliteness(QAccessible::AnnouncementPoliteness::Polite);
+    QAccessible::updateAccessibility(&event);
+#endif
+}
+
+QString MainWindow::news(const Said& was, const Said& now, Announce level, const QString& error) {
+    if (!was.polled || level == Announce::OFF) return {};  // the first poll only sets the baseline
+    QStringList n;
+    if (was.running && !now.running) n << tr("The modem stopped: %1").arg(error);
+    if (now.link != was.link) n << now.link;
+    if (level == Announce::ALL) {
+        if (now.busy != was.busy) n << (now.busy ? tr("BUSY on") : tr("BUSY off"));
+        if (now.tx != was.tx) n << (now.tx ? tr("TX on") : tr("TX off"));
+    }
+    return n.join(QStringLiteral(". "));
+}
+
+void MainWindow::set_announce(Announce a) {
+    announce_level_ = a;
+    store_.setValue(QStringLiteral("gui/announce"), announce_name(a));
 }
 
 void MainWindow::poll() {
@@ -401,8 +450,8 @@ void MainWindow::poll() {
         const auto hz = s.rig_frequency();
         dial_->setText(hz ? tr("%1 MHz").arg(*hz / 1e6, 0, 'f', 4) : QStringLiteral("-"));
     }
-    set_lamp(busy_, s.busy(), "#e6a01e");
-    set_lamp(ptt_, s.ptt(), "#f03c3c");
+    set_lamp(busy_, s.busy(), colors::busy());
+    set_lamp(ptt_, s.ptt(), colors::tx());
 
     // throughput: bytes this connection, and their rate over the stats interval
     const auto now = std::chrono::steady_clock::now();
@@ -424,8 +473,13 @@ void MainWindow::poll() {
                            .arg(c.underruns)
                            .arg(c.decode_dropped));
     counters_->setStyleSheet(c.overflows || c.dropped || c.late || c.underruns || c.decode_dropped
-                                 ? QStringLiteral("color: #d03030")
+                                 ? QStringLiteral("color: %1").arg(colors::error(colors::dark_background(palette())).name())
                                  : QString());
+
+    // Screen readers hear what changed since the last poll, as the operator chose.
+    const Said now_said{true, s.running(), s.busy(), s.ptt(), link_->text()};
+    if (const QString n = news(said_, now_said, announce_level_, error_); !n.isEmpty()) announce(n);
+    said_ = now_said;
 
     if (auto c = s.take_constellation()) constellation_->set(std::move(*c));
     append_bursts(s.take_bursts());
@@ -487,7 +541,9 @@ void MainWindow::open_settings() {
         app::log_line(app::ERROR, e.what());
     }
     SettingsDialog d(station_->args(), inputs, outputs, station_->running(), this);
+    d.set_announce(announce_level_);
     if (d.exec() != QDialog::Accepted) return;
+    set_announce(d.announce());
     app::Args a = station_->args();
     d.apply_to(a);
     save_settings(store_, a);
