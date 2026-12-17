@@ -1272,12 +1272,13 @@ void Engine::missed_energy() {
 
 // -- Hand bursts (engine.py's hand_send, hand_listen, _hand_collect, _hand_decode) --------
 
-void Engine::hand_send(int ref, int tag, double d_s, int channel, std::uint64_t payload) {
+void Engine::hand_send(int ref, int tag, double d_s, int channel, std::uint64_t payload, bool wide) {
     const auto it = hand_refs_.find(ref);
     if (it == hand_refs_.end()) throw std::invalid_argument("no ref " + std::to_string(ref));
     if (hand_tx_) throw std::invalid_argument("a Hand is already waiting");
     overhear_end();  // my own Hand takes precedence over a bystander's window
-    if (channel < 0 || channel >= hand::N_CHANNELS || tag < 0 || tag > 255) throw std::invalid_argument("bad channel or tag");
+    const hand::Form& form = hand::form_for(wide);
+    if (channel < 0 || channel >= form.n_channels || tag < 0 || tag > 255) throw std::invalid_argument("bad channel or tag");
     if (!(d_s > 0 && d_s < HAND_ARM_EXPIRE_S)) throw std::invalid_argument("bad delay");
     if (hand::FM && ptt_delay_ > hand::ptt_max_samples())
         throw std::invalid_argument("PTT delay over the slot's budget");  // my carrier would cover the slot before
@@ -1286,15 +1287,16 @@ void Engine::hand_send(int ref, int tag, double d_s, int channel, std::uint64_t 
                        + hand::slot_offset(channel);
     if (first < n_) throw std::invalid_argument("the slot has passed");
     std::vector<double> audio(static_cast<std::size_t>(ptt_delay_), 0.0);
-    const auto x = tone_scale(hand::tx_audio(tag, payload, channel, it->second.cfo));
+    const auto x = tone_scale(hand::tx_audio(tag, payload, channel, it->second.cfo, form));
     audio.insert(audio.end(), x.begin(), x.end());
     hand_tx_ = HandTx{first, std::move(audio), channel};
 }
 
-void Engine::hand_listen(double d_s, int tag, int ack, const std::vector<int>& channels) {
+void Engine::hand_listen(double d_s, int tag, int ack, const std::vector<int>& channels, bool wide) {
     if (tag < 0 || tag > 255 || ack < 0 || ack > 0xFFFF) throw std::invalid_argument("bad tag");
     if (!(d_s >= HAND_MIN_D_S && d_s < HAND_ARM_EXPIRE_S)) throw std::invalid_argument("bad delay");
-    if (channels.empty() || std::any_of(channels.begin(), channels.end(), [](int c) { return c < 0 || c >= hand::N_CHANNELS; }))
+    const hand::Form& form = hand::form_for(wide);
+    if (channels.empty() || std::any_of(channels.begin(), channels.end(), [&](int c) { return c < 0 || c >= form.n_channels; }))
         throw std::invalid_argument("bad channels");
     std::vector<int> uniq;  // listed twice: decoded once
     for (const int c : channels)
@@ -1302,16 +1304,16 @@ void Engine::hand_listen(double d_s, int tag, int ack, const std::vector<int>& c
     overhear_end();  // my own window takes precedence over a bystander's
     if (hand_listen_) throw std::invalid_argument("a Hand window is already waiting");  // its round still owes a HAND END
     hand_listen_ = HandListen{.d = static_cast<std::int64_t>(std::nearbyint(d_s * config::FS)), .tag = tag, .ack = ack,
-                              .channels = std::move(uniq), .armed = n_};
+                              .channels = std::move(uniq), .form = &form, .armed = n_};
 }
 
-void Engine::hand_call(double d_s, int tag, int channels, int client, const std::string& form, int cap) {
+void Engine::hand_call(double d_s, int tag, int channels, int client, const std::string& form, int cap, bool wide) {
     if (!front::enabled()) throw std::invalid_argument("no Hand calls on FM");
     if (!handcall::form(form)) throw std::invalid_argument("bad form");
     auto b = std::make_shared<TxBurst>();
     b->submode = handcall::NAME;
     b->cap = cap;
-    b->call_payload = handcall::pack(call_, tag, d_s, channels, client);
+    b->call_payload = handcall::pack(call_, tag, d_s, channels, client, wide);
     b->call_form = form;
     overhear_end();
     if (hand_listen_) throw std::invalid_argument("a Hand window is already waiting");
@@ -1319,14 +1321,15 @@ void Engine::hand_call(double d_s, int tag, int channels, int client, const std:
     for (int i = 0; i < channels; ++i) ch[static_cast<std::size_t>(i)] = i;
     const double d = handcall::unpack(b->call_payload)->delay_s;
     hand_listen_ = HandListen{.d = static_cast<std::int64_t>(d * config::FS), .tag = tag, .ack = -1, .channels = std::move(ch),
-                              .armed = n_, .call = std::move(b)};
+                              .form = &hand::form_for(wide), .armed = n_, .call = std::move(b)};
 }
 
-void Engine::hand_overhear(int ref, double d_s, const std::vector<int>& channels) {
+void Engine::hand_overhear(int ref, double d_s, const std::vector<int>& channels, bool wide) {
     const auto it = hand_refs_.find(ref);
     if (it == hand_refs_.end()) throw std::invalid_argument("no ref " + std::to_string(ref));
     if (!(d_s > 0 && d_s < HAND_ARM_EXPIRE_S)) throw std::invalid_argument("bad delay");
-    if (channels.empty() || std::any_of(channels.begin(), channels.end(), [](int c) { return c < 0 || c >= hand::N_CHANNELS; }))
+    const hand::Form& form = hand::form_for(wide);
+    if (channels.empty() || std::any_of(channels.begin(), channels.end(), [&](int c) { return c < 0 || c >= form.n_channels; }))
         throw std::invalid_argument("bad channels");
     if (hand_listen_) throw std::invalid_argument("a Hand window is already waiting");
     const auto a = static_cast<std::int64_t>(std::nearbyint(it->second.end * config::FS));
@@ -1338,7 +1341,8 @@ void Engine::hand_overhear(int ref, double d_s, const std::vector<int>& channels
     for (const int c : channels)
         if (std::find(uniq.begin(), uniq.end(), c) == uniq.end()) uniq.push_back(c);
     const std::int64_t span = hand::slot_offset(*std::max_element(uniq.begin(), uniq.end()));
-    hand_listen_ = HandListen{.d = d, .tag = -1, .ack = -1, .channels = std::move(uniq), .armed = n_, .open = true, .passive = true,
+    hand_listen_ = HandListen{.d = d, .tag = -1, .ack = -1, .channels = std::move(uniq), .form = &form, .armed = n_,
+                              .open = true, .passive = true,
                               .lo = a + d - hand::SEARCH_SAMPLES, .hi = a + d + hand::SEARCH_SAMPLES + hand::LEN_SAMPLES + span,
                               .anchor = a};
     auto& hl = *hand_listen_;
@@ -1460,7 +1464,7 @@ void Engine::hand_close() {
                      [&](int c) { return nominal + hand::slot_offset(c) >= 0; });
         if (!channels.empty())
             try {
-                for (const auto& r : hand::decode_window(w.buf, w.tag, channels, nominal, round))
+                for (const auto& r : hand::decode_window(w.buf, w.tag, channels, nominal, round, *w.form))
                     lines.push_back(format("HAND %d %016llx %.1f %.0f", r.c, static_cast<unsigned long long>(r.payload), r.snr, r.dt_ms)
                                     + (w.tag < 0 ? " " + std::to_string(r.tag) : ""));
             } catch (const std::exception& e) {
@@ -1714,7 +1718,7 @@ int Engine::add_ref(double end, double cfo, double snr, bool lost) {
     return hand_ref_n_;
 }
 
-// A Hand call heard (engine.py's _hear_call): REF, then CALL id call tag d n client, and nothing of mine outside
+// A Hand call heard (engine.py's _hear_call): REF, then CALL id call tag d n client [WIDE], and nothing of mine outside
 // a session (but a Hand) till the window it opens is over, HAND CANCEL or not. Lost: REF ... LOST.
 void Engine::hear_call(const receiver::BurstEvent& ev, double t) {
     const auto c = ev.call ? handcall::unpack(ev.call->payload) : std::nullopt;
@@ -1731,8 +1735,10 @@ void Engine::hear_call(const receiver::BurstEvent& ev, double t) {
         log_write(LOG, INFO, format("RX hand call: header heard (score %.2f), burst lost", ev.header.score()));
         return;
     }
-    log_write(LOG, INFO, format("RX hand call from %s: tag %d, %d channel(s) in %.1f s", c->call.c_str(), c->tag, c->channels, c->delay_s));
-    hand_event(format("CALL %d %s %d %.1f %d %d", ref, c->call.c_str(), c->tag, c->delay_s, c->channels, c->client));
+    log_write(LOG, INFO, format("RX hand call from %s: tag %d, %d%s channel(s) in %.1f s", c->call.c_str(), c->tag, c->channels,
+                                 c->wide ? " WIDE" : "", c->delay_s));
+    hand_event(format("CALL %d %s %d %.1f %d %d%s", ref, c->call.c_str(), c->tag, c->delay_s, c->channels, c->client,
+                      c->wide ? " WIDE" : ""));
     call_hold_ = std::max(call_hold_, call_span_.second + c->delay_s + hand::SEARCH_S + hand::LEN_S);
 }
 

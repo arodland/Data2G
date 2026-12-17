@@ -252,6 +252,41 @@ def test_hand_channels_fit_the_width():
         e.hand_cancel()
 
 
+@pytest.mark.hf_only("WIDE Hands are HF's")
+def test_wide_channels():
+    """WIDE's 20 channels, 120 Hz apart from the centre out: 4 within 500 Hz, 10 within 1200, all within 2400, every
+    tone where channel_freq puts it. A Hand decodes in its own form only, next to neighbours 10 dB up."""
+    w = hand.WIDE
+    assert [hand.channel_freq(c, w) for c in range(4)] == [1440.0, 1560.0, 1320.0, 1680.0]
+    for cap, n in ((500, 4), (1200, 10), (2400, 20)):
+        assert hand.channels_within(cap, w) == n
+    assert all(hand.grid(f, w).f0 + 3.5 * w.rate == f for f in (hand.channel_freq(c, w) for c in range(20)))
+    y = np.zeros(hand.WINDOW_SAMPLES)
+    for c, p, db in ((3, 0x111, 10.0), (5, 0x222, 0.0), (7, 0x333, 10.0)):  # 3 and 7 are 5's neighbours
+        x = hand.modulate(0x5A, hand.payload_bits(p), c, w)
+        y[hand.SEARCH_SAMPLES:hand.SEARCH_SAMPLES + len(x)] += x * 10 ** (db / 20)
+    y = hfchannel.awgn(y, 0.0, seed=5, s_power=1.0)
+    got = hand.decode_window(y, 0x5A, [3, 5, 7, 9], hand.SEARCH_SAMPLES, form=w)
+    assert [(r["c"], r["payload"]) for r in got] == [(3, 0x111), (5, 0x222), (7, 0x333)]
+    assert hand.decode_window(y, 0x5A, list(range(40)), hand.SEARCH_SAMPLES) == []
+
+
+@pytest.mark.hf_only("WIDE Hands are HF's")
+def test_wide_commands():
+    """A last word WIDE picks WIDE's channels on HAND SEND, LISTEN and OVERHEAR; the BW command's width bounds them."""
+    for bw, ok, wrong in (("BW500", 3, 4), ("BW1200", 9, 10), ("BW2300", 19, 20)):
+        for line in ("HAND LISTEN 3.0 90 1234 0 {} WIDE", "HAND SEND 1 90 3.0 {} 1 wide", "HAND OVERHEAR 1 3.0 {} WIDE"):
+            h = Host(ref_at(Engine("W1AW", seed=1), 5.0))
+            for c in (bw, line.format(wrong), line.format(ok)):
+                h.command(c)
+            assert h.out_cmd == ["OK", "WRONG", "OK"], (bw, line)
+    h = Host(ref_at(Engine("W1AW", seed=1), 5.0))
+    for line in ("HAND WIDE", "HAND CANCEL WIDE", "HAND LISTEN 3.0 90 1234 WIDE", "HAND LISTEN 3.0 90 1234 WIDE 1",
+                 "HAND SEND 1 90 3.0 WIDE", "HAND SEND 1 90 3.0 1 1 WIDE WIDE"):
+        h.command(line)
+    assert h.out_cmd == ["WRONG"] * 6
+
+
 def test_hand_commands_reply():
     """The §9 commands' replies, each case guarding the check it names: a bad
     channel on a Host with nothing armed, and bad hex once a ref exists - otherwise

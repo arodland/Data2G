@@ -17,7 +17,7 @@ namespace data2g::handcall {
 
 inline constexpr std::string_view NAME = "hand-call";  // its lock's spec, its burst's submode
 inline constexpr double DELAY_STEP_S = 0.5, DELAY_MIN_S = 1.0, DELAY_MAX_S = 15.5;
-inline constexpr int MAX_CHANNELS = 40, CLIENT_MAX = 0xFFFF;
+inline constexpr int MAX_CHANNELS = 40, MAX_WIDE = 20, CLIENT_MAX = 0xFFFF;
 
 const cpm::Spec& spec();  // handcall.SPEC: what a lock names
 
@@ -35,9 +35,10 @@ struct Call {
     int tag;
     double delay_s;
     int channels, client;
+    bool wide = false;  // `channels` are WIDE ones (sent as MAX_CHANNELS + n)
 };
 // The delay to the nearest DELAY_STEP_S. Throws std::invalid_argument for anything out of range.
-std::uint64_t pack(std::string_view call, int tag, double delay_s, int channels, int client);
+std::uint64_t pack(std::string_view call, int tag, double delay_s, int channels, int client, bool wide = false);
 std::optional<Call> unpack(std::uint64_t p);  // nullopt: no sender packs them
 
 // The burst for the sound card, filtered for bandwidth cap code `cap`; envelope peak 1.

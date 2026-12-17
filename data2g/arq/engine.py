@@ -467,9 +467,9 @@ class Engine:
 
     # -- Hand bursts (the D2G net's show of hands: data2g/hand.py, docs/arq.md §9) ----
 
-    def hand_send(self, ref: int, tag: int, d_s: float, channel: int, payload: int):
-        """Schedule a Hand: `payload`'s 63 bits in channel `channel`
-        (hand.N_CHANNELS of them, hand.PITCH apart around 1500 Hz), on air
+    def hand_send(self, ref: int, tag: int, d_s: float, channel: int, payload: int, wide: bool = False):
+        """Schedule a Hand: `payload`'s 63 bits in channel `channel` of its
+        form's (hand.NARROW, or `wide`: hand.WIDE, HF only), on air
         `d_s` seconds after the end of heard burst `ref`, shifted by that
         burst's cfo so it lands in net control's channel map. ValueError:
         unknown ref, bad numbers, or one already waiting."""
@@ -478,7 +478,8 @@ class Engine:
         if self._hand_tx is not None:
             raise ValueError("a Hand is already waiting")
         self._overhear_end()  # my own Hand takes precedence over a bystander's window
-        if not 0 <= channel < hand.N_CHANNELS or not 0 <= tag <= 255:
+        form = hand.form_for(wide)
+        if not 0 <= channel < form.n_channels or not 0 <= tag <= 255:
             raise ValueError("bad channel or tag")
         if not 0 <= payload < 2 ** 64 or not 0 < d_s < HAND_ARM_EXPIRE_S:
             raise ValueError("bad payload or delay")
@@ -489,33 +490,35 @@ class Engine:
         target = int(round((end + d_s - self.tx_latency_s) * FS)) - self.ptt_delay + hand.slot_offset(channel)
         if target < self.n:
             raise ValueError("the slot has passed")
-        audio = np.concatenate([np.zeros(self.ptt_delay), PHY.tone_scale(hand.tx_audio(tag, payload, channel, cfo))])
+        audio = np.concatenate([np.zeros(self.ptt_delay), PHY.tone_scale(hand.tx_audio(tag, payload, channel, cfo, form))])
         self._hand_tx = [target, audio, channel]
 
-    def hand_listen(self, d_s: float, tag: int, ack: int, channels: list[int]):
+    def hand_listen(self, d_s: float, tag: int, ack: int, channels: list[int], wide: bool = False):
         """Arm a Hand window opening d_s seconds after the end of the burst
         carrying the KISS frame whose ACKMODE tag is `ack` (16 bits, the tag's
         two bytes big-endian): the client names the burst its call goes in,
         so a CQ, ID or session burst sent first can't move the window. Capture
         it +-hand.SEARCH_S, decode `channels` with the CRC seeded by `tag`, and
-        report through take_hand_events. While a window is open no CQ,
+        report through take_hand_events (`wide`: hand.WIDE's channels). While a window is open no CQ,
         broadcast or CW ID of mine starts."""
         if not 0 <= tag <= 255 or not 0 <= ack <= 0xFFFF:
             raise ValueError("bad tag")
         if not HAND_MIN_D_S <= d_s < HAND_ARM_EXPIRE_S:
             raise ValueError("bad delay")
-        if not channels or any(not 0 <= c < hand.N_CHANNELS for c in channels):
+        form = hand.form_for(wide)
+        if not channels or any(not 0 <= c < form.n_channels for c in channels):
             raise ValueError("bad channels")
         channels = list(dict.fromkeys(channels))  # listed twice: decoded once
         self._overhear_end()  # my own window takes precedence over a bystander's
         if self._hand_listen is not None:  # its round still owes a HAND END
             raise ValueError("a Hand window is already waiting")
         self._hand_listen = dict(d=int(round(d_s * FS)), tag=tag, ack=ack, channels=channels,
-                                 armed=self.n, open=False, buf=[], first=0, next=0, lo=0, hi=0, anchor=0)
+                                 form=form, armed=self.n, open=False, buf=[], first=0, next=0, lo=0, hi=0, anchor=0)
 
-    def hand_call(self, d_s: float, tag: int, channels: int, client: int, form: str, cap: int = 0):
+    def hand_call(self, d_s: float, tag: int, channels: int, client: int, form: str, cap: int = 0, wide: bool = False):
         """Queue a Hand call (data2g.handcall; `form`: one of its FORMS) and arm
-        the window it opens: channels 0 to `channels` - 1, d_s seconds (to the
+        the window it opens: channels 0 to `channels` - 1 (`wide`: of
+        hand.WIDE's, and the call says so), d_s seconds (to the
         nearest 0.5) after its own end. It goes ahead of queued KISS frames,
         when a broadcast burst could; HAND CALLED says it has keyed. One
         window at a time, as hand_listen. `cap`: the bandwidth code its TX
@@ -525,12 +528,12 @@ class Engine:
             raise ValueError("no Hand calls on FM")
         if form not in handcall.FORMS:
             raise ValueError("bad form")
-        payload = handcall.pack(self.call, tag, d_s, channels, client)
+        payload = handcall.pack(self.call, tag, d_s, channels, client, wide)
         self._overhear_end()
         if self._hand_listen is not None:
             raise ValueError("a Hand window is already waiting")
         self._hand_listen = dict(d=int(handcall.unpack(payload).delay_s * FS), tag=tag, ack=None,
-                                 channels=list(range(channels)), armed=self.n, open=False, buf=[], first=0, next=0,
+                                 channels=list(range(channels)), form=hand.form_for(wide), armed=self.n, open=False, buf=[], first=0, next=0,
                                  lo=0, hi=0, anchor=0, call=handcall.CallBurst(payload, form, cap))
 
     def _call_waiting(self):
@@ -538,10 +541,10 @@ class Engine:
         hl = self._hand_listen
         return hl.get("call") if hl is not None and not hl["open"] else None
 
-    def hand_overhear(self, ref: int, d_s: float, channels: list[int]):
+    def hand_overhear(self, ref: int, d_s: float, channels: list[int], wide: bool = False):
         """A bystander's Hand window (issue #210): d_s seconds after heard
         burst `ref` ends (decoded or LOST), where the answerers to it time
-        theirs, decoded under any tag. Passive: it holds none of my bursts,
+        theirs, decoded under any tag (`wide`: hand.WIDE's channels). Passive: it holds none of my bursts,
         and my own HAND SEND or LISTEN ends it (HAND END). Its Hand lines add
         the tag that passed. ValueError: unknown ref, bad numbers, its slot
         already past, or a window already waiting."""
@@ -549,7 +552,8 @@ class Engine:
             raise ValueError(f"no ref {ref}")
         if not 0 < d_s < HAND_ARM_EXPIRE_S:
             raise ValueError("bad delay")
-        if not channels or any(not 0 <= c < hand.N_CHANNELS for c in channels):
+        form = hand.form_for(wide)
+        if not channels or any(not 0 <= c < form.n_channels for c in channels):
             raise ValueError("bad channels")
         if self._hand_listen is not None:
             raise ValueError("a Hand window is already waiting")
@@ -557,8 +561,8 @@ class Engine:
         old = max(0, self.n - len(self._hist))  # the oldest sample the ring still holds
         if old > a + d:  # the slot itself is older than the ring
             raise ValueError("the slot has passed")
-        hl = self._hand_listen = dict(d=d, tag=None, ack=None, channels=list(dict.fromkeys(channels)), armed=self.n,
-                                      open=True, passive=True, buf=[], first=0, next=0, anchor=a,
+        hl = self._hand_listen = dict(d=d, tag=None, ack=None, channels=list(dict.fromkeys(channels)), form=form,
+                                      armed=self.n, open=True, passive=True, buf=[], first=0, next=0, anchor=a,
                                       lo=a + d - hand.SEARCH_SAMPLES,
                                       hi=a + d + hand.SEARCH_SAMPLES + hand.LEN_SAMPLES + hand.slot_offset(max(channels)))
         first, last = max(hl["lo"], old), min(self.n, hl["hi"])
@@ -626,10 +630,11 @@ class Engine:
         # ran into it, or older than the ring) - the round reports how much
         short = f"HAND SHORT {int(round((hl['first'] - hl['lo']) * 1000 / FS))}" if hl["first"] > hl["lo"] else None
         threading.Thread(target=self._hand_decode,
-                         args=(np.concatenate(hl["buf"]), hl["tag"], hl["channels"], nominal, short, hand.ROUNDS[self.hand_round]),
+                         args=(np.concatenate(hl["buf"]), hl["tag"], hl["channels"], nominal, short, hand.ROUNDS[self.hand_round], hl["form"]),
                          name="hand-decode", daemon=True).start()
 
-    def _hand_decode(self, y: np.ndarray, tag: int | None, channels: list[int], nominal: int, short: str | None, rnd: dict):
+    def _hand_decode(self, y: np.ndarray, tag: int | None, channels: list[int], nominal: int, short: str | None, rnd: dict,
+                     form: hand.Form):
         """The round's decodes off the audio thread (~2.4 s of CPU for 40
         channels on a desktop): a line per Hand decoded (tag None, an
         overheard window: any tag, which the line adds), then HAND SHORT if
@@ -640,7 +645,7 @@ class Engine:
         channels = [c for c in channels if nominal + hand.slot_offset(c) >= 0]
         if channels:
             try:
-                res = hand.decode_window(y, tag, channels, nominal, rnd)
+                res = hand.decode_window(y, tag, channels, nominal, rnd, form)
                 lines = [f"HAND {r['c']} {r['payload']:016x} {r['snr']:.1f} {r['dt_ms']:.0f}"
                          + (f" {r['tag']}" if tag is None else "") for r in res]
             except Exception:
@@ -1172,7 +1177,7 @@ class Engine:
 
     def _hear_call(self, kind: str, ev: dict, t: float):
         """A Hand call's header, then its burst: REF, then CALL id call tag d
-        n client, and nothing of mine outside a session (but a Hand) till the
+        n client [WIDE], and nothing of mine outside a session (but a Hand) till the
         window it opens is over, HAND CANCEL or not. Its CRC failed, or no
         sender packs what it says: REF ... LOST."""
         if kind == "header":
@@ -1199,8 +1204,8 @@ class Engine:
         if c is None:
             log.info("RX hand call: header heard (score %.2f), burst lost", h["score"])
             return
-        log.info("RX hand call from %s: tag %d, %d channel(s) in %.1f s", c.call, c.tag, c.channels, c.delay_s)
-        self._hand_event(f"CALL {ref} {c.call} {c.tag} {c.delay_s:.1f} {c.channels} {c.client}")
+        log.info("RX hand call from %s: tag %d, %d%s channel(s) in %.1f s", c.call, c.tag, c.channels, " WIDE" * c.wide, c.delay_s)
+        self._hand_event(f"CALL {ref} {c.call} {c.tag} {c.delay_s:.1f} {c.channels} {c.client}" + " WIDE" * c.wide)
         self._call_hold = max(self._call_hold, end + c.delay_s + hand.SEARCH_S + hand.LEN_S)
 
     def _aborted_disc(self, rx, t: float) -> bool:

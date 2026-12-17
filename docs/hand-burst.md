@@ -169,9 +169,40 @@ On the ITU severe profiles (`reach --severe`: 300 trials a point, same seeds, -1
 | the same, control sent twice | -12.2 | -11.9 | -12.2 | -5.5 |
 | A Hand | -16.3 | 0.3 (5% at best) | -1.2 (6% at best) | never (no Hand decoded) |
 
-On fast fading the round's limit is the Hand, not the call: a 6.25 Hz tone spacing doesn't survive a 10 Hz spread well, or a 30 Hz one at all. There a round that nobody answers doesn't mean that nobody heard the call.
+On fast fading the round's limit is the Hand, not the call: a 6.25 Hz tone spacing doesn't survive a 10 Hz spread well, or a 30 Hz one at all. There a round that nobody answers doesn't mean that nobody heard the call. WIDE Hands, below, are for that.
 
 Not measured yet: a Raspberry Pi's time from the call's end to its CALL line, and the air.
+
+## WIDE Hands
+
+TLDR: a second form of Hand for fast fading (issue #505, HF only). It reaches as far as the other on ordinary fading or further, about -15 dB at 10 Hz of Doppler spread, and -7.7 dB at 30 Hz, where the other never decodes. It costs half the channels, and 0.8 dB on noise alone.
+
+8 tones at 12.5 Hz, twice the other's spacing. The frame's `[Costas 6][data 27]` block goes four times instead of twice, so it lasts the same 10.56 s, and the same 79 bits go into 324 coded bits instead of 162. Tags, channel numbers in the CRC, timing and search are the same. A channel is 100 Hz wide on a 120 Hz pitch: 20 of them, 4 within 500 Hz and 10 within 1200. Its tones sit exactly where the channel map says. The other form's move to multiples of the tone spacing, which here would leave some neighbours 12.5 Hz apart instead of 20.
+
+Net control picks the form for the round, with `WIDE` on the host commands (docs/arq.md §9), and a Hand call says so: its channel count is 40 + n for n WIDE channels. A Hand in the other form isn't decoded.
+
+10% failure, dB in 2500 Hz average power, through the C++ decoder a station runs (`scripts/hand_form_study.py alone`: 400 trials a point, seeds [505000, k], a random channel, landing within 0.2 s and 3 Hz, up to -6 dB, or +15 on the last three):
+
+| Form | Noise only | mpg | mpp | mpd | nvis-d (1 Hz) | lowlat-d (10 Hz) | hilat-m (10 Hz) | hilat-d (30 Hz) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 40 channels | -19.3 | -13.8 | -16.4 | -16.6 | -16.6 | -0.5 | 2.2 | never (none decoded) |
+| WIDE | -18.5 | -14.0 | -17.2 | -17.3 | -17.2 | -15.4 | -15.4 | -7.7 |
+
+With a Hand each side, stronger by this much (`crowd`: 300 trials, 2 dB steps, up to +6 dB; "never" with the least failure at any SNR):
+
+| Neighbours | 40 channels, mpp | WIDE, mpp | 40 channels, hilat-m | WIDE, hilat-m |
+| --- | --- | --- | --- | --- |
+| +5 dB | -16.0 | -16.6 | never (27%) | -14.9 |
+| +10 dB | -14.8 | -16.3 | never (73%) | -14.5 |
+| +15 dB | 2.0 | -15.5 | never (99%) | -13.3 |
+| +20 dB | never (61%) | never (12%) | never (100%) | never (34%) |
+
+- So the rule of an empty channel at a jump of more than 5 dB can stretch to about 15 dB with WIDE.
+- False Hands: 15 in 40,000 empty channels, against 20 for the other form (`false`). That is under 1% of 20-channel rounds and 2% of 40-channel ones, so the callsign check above still matters.
+- A round costs half as much CPU: 20 WIDE channels take 146 ms on a desktop when all answer and 234 ms when none does, against 282 and 478 ms for 40 of the others (`time`, one thread).
+- The form came from a study of other tones and spacings in the same 10.56 s (`scripts/hand_wide_study.py` on the hand-wide branch). 4 tones at 12.5 Hz keep 40 channels, but lost 2 dB to WIDE at 10 Hz of spread and fell to a 15 dB stronger neighbour. 8 tones at 25 Hz did 6 dB better at 30 Hz of spread, for 10 channels and 1 dB on everything slower.
+
+Not measured: a Raspberry Pi, and the air.
 
 ## How these were measured
 

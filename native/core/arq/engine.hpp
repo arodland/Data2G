@@ -52,6 +52,7 @@
 #include "arq/nod.hpp"
 #include "arq/session.hpp"
 #include "cwid/cwid.hpp"
+#include "hand/hand.hpp"
 #include "kisslink/kisslink.hpp"
 #include "receiver/noise_profile.hpp"
 #include "receiver/receiver.hpp"
@@ -369,15 +370,15 @@ public:
     // -- Hand bursts (the D2G net's show of hands: hand/hand.hpp, docs/arq.md §9), session stage.
     // hand_send: a Hand `d_s` after heard burst `ref` ends, shifted by its cfo. hand_listen: a window
     // d_s after the burst carrying the KISS frame acked with ACKMODE tag `ack` ends (ack_tag). Both
-    // throw std::invalid_argument on bad input (engine.py's ValueError).
-    void hand_send(int ref, int tag, double d_s, int channel, std::uint64_t payload);
-    void hand_listen(double d_s, int tag, int ack, const std::vector<int>& channels);
+    // throw std::invalid_argument on bad input (engine.py's ValueError). `wide`: hand::WIDE's channels (HF only).
+    void hand_send(int ref, int tag, double d_s, int channel, std::uint64_t payload, bool wide = false);
+    void hand_listen(double d_s, int tag, int ack, const std::vector<int>& channels, bool wide = false);
     // A bystander's window (issue #210): d_s after heard burst `ref` ends (decoded or LOST), any tag.
     // hand_call: a Hand call (hand/handcall.hpp; `form` one of its, `cap` its TX filter's code) and the window it
     // opens on channels 0 to `channels` - 1, after its own end. Throws too on FM. engine.py's hand_call.
     // Passive: holds none of my bursts; hand_send / hand_listen end it (HAND END). engine.py's hand_overhear.
-    void hand_overhear(int ref, double d_s, const std::vector<int>& channels);
-    void hand_call(double d_s, int tag, int channels, int client, const std::string& form, int cap = 0);
+    void hand_overhear(int ref, double d_s, const std::vector<int>& channels, bool wide = false);
+    void hand_call(double d_s, int tag, int channels, int client, const std::string& form, int cap = 0, bool wide = false);
     // Stop a waiting Hand and an armed or open window (a gone client's must not hold the radio):
     // a window that existed ends with HAND END. Never throws (engine.py's hand_cancel).
     void hand_cancel();
@@ -617,6 +618,7 @@ private:
         std::int64_t d;
         int tag, ack;  // tag < 0: any (an overheard window)
         std::vector<int> channels;
+        const hand::Form* form;  // hand::NARROW or WIDE
         std::int64_t armed;
         bool open = false, passive = false;  // passive: HAND OVERHEAR's
         std::vector<double> buf{};

@@ -1174,16 +1174,24 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
       `HAND END`; an armed listen whose burst never went out gives up after
       30 s with `HAND END EXPIRED`. Send the command before queuing the frame that
       anchors the window: the KISS port may send it at once.
+    - **WIDE**, a last word on HAND SEND, LISTEN, OVERHEAR and CALL (HF only,
+      issue #505): the round uses WIDE Hands, 12.5 Hz tones in the same 10.56 s,
+      for fading too fast for the others (docs/hand-burst.md, "WIDE Hands").
+      They have their own 20 channels, 120 Hz apart from the centre out (0 at
+      1440 Hz, 1 at 1560, 2 at 1320, ...): 0-3 at 500 Hz, 0-9 at 1200, all 20
+      at 2300/2750. Every station of a round uses the same kind: a Hand of the
+      other kind isn't decoded. The replies and lines are as without it. WRONG
+      on FM, and from a host from before it.
     - **On FM a channel is a time slot**, 1.5 s apart, not a frequency:
       stations that key together on FM are captured, not added. The commands
       are the same; HAND SEND keys in its channel's slot and the windows run
       to the last listed channel's end (docs/hand-burst.md, "FM").
-    - **HAND CALL d tag n client FAST|NORMAL|DUP** (HF only, issue #504):
+    - **HAND CALL d tag n client FAST|NORMAL|DUP [WIDE]** (HF only, issue #504):
       send a Hand call (data2g/handcall.py), a burst of 3.24, 4.84 or 6.44 s
       whose only job is to open a round, and open the window it asks for:
       channels 0 to n - 1, d seconds after the call's own end. It carries my
       callsign (MYCALL), `tag`, d (1 to 15.5 s, sent to the nearest 0.5), n
-      (1 to 40, within the BW width) and `client` (0-65535, the client's
+      (1 to 40, or 1 to 20 WIDE, within the BW width) and `client` (0-65535, the client's
       own, not read by the host). The form is the sender's choice, reach
       against airtime (docs/hand-burst.md, "Hand calls"); the burst says
       which it is. It goes when a broadcast burst could, ahead of queued
@@ -1195,7 +1203,8 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
       sign to send a frame of the client's own under HAND LISTEN.
     - **A Hand call heard** is a REF like any burst (its end is the call's
       end on air in every form), then
-      `CALL id call tag d n client`: answer with HAND SEND id tag d. `call`
+      `CALL id call tag d n client`, and ` WIDE` at the end if it asks for WIDE
+      Hands: answer with HAND SEND id tag d, WIDE if it says so. `call`
       is the sender's callsign if it is standard (one or two letters or
       digits, a digit, one to three letters), else `#` and six hex digits:
       the top 22 bits of SHA-256 over it. A call that failed
