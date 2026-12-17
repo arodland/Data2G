@@ -17,3 +17,8 @@ def test_kiss_matches(native, reference):
     d, pd = T.KissDecoder(), reference(tnc, "KissDecoder")()
     for i in range(0, len(wire), 7):
         assert d.feed(wire[i:i + 7]) == pd.feed(wire[i:i + 7])
+
+
+def test_rxfrom_command_matches(native, reference):
+    for c in [b"RXFROM ON", b"rxfrom off\r", b"RXFROM", b"RXFROM ON X", b"RXMODE ON", b"RXFROM\x1fON", b""]:
+        assert native.tnc.rxfrom_command(c) == reference(tnc, "rxfrom_command")(c), c
