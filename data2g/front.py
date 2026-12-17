@@ -62,6 +62,10 @@ LAMBDA_THR, FLOOR_LAMBDA_THR = 10.0, 6.0
 # 80 h of other modes' signals at 22.6; noise's tail reaches 29 about once in 1000 h. Before the placement is
 # refined, what is worth refine's 45 placements: 16 lost 7 of 15479 locks, 12 none.
 FLOOR_LLR, COARSE_LLR = 29.0, 16.0
+# ... and how far the best word must lead the next: the front alone can clear FLOOR_LLR, and with its header faded any
+# word wins, 4% of them one this version sends (#518). 8 took such locks from 834 to 4 in 12000 fronts with nothing
+# after them, for 47 of 15407 real locks (scripts/floor_lock_study.py).
+FLOOR_MARGIN = 8.0
 # Dup floor bursts carry the second header copy, and only they (no header bit: dup says so). On control-only
 # bursts too it cost 12-18% at the floor in the loss study (docs/universal-front.md section 8a).
 
@@ -191,18 +195,18 @@ def known(h: FloorHeader) -> bool:
     return h.mode < len(FLOOR_MODES) and h.n_data <= cpm.MAX_DATA
 
 
-def best_word(w: np.ndarray) -> tuple[FloorHeader | None, float]:
-    """Every word's score (_words) -> the best one's header, None if it isn't known(), and its score. All 4096
-    compete, so a header only a newer station sends wins over the known one nearest it, and reads as nothing."""
+def best_word(w: np.ndarray) -> tuple[FloorHeader | None, float, float]:
+    """Every word's score (_words) -> the best one's header, None if it isn't known(), its score, and that less the
+    next one's. All 4096 compete, so a header only a newer station sends wins over the known one nearest it, and reads as nothing."""
     i = int(w.argmax())
     h = FloorHeader.from_bits(((i >> np.arange(HDR_K - 1, -1, -1)) & 1).astype(np.uint8))
-    return (h if known(h) else None), float(w[i])
+    return (h if known(h) else None), float(w[i]), float(w[i] - np.partition(w, -2)[-2])
 
 
-def read_floor_head(x: np.ndarray, s1: int | None, s2: int | None, cfo: float) -> tuple[FloorHeader | None, float]:
-    """The header of a floor head at s1, a dup burst's second copy at s2, or both -> (best_word's header, its
-    score): the tone LLRs of each copy's front and header summed, 0 expected on noise, gated by the caller
-    (FLOOR_LLR, PRIME_THR). With s2, only words that say dup."""
+def read_floor_head(x: np.ndarray, s1: int | None, s2: int | None, cfo: float) -> tuple[FloorHeader | None, float, float]:
+    """The header of a floor head at s1, a dup burst's second copy at s2, or both -> best_word's, on the tone LLRs of
+    each copy's front and header summed, 0 expected on noise; the score and the lead gated by the caller (FLOOR_LLR
+    and FLOOR_MARGIN, PRIME_THR and PRIME_MARGIN). With s2, only words that say dup."""
     w = np.zeros(len(_words())) if s2 is None else np.where(_DUP, 0.0, -np.inf)
     for s, pat in ((s1, FLOOR), (s2, FLOOR_MID)):
         if s is not None:
@@ -345,22 +349,22 @@ def scan(x: np.ndarray, lo: int = 0, hi: int | None = None) -> list[Hit]:
 def fit_floor_head(x: np.ndarray, s0: int, cfo: float, own: bool, both: bool) -> tuple:
     """A floor head near s0 (its start, before x if only the copy is in) read by its own copy and / or (`both`) the
     second: at the placement given, then, over COARSE_LLR, again where the word's 40 symbols fit best (refine, on the
-    copy that was hit: `own`, the first) -> (header or None, score, start, cfo)."""
+    copy that was hit: `own`, the first) -> (header or None, score, lead over the next word, start, cfo)."""
     def read(s, f):
         return read_floor_head(x, s if s >= 0 else None, s + FLOOR_MID_AT if both else None, f)
 
-    h, sc = read(s0, cfo)
+    h, sc, lead = read(s0, cfo)
     if h is None or sc < COARSE_LLR:
-        return None, sc, s0, cfo
+        return None, sc, lead, s0, cfo
     at = 0 if own else FLOOR_MID_AT
     s, f = refine(FLOOR_GRID, floor_head_symbols(h) if own else floor_copy_symbols(h), x, s0 + at, cfo)
-    h, sc = read(s - at, f)
-    return h, sc, s - at, f
+    h, sc, lead = read(s - at, f)
+    return h, sc, lead, s - at, f
 
 
-def floor_lock(x: np.ndarray, hit: Hit, gate: float = FLOOR_LLR) -> dict | None:
+def floor_lock(x: np.ndarray, hit: Hit, gate: float = FLOOR_LLR, margin: float = FLOOR_MARGIN) -> dict | None:
     """A FLOOR or FLOOR_MID hit -> cpm's lock dict for the burst it heads (cpm.receive reads it), or None (its
-    head scores under `gate`, or names a mode, length or version this one doesn't know: fit_floor_head). A FLOOR
+    head scores under `gate`, leads the next word by less than `margin`, or names a mode, length or version this one doesn't know: fit_floor_head). A FLOOR
     hit reads copy 1, else (x holding copy 2) both as a dup burst's; a mid hit both, or copy 2 alone if the head
     starts before x."""
     if hit.kind not in ("floor", "mid"):
@@ -372,11 +376,11 @@ def floor_lock(x: np.ndarray, hit: Hit, gate: float = FLOOR_LLR) -> dict | None:
     have2 = s2 + floor_head_samples() <= len(x)
     if own and s0 < 0 or both and not have2:
         return None  # its head starts before x; its copy isn't whole
-    h, sc, start, f = fit_floor_head(x, s0, hit.cfo, own, both)
-    if (h is None or sc < gate) and own and have2:
-        h, sc, start, f = fit_floor_head(x, s0, hit.cfo, own, True)
+    h, sc, lead, start, f = fit_floor_head(x, s0, hit.cfo, own, both)
+    if (h is None or sc < gate or lead < margin) and own and have2:
+        h, sc, lead, start, f = fit_floor_head(x, s0, hit.cfo, own, True)
         both = True
-    if h is None or sc < gate:
+    if h is None or sc < gate or lead < margin:
         return None
     s0 = start
     connect = h.mode == MODE_CONNECT
@@ -406,6 +410,8 @@ PRIME_CFO = (-1 / 16, 0.0, 1 / 16)
 # 16000 windows of noise, 20000 of CPM data (2026-12-15): max 17.2 and 14.9. (20 until then, when the header was
 # read over all 2^20 words: maxima of 19.6 and 16.4 in 12000 and 4000 of the same windows.)
 PRIME_THR = 18.0
+# FLOOR_MARGIN's: such locks from 556 to 32 of 12000, for 142 of 15924 real ones. 8 cost 489.
+PRIME_MARGIN = 4.0
 
 
 def prime_score(x: np.ndarray, lo: int, hi: int, cfo: float) -> tuple[float, Hit | None]:
@@ -420,7 +426,7 @@ def prime_score(x: np.ndarray, lo: int, hi: int, cfo: float) -> tuple[float, Hit
             cands.append((float(L[np.arange(nf), FLOOR].sum()), s0, cfo + df * g.rate, L))
     best = (-np.inf, None)
     for fl, s0, f, L in sorted(cands, key=lambda c: -c[0])[:PRIME_TOP]:
-        h, sc = best_word(fl + L[nf + np.arange(FLOOR_HDR_SYMS), _words()].sum(axis=1))
+        h, sc, _ = best_word(fl + L[nf + np.arange(FLOOR_HDR_SYMS), _words()].sum(axis=1))
         if h is not None and sc > best[0]:
             best = (sc, Hit("floor", 0, s0, f, 0.0, fl))
     return best
@@ -431,7 +437,7 @@ def prime_lock(x: np.ndarray, lo: int, hi: int, cfo: float) -> dict | None:
     sc, hit = prime_score(x, lo, hi, cfo)
     if hit is None or sc < PRIME_THR:
         return None
-    lock = floor_lock(x, hit, PRIME_THR)
+    lock = floor_lock(x, hit, PRIME_THR, PRIME_MARGIN)
     return None if lock is None else dict(lock, primed=True)
 
 
