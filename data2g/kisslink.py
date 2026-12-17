@@ -53,7 +53,7 @@ U frames other than UI) and that station has reported on us lately;
 anything else goes in the port's fallback mode. Off, frames are never
 parsed as AX.25 and reports heard are ignored.
 
-Statuses (KissLink.events, for the host): BCAST n HEARD [call] snr, BCAST n
+Statuses (KissLink.events, for the host): BCAST n HEARD [call] snr mode=name, BCAST n
 LOST k, BCAST * MISSED submode n_cw [snr], BCAST n DROPPED k, BCAST n NEWER
 [call] snr [ver=N] (a burst for the port's group in a format this station
 doesn't read). Positional words, then key=value words, which a client
@@ -261,6 +261,11 @@ def check_mode(mode: str, cap: int):
 def _snr(r: dict) -> str:
     """A heard burst's status suffix: its pilot SNR (snr_est, dB), as the monitor shows it."""
     return f" {PHY.measure(r)['snr_est']:.1f}"
+
+
+def _heard(r: dict) -> str:
+    """HEARD's suffix: the SNR, then the burst's mode as a MODE line names it (docs/broadcast.md section 5)."""
+    return _snr(r) + f" mode={r['spec'].name}"
 
 
 def _tlv(t: int, v: bytes) -> bytes:
@@ -860,7 +865,7 @@ class KissLink:
             ports = sorted(i for i, p in self.ports.items() if p.group == group)
             if rep is not None and any(self.ports[i].auto for i in ports):
                 self._learn(rep, frames, r, rx, ok, now)
-            snr = _snr(r) if ports else ""
+            snr = _heard(r) if ports else ""
             for i in ports:
                 self.events.append(f"BCAST {i} HEARD" + (f" {call}" if call else "") + snr)
                 if lost:
@@ -885,7 +890,7 @@ class KissLink:
             for i in ports:
                 self.events.append(f"BCAST {i} LOST {len(frames) + lost}")
             return []
-        snr = _snr(r) if ports else ""
+        snr = _heard(r) if ports else ""
         for i in ports:
             self.events.append(f"BCAST {i} HEARD{snr}")
             if lost:

@@ -62,10 +62,10 @@ def heard(burst, rx: KissLink, snr: float = 20.0, seed: int = 0):
 
 
 def heard_snr(events: list, n: int, call: str = "") -> float:
-    """The SNR of the one status, BCAST n HEARD [call] snr."""
+    """The SNR of the one status, BCAST n HEARD [call] snr mode=name."""
     (ev,) = events
-    head, snr = ev.rsplit(" ", 1)
-    assert head == f"BCAST {n} HEARD" + (f" {call}" if call else ""), ev
+    head, snr, mode = ev.rsplit(" ", 2)
+    assert head == f"BCAST {n} HEARD" + (f" {call}" if call else "") and mode.startswith("mode="), ev
     return float(snr)
 
 
@@ -345,8 +345,8 @@ def soft_rx(burst, sigma: dict, seed: int = 0):
 
 
 def statuses(events: list) -> list:
-    """BCAST n HEARD/LOST statuses without HEARD's trailing SNR."""
-    return [e.rsplit(" ", 1)[0] if " HEARD" in e else e for e in events]
+    """BCAST n HEARD/LOST statuses without HEARD's trailing SNR and mode."""
+    return [e.rsplit(" ", 2)[0] if " HEARD" in e else e for e in events]
 
 
 def test_dup_control_decodes_from_its_pair():
@@ -794,6 +794,7 @@ def test_every_status_line_is_positional_words_then_keys():
     a.enqueue(b"x" * 300, na)
     burst = a.next_burst()
     heard(burst, b, seed=5)  # HEARD
+    assert b.events[-1].endswith(f" mode={burst.submode}"), b.events
     from data2g.arq.burst import Slot, TxBurst
     bad = burst.slots[-1]  # LOST: a data codeword under another key fails its CRC
     heard(TxBurst(burst.submode, burst.slots[:-1] + [Slot((bad.mask_id[0] ^ 1, *bad.mask_id[1:]), 0, bad.payload)],
