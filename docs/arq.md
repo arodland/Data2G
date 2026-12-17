@@ -718,12 +718,25 @@ without). So the last codeword of a write rides in the control's padding when it
     would leave it to a wake about 5 s later.
   - DISCONNECT breaks idle the same way: the caller sends DISC in place of its
     waiting poll, the callee as a wake. A station with unacked data sends it first.
+    The callee's DISC wake waits the 1 s guard alone, not the whole wake wait, when
+    the caller said its data ended (`Station.peer_drained`) and nothing is in
+    recovery: the caller has nothing to answer and idles to its keepalive. LinBPQ
+    sends ABORT 3 s after DISCONNECT, which the ~5 s wake missed (#439). Only a lost
+    reply has the caller retry meanwhile, and a collision then costs a DISC try.
+    A DISCONNECT while the caller's poll is out (its reply timer running) turns
+    that timer's expiry into the first DISC try, not another poll (#439).
     Either side retries its DISC on a timeout (DISC_TRIES).
   - DISCONNECT while dialing ends the dial. A CONNECT on air has its reply window
     run; a callee that answers gets the DISC next, else the session ends with no
     more tries. A CONNECT not yet on air is dropped. DISCONNECTED is `CLIENT
     unconfirmed`. BPQ32 sends ABORT 30 s after an unanswered DISCONNECT, and five
     tries take about a minute (#215).
+  - ABORT closes at once and sends nothing, but the engine keeps the aborted
+    session's link for LINK_LOST_S (`Engine._aborted`). While no other session is
+    under way, a DISC from its peer under its key still gets a DISC_ACK, with the
+    station's ID after it (`Session.answer_disc`). The peer, which never heard of
+    the abort, then closes in one exchange instead of trying out its DISCs (#439:
+    LinBPQ's ABORT 3 s after DISCONNECT, the caller's DISCs heard and unanswered).
   - v1 (until 2026-10) let only the caller start turns, polling 2 s after the last
     exchange and doubling to 16 s (2-4 s with chat on): up to 16 s of callee latency,
     and constant keying.
@@ -1161,10 +1174,46 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
       `HAND END`; an armed listen whose burst never went out gives up after
       30 s with `HAND END EXPIRED`. Send the command before queuing the frame that
       anchors the window: the KISS port may send it at once.
+    - **WIDE**, a last word on HAND SEND, LISTEN, OVERHEAR and CALL (HF only,
+      issue #505): the round uses WIDE Hands, 12.5 Hz tones in the same 10.56 s,
+      for fading too fast for the others (docs/hand-burst.md, "WIDE Hands").
+      They have their own 20 channels, 120 Hz apart from the centre out (0 at
+      1440 Hz, 1 at 1560, 2 at 1320, ...): 0-3 at 500 Hz, 0-9 at 1200, all 20
+      at 2300/2750. Every station of a round uses the same kind: a Hand of the
+      other kind isn't decoded. The replies and lines are as without it. WRONG
+      on FM, and from a host from before it.
     - **On FM a channel is a time slot**, 1.5 s apart, not a frequency:
       stations that key together on FM are captured, not added. The commands
       are the same; HAND SEND keys in its channel's slot and the windows run
       to the last listed channel's end (docs/hand-burst.md, "FM").
+    - **HAND CALL d tag n client FAST|NORMAL|DUP [WIDE]** (HF only, issue #504):
+      send a Hand call (data2g/handcall.py), a burst of 3.24, 4.84 or 6.44 s
+      whose only job is to open a round, and open the window it asks for:
+      channels 0 to n - 1, d seconds after the call's own end. It carries my
+      callsign (MYCALL), `tag`, d (1 to 15.5 s, sent to the nearest 0.5), n
+      (1 to 40, or 1 to 20 WIDE, within the BW width) and `client` (0-65535, the client's
+      own, not read by the host). The form is the sender's choice, reach
+      against airtime (docs/hand-burst.md, "Hand calls"); the burst says
+      which it is. It goes when a broadcast burst could, ahead of queued
+      KISS frames: OK, then `HAND CALLED` when it keys, then the window's
+      lines as HAND LISTEN's, `HAND END EXPIRED` if it found no gap in 30 s
+      included. One window at a time: WRONG while a listen or a call is
+      armed or open (and a HAND LISTEN is WRONG while a call is), for bad
+      numbers, and on FM. A host from before calls answers WRONG too: the
+      sign to send a frame of the client's own under HAND LISTEN.
+    - **A Hand call heard** is a REF like any burst (its end is the call's
+      end on air in every form), then
+      `CALL id call tag d n client`, and ` WIDE` at the end if it asks for WIDE
+      Hands: answer with HAND SEND id tag d, WIDE if it says so. `call`
+      is the sender's callsign if it is standard (one or two letters or
+      digits, a digit, one to three letters), else `#` and six hex digits:
+      the top 22 bits of SHA-256 over it. A call that failed
+      its CRC is a `REF ... LOST` alone. From a CALL until its window is over
+      (d + 11.16 s after its end, 26.7 s at most) this host starts no CQ,
+      broadcast, ID or KISS burst of its own, HAND CANCEL or not; session
+      bursts and its own HAND SEND still go. KISS bursts that waited
+      take their turn by persistence after it. A host from before calls holds BUSY by
+      energy and prints nothing.
     - **HAND OVERHEAR ref d channel [channel...]** (issue #210): a
       bystander's window, for a station that sat out a roll call or couldn't
       copy it. It opens d seconds after heard burst `ref` ends (LOST refs

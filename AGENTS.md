@@ -272,15 +272,22 @@ that couldn't fail.
 ## 12. The outcome model
 
 - Retrains trade cells: a whole replacement wins some regimes and loses
-  others, whatever the code or data. Ship by routing (`predictor.FAST` /
-  `GearShifter.gate`) to where a new model wins, then distill into one model and
-  confirm on untouched seeds. The installed model is a student chain initialised
-  from its predecessor. Compare a retrain against a from-scratch control on the
-  old data, not only against the installed model.
+  others, whatever the code or data. On trial (#487): spend sessions where the
+  ensemble's pick is in doubt (`scripts/retrain_regret.py`) or a judge shows a
+  loss, held at those cells (`session_data.py --cells`, uniform exploration);
+  continue the members from their predecessors (`cnp_outcome.py --labels
+  --init`); distill one student; judge it as installed on untouched seeds.
+  Repeat on the cells still down. Routing (`predictor.FAST` /
+  `GearShifter.gate`) is the fallback for a cell that won't close. The
+  installed model is a student chain initialised from its predecessor. Compare
+  a retrain against a from-scratch control on the old data, not only against
+  the installed model.
 - A policy change that alters which mode gets measured shifts the model's
   inputs. Regenerate data under it.
 - A receiver change that moves success rates (acquisition, codes, waveform)
   leaves the model's labels stale. Plan a data regeneration and retrain.
+  `scripts/retrain_triage.py` shows where a large change moved outcomes; it
+  misses small ones.
 - Record every dataset (command, seeds, steering model, commit, purpose) in
   `docs/outcome-training-data.md`, so it can be rebuilt.
 - Output-side patches (gates, floors, biases) are fine when the remaining error

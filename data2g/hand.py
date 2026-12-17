@@ -35,6 +35,12 @@ so a Hand that strays into a neighbour's slot fails there. slot() gives a
 station's channel from its call and the round's tag, and clean_tags() the
 tags under which a roster shares no slot (docs/hand-burst.md, "FM").
 
+WIDE (HF, issue #505): the same bits, CRC and 10.56 s at 12.5 Hz spacing, for
+Doppler spreads of 10 Hz and up, which 6.25 Hz tones can't survive: that
+[sync 6][data 27] block four times, E = 324, in 20 channels at 120 Hz pitch (4
+in 500 Hz). Better on ordinary fading too, 0.9 dB worse on noise alone. A round
+is all one form; a Hand in the other form fails its CRC.
+
 The host primitive over this: docs/arq.md §9 (HAND SEND, HAND LISTEN, the
 REF and HAND lines), driven from arq.engine.Engine. Prototyped and
 measured in scripts/hand_study.py (branch hand-burst-sim).
@@ -44,7 +50,8 @@ interleaver and Costas order are frozen by tools/gen_native_tables.py).
 """
 
 import os
-from functools import lru_cache
+from dataclasses import dataclass
+from functools import cached_property, lru_cache
 
 import numpy as np
 
@@ -58,14 +65,49 @@ M, RATE = 8, 100.0 if FM else 6.25
 PAYLOAD = 63  # payload bits
 K = PAYLOAD + 16  # + CRC-16 (0x1021, register seeded with the request tag)
 E = 162  # coded bits: rate 0.49, 54 symbols of 3 bits
-N_DATA = E // 3
 SYNC = np.array(cpm.costas(M))  # Welch, order 6
-SYNC_ROWS = np.r_[0:len(SYNC), len(SYNC) + N_DATA // 2:2 * len(SYNC) + N_DATA // 2]
-DATA_ROWS = np.setdiff1d(np.arange(2 * len(SYNC) + N_DATA), SYNC_ROWS)
-N_SYM = 2 * len(SYNC) + N_DATA  # 66
+BLOCK_DATA = 27  # data symbols after each sync block
+BLOCK = len(SYNC) + BLOCK_DATA
+N_SYM = 2 * BLOCK  # 66
 LEN_S = N_SYM / RATE  # 10.56 s (FM: 0.66 s)
 
 N_CHANNELS, PITCH, CENTER = (64, 0.0, 1550.0) if FM else (40, 60.0, 1500.0)  # HF: channel c -> CENTER -+ (30 + c // 2 * 60), even below
+
+
+@dataclass(frozen=True)
+class Form:
+    """A Hand's waveform: `blocks` of [sync 6][data 27] at `rate` carrying
+    `e` coded bits, and its channel map. Every form lasts LEN_S."""
+    rate: float
+    blocks: int
+    e: int
+    n_channels: int
+    pitch: float
+    exact: bool = False  # tones centred on channel_freq itself (else cpm.Grid's, moved to multiples of `rate`)
+
+    @property
+    def n_sym(self) -> int:
+        return self.blocks * BLOCK
+
+    @property
+    def n_data(self) -> int:
+        return self.e // 3
+
+    @cached_property
+    def sync_rows(self) -> np.ndarray:
+        return (np.arange(self.blocks)[:, None] * BLOCK + np.arange(len(SYNC))).ravel()
+
+    @cached_property
+    def data_rows(self) -> np.ndarray:
+        return np.setdiff1d(np.arange(self.n_sym), self.sync_rows)
+
+
+NARROW = Form(RATE, 2, E, N_CHANNELS, PITCH)  # the Hand, and FM's
+# The study (docs/hand-burst.md, "A wide Hand") chose it. `exact`: moved to multiples of 12.5 Hz, some neighbours'
+# tones would be 12.5 Hz apart instead of the 20 it was measured with.
+WIDE = Form(12.5, 4, 324, 20, 120.0, exact=True)  # HF only (form_for)
+assert all(f.n_sym / f.rate == LEN_S and f.n_data == f.blocks * BLOCK_DATA for f in ((NARROW,) if FM else (NARROW, WIDE)))
+
 SEARCH_S, SEARCH_HZ, TOP = (0.25, 0.0, 3) if FM else (0.6, 5.0, 3)
 # FM's slot. SLOT_FIXED_MS of it is spoken for: the Hand, both neighbours SEARCH_S
 # off, 40 ms of carrier after the audio. The rest is the next station's carrier
@@ -95,6 +137,13 @@ PTT_MAX_SAMPLES = FS * (SLOT_MS - SLOT_FIXED_MS) // 1000 if FM else 0
 assert not FM or SLOT_FIXED_MS >= 1000 * (LEN_S + 2 * SEARCH_S)
 
 
+def form_for(wide: bool) -> Form:
+    """The round's form; ValueError for WIDE on FM."""
+    if wide and FM:
+        raise ValueError("no WIDE Hands on FM")
+    return WIDE if wide else NARROW
+
+
 def slot_offset(c: int) -> int:
     """Channel c's start after channel 0's, samples: its time slot on FM, 0 on HF."""
     return c * SLOT_SAMPLES
@@ -120,21 +169,21 @@ def clean_tags(calls: list[str], m: int) -> list[int]:
     return [t for t in range(256) if len({slot(c, t, m) for c in calls}) == len(calls)]
 
 
-def channel_freq(c: int) -> float:
+def channel_freq(c: int, form: Form = NARROW) -> float:
     """Channel c's centre, from the centre out: even below 1500 Hz, odd above.
     FM: every channel's, its slots being in time."""
     if FM:
         return CENTER
-    off = PITCH / 2 + (c // 2) * PITCH
+    off = form.pitch / 2 + (c // 2) * form.pitch
     return CENTER + (off if c % 2 else -off)
 
 
-def channels_within(width_hz: float) -> int:
+def channels_within(width_hz: float, form: Form = NARROW) -> int:
     """How many channels (a prefix, 0 up) lie wholly within +-width_hz/2 of
-    the centre: the Hand's 8 tones, M * RATE wide, included. FM: all of them."""
+    the centre: the Hand's 8 tones, M * rate wide, included. FM: all of them."""
     if FM:
         return N_CHANNELS
-    return sum(abs(channel_freq(c) - CENTER) + M * RATE / 2 <= width_hz / 2 for c in range(N_CHANNELS))
+    return sum(abs(channel_freq(c, form) - CENTER) + M * form.rate / 2 <= width_hz / 2 for c in range(form.n_channels))
 
 
 def crc_init(tag: int, c: int) -> int:
@@ -175,18 +224,24 @@ def seed_terms(c: int) -> dict[bytes, int]:
 
 
 @lru_cache(maxsize=None)
-def code() -> polar.PolarCode:
-    return polar.PolarCode(K, E, design_snr_db=POLAR_DESIGN_SNR_DB)
+def code(form: Form = NARROW) -> polar.PolarCode:
+    return polar.PolarCode(K, form.e, design_snr_db=POLAR_DESIGN_SNR_DB)
 
 
 @lru_cache(maxsize=None)
-def interleaver() -> np.ndarray:
-    return np.random.default_rng(0).permutation(E)
+def interleaver(form: Form = NARROW) -> np.ndarray:
+    return np.random.default_rng(0).permutation(form.e)
+
+
+class _ExactGrid(cpm.Grid):
+    @property
+    def f0(self) -> float:
+        return self.center - (self.m - 1) * self.rate / 2
 
 
 @lru_cache(maxsize=None)
-def grid(freq: float) -> cpm.Grid:
-    return cpm.Grid(f"hand{freq:g}", M, RATE, center=freq)
+def grid(freq: float, form: Form = NARROW) -> cpm.Grid:
+    return (_ExactGrid if form.exact else cpm.Grid)(f"hand{freq:g}", M, form.rate, center=freq)
 
 
 class HandBurst:
@@ -196,20 +251,20 @@ class HandBurst:
     submode = "hand"
 
 
-def modulate(tag: int, payload: np.ndarray, c: int) -> np.ndarray:
+def modulate(tag: int, payload: np.ndarray, c: int, form: Form = NARROW) -> np.ndarray:
     """63 payload bits -> unit-RMS Hand audio in channel c."""
-    g = grid(channel_freq(c))
-    coded = code().encode(np.concatenate([payload, crc16(payload, crc_init(tag, c))]))[0]
-    sym = np.empty(N_SYM, int)
-    sym[SYNC_ROWS] = np.tile(SYNC, 2)
-    sym[DATA_ROWS] = cpm.to_tones(g, coded[interleaver()])
+    g = grid(channel_freq(c, form), form)
+    coded = code(form).encode(np.concatenate([payload, crc16(payload, crc_init(tag, c))]))[0]
+    sym = np.empty(form.n_sym, int)
+    sym[form.sync_rows] = np.tile(SYNC, form.blocks)
+    sym[form.data_rows] = cpm.to_tones(g, coded[interleaver(form)])
     return cpm.tones(g, sym)
 
 
-def tx_audio(tag: int, payload: int, channel: int, cfo: float) -> np.ndarray:
+def tx_audio(tag: int, payload: int, channel: int, cfo: float, form: Form = NARROW) -> np.ndarray:
     """A Hand as it goes out: channel `channel`, shifted by the ref burst's
     cfo, envelope-normalised for the sound card (arq.engine._start_tx's rule)."""
-    x = modulate(tag, payload_bits(payload), channel)
+    x = modulate(tag, payload_bits(payload), channel, form)
     if cfo and not FM:
         x = hfchannel.freq_shift(x, cfo)
     return x / np.max(dsp.envelope(x))
@@ -234,25 +289,25 @@ def bins(z: np.ndarray, start: int, T: int, m: int, n_sym: int) -> np.ndarray:
     return np.abs(np.fft.fft(seg.reshape(n_sym, T), axis=1)[:, :m]) ** 2
 
 
-def sync_shares(z: np.ndarray, start: int, T: int, m: int) -> float:
-    """Both sync blocks' share of their own energy at `start`: the search's
+def sync_shares(z: np.ndarray, start: int, T: int, m: int, blocks: int) -> float:
+    """The sync blocks' share of their own energy at `start`: the search's
     and the nailing's metric (a share, so a strong stretch of data can't
     outscore a sync block in a fade)."""
     s = 0.0
-    for r0 in (0, len(SYNC) + N_DATA // 2):
+    for r0 in range(0, blocks * BLOCK, BLOCK):
         E_ = cpm._shares(bins(z, start + r0 * T, T, m, len(SYNC)))
         s += E_[np.arange(len(SYNC)), SYNC].sum()
     return s
 
 
-def search(g: cpm.Grid, y: np.ndarray, nominal: int, rnd: dict = ROUND_FULL) -> list:
+def search(g: cpm.Grid, y: np.ndarray, nominal: int, rnd: dict = ROUND_FULL, form: Form = NARROW) -> list:
     """Top (start, cfo) candidates by the sync blocks' tone shares."""
     T = g.T
     cands = []
     for cfo in np.arange(-SEARCH_HZ, SEARCH_HZ + 1e-9, g.rate / 4):
         z = mix(g, y, cfo)
         for start in range(nominal - SEARCH_SAMPLES, nominal + SEARCH_SAMPLES + 1, T // rnd["step_div"]):
-            cands.append((sync_shares(z, start, T, g.m), start, cfo))
+            cands.append((sync_shares(z, start, T, g.m, form.blocks), start, cfo))
     cands.sort(reverse=True)
     out = []
     for s, start, cfo in cands:  # distinct peaks: half a symbol or a quarter tone apart
@@ -263,7 +318,7 @@ def search(g: cpm.Grid, y: np.ndarray, nominal: int, rnd: dict = ROUND_FULL) -> 
     return out
 
 
-def nail(g: cpm.Grid, y: np.ndarray, start: int, cfo: float, rnd: dict = ROUND_FULL):
+def nail(g: cpm.Grid, y: np.ndarray, start: int, cfo: float, rnd: dict = ROUND_FULL, form: Form = NARROW):
     """A candidate -> (start, cfo, data-row energies) nailed in on T/16 x
     rate/16 steps: the search's T/8 step can land a quarter symbol off, and
     that leaks every symbol's energy across two bins: ~4 dB of the SNR
@@ -279,7 +334,7 @@ def nail(g: cpm.Grid, y: np.ndarray, start: int, cfo: float, rnd: dict = ROUND_F
     for df in dfs:
         z = mix(g, y, cfo + df)
         for dt in range(-(T // 2), T // 2 + 1, T // 16):
-            En = bins(z, start + dt, T, g.m, N_SYM)[DATA_ROWS]
+            En = bins(z, start + dt, T, g.m, form.n_sym)[form.data_rows]
             v = float(cpm._shares(En).max(axis=1).sum())
             if v > best[3]:
                 best = (start + dt, cfo + df, En, v)
@@ -287,7 +342,7 @@ def nail(g: cpm.Grid, y: np.ndarray, start: int, cfo: float, rnd: dict = ROUND_F
 
 
 def receive(g: cpm.Grid, y: np.ndarray, nominal: int, terms: dict[bytes, int], dec: polar.SCLDecoder,
-            rnd: dict = ROUND_FULL):
+            rnd: dict = ROUND_FULL, form: Form = NARROW):
     """The first candidate and list path whose CRC passes under one of the
     tags in `terms` (seed_terms', or a subset) -> (payload bits, snr_est dB,
     start sample, tag), or None.
@@ -295,20 +350,21 @@ def receive(g: cpm.Grid, y: np.ndarray, nominal: int, terms: dict[bytes, int], d
     one at a time, as native/core/hand does: a Hand on the first candidate
     costs no further nails. The data-row energies serve twice: the soft bits,
     and the SNR (cpm.measure's scale: average power in 2500 Hz)."""
-    llr = np.empty((1, E))
-    for start, cfo in search(g, y, nominal, rnd):
-        start, cfo, En = nail(g, y, start, cfo, rnd)
-        llr[0, interleaver()] = cpm.llrs(g, En)
+    llr = np.empty((1, form.e))
+    for start, cfo in search(g, y, nominal, rnd, form):
+        start, cfo, En = nail(g, y, start, cfo, rnd, form)
+        llr[0, interleaver(form)] = cpm.llrs(g, En)
         bits, _ = dec.decode(llr)
         for u in bits[0]:
             tag = terms.get((crc16(u[:PAYLOAD], 0) ^ u[PAYLOAD:]).tobytes())
             if tag is not None:
-                return u[:PAYLOAD], cpm.measure(g, En, N_DATA)["snr_est"], start, tag
+                return u[:PAYLOAD], cpm.measure(g, En, form.n_data)["snr_est"], start, tag
     return None
 
 
-def decode_window(y: np.ndarray, tag: int | None, channels: list[int], nominal: int, rnd: dict = ROUND_FULL) -> list:
-    """Net control's round: decode every channel in the captured window.
+def decode_window(y: np.ndarray, tag: int | None, channels: list[int], nominal: int, rnd: dict = ROUND_FULL,
+                  form: Form = NARROW) -> list:
+    """Net control's round, all of one `form`: decode every channel in the captured window.
     `nominal`: a Hand's expected start sample in y (its slot, as this host
     sent it); the search covers +-SEARCH_S of it. `tag` None: any tag
     (HAND OVERHEAR), 256 times the false passes. -> dicts with c, payload
@@ -319,7 +375,7 @@ def decode_window(y: np.ndarray, tag: int | None, channels: list[int], nominal: 
     cpm._energies re-mixes, mix()/bins() here don't). This is the reference
     the tests and studies run; a station runs native/core/hand, whose round
     is ~0.4 s on the same machine (docs/hand-burst.md, "As shipped")."""
-    dec = polar.SCLDecoder(code(), POLAR_LIST)
+    dec = polar.SCLDecoder(code(form), POLAR_LIST)
     out = []
     for c in channels:
         terms = seed_terms(c) if tag is None else {k: t for k, t in seed_terms(c).items() if t == tag}
@@ -329,7 +385,7 @@ def decode_window(y: np.ndarray, tag: int | None, channels: list[int], nominal: 
             if hi <= lo:
                 continue
             yc, at = y[lo:hi], at - lo
-        got = receive(grid(channel_freq(c)), yc, at, terms, dec, rnd)
+        got = receive(grid(channel_freq(c, form), form), yc, at, terms, dec, rnd, form)
         if got is not None:
             bits, snr, start, t = got
             out.append(dict(c=c, payload=payload_int(bits), snr=float(snr),

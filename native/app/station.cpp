@@ -240,7 +240,11 @@ void Station::deliver(const Outbox& o) {
         for (const auto& line : o.refs) kiss_->send_ref(line);  // same socket, ahead of the frames
         for (const auto& [mode, frames] : o.kiss) {
             kiss_->send_rxmode(mode);  // to its RXMODE ON clients, ahead of the burst's frames
-            for (const auto& [port, f, cmd] : frames) kiss_->broadcast(f, port, cmd);
+            for (const auto& [port, f, cmd] : frames)
+                if (cmd == kisslink::FROM)  // the burst's sender: to its RXFROM ON clients (docs/broadcast.md §5)
+                    kiss_->send_from(std::string(f.begin(), f.end()), port);
+                else
+                    kiss_->broadcast(f, port, cmd);
         }
         for (const auto& [port, id] : o.acks) kiss_->send_ack(id, port);
     }
@@ -530,6 +534,7 @@ void Station::start() {
         stop_ = false;
         failed_ = false;
         link_ = std::make_unique<kisslink::KissLink>(kiss_cap(a_.kiss_bw), a_.broadcast_mode.value_or(""));
+        link_->senders = true;  // each burst's sender, for the KISS port's RXFROM ON clients (docs/broadcast.md §5)
         link_->busy_limit_s = a_.kiss_busy_limit;
         monitor_ = std::make_unique<MonitorThread>();
         arq::EngineConfig cfg;

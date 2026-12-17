@@ -173,6 +173,12 @@ public:
     void listen() { state = SessionState::LISTEN; }
     void connect(const std::string& peer, int cap, double now);
     void disconnect();
+    // the host's ABORT: closed at once, nothing more sent (a queued DISC_ACK dropped); the link is kept
+    // for answer_disc (session.py abort)
+    void abort() { close("ABORT"); }
+    // a closed session (aborted): whether rx is a DISC from its peer under its key, which then gets its
+    // DISC_ACK (poll sends it); nothing else is taken (session.py answer_disc, #439)
+    bool answer_disc(RxBurst& rx, double now);
     void write(ByteView data);
     Bytes read();
     // bytes the host wrote that are in no codeword yet (unsent), and that the

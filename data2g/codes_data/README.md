@@ -13,6 +13,7 @@ it, then `--check`, after changing one).
 | `gf_codes.npz` | `scripts/gf_study.py write` (PICKS) | `gfldpc.load` / `codes.gf_code` | `cpm.cpp` (`tables::CpmSpec::gf`) |
 | `header_code.npy`, `header_code_w48.npy`, `header_code_n10.npy` | `scripts/design_header.py --out` | `modem.header_code` (per band) | `modem.hpp` |
 | `floor_header_code.npy` | a seeded draw (`front.FLOOR_CODE_SEED`), frozen 2026-12-09; `scripts/floor_code_study.py` found no better | `front.floor_code` | `front.hpp` (`GEN`) |
+| `narrow_header_code.npy` | a seeded draw, the first (`z7:0` in `scripts/front200_code.py`, which found it level with a random codebook) | `front.narrow_code` (the 200 Hz head, #508) | `front.hpp` (`NARROW_GEN`) |
 | `clip_constants.json` | `scripts/clip_constants.py --write`, `scripts/pick_ace.py --json` | `config.clip_consts` | `modem.hpp` |
 | `outcome_predictor.npz` | `scripts/train_outcome.py` (data: `scripts/outcome_data.py`) | `arq/predictor.py`, `arq/policy.py` | `predictor.cpp` |
 | `outcome_predictor_gate.npz` | `scripts/train_outcome.py` (`runs/n10f_round.sh`'s n10qf) | `arq/predictor.GATE_MODEL` | `predictor.cpp` |
