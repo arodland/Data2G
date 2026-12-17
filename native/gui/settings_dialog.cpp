@@ -148,7 +148,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     auto* general = new QWidget;
     auto* top = new QVBoxLayout(general);
     tabs->addTab(new Scroll(general), tr("Station"));
-    tabs->addTab(new Scroll(rig_tab(a, inputs, outputs)), tr("Rig"));
+    tabs->addTab(new Scroll(rig_tab(a, inputs, outputs)), tr("Radio"));
     const auto group = [&](const QString& title) {
         auto* g = new QGroupBox(title);
         auto* f = new QFormLayout(g);
@@ -224,7 +224,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
 
     // The noise rule's weight, 0.00-1.50 in 0.01 steps: a detent at the
     // default (1.00) while dragging; 0 is off.
-    auto* link = group(tr("Link"));
+    auto* link = group(tr("Session"));
     noise_rule_ = new QSlider(Qt::Horizontal);
     noise_rule_->setObjectName(QStringLiteral("noise_rule"));
     noise_rule_->setRange(0, NOISE_RULE_MAX);
@@ -338,7 +338,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
         accept();
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    restart_note_ = new QLabel(tr("These changes restart the modem: sessions will be dropped and clients disconnected."));
+    restart_note_ = new QLabel(tr("These changes restart the modem: the session will end and applications will be disconnected."));
     restart_note_->setObjectName(QStringLiteral("restart_warning"));
     restart_note_->setStyleSheet(QStringLiteral("color: #d03030"));
     restart_note_->setWordWrap(true);
@@ -413,7 +413,7 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     volume_->setSuffix(tr(" dB"));
     volume_->setValue(a.output_volume);
     volume_->setToolTip(tr("0 dB puts a burst's peak at full scale"));
-    audio->addRow(tr("Output volume"), volume_);
+    audio->addRow(tr("Transmit level"), volume_);
     if (!a.audio_io.empty())
         audio->addRow(new QLabel(tr("Audio is --audio-io %1 for this run.").arg(qs(a.audio_io))));
 
@@ -447,7 +447,7 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     if (const int i = rig_model_->findData(picked_model_); i >= 0) rig_model_->setCurrentIndex(i);
     else rig_model_->setEditText(QString::number(picked_model_));
     elide(rig_model_);
-    form->addRow(tr("Rig"), rig_model_);
+    form->addRow(tr("Radio"), rig_model_);
 
     rig_device_ = new QLineEdit(qs(a.rig_device));
     form->addRow(tr("Device"), rig_device_);
@@ -489,9 +489,10 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     ptt_box_ = box(tr("PTT"));
     ptt_box_->setObjectName(QStringLiteral("ptt"));
     auto* pf = ptt_form_ = new QFormLayout(ptt_box_);
-    ptt_method_ = choice("ptt_method", a.rig ? a.ptt_method : "vox", {tr("None (VOX)"), tr("CAT"), tr("DTR"), tr("RTS"), tr("CM108")});
+    ptt_method_ = choice("ptt_method", a.rig ? a.ptt_method : "vox", {tr("None (VOX or the application)"), tr("CAT"), tr("DTR"), tr("RTS"), tr("CM108")});
     ptt_method_->setObjectName(QStringLiteral("ptt_method"));
-    ptt_method_->setToolTip(tr("None: never key (the rig keys on the audio). CAT: a command to the rig above. "
+    ptt_method_->setToolTip(tr("None: Data2G never keys. The radio keys itself on the audio (VOX), or the application keys it on "
+                               "PTT ON and PTT OFF. CAT: a command to the radio above. "
                                "DTR, RTS: a serial port's control line. CM108: a GPIO pin of a CM108 USB sound "
                                "interface (DRA, AIOC, TOADs DI...)"));
     pf->addRow(tr("Keyed by"), ptt_method_);
@@ -524,7 +525,7 @@ QWidget* SettingsDialog::rig_tab(const app::Args& a, const QStringList& inputs, 
     ptt_gpio_->setToolTip(tr("The CM108's pin that keys the radio: GPIO3 on nearly every interface"));
     pf->addRow(tr("Pin"), ptt_gpio_);
     ptt_audio_ = choice("ptt_audio", a.ptt_audio, {tr("Mic / front"), tr("Data / rear")});
-    ptt_audio_->setToolTip(tr("The input CAT keying selects, on rigs with two"));
+    ptt_audio_->setToolTip(tr("The input CAT keying selects, on radios with two"));
     pf->addRow(tr("Transmit audio"), ptt_audio_);
     test_ptt_ = new QPushButton(tr("Test PTT (0.5 s)"));
     connect(test_ptt_, &QPushButton::clicked, this, [this] { test_rig(true); });

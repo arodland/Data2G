@@ -26,14 +26,14 @@ ColumnLayout {
     readonly property bool cat: rig.keying === "cat"
     readonly property bool line: rig.keying === "dtr" || rig.keying === "rts"
 
-    Label { text: "Transmit keying" }
+    Label { text: "Keyed by" }
     ComboBox {
         id: keyingBox
         Layout.fillWidth: true
         model: ["vox", "cat", "dtr", "rts"]
         function label(v) {
             switch (v) {
-            case "vox": return "VOX (the radio keys on the audio)"
+            case "vox": return "None (VOX or the application)"
             case "cat": return "CAT command"
             case "dtr": return "DTR line (USB serial)"
             case "rts": return "RTS line (USB serial)"
@@ -55,7 +55,8 @@ ColumnLayout {
         text: pane.cat ? "A command keys the radio, over USB serial, Bluetooth or the network."
             : pane.line ? "A serial control line keys the radio, as most interface cables do. Only the "
                           + "cable's USB serial device is needed; choose a radio as well only for CAT."
-            : "No rig control: the radio's VOX keys it on the transmit audio."
+            : "Data2G doesn't key the radio. Its VOX keys it on the transmit audio, or the "
+              + "application keys it on PTT ON and PTT OFF."
     }
     ComboBox {
         id: otherLineBox

@@ -169,10 +169,10 @@ void WebUi::poll() {
         constellation_.push(QJsonObject{{"mode", qs(c->mode)}, {"tones", c->tones}, {"live", c->live}, {"lost", c->lost},
                                         {"symbols", points(c->symbols)}, {"points", points(c->points)}});
     for (const auto& b : s.take_bursts()) {
-        const QString result = b.lost           ? QStringLiteral("lost")
-                               : b.decoded == 0 ? QStringLiteral("undecoded")  // none of it ours, or none of it decoded
-                               : b.failed       ? QStringLiteral("incomplete data (%1/%2)").arg(b.n_cw - b.failed).arg(b.n_cw)
-                                                : QStringLiteral("ok");
+        const QString result = b.lost           ? QStringLiteral("Lost")
+                               : b.decoded == 0 ? QStringLiteral("Undecoded")  // none of it ours, or none of it decoded
+                               : b.failed       ? QStringLiteral("Incomplete data (%1/%2)").arg(b.n_cw - b.failed).arg(b.n_cw)
+                                                : QStringLiteral("OK");
         bursts_.push({{"t", double(std::chrono::duration_cast<std::chrono::milliseconds>(b.when.time_since_epoch()).count())},
                       {"mode", QStringLiteral("%1 x%2").arg(qs(b.mode)).arg(b.n_cw)},
                       {"snr", b.snr_db ? QJsonValue(std::round(*b.snr_db * 10.0) / 10.0) : QJsonValue()},

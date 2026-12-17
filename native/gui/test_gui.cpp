@@ -582,7 +582,7 @@ void test_window(const QTemporaryDir& dir) {
     check::is_true(link && mode && busy && log, "labels found");
     if (!(link && mode && busy && log)) return;
     w.poll();
-    check::equal(link->text().toStdString(), std::string("idle"), "link idle at start");
+    check::equal(link->text().toStdString(), std::string("Not listening"), "link idle at start");
     auto* dial = w.findChild<QLabel*>(QStringLiteral("dial"));
     check::is_true(dial && dial->isHidden(), "no dial frequency unless the rig is polled");
     // monitoring on before the CQ arrives (after a second of silence), its window still closed
@@ -600,7 +600,7 @@ void test_window(const QTemporaryDir& dir) {
     client.connectToHost(QHostAddress::LocalHost, static_cast<quint16>(a.command_port));
     check::is_true(client.waitForConnected(5000), "VARA client connected");
     client.write("LISTEN ON\r");
-    check::is_true(wait_for([&] { return link->text() == QStringLiteral("listening"); }, 5000), "link listening");
+    check::is_true(wait_for([&] { return link->text() == QStringLiteral("Listening"); }, 5000), "link listening");
 
     // a second client on the command port joins the first; neither is dropped, a reply goes to the asker only
     check::current_step = "window: second client";
@@ -622,7 +622,7 @@ void test_window(const QTemporaryDir& dir) {
     second.disconnectFromHost();
     wait_for([&] { return second.state() == QAbstractSocket::UnconnectedState; }, 2000);
     wait_for([] { return false; }, 200);
-    check::is_true(link->text() == QStringLiteral("listening"), "one client gone, the session stays");
+    check::is_true(link->text() == QStringLiteral("Listening"), "one client gone, the session stays");
 
     check::current_step = "window: hear the CQ";
     bool busy_seen = false;
@@ -636,7 +636,7 @@ void test_window(const QTemporaryDir& dir) {
     check::is_true(busy_seen, "BUSY lit while it arrived");
     if (heard) {
         check::is_true(log->item(0, 1)->text().startsWith(QString::fromStdString(cq_mode)), "logged in the CQ's mode");
-        check::equal(log->item(0, 3)->text().toStdString(), std::string("ok"), "logged ok");
+        check::equal(log->item(0, 3)->text().toStdString(), std::string("OK"), "logged ok");
         check::is_true(log->item(0, 2)->text() != QStringLiteral("-"), "an SNR logged");
         check::is_true(mode->text().startsWith(QString::fromStdString(cq_mode)), "mode label shows it");
         const auto& plot = w.findChild<gui::ConstellationPlot*>(QStringLiteral("constellation"))->shown();

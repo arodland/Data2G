@@ -250,9 +250,9 @@ release notes.
 
 ### Values
 
-- **Link states**: Listening, Connecting to W1AW, Connected to W1AW (BW2300),
-  Disconnecting from W1AW, Stopped. Use the same words in the GUI, the web UI,
-  the Android status line and its notification.
+- **Link states**: Listening, Not listening, Connecting to W1AW, Connected to
+  W1AW (BW2300), Disconnecting from W1AW, Stopped. Use the same words in the
+  GUI, the web UI, the Android status line and its notification.
 - **Burst results**: OK, Incomplete data (5/8), Undecoded, Lost. Same words,
   same order, everywhere.
 - **SNR** is always the displayed (PEP) scale: peak signal power against the
@@ -390,40 +390,6 @@ without breaking it, but keep the object names.
 
 Known differences from the rules above, as found when this draft was written.
 Each is a candidate follow-up change. None is fixed by this document.
-
-Vocabulary:
-
-- The web UI's main tab is **Monitor**, which collides with the packet monitor.
-  Android calls the same screen **Modem**. Proposal: **Modem** everywhere, and
-  the web's **Packets** panel becomes **Monitor**.
-- The monitor toggle is **Monitor** (GUI) and **Monitor packets** (web).
-- The Android app's **Activity** list is the program log. Call it **Log**.
-- The GUI and web UI label the transmit lamp **PTT**. Android's header already
-  shows **TX**, but its status line says **Transmitting**.
-- Radio vs rig: the GUI has a **Rig** tab and a **Rig** field. Android has
-  **Radio** and **Rig control**.
-- Keying: **Keyed by** (GUI, web) and **Transmit keying** (Android).
-- The no-keying option reads as VOX only: "None (VOX)" (GUI, web, the user's
-  guide's table in section 4), "VOX (the radio keys on the audio)" and "No rig
-  control: the radio's VOX keys it" (Android), and the GUI and web tooltip
-  "None: never key (the rig keys on the audio)". None of them mention an
-  application keying the radio on PTT ON and PTT OFF. The guide's own text for
-  the option mentions it only in passing.
-- Transmit level: **Output volume** (GUI, web) and **Transmit level** (Android).
-- Link states are lower case in the GUI ("listening"), capitalised on Android
-  ("Listening"). The GUI shows the raw enum names "idle" and "closed".
-- Burst results are lower case ("ok", "undecoded").
-- Session vs link: the status value and a settings group are both called
-  **Link**. Proposal: **Session** for the settings group, and keep **Link:** as
-  the status value's label.
-- "Client" appears on screen (Abort's tooltip, the restart warning,
-  Android's "Connecting a client"). The guide says "application".
-- The web's save message says "station running" and "the station is stopped",
-  meaning the modem.
-- Audio counters are "Audio:" (GUI, web) and "Audio trouble:" (Android), with
-  different fields.
-- "front" is used in a setting ("Drop fronts in sessions") but is missing from
-  the glossary.
 
 Platform conventions:
 

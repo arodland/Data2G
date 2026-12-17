@@ -102,11 +102,14 @@ QString Tnc::counters() const {
     if (const auto trouble = s->audio_trouble(); !trouble.empty()) return QString::fromStdString(trouble);
     const auto c = s->counters();
     if (!(c.overflows || c.dropped || c.late || c.underruns || c.decode_dropped)) return {};
-    return tr("Audio trouble: %1 overflows, %2 dropped, %3 late, %4 underruns")
+    // As the desktop's Audio line (gui/main_window.cpp), shown here only while something counts.
+    return tr("Audio: overflows %1, dropped %2, backlog %3 s (late %4), underruns %5, decode dropped %6")
         .arg(c.overflows)
-        .arg(c.dropped + c.decode_dropped)
+        .arg(c.dropped)
+        .arg(c.backlog_s, 0, 'f', 1)
         .arg(c.late)
-        .arg(c.underruns);
+        .arg(c.underruns)
+        .arg(c.decode_dropped);
 }
 
 // --- settings

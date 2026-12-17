@@ -88,7 +88,7 @@ input[type=range] { flex: 1; min-width: 120px; }
 <header>
   <h1>Data2G</h1>
   <nav role="tablist">
-    <button role="tab" aria-selected="true" data-tab="monitor">Monitor</button>
+    <button role="tab" aria-selected="true" data-tab="monitor">Modem</button>
     <button role="tab" aria-selected="false" data-tab="settings">Settings</button>
   </nav>
   <span id="station">-</span>
@@ -113,10 +113,10 @@ input[type=range] { flex: 1; min-width: 120px; }
     </div>
     <div class="controls">
       <span class="lamp busy" id="busy">BUSY</span>
-      <span class="lamp ptt" id="ptt">PTT</span>
+      <span class="lamp ptt" id="ptt">TX</span>
       <span class="spacer"></span>
-      <button class="act" id="abort" disabled title="Drop the session at once, without a disconnect handshake; the client is told DISCONNECTED">Abort</button>
-      <label class="check" style="margin:0" title="Decode every burst heard and sent, whoever it is for, into the packet log"><input type="checkbox" id="monitoring"> Monitor packets</label>
+      <button class="act" id="abort" disabled title="Drop the session at once, without a disconnect handshake; the application is told DISCONNECTED">Abort</button>
+      <label class="check" style="margin:0" title="Decode every burst heard and sent, whoever it is for, into the monitor"><input type="checkbox" id="monitoring"> Monitor packets</label>
     </div>
   </div>
   <div class="cols">
@@ -125,7 +125,7 @@ input[type=range] { flex: 1; min-width: 120px; }
       <div class="log"><table><thead><tr><th>Time</th><th>Mode</th><th>SNR (dB)</th><th>Result</th></tr></thead><tbody id="bursts"></tbody></table></div>
     </div>
     <div class="panel">
-      <h2>Packets <span class="spacer"></span>
+      <h2>Monitor <span class="spacer"></span>
         <label>Payloads <select id="fmt"><option value="text">Text</option><option value="hex">Hex dump</option></select></label>
         <button class="act" id="clear-dumps">Clear</button></h2>
       <pre id="dumps"></pre>
@@ -159,7 +159,7 @@ input[type=range] { flex: 1; min-width: 120px; }
           <option value="mic">Mic input</option><option value="flat">Flat (9600 port)</option></select></div>
     </fieldset>
 
-    <fieldset><legend>Link</legend>
+    <fieldset><legend>Session</legend>
       <div class="check"><input type="checkbox" id="nods" data-kind="bool"><label for="nods" title="Short replies used in the slowest modes. Turn off if they keep going unheard. Unsteady audio timing at either station can cause that. Takes effect at the next session.">Nods</label></div>
       <div class="check"><input type="checkbox" id="drop_fronts" data-kind="bool"><label for="drop_fronts" title="Lets the station you are connected to send its OFDM bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session.">Drop fronts in sessions</label></div>
       <div class="check"><input type="checkbox" id="tx_const_env" data-kind="bool"><label for="tx_const_env" title="Transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis radios such as the QDX or QMX in DIGI mode. Still receives OFDM from the other station and asks it to recommend only constant-envelope modes. HF only. Takes effect at the next session.">Constant-envelope TX only (QDX / QMX DIGI)</label></div>
@@ -183,12 +183,12 @@ input[type=range] { flex: 1; min-width: 120px; }
       <div class="row" data-show="card"><label for="input_device">Input</label><select id="input_device" data-kind="str" class="grow"></select></div>
       <div class="row" data-show="card"><label for="output_device">Output</label><select id="output_device" data-kind="str" class="grow"></select></div>
       <div class="row"><label for="sample_rate">Sample rate (Hz)</label><select id="sample_rate" data-kind="num" title="TCI: 8000, 24000 or 48000"></select></div>
-      <div class="row"><label for="output_volume">Output volume</label><span class="inline"><input type="number" id="output_volume" data-kind="num" min="-60" max="0" step="0.1" title="0 dB puts a burst's peak at full scale"> dB</span></div>
+      <div class="row"><label for="output_volume">Transmit level</label><span class="inline"><input type="number" id="output_volume" data-kind="num" min="-60" max="0" step="0.1" title="0 dB puts a burst's peak at full scale"> dB</span></div>
       <div class="note" id="audio-io" hidden></div>
     </fieldset>
 
     <fieldset data-show="card"><legend>Rig control (CAT)</legend>
-      <div class="row"><label for="rig_model">Rig</label><input id="rig_model" data-kind="model" list="rig-models" class="grow" placeholder="model number, or search"></div>
+      <div class="row"><label for="rig_model">Radio</label><input id="rig_model" data-kind="model" list="rig-models" class="grow" placeholder="model number, or search"></div>
       <datalist id="rig-models"></datalist>
       <div class="row" data-port="device"><label for="rig_device">Device</label><input id="rig_device" data-kind="str" class="grow"></div>
       <div class="row" data-port="serial"><label>Serial</label><span class="inline">Baud <select id="rig_baud" data-kind="num"></select> Data <select id="rig_data_bits" data-kind="str"></select> Stop <select id="rig_stop_bits" data-kind="str"></select></span></div>
@@ -199,12 +199,12 @@ input[type=range] { flex: 1; min-width: 120px; }
     </fieldset>
 
     <fieldset data-show="card"><legend>PTT</legend>
-      <div class="row"><label for="ptt_method">Keyed by</label><select id="ptt_method" data-kind="str" title="None: never key (the rig keys on the audio). CAT: a command to the rig above. DTR, RTS: a serial port's control line. CM108: a GPIO pin of a CM108 USB sound interface (DRA, AIOC, TOADs DI...)"></select></div>
+      <div class="row"><label for="ptt_method">Keyed by</label><select id="ptt_method" data-kind="str" title="None: Data2G never keys. The radio keys itself on the audio (VOX), or the application keys it on PTT ON and PTT OFF. CAT: a command to the radio above. DTR, RTS: a serial port's control line. CM108: a GPIO pin of a CM108 USB sound interface (DRA, AIOC, TOADs DI...)"></select></div>
       <div class="row" id="ptt_device-row"><label for="ptt_device">Port</label><input id="ptt_device" data-kind="str" class="grow"></div>
       <div class="row" id="lines-row" title="Held for the whole session, on the PTT port (DTR/RTS PTT) or else the CAT port: how an interface powered from the control lines stays fed"><label>Hold</label><span class="inline"><span id="rig_dtr-set">DTR <select id="rig_dtr" data-kind="str"></select></span> <span id="rig_rts-set">RTS <select id="rig_rts" data-kind="str"></select></span></span></div>
       <div class="row" data-cm108><label for="cm108_device">Interface</label><select id="cm108_device" data-kind="str" class="grow" title="Saved by the USB port it is plugged into"></select> <button type="button" id="cm108-refresh" title="List the CM108 interfaces plugged in now">Refresh</button></div>
       <div class="row" data-cm108><label for="ptt_gpio">Pin</label><span class="inline" title="The CM108's pin that keys the radio: GPIO3 on nearly every interface">GPIO <input type="number" id="ptt_gpio" data-kind="num" min="1" max="8"></span></div>
-      <div class="row" id="ptt_audio-row"><label for="ptt_audio">Transmit audio</label><select id="ptt_audio" data-kind="str" title="The input CAT keying selects, on rigs with two"></select></div>
+      <div class="row" id="ptt_audio-row"><label for="ptt_audio">Transmit audio</label><select id="ptt_audio" data-kind="str" title="The input CAT keying selects, on radios with two"></select></div>
     </fieldset>
 
     <fieldset><legend>Transmit</legend>
@@ -216,7 +216,7 @@ input[type=range] { flex: 1; min-width: 120px; }
   <div class="savebar">
     <button type="submit" class="act primary" id="save" disabled>Save</button>
     <button type="button" class="act" id="revert" disabled>Revert</button>
-    <span id="restart-warn" class="err" hidden>These changes restart the modem: sessions will be dropped and clients disconnected.</span>
+    <span id="restart-warn" class="err" hidden>These changes restart the modem: the session will end and applications will be disconnected.</span>
     <span id="save-msg"></span>
   </div>
   </form>
@@ -249,11 +249,11 @@ async function post(path, body) {
 // ---- monitor: formatting as gui/main_window.cpp
 function linkText(l) {
   switch (l.state) {
-    case "LISTEN": case "listen": return "listening";
-    case "CONNECTING": case "connecting": return "connecting to " + l.peer;
-    case "CONNECTED": case "connected": return `connected to ${l.peer} (BW${l.bw})`;
-    case "DISCONNECTING": case "disconnecting": return "disconnecting from " + l.peer;
-    default: return l.state;
+    case "LISTEN": case "listen": return "Listening";
+    case "CONNECTING": case "connecting": return "Connecting to " + l.peer;
+    case "CONNECTED": case "connected": return `Connected to ${l.peer} (BW${l.bw})`;
+    case "DISCONNECTING": case "disconnecting": return "Disconnecting from " + l.peer;
+    default: return "Not listening";  // idle, closed
   }
 }
 const bytes = n => n < 10000 ? n + " B" : (n / 1000).toFixed(1) + " kB";
@@ -400,7 +400,7 @@ function addBursts(list) {
     const tr = body.insertRow(0);  // newest first
     const time = new Date(b.t).toTimeString().slice(0, 8);
     for (const v of [time, b.mode, b.snr === null ? "-" : b.snr.toFixed(1), b.result]) tr.insertCell().textContent = v;
-    tr.cells[3].className = "res-" + b.result.split(" ")[0];
+    tr.cells[3].className = "res-" + b.result.split(" ")[0].toLowerCase();
   }
   while (body.rows.length > 500) body.deleteRow(-1);
 }
@@ -463,7 +463,7 @@ function connect() {
 const LABELS = {  // in app::rig_choices' order, as the dialog's
   rig_data_bits: ["Default"], rig_stop_bits: ["Default"], rig_parity: ["Default", "None", "Odd", "Even"],
   rig_handshake: ["Default", "None", "XON/XOFF", "Hardware"], rig_dtr: ["Neither", "High", "Low"], rig_rts: ["Neither", "High", "Low"],
-  ptt_method: ["None (VOX)", "CAT", "DTR", "RTS", "CM108"], ptt_audio: ["Mic / front", "Data / rear"], rig_mode: ["None", "USB", "Data/Pkt"],
+  ptt_method: ["None (VOX or the application)", "CAT", "DTR", "RTS", "CM108"], ptt_audio: ["Mic / front", "Data / rear"], rig_mode: ["None", "USB", "Data/Pkt"],
 };
 const PORT = {NONE: 0, SERIAL: 1, NETWORK: 2, OTHER: 3};
 let cfg = null, models = new Map();  // number -> [number, label, port, micdata]
@@ -590,7 +590,7 @@ $("settings").onsubmit = async e => {
     if (!ok) { $("save-msg").className = "err"; $("save-msg").textContent = r.error; $("save").disabled = false; return; }
     await loadSettings();
     $("save-msg").className = r.running ? "" : "err";
-    $("save-msg").textContent = r.running ? "Saved; station running." : "Saved, but the station is stopped: " + r.error;
+    $("save-msg").textContent = r.running ? "Saved; the modem is running." : "Saved, but the modem is stopped: " + r.error;
   } catch (err) {
     $("save-msg").className = "err"; $("save-msg").textContent = "No connection to data2g-web.";
     $("save").disabled = false;

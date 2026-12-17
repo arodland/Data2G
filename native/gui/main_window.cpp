@@ -47,12 +47,12 @@ QString link_text(const app::LinkStatus& l) {
     using arq::SessionState;
     const QString peer = qs(l.peer);
     switch (l.state) {
-        case SessionState::LISTEN: return QObject::tr("listening");
-        case SessionState::CONNECTING: return QObject::tr("connecting to %1").arg(peer);
+        case SessionState::LISTEN: return QObject::tr("Listening");
+        case SessionState::CONNECTING: return QObject::tr("Connecting to %1").arg(peer);
         case SessionState::CONNECTED:
-            return QObject::tr("connected to %1 (BW%2)").arg(peer, qs(arq::bw_name(std::clamp(l.cap, 0, 2))));
-        case SessionState::DISCONNECTING: return QObject::tr("disconnecting from %1").arg(peer);
-        default: return QString::fromLatin1(arq::state_name(l.state));  // idle, closed
+            return QObject::tr("Connected to %1 (BW%2)").arg(peer, qs(arq::bw_name(std::clamp(l.cap, 0, 2))));
+        case SessionState::DISCONNECTING: return QObject::tr("Disconnecting from %1").arg(peer);
+        default: return QObject::tr("Not listening");  // idle, closed
     }
 }
 
@@ -209,18 +209,18 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent) : QMai
         return l;
     };
     busy_ = lamp("busy", tr("BUSY"));
-    ptt_ = lamp("ptt", tr("PTT"));
+    ptt_ = lamp("ptt", tr("TX"));
     auto* lamps = new QHBoxLayout;
     lamps->addWidget(busy_);
     lamps->addWidget(ptt_);
     lamps->addStretch();
     abort_ = new QPushButton(tr("Abort"));
     abort_->setObjectName(QStringLiteral("abort"));
-    abort_->setToolTip(tr("Drop the session at once, without a disconnect handshake; the client is told DISCONNECTED"));
+    abort_->setToolTip(tr("Drop the session at once, without a disconnect handshake; the application is told DISCONNECTED"));
     abort_->setEnabled(false);
     connect(abort_, &QPushButton::clicked, this, [this] { station_->abort_session(); });
     lamps->addWidget(abort_);
-    monitoring_ = new QCheckBox(tr("Monitor"));
+    monitoring_ = new QCheckBox(tr("Monitor packets"));
     monitoring_->setObjectName(QStringLiteral("monitoring"));
     monitoring_->setToolTip(tr("Decode every burst heard and sent, whoever it is for, into the monitor window's log, open or not"));
     monitoring_->setChecked(store_.value(QStringLiteral("gui/monitoring"), false).toBool());
@@ -446,10 +446,10 @@ void MainWindow::append_bursts(const std::vector<app::BurstLogEntry>& bursts) {
             std::chrono::duration_cast<std::chrono::milliseconds>(b.when.time_since_epoch()).count());
         const QStringList cells = {when.toString(QStringLiteral("HH:mm:ss")), tr("%1 x%2").arg(qs(b.mode)).arg(b.n_cw),
                                    b.snr_db ? QString::number(*b.snr_db, 'f', 1) : QStringLiteral("-"),
-                                   b.lost             ? tr("lost")
-                                   : b.decoded == 0   ? tr("undecoded")  // none of it ours, or none of it decoded
-                                   : b.failed         ? tr("incomplete data (%1/%2)").arg(b.n_cw - b.failed).arg(b.n_cw)
-                                                      : tr("ok")};
+                                   b.lost             ? tr("Lost")
+                                   : b.decoded == 0   ? tr("Undecoded")  // none of it ours, or none of it decoded
+                                   : b.failed         ? tr("Incomplete data (%1/%2)").arg(b.n_cw - b.failed).arg(b.n_cw)
+                                                      : tr("OK")};
         for (int i = 0; i < cells.size(); ++i) log_->setItem(0, i, new QTableWidgetItem(cells[i]));
         added_px += log_->rowHeight(0);
     }
