@@ -14,6 +14,12 @@ Fronts (scripts/front_search.py, scripts/front_floor.py):
 - FLOOR: c16r25's front, 16 symbols on its 16 tones 25 Hz apart (0.64 s),
   then the floor header (FLOOR_HDR_SYMS). FLOOR_MID, FLOOR reversed, starts
   a dup burst's second header copy.
+- NARROW: the 200 Hz head (#508), 24 symbols on 7 of FLOOR_GRID's tones
+  (0.96 s), then FloorHeader's word on 32 symbols of the same tones
+  (1.28 s). Nothing sends it yet: every mode under it is reserved, for a
+  later release's 200 Hz waveforms. A listener scans for it (scan's
+  narrow=True, on the floor grid's rows) and reads it whole, as the floor
+  head (narrow_head).
 
 Detection (scan): per grid one coarse spectrogram (cpm.coarse_rows, shared
 by every pattern on it), the share score over THRESHOLD, then the
@@ -58,10 +64,15 @@ FLOOR_MID = FLOOR[::-1]  # still Costas
 # passed 0.34/s and 1.4/s for 9% more of the locks this read gains.
 THRESHOLD = {"ofdm": 0.178, "floor": 0.078, "mid": 0.078}
 LAMBDA_THR, FLOOR_LAMBDA_THR = 10.0, 6.0
+THRESHOLD["narrow"], NARROW_LAMBDA_THR = 0.068, 4.0  # the 200 Hz head's, as loose and for the same reason
 # fit_floor_head's gates, 2026-12-15 (scripts/floor_lock_study.py). The lock's: 100 h of noise topped out at 25.7 and
 # 80 h of other modes' signals at 22.6; noise's tail reaches 29 about once in 1000 h. Before the placement is
 # refined, what is worth refine's 45 placements: 16 lost 7 of 15479 locks, 12 none.
 FLOOR_LLR, COARSE_LLR = 29.0, 16.0
+# ... and how far the best word must lead the next: the front alone can clear FLOOR_LLR, and with its header faded any
+# word wins, 4% of them one this version sends (#518). 8 took such locks from 834 to 4 in 12000 fronts with nothing
+# after them, for 47 of 15407 real locks (scripts/floor_lock_study.py).
+FLOOR_MARGIN = 8.0
 # Dup floor bursts carry the second header copy, and only they (no header bit: dup says so). On control-only
 # bursts too it cost 12-18% at the floor in the loss study (docs/universal-front.md section 8a).
 
@@ -82,6 +93,24 @@ FLOOR_HDR_SYMS = 24
 HDR_K, HDR_CRC = 12, 8
 CRC8_POLY, CRC8_INIT = 0x07, 0xFF
 FLOOR_CODE_SEED = 375 + 20  # how the file was drawn; nothing reads it at run time
+# The 200 Hz head (#508): tones NARROW_LO..NARROW_LO + NARROW_M - 1 of FLOOR_GRID (181 Hz holds 99% of its power).
+# scripts/front200_search.py --no-runs --tones 7 --symbols 24: within +-150 Hz it matches itself at another placement
+# on at most 4 of 24 symbols; FLOOR and FLOOR_MID, either way round, on at most 3 of 16.
+NARROW_LO, NARROW_M = 4, 7
+NARROW = (8, 7, 10, 8, 6, 4, 5, 10, 4, 10, 9, 5, 7, 5, 6, 8, 4, 5, 4, 9, 6, 7, 9, 6)
+# On air the head is sent NARROW_OFFSET_HZ above those tones, half a bin, so that its 7 tones centre on 1487.5 Hz as
+# the floor grid's 16 do. The scan's quarter-bin CFO steps hold that placement exactly, and their reach (-150 to
+# +168.75 Hz) still covers +-150 Hz around it.
+NARROW_OFFSET_HZ = FLOOR_GRID.rate / 2
+# Its header: FloorHeader's 12 bits + CRC-8 on NARROW_HDR_SYMS symbols. Symbol j's tone is NARROW_LO + (the sum of
+# the word's set bits' rows of narrow_code(), mod NARROW_M). The table is codes_data/narrow_header_code.npy,
+# np.random.default_rng([508, 7, 32, 0]).integers(0, 7, (20, 32)) under numpy 2.5.3: the first draw, within 0.04 dB
+# of a random codebook at the 10% points (scripts/front200_code.py). On-air format, as the floor's.
+NARROW_HDR_SYMS = 32
+# narrow_head's gates, as FLOOR_LLR and COARSE_LLR, and how far the best word must lead the next (scripts/
+# front200_rx.py). FSK data on the head's own tones is what sets them, not noise (its top was 32 in 155 h): it scores
+# up to 47, but by chance matches, a median 5 ahead of the next word where a real head of the same score is 17 ahead.
+NARROW_LLR, NARROW_MARGIN, NARROW_COARSE_LLR = 36.0, 12.0, 16.0
 FLOOR_MODES = tuple(cpm.SPECS)  # mode field 0..8; 14 is a Hand call, 15 CONNECT; the rest reserved
 MODE_CONNECT = 15
 # A Hand call (data2g.handcall, #504): no CPM mode's burst. n_data is its payload's format, CALL_SYMS[format] symbols
@@ -168,14 +197,26 @@ def floor_code() -> np.ndarray:
     return G
 
 
+def _value(h: FloorHeader) -> int:
+    return int(h.bits() @ (1 << np.arange(HDR_K - 1, -1, -1)))
+
+
+def _header(v: int) -> FloorHeader:
+    return FloorHeader.from_bits(((v >> np.arange(HDR_K - 1, -1, -1)) & 1).astype(np.uint8))
+
+
+def _word_bits() -> np.ndarray:
+    """(2^HDR_K, HDR_K + HDR_CRC) uint8: every header's bits and CRC, by its 12 bits' value."""
+    info = ((np.arange(1 << HDR_K)[:, None] >> np.arange(HDR_K - 1, -1, -1)) & 1).astype(np.uint8)
+    return np.concatenate([info, np.stack([crc8(i) for i in info])], axis=1)
+
+
 @lru_cache(maxsize=1)
 def _words() -> np.ndarray:
     """(2^HDR_K, FLOOR_HDR_SYMS) int64: the tones (Gray, as cpm.to_tones) of every header, by its 12 bits' value."""
     b = FLOOR_GRID.bits
-    v = np.arange(1 << HDR_K)
-    info = ((v[:, None] >> np.arange(HDR_K - 1, -1, -1)) & 1).astype(np.uint8)
-    cw = np.concatenate([info, np.stack([crc8(i) for i in info])], axis=1) @ floor_code() & 1
-    idx = cw.reshape(len(v), FLOOR_HDR_SYMS, b) @ (1 << np.arange(b - 1, -1, -1))
+    cw = _word_bits() @ floor_code() & 1
+    idx = cw.reshape(len(cw), FLOOR_HDR_SYMS, b) @ (1 << np.arange(b - 1, -1, -1))
     return idx ^ (idx >> 1)
 
 
@@ -183,7 +224,7 @@ _DUP = np.arange(1 << HDR_K) >> 1 & 1 == 1  # which of _words say dup
 
 
 def floor_header_tones(h: FloorHeader) -> np.ndarray:
-    return _words()[int(h.bits() @ (1 << np.arange(HDR_K - 1, -1, -1)))]
+    return _words()[_value(h)]
 
 
 def known(h: FloorHeader) -> bool:
@@ -197,18 +238,18 @@ def known(h: FloorHeader) -> bool:
     return h.mode < len(FLOOR_MODES) and h.n_data <= cpm.MAX_DATA
 
 
-def best_word(w: np.ndarray) -> tuple[FloorHeader | None, float]:
-    """Every word's score (_words) -> the best one's header, None if it isn't known(), and its score. All 4096
-    compete, so a header only a newer station sends wins over the known one nearest it, and reads as nothing."""
+def best_word(w: np.ndarray) -> tuple[FloorHeader | None, float, float]:
+    """Every word's score (_words) -> the best one's header, None if it isn't known(), its score, and that less the
+    next one's. All 4096 compete, so a header only a newer station sends wins over the known one nearest it, and reads as nothing."""
     i = int(w.argmax())
-    h = FloorHeader.from_bits(((i >> np.arange(HDR_K - 1, -1, -1)) & 1).astype(np.uint8))
-    return (h if known(h) else None), float(w[i])
+    h = _header(i)
+    return (h if known(h) else None), float(w[i]), float(w[i] - np.partition(w, -2)[-2])
 
 
-def read_floor_head(x: np.ndarray, s1: int | None, s2: int | None, cfo: float) -> tuple[FloorHeader | None, float]:
-    """The header of a floor head at s1, a dup burst's second copy at s2, or both -> (best_word's header, its
-    score): the tone LLRs of each copy's front and header summed, 0 expected on noise, gated by the caller
-    (FLOOR_LLR, PRIME_THR). With s2, only words that say dup."""
+def read_floor_head(x: np.ndarray, s1: int | None, s2: int | None, cfo: float) -> tuple[FloorHeader | None, float, float]:
+    """The header of a floor head at s1, a dup burst's second copy at s2, or both -> best_word's, on the tone LLRs of
+    each copy's front and header summed, 0 expected on noise; the score and the lead gated by the caller (FLOOR_LLR
+    and FLOOR_MARGIN, PRIME_THR and PRIME_MARGIN). With s2, only words that say dup."""
     w = np.zeros(len(_words())) if s2 is None else np.where(_DUP, 0.0, -np.inf)
     for s, pat in ((s1, FLOOR), (s2, FLOOR_MID)):
         if s is not None:
@@ -250,11 +291,72 @@ def floor_copy_rows(grid: str) -> tuple[int, int]:
     return first // g.T, n // g.T
 
 
+# --- the 200 Hz head (#508) ------------------------------------------------------------------------------------------
+
+def narrow_code() -> np.ndarray:
+    """The 200 Hz header's table, (HDR_K + HDR_CRC, NARROW_HDR_SYMS) uint8 in 0..NARROW_M - 1: row i is what word
+    bit i (MSB first) adds to each symbol."""
+    A = np.load(config.data_path("narrow_header_code.npy"))
+    if A.shape != (HDR_K + HDR_CRC, NARROW_HDR_SYMS) or A.dtype != np.uint8 or A.max() >= NARROW_M:
+        raise ValueError(f"narrow_header_code.npy: {A.dtype} {A.shape}, not the 200 Hz header's table")
+    return A
+
+
+@lru_cache(maxsize=1)
+def _narrow_words() -> np.ndarray:
+    """_words for the 200 Hz header: (2^HDR_K, NARROW_HDR_SYMS) int64, the tones on FLOOR_GRID."""
+    return NARROW_LO + _word_bits().astype(int) @ narrow_code() % NARROW_M
+
+
+def narrow_header_tones(h: FloorHeader) -> np.ndarray:
+    return _narrow_words()[_value(h)]
+
+
+def narrow_head_symbols(h: FloorHeader) -> np.ndarray:
+    """The 200 Hz head's tones on FLOOR_GRID: NARROW, then the header."""
+    return np.concatenate([NARROW, narrow_header_tones(h)])
+
+
+def narrow_head_audio(h: FloorHeader, peak: float) -> np.ndarray:
+    """The 200 Hz head on air: narrow_head_symbols NARROW_OFFSET_HZ up, scaled as tones_audio."""
+    return cpm.tones(FLOOR_GRID, narrow_head_symbols(h), offset_hz=NARROW_OFFSET_HZ) * (peak / np.sqrt(2))
+
+
+def narrow_head_samples() -> int:
+    return (len(NARROW) + NARROW_HDR_SYMS) * FLOOR_GRID.T
+
+
+def read_narrow_head(x: np.ndarray, s: int, cfo: float) -> tuple[FloorHeader, float, float]:
+    """read_floor_head for a 200 Hz head at s (cfo FLOOR_GRID's) -> (the best word's header, its score, its score
+    less the next word's). No header under it is known() to this version, so any is returned."""
+    n = len(NARROW)
+    L = cpm.tone_llr(FLOOR_GRID, cpm._energies(FLOOR_GRID, x, s, n + NARROW_HDR_SYMS, cfo))
+    w = L[np.arange(n), NARROW].sum() + L[n + np.arange(NARROW_HDR_SYMS), _narrow_words()].sum(axis=1)
+    i = int(w.argmax())
+    return _header(i), float(w[i]), float(w[i] - np.partition(w, -2)[-2])
+
+
+def narrow_head(x: np.ndarray, hit) -> dict | None:
+    """A NARROW hit (its cfo is FLOOR_GRID's) -> dict(header, head (its first sample), cfo (the sender's: less
+    NARROW_OFFSET_HZ), score), or None: x doesn't hold the head whole, or it reads under NARROW_LLR or
+    NARROW_MARGIN. Read at the
+    placement given, then, over NARROW_COARSE_LLR, again where the word's 56 symbols fit best (fit_floor_head)."""
+    s, f, n = hit.start, hit.cfo, narrow_head_samples()
+    if s < 0 or s + n > len(x):
+        return None
+    h, sc, _ = read_narrow_head(x, s, f)
+    if sc < NARROW_COARSE_LLR:
+        return None
+    s, f = refine(FLOOR_GRID, narrow_head_symbols(h), x, s, f)
+    h, sc, m = read_narrow_head(x, s, f)
+    return None if sc < NARROW_LLR or m < NARROW_MARGIN else dict(header=h, head=s, cfo=f - NARROW_OFFSET_HZ, score=sc)
+
+
 # --- detection -----------------------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Hit:
-    kind: str  # "ofdm" (FAMILY), "floor" (FLOOR), "mid" (FLOOR_MID)
+    kind: str  # "ofdm" (FAMILY), "floor" (FLOOR), "mid" (FLOOR_MID), "narrow" (NARROW)
     index: int  # FAMILY index (ofdm), else 0
     start: int  # the front's first sample
     cfo: float  # Hz
@@ -274,8 +376,10 @@ class Hit:
         return LIGHT_GRIDS[i] if self.kind == "ofdm" and 0 <= i < len(LIGHT_GRIDS) else None
 
 
-def templates():
-    """(kind, index, grid, pattern) of every front a listener scores."""
+def templates(narrow: bool = False):
+    """(kind, index, grid, pattern) of every front that heads a burst; narrow: the 200 Hz head's instead."""
+    if narrow:
+        return [("narrow", 0, FLOOR_GRID, np.asarray(NARROW))]
     return ([("ofdm", i, OFDM_GRID, np.asarray(p)) for i, p in enumerate(FAMILY)]
             + [("floor", 0, FLOOR_GRID, np.asarray(FLOOR)), ("mid", 0, FLOOR_GRID, np.asarray(FLOOR_MID))])
 
@@ -299,20 +403,21 @@ def refine(g: cpm.Grid, pat, x: np.ndarray, s0: int, cfo: float) -> tuple[int, f
     return int(s), float(f)
 
 
-def scan(x: np.ndarray, lo: int = 0, hi: int | None = None) -> list[Hit]:
+def scan(x: np.ndarray, lo: int = 0, hi: int | None = None, narrow: bool = False) -> list[Hit]:
     """Every front whose start is in [lo, hi) (default: all of x) over both stages; per template the best within
     each front's length. An OFDM front is refined, a floor one at the coarse placement (T / 8 and R / 8 off at
-    most). `x` must hold each front whole."""
+    most). `x` must hold each front whole. narrow: the 200 Hz head's front instead of the others: it is longer, so
+    a stream scans it further behind its newest sample (NARROW_TAIL)."""
     hi = len(x) if hi is None else hi
     out = []
     by_grid = {}
-    for kind, i, g, pat in templates():
+    for kind, i, g, pat in templates(narrow):
         by_grid.setdefault(g.name, (g, []))[1].append((kind, i, pat))
     for g, pats in by_grid.values():
         extra = int(np.ceil(REACH_HZ / g.rate))
         T = g.T
         a = max(0, lo - T)
-        seg = x[a:min(len(x), hi + (16 + 1) * T)]
+        seg = x[a:min(len(x), hi + (max(len(p) for _, _, p in pats) + 1) * T)]
         rows = [(ph * T // 4, cpm.coarse_rows(g, seg[ph * T // 4:], extra)) for ph in range(4)]
         for kind, i, pat in pats:
             n = len(pat)
@@ -338,7 +443,7 @@ def scan(x: np.ndarray, lo: int = 0, hi: int | None = None) -> list[Hit]:
                 taken.append(s0)
                 v = lam(g, pat, x, s0, f)
                 if kind != "ofdm":  # its head's read decides and refines (floor_lock): noise makes many of these
-                    if v > FLOOR_LAMBDA_THR:
+                    if v > (NARROW_LAMBDA_THR if kind == "narrow" else FLOOR_LAMBDA_THR) * n / 16:
                         out.append(Hit(kind, i, s0, f, score, v))
                 elif v > LAMBDA_THR * n / 16:
                     s, fr = refine(g, pat, x, s0, f)
@@ -351,22 +456,23 @@ def scan(x: np.ndarray, lo: int = 0, hi: int | None = None) -> list[Hit]:
 def fit_floor_head(x: np.ndarray, s0: int, cfo: float, own: bool, both: bool) -> tuple:
     """A floor head near s0 (its start, before x if only the copy is in) read by its own copy and / or (`both`) the
     second: at the placement given, then, over COARSE_LLR, again where the word's 40 symbols fit best (refine, on the
-    copy that was hit: `own`, the first) -> (header or None, score, start, cfo)."""
+    copy that was hit: `own`, the first) -> (header or None, score, lead over the next word, start, cfo)."""
     def read(s, f):
         return read_floor_head(x, s if s >= 0 else None, s + FLOOR_MID_AT if both else None, f)
 
-    h, sc = read(s0, cfo)
+    h, sc, lead = read(s0, cfo)
     if h is None or sc < COARSE_LLR:
-        return None, sc, s0, cfo
+        return None, sc, lead, s0, cfo
     at = 0 if own else FLOOR_MID_AT
     s, f = refine(FLOOR_GRID, floor_head_symbols(h) if own else floor_copy_symbols(h), x, s0 + at, cfo)
-    h, sc = read(s - at, f)
-    return h, sc, s - at, f
+    h, sc, lead = read(s - at, f)
+    return h, sc, lead, s - at, f
 
 
-def floor_lock(x: np.ndarray, hit: Hit, gate: float = FLOOR_LLR, calls: bool = False) -> dict | None:
+def floor_lock(x: np.ndarray, hit: Hit, gate: float = FLOOR_LLR, margin: float = FLOOR_MARGIN,
+               calls: bool = False) -> dict | None:
     """A FLOOR or FLOOR_MID hit -> cpm's lock dict for the burst it heads (cpm.receive reads it), or None (its
-    head scores under `gate`, or names a mode, length or version this one doesn't know: fit_floor_head). A FLOOR
+    head scores under `gate`, leads the next word by less than `margin`, or names a mode, length or version this one doesn't know: fit_floor_head). A FLOOR
     hit reads copy 1, else (x holding copy 2) both as a dup burst's; a mid hit both, or copy 2 alone if the head
     starts before x. `calls`: a Hand call locks too (handcall.SPEC, its format under "call"; handcall.receive
     reads it), else it locks nothing."""
@@ -379,11 +485,11 @@ def floor_lock(x: np.ndarray, hit: Hit, gate: float = FLOOR_LLR, calls: bool = F
     have2 = s2 + floor_head_samples() <= len(x)
     if own and s0 < 0 or both and not have2:
         return None  # its head starts before x; its copy isn't whole
-    h, sc, start, f = fit_floor_head(x, s0, hit.cfo, own, both)
-    if (h is None or sc < gate) and own and have2:
-        h, sc, start, f = fit_floor_head(x, s0, hit.cfo, own, True)
+    h, sc, lead, start, f = fit_floor_head(x, s0, hit.cfo, own, both)
+    if (h is None or sc < gate or lead < margin) and own and have2:
+        h, sc, lead, start, f = fit_floor_head(x, s0, hit.cfo, own, True)
         both = True
-    if h is None or sc < gate:
+    if h is None or sc < gate or lead < margin:
         return None
     s0 = start
     connect, call = h.mode == MODE_CONNECT, h.mode == MODE_CALL
@@ -422,6 +528,8 @@ PRIME_CFO = (-1 / 16, 0.0, 1 / 16)
 # 16000 windows of noise, 20000 of CPM data (2026-12-15): max 17.2 and 14.9. (20 until then, when the header was
 # read over all 2^20 words: maxima of 19.6 and 16.4 in 12000 and 4000 of the same windows.)
 PRIME_THR = 18.0
+# FLOOR_MARGIN's: such locks from 556 to 32 of 12000, for 142 of 15924 real ones. 8 cost 489.
+PRIME_MARGIN = 4.0
 
 
 def prime_score(x: np.ndarray, lo: int, hi: int, cfo: float) -> tuple[float, Hit | None]:
@@ -436,7 +544,7 @@ def prime_score(x: np.ndarray, lo: int, hi: int, cfo: float) -> tuple[float, Hit
             cands.append((float(L[np.arange(nf), FLOOR].sum()), s0, cfo + df * g.rate, L))
     best = (-np.inf, None)
     for fl, s0, f, L in sorted(cands, key=lambda c: -c[0])[:PRIME_TOP]:
-        h, sc = best_word(fl + L[nf + np.arange(FLOOR_HDR_SYMS), _words()].sum(axis=1))
+        h, sc, _ = best_word(fl + L[nf + np.arange(FLOOR_HDR_SYMS), _words()].sum(axis=1))
         if h is not None and h.mode != MODE_CALL and sc > best[0]:
             best = (sc, Hit("floor", 0, s0, f, 0.0, fl))
     return best
@@ -447,7 +555,7 @@ def prime_lock(x: np.ndarray, lo: int, hi: int, cfo: float) -> dict | None:
     sc, hit = prime_score(x, lo, hi, cfo)
     if hit is None or sc < PRIME_THR:
         return None
-    lock = floor_lock(x, hit, PRIME_THR)
+    lock = floor_lock(x, hit, PRIME_THR, PRIME_MARGIN)
     return None if lock is None else dict(lock, primed=True)
 
 
@@ -478,6 +586,7 @@ def prime_any(x: np.ndarray, lo: int, hi: int, cfo: float, grids) -> dict | None
 
 
 FRONT_TAIL = (len(FLOOR) + 1) * FLOOR_GRID.T  # a stream scans starts this far behind its newest sample
+NARROW_TAIL = (len(NARROW) + 1) * FLOOR_GRID.T  # ... and the 200 Hz head's (FRONT_TAIL this long: OFDM 0.32 s later)
 
 
 def shifted(hit: Hit, by: int) -> Hit:

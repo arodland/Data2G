@@ -24,6 +24,7 @@ SETHARDWARE = 0x06
 # reference; RXMODE, host to app, the mode of the burst whose frames follow.
 SUB_REF = 0x11
 SUB_RXMODE = 0x12
+SUB_RXFROM = 0x13  # host to app: "RXFROM [call]", the sender of the burst whose frames follow, on its group's port (§5)
 
 
 def is_data(cmd: int, payload: bytes) -> bool:
@@ -54,6 +55,13 @@ def rxmode_command(payload: bytes) -> bool | None:
     gets RXMODE frames, docs/broadcast.md §5) -> True / False; None for
     anything else (_on_off)."""
     return _on_off(payload, "RXMODE")
+
+
+def rxfrom_command(payload: bytes) -> bool | None:
+    """SETHARDWARE "RXFROM ON" / "RXFROM OFF" (per connection: this client
+    gets RXFROM frames, docs/broadcast.md §5) -> True / False; None for
+    anything else (_on_off)."""
+    return _on_off(payload, "RXFROM")
 
 
 def kiss_encode(data: bytes, port: int = 0, cmd: int = DATA) -> bytes:
@@ -152,6 +160,7 @@ class KissServer(socketserver.ThreadingTCPServer):
         self.clients, self.lock, self.on_packet, self.on_command = set(), threading.Lock(), on_packet, on_command
         self.refs = set()  # clients that sent REFS ON
         self.rxmodes = set()  # clients that sent RXMODE ON
+        self.rxfroms = set()  # clients that sent RXFROM ON
         self.acks, self._n_acks = {}, 0  # ACKMODE id -> (client, tag)
         super().__init__(addr, _KissHandler)
 
@@ -176,9 +185,15 @@ class KissServer(socketserver.ThreadingTCPServer):
         next, until the next call, are that burst's."""
         self._send_sub(self.rxmodes, SUB_RXMODE, f"RXMODE {mode}")
 
-    def _send_sub(self, asked: set, sub: int, text: str):
-        """A SETHARDWARE subcommand frame (port 0) to the clients in `asked`."""
-        frame = kiss_encode(bytes([sub]) + text.encode("ascii"), 0, SETHARDWARE)
+    def send_from(self, call: str, port: int):
+        """The sender of a heard burst on its group's `port`, as "RXFROM call"
+        ("RXFROM" alone if its control was lost) to the clients that asked
+        (RXFROM ON, docs/broadcast.md §5), ahead of that burst's frames."""
+        self._send_sub(self.rxfroms, SUB_RXFROM, f"RXFROM {call}".rstrip(), port)
+
+    def _send_sub(self, asked: set, sub: int, text: str, port: int = 0):
+        """A SETHARDWARE subcommand frame (port 0 unless said) to the clients in `asked`."""
+        frame = kiss_encode(bytes([sub]) + text.encode("ascii"), port, SETHARDWARE)
         with self.lock:
             for c in list(asked & self.clients):
                 try:
@@ -231,6 +246,10 @@ class _KissHandler(socketserver.BaseRequestHandler):
                         with srv.lock:
                             (srv.rxmodes.add if on else srv.rxmodes.discard)(self.request)
                         log.info("KISS client %s: RXMODE %s", peer, "ON" if on else "OFF")
+                    elif cmd & 0x0F == SETHARDWARE and (on := rxfrom_command(payload)) is not None:
+                        with srv.lock:
+                            (srv.rxfroms.add if on else srv.rxfroms.discard)(self.request)
+                        log.info("KISS client %s: RXFROM %s", peer, "ON" if on else "OFF")
                     elif srv.on_command is not None:
                         srv.on_command(cmd & 0x0F, payload, cmd >> 4)
         except OSError:
@@ -240,6 +259,7 @@ class _KissHandler(socketserver.BaseRequestHandler):
                 srv.clients.discard(self.request)
                 srv.refs.discard(self.request)
                 srv.rxmodes.discard(self.request)
+                srv.rxfroms.discard(self.request)
                 srv.acks = {k: v for k, v in srv.acks.items() if v[0] is not self.request}
             log.info("KISS client %s disconnected", peer)
 

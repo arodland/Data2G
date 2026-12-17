@@ -183,3 +183,50 @@ def test_kiss_rxmode_frames_go_only_to_clients_that_asked():
         srv.shutdown()
         srv.close_clients()
         srv.server_close()
+
+
+def test_kiss_rxfrom_frames_go_only_to_clients_that_asked():
+    """SETHARDWARE "RXFROM ON" (docs/broadcast.md §5): that client gets subcommand 0x13, "RXFROM call"
+    ("RXFROM" alone if the control was lost), on the group's port, ahead of the burst's frames. A client that
+    never asked gets what it did before; the connection dropping stops them."""
+    import socket
+    import threading
+    import time
+
+    for p, want in ((b"RXFROM ON\r", True), (b"rxfrom off\0", False), (b"RXMODE ON", None), (b"RXFROM", None),
+                    (b"RXFROM ON X", None)):
+        assert tnc.rxfrom_command(p) is want, p
+    assert tnc.rxmode_command(b"RXFROM ON") is None
+    srv = tnc.KissServer(("127.0.0.1", 0), lambda *a: None)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def readn(s, fend):
+        buf, end = b"", time.monotonic() + 5
+        while buf.count(0xC0) < fend or not buf.endswith(b"\xc0"):
+            assert time.monotonic() < end, buf
+            buf += s.recv(4096)
+        return buf
+
+    def wait_until(f):
+        end = time.monotonic() + 5
+        while not f():
+            assert time.monotonic() < end
+            time.sleep(0.01)
+
+    try:
+        a, b = (socket.create_connection(srv.server_address, timeout=5) for _ in range(2))
+        a.sendall(b"\xc0\x06RXFROM ON\xc0")  # the documented command, byte for byte
+        wait_until(lambda: len(srv.rxfroms) == 1 and len(srv.clients) == 2)
+        srv.send_from("W1AW/MM", 1)
+        srv.broadcast(b"one", 1)
+        srv.send_from("", 1)
+        srv.broadcast(b"two", 1)
+        assert readn(a, 8) == (b"\xc0\x16\x13RXFROM W1AW/MM\xc0" + b"\xc0\x10one\xc0"
+                               + b"\xc0\x16\x13RXFROM\xc0" + b"\xc0\x10two\xc0")
+        assert readn(b, 4) == b"\xc0\x10one\xc0" + b"\xc0\x10two\xc0"  # nothing new for the client that never asked
+        a.close()
+        wait_until(lambda: not srv.rxfroms)
+    finally:
+        srv.shutdown()
+        srv.close_clients()
+        srv.server_close()

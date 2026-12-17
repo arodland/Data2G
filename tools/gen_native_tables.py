@@ -635,8 +635,10 @@ def front_hpp() -> str:
     out = [HEADER.format(src="data2g/front.py"),
            "#pragma once\n\n#include <array>\n#include <cstdint>\n#include <string_view>\n\n"
            '#include "tables/cpm.hpp"\n\nnamespace data2g::front {\n\n']
-    for name in ("REACH_HZ", "LAMBDA_THR", "FLOOR_LAMBDA_THR", "FLOOR_LLR", "COARSE_LLR", "FLOOR_MID_AT", "FLOOR_HDR_SYMS", "HDR_K", "HDR_CRC", "CRC8_POLY",
-                 "CRC8_INIT", "MODE_CONNECT", "MODE_CALL", "VERSION", "PRIME_TOP", "PRIME_THR"):
+    for name in ("REACH_HZ", "LAMBDA_THR", "FLOOR_LAMBDA_THR", "FLOOR_LLR", "COARSE_LLR", "FLOOR_MARGIN", "PRIME_MARGIN", "FLOOR_MID_AT", "FLOOR_HDR_SYMS", "HDR_K", "HDR_CRC", "CRC8_POLY",
+                 "CRC8_INIT", "MODE_CONNECT", "MODE_CALL", "VERSION", "PRIME_TOP", "PRIME_THR", "NARROW_LO", "NARROW_M",
+                 "NARROW_HDR_SYMS", "NARROW_OFFSET_HZ", "NARROW_LAMBDA_THR", "NARROW_LLR", "NARROW_MARGIN",
+                 "NARROW_COARSE_LLR"):
         v = getattr(F, name)
         out.append(f"inline constexpr {'double' if isinstance(v, float) else 'int'} {name} = {cxx(v)};\n")
     out.append("".join(f"inline constexpr double THRESHOLD_{k_.upper()} = {cxx(v)};\n" for k_, v in F.THRESHOLD.items()))
@@ -653,6 +655,10 @@ def front_hpp() -> str:
     out.append(array("FLOOR_MID", F.FLOOR_MID, "std::uint8_t"))
     out.append(f"inline constexpr std::array<std::array<std::uint8_t, {F.FLOOR_HDR_SYMS}>, {k}> GEN = {{{{\n"
                + "".join(f"    {{{ints(r)}}},\n" for r in gen) + "}};\n")
+    out.append(array("NARROW", F.NARROW, "std::uint8_t"))
+    out.append(f"// the 200 Hz header: word bit i's row, added mod NARROW_M\n"
+               f"inline constexpr std::array<std::array<std::uint8_t, {F.NARROW_HDR_SYMS}>, {k}> NARROW_GEN = {{{{\n"
+               + "".join(f"    {{{ints(r)}}},\n" for r in F.narrow_code()) + "}};\n")
     out.append(f"// OFDM_GRID: the family's tones (cpm.Grid(\"{g.name}\", {g.m}, {g.rate}); no thresholds or tables of "
                "its own)\n"
                f'inline constexpr tables::CpmGrid OFDM_GRID = {{"{g.name}", {g.m}, {cxx(float(g.rate))}, '

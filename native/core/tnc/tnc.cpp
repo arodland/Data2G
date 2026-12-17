@@ -34,6 +34,8 @@ std::optional<bool> refs_command(std::span<const std::uint8_t> payload) { return
 
 std::optional<bool> rxmode_command(std::span<const std::uint8_t> payload) { return on_off(payload, "RXMODE"); }
 
+std::optional<bool> rxfrom_command(std::span<const std::uint8_t> payload) { return on_off(payload, "RXFROM"); }
+
 Bytes kiss_encode(std::span<const std::uint8_t> data, int port, int cmd) {
     Bytes out{FEND};
     for (int i = -1; i < static_cast<int>(data.size()); ++i) {

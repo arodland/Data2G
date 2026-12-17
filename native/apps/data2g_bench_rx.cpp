@@ -17,6 +17,8 @@
 //   data2g-bench-rx --cwid                          (cwid::audio of a long ID: #134)
 //   data2g-bench-rx --nod N                         (nod::detect over a reply slot, N runs per case: the CPU a
 //                                                    station spends listening for a nod after each of its bursts)
+//   data2g-bench-rx --headers N                     (the floor head's and the 200 Hz head's reads, N runs each:
+//                                                    what a front hit costs, #508)
 //   data2g-bench-rx --stream [--no-early] BURST.d2gb ...  (OFDM: the streaming Receiver in 20 ms feeds, decoded as
 //                                                    arq::Engine does, decoding while the burst arrives unless
 //                                                    --no-early: the end-of-burst latency)
@@ -657,11 +659,33 @@ void nod_bench(int n) {
     }
 }
 
+// front::read_floor_head and read_narrow_head on noise, ms per read.
+void header_bench(int n) {
+    std::mt19937_64 rng(1);
+    std::normal_distribution<double> noise;
+    std::vector<double> x(static_cast<std::size_t>(front::narrow_head_samples()));
+    const auto run = [&](const char* name, auto read) {
+        std::vector<double> ms;
+        double sink = read().score;  // (its tables built)
+        for (int k = 0; k < n; ++k) {
+            for (auto& v : x) v = noise(rng);
+            const auto t0 = std::chrono::steady_clock::now();
+            sink += read().score;
+            ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        }
+        std::sort(ms.begin(), ms.end());
+        std::printf("head %-7s p50 %.2f ms max %.2f ms over %d reads (%d threads, mean score %.2f)\n", name,
+                    ms[ms.size() / 2], ms.back(), n, pool::threads(), sink / (n + 1));
+    };
+    run("floor", [&] { return front::read_floor_head(x, 0, std::nullopt, 0.0); });
+    run("200 Hz", [&] { return front::read_narrow_head(x, 0, 0.0); });
+}
+
 int main(int argc, char** argv) {
     int threads = 4, reps = 3, shifter_n = 0;
     double listen_s = 0;
     bool cpm_only = false, cw = false;
-    int expect = 0, nod_n = 0;
+    int expect = 0, nod_n = 0, header_n = 0;
     bool stream = false, early = true, cold = false;
     std::optional<double> dd_budget = arq::DD_BUDGET_S;
     std::vector<const char*> files;
@@ -690,6 +714,7 @@ int main(int argc, char** argv) {
         else if (a == "--cold") cold = true;
         else if (a == "--no-early") early = false;
         else if (a == "--nod" && more) nod_n = std::max(1, std::atoi(argv[++i]));
+        else if (a == "--headers" && more) header_n = std::max(1, std::atoi(argv[++i]));
         else if (a == "--no-cwsense") cwsense_on = false;
         else if (a == "--shifter" && more) shifter_n = std::atoi(argv[++i]);
         else if (a == "--dd-budget" && more) {
@@ -703,7 +728,8 @@ int main(int argc, char** argv) {
     if (cw) cwid_audio();
 #endif
     if (nod_n > 0) nod_bench(nod_n);
-    if ((cw || nod_n > 0) && listen_s <= 0 && shifter_n <= 0 && files.empty() && cpms.empty()) return 0;
+    if (header_n > 0) header_bench(header_n);
+    if ((cw || nod_n > 0 || header_n > 0) && listen_s <= 0 && shifter_n <= 0 && files.empty() && cpms.empty()) return 0;
     // the first 5 s of feeds are left out as warm-up: a shorter run would leave nothing to report
     if (listen_s > 0 && listen_s <= LISTEN_WARMUP_S) {
         std::fprintf(stderr, "--listen needs more than %.0f s (the first %.0f s are warm-up)\n", LISTEN_WARMUP_S, LISTEN_WARMUP_S);

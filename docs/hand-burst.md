@@ -148,12 +148,12 @@ It has three forms. 10% failure, dB in 2500 Hz average power, each through the s
 | Burst | Length | Noise only | mpg | mpp | mpd |
 | --- | --- | --- | --- | --- | --- |
 | FAST: 162 coded bits | 3.24 s | -13.9 | -5.5 | -9.2 | -9.5 |
-| NORMAL: 324 | 4.84 s | -15.4 | -6.3 | -11.8 | -12.5 |
+| NORMAL: 324 | 4.84 s | -15.4 | -6.3 | -11.4 | -12.4 |
 | DUP: 324 and a second head | 6.44 s | -15.9 | -9.6 | -13.5 | -13.3 |
-| `fsk16r25-r1/3`, one data codeword | 14.8 s | -13.3 | -4.7 | -9.7 | -9.3 |
+| `fsk16r25-r1/3`, one data codeword | 14.8 s | -13.3 | -4.6 | -9.6 | -9.3 |
 | the same, control sent twice | 20.0 s | -15.0 | -9.6 | -12.8 | -13.0 |
 
-- The mpg column moves by 1 dB or more between fading draws at 300 trials. An offline run of the same seeds gave FAST, NORMAL and DUP -5.0, -6.9 and -8.2 there. That run had the floor head's earlier read; the table has the one that reads front and header together (docs/universal-front.md section 7a), worth 0 to 0.8 dB here, the most to NORMAL on mpp.
+- The mpg column moves by 1 dB or more between fading draws at 300 trials. An offline run of the same seeds gave FAST, NORMAL and DUP -5.0, -6.9 and -8.2 there. That run had the floor head's earlier read; the table has the one that reads front and header together (docs/universal-front.md section 7a, with the margin over the next word of #518), worth 0 to 0.5 dB here.
 - DUP's second head goes 2.48 s into the burst, where a dup floor burst's is. A fade over the first head then doesn't lose the call.
 - The call is still weaker than the Hands that answer it (the noise-only 10% point is -19.2 dB), so a station can miss the call and yet be heard. A second call catches some of those.
 - False calls: none in 100 h of noise and 102 h of floor bursts (`scripts/handcall_study.py false`), not even a header. None in 400 h and 406 h with the earlier read.
@@ -162,8 +162,8 @@ On the ITU severe profiles (`reach --severe`: 300 trials a point, same seeds, -1
 
 | Burst | nvis-d (1 Hz, 7 ms) | lowlat-d (10 Hz, 6 ms) | hilat-m (10 Hz, 3 ms) | hilat-d (30 Hz, 7 ms) |
 | --- | --- | --- | --- | --- |
-| FAST | -8.2 | -9.0 | -9.3 | never (39% at best) |
-| NORMAL | -11.4 | -12.4 | -12.7 | -8.0 |
+| FAST | -8.1 | -9.0 | -9.3 | never (39% at best) |
+| NORMAL | -11.2 | -12.4 | -12.7 | -7.8 |
 | DUP | -12.6 | -12.8 | -13.0 | -7.9 |
 | `fsk16r25-r1/3`, one data codeword | -8.6 | -8.5 | -9.0 | 3.0 (7% at best) |
 | the same, control sent twice | -12.2 | -11.9 | -12.2 | -5.5 |

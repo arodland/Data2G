@@ -12,7 +12,7 @@ awgn / mpg / mpp / mpd (scripts/handcall_study.py reach, streamed, 300 trials a
 point, seeds 14000..14299; docs/hand-burst.md):
 
     FAST    162 coded bits  3.24 s  -13.9 / -5.5 /  -9.2 /  -9.5
-    NORMAL  324             4.84 s  -15.4 / -6.3 / -11.8 / -12.5
+    NORMAL  324             4.84 s  -15.4 / -6.3 / -11.4 / -12.4
     DUP     324             6.44 s  -15.9 / -9.6 / -13.5 / -13.3
 
 The code is the Hand's: CRC-16 (0x1021) and a polar K=79, list decoded, over E

@@ -177,6 +177,7 @@ void bind_receiver(py::module_& m) {
         .def("expect", [](receiver::Receiver& r, const std::vector<std::string>& grids, std::int64_t lo, std::int64_t hi,
                           double cfo) { r.expect(grid_views(grids), lo, hi, cfo); })
         .def_property_readonly("n_expected", &receiver::Receiver::n_expected)
+        .def_property_readonly("narrow_head", [](const receiver::Receiver& r) { return narrow_obj(r.narrow_head()); })
         .def("drop", &receiver::Receiver::drop)
         .def_readwrite("release_s", &receiver::Receiver::release_s)
         .def_readwrite("decode_early", &receiver::Receiver::decode_early)
