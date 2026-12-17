@@ -305,6 +305,7 @@ Before, a front had to clear its own gates (share 0.092, LLR 10), then the best 
 
 - The front's gates are loose (0.078 and 6) and only pick what is worth reading.
 - The tone LLRs of the front's 16 symbols and the header's 24 are summed for each word. The best word must score 29 (`FLOOR_LLR`), or 18 in an expected reply's window (`PRIME_THR`).
+- It must also lead the next word by 8 (`FLOOR_MARGIN`), or 4 in that window (`PRIME_MARGIN`) (#518). A front can clear the score by itself, and if its header faded any word wins, 4% of them a header 1.0 sends: a lock on a burst that isn't there, 23 s long in the median and up to 115 s. Of 12000 fronts with only noise after them, 834 locked without the margin and 4 with it (556 and 32 in the window). It costs 0.3% of real locks (0.9% in the window; `scripts/floor_lock_study.py`). Streamed (`front_rx_study valid`, 300 a cell), a header is received 0.06 to 0.23 dB higher at 10% failure than in the table below, and its control codeword decoded within 0.05.
 - The head is first read where the coarse search put it. Only over 16 (`COARSE_LLR`) is the placement refined, on the word's 40 symbols, and the head read again (`front.fit_floor_head`). Refining every candidate first took 15 to 18 ms each on a Pi 4 and raised idle listening by a quarter.
 - All 4096 words compete, then the winner must be a header this version sends. A newer station's header wins as itself and locks nothing: 1 of 6000 was misread, at mpp -18 dB.
 - A dup burst's second copy adds its own 40 symbols.

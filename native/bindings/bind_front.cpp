@@ -80,7 +80,7 @@ void bind_front(py::module_& m) {
     f.def("read_floor_head", [](const In<double>& x, std::optional<std::int64_t> s1, std::optional<std::int64_t> s2,
                                 double cfo) {
         const auto r = front::read_floor_head(view(x), s1, s2, cfo);
-        return py::make_tuple(header_obj(r.header), r.score);
+        return py::make_tuple(header_obj(r.header), r.score, r.margin);
     });
     f.def("narrow_header_tones", [](int mode, int n_data, bool dup, int version, int reserved) {
         const auto t = front::narrow_header_tones(header_of(mode, n_data, dup, version, reserved));

@@ -42,7 +42,7 @@ PYBIND11_MODULE(data2g_native, m) {
     // Bumped when the module's Python-facing signatures change, so
     // tests/native_subs (its ABI) refuses a stale build instead of failing
     // confusingly.
-    m.attr("__abi__") = 12;
+    m.attr("__abi__") = 13;
     // The radio service it was built for (cmake -DDATA2G_PROFILE): tests/native_subs
     // refuses a build of another profile than DATA2G_PROFILE.
     m.attr("__profile__") = std::string(data2g::config::PROFILE);
