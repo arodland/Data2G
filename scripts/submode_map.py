@@ -479,6 +479,8 @@ function show(g){
   let x=r.left-w.left+wrap.scrollLeft+r.width/2+14,y=r.top-w.top+r.height/2-20;
   const tw=tip.offsetWidth;
   if(x+tw>wrap.scrollLeft+wrap.clientWidth-8)x=r.left-w.left+wrap.scrollLeft-tw-4;
+  const th=tip.offsetHeight;  // the wrap clips: past its bottom, the box goes above the dot
+  if(y+th>wrap.clientHeight-4)y=r.top-w.top-th-4;
   tip.style.left=x+"px";tip.style.top=Math.max(4,y)+"px";
 }
 document.querySelectorAll(".mk").forEach(g=>{
