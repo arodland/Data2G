@@ -178,18 +178,21 @@ def station(rng, cap, rec=None):
 
 
 @pytest.mark.parametrize("seed", range(13))
-def test_shifter_decisions_match(A, pure, seed):
+def test_shifter_decisions_match(A, pure, seed, monkeypatch):
     """Random sessions: observations, recommendations, outcomes, choices.
     Every decision identical; probabilities and biases to LOGIT_TOL. Seeds 6-8:
     flat, under 12 dB, so the gate's model (predictor.GATE) decides; 9-10:
-    under -4 dB, the CPM floor (policy.CPM_FLOOR) holding while the spread is
-    at least its 1 Hz; 11-12: fast fading, the fast region's model
+    under -4 dB, the CPM floor (policy.CPM_FLOOR, off by default, turned on
+    here at snr:-4:1 on both sides) holding while the spread is at least 1 Hz; 11-12: fast fading, the fast region's model
     (predictor.FAST, 6 Hz and up) and, at 25 Hz, policy.FAST_OFDM_*; energy
     readings throughout."""
     rng = random.Random(seed)
     nrng = np.random.default_rng(seed)
     kw = dict(gap_s=rng.choice([2.5, 1.5, 4.0]), use_cpm=seed % 3 != 2, min_success=rng.choice([0.0, 0.0, 0.5]))
     ref, nat = G.GearShifter(**kw), A.GearShifter()
+    if 9 <= seed <= 10:
+        monkeypatch.setattr(G, "CPM_FLOOR", ("snr", -4.0, 1.0))
+        nat.cpm_floor_on = True
     nat.gap_s, nat.use_cpm, nat.min_success = kw["gap_s"], kw["use_cpm"], kw["min_success"]
     cap, now, rec = seed % 3, 0.0, None
     assert nat.choose(station(rng, cap), 0) == ref.choose(station(rng, cap), 0)

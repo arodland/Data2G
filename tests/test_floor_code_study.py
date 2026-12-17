@@ -12,14 +12,15 @@ import design_floor_header as old
 import floor_code_study as st
 
 
-def test_scores_are_read_floor_headers():
-    """The Walsh-Hadamard read is front.read_floor_header's sum over the book, word for word."""
+def test_scores_are_the_floor_headers():
+    """The Walsh-Hadamard read is the sum over each word's tones (front._words, for the words whose CRC is right)."""
     code = st.Code(st.seed_code())
     metric = np.random.default_rng(1).random((st.N_SYM, st.M))
-    want = metric[np.arange(st.N_SYM), front._book()].sum(axis=1)
-    np.testing.assert_allclose(code.scores(metric), want, atol=1e-9)
-    for word in (0, 1, 0x80000, 0xFFFFF, 123456):
-        assert (code.tones(word) == front._book()[word]).all()
+    info = (np.arange(1 << front.HDR_K)[:, None] >> np.arange(front.HDR_K - 1, -1, -1) & 1).astype(np.uint8)
+    at = np.array([v << front.HDR_CRC | int(front.crc8(b) @ (1 << np.arange(front.HDR_CRC)[::-1])) for v, b in enumerate(info)])
+    np.testing.assert_allclose(code.scores(metric)[at], metric[np.arange(st.N_SYM), front._words()].sum(axis=1), atol=1e-9)
+    for v in (0, 1, 0x800, 0xFFF, 1234):
+        assert (code.tones(int(at[v])) == front._words()[v]).all()
 
 
 def test_spectrum_is_the_exhaustive_one():

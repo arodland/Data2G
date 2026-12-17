@@ -105,10 +105,14 @@ FIELDS = FIELDS + NOISE_COLS + ["intf"] + LINK_COLS + ENERGY_COLS + HIST_COLS
 # --interference [DRAWS]: each station's interference drawn from data2g.interference.draw()
 INTERFERENCE = None
 WANDER_DB = 0.0  # --wander: each station's floor wanders (phy_session.ContinuousChannel)
-# --agc: each station's receiver AGC drawn from data2g.agc.draw() (none to a bit more than
-# two volunteer nodes showed on air, issue #257); off: no AGC, as before
+# --agc: each station's receiver AGC drawn from data2g.agc.draw() (post-1990 rigs' AGC,
+# issues #257 and #500); off: no AGC, as before
 AGC_ON = False
 FIELDS = FIELDS + ["agc"]
+# --cells: sessions held at loss-study cells (channel preset, SNR fixed within CELL_DB of the cell's, 600 s), for
+# rows where scripts/retrain_regret.py says the ensemble's pick is in doubt (#487)
+CELLS = ()
+CELL_DB = 2.0
 
 
 class Explorer(G.GearShifter):
@@ -200,7 +204,11 @@ def rate(name: str) -> float:
 
 def session(seed):
     rng = np.random.default_rng(seed)
-    if FLOOR:
+    if CELLS:
+        kind, snr = CELLS[int(rng.integers(len(CELLS)))]
+        doppler, delay = PS.PRESETS[kind]
+        snr0, drift = float(snr + rng.uniform(-CELL_DB, CELL_DB)), 0.0
+    elif FLOOR:
         kinds = [k for k, _ in O.KINDS]
         ws = np.array([w for _, w in O.KINDS])
         kind = str(rng.choice(kinds, p=ws / ws.sum()))
@@ -246,7 +254,7 @@ def session(seed):
                      else rng.uniform(22, 40) if u < 0.01 else rng.uniform(-8, 22))
         drift = float(rng.normal(0, 1.0))  # dB per 30 s
     cap = 0 if rng.random() < 0.25 else 2
-    horizon = 600.0 if SLOW or FASTLOW or FLOOR else 300.0
+    horizon = 600.0 if SLOW or FASTLOW or FLOOR or CELLS else 300.0
     intf = None
     if INTERFERENCE:
         irng = np.random.default_rng(np.random.SeedSequence([seed, 5]))
@@ -287,6 +295,7 @@ def main():
                     help="each station's interference drawn from interference.DRAWS[this] (default v1)")
     ap.add_argument("--wander", type=float, default=0.0, help="each station's floor wanders by this (dB)")
     ap.add_argument("--agc", action="store_true", help="each station's receiver AGC drawn from data2g.agc.draw()")
+    ap.add_argument("--cells", default="", help="channel:snr,... sessions held at these loss-study cells (CELLS)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--average-snr", action="store_true",
                     help="allow SNR against each burst's average power (without DATA2G_PEP_REF_DB)")
@@ -295,13 +304,14 @@ def main():
         ap.error("DATA2G_PEP_REF_DB is unset: set it (5: noise against each burst's peak, as data2g-host "
                  "transmits) or pass --average-snr")
 
-    global SLOW, HIGH, INTERFERENCE, WANDER_DB, KINDS_ONLY, FASTLOW, EXPLORE_FASTER, FLOOR, SEVERE, SHORT, AGC_ON
+    global SLOW, HIGH, INTERFERENCE, WANDER_DB, KINDS_ONLY, FASTLOW, EXPLORE_FASTER, FLOOR, SEVERE, SHORT, AGC_ON, CELLS
 
     # set before the pool forks: the workers inherit them
     SLOW, HIGH, INTERFERENCE, WANDER_DB = a.slow, a.high, a.interference, a.wander
     KINDS_ONLY = tuple(filter(None, a.kinds.split(",")))
     FASTLOW, EXPLORE_FASTER, FLOOR = a.fastlow, a.explore_faster, a.floor
     SEVERE, SHORT, AGC_ON = a.severe, a.short, a.agc
+    CELLS = tuple((k, float(v)) for k, v in (c.split(":") for c in a.cells.split(",") if c))
     new = not os.path.exists(a.out) or os.path.getsize(a.out) == 0
     done = set() if new else {int(r["seed"]) for r in csv.DictReader(open(a.out))}
     todo = [s for s in range(a.first, a.first + a.sessions) if s not in done]

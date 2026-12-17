@@ -36,3 +36,4 @@ markers = ["slow: long-running Monte Carlo checks",
            "python_only(reason): a Python feature native has not got yet; skipped under --native (tests/conftest.py)",
            "own_sync(reason): the CPM receiver on a burst's own sync; skipped under the universal front (HF, tests/conftest.py)"]
 addopts = "-m 'not slow' -n auto --dist loadgroup"
+pythonpath = ["."]  # tests import scripts.* (a namespace package): plain `pytest`, as CI runs it, lacks the root

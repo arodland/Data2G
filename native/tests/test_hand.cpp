@@ -1,6 +1,7 @@
 // Hand burst round trips that need no Python. Parity with data2g/hand.py is
 // tests/test_native_hand.py's job.
 
+#include <algorithm>
 #include <cmath>
 #include <random>
 #include <utility>
@@ -58,5 +59,19 @@ int main() {
     const auto cheap = hand::decode_window(y, tag, channels, hand::SEARCH_SAMPLES, hand::ROUND_CHEAP);
     check::equal(cheap.size(), std::size_t{2}, "the cheap round finds them too");
     if (cheap.size() == 2) check::equal(cheap[0].payload, p, "the cheap round's payload");
+    if (!hand::FM) {  // WIDE: its own channel map and code, through the same decoder
+        check::equal(hand::channel_freq(3, hand::WIDE), 1680.0, "WIDE channel 3");
+        check::equal(hand::channels_within(500.0, hand::WIDE), 4, "500 Hz: 4 WIDE channels");
+        check::equal(hand::channels_within(2400.0, hand::WIDE), 20, "2400 Hz: all 20");
+        std::fill(y.begin(), y.end(), 0.0);
+        const auto x = hand::modulate(tag, hand::payload_bits(p), 19, hand::WIDE);
+        for (std::size_t i = 0; i < x.size(); ++i) y[static_cast<std::size_t>(hand::SEARCH_SAMPLES + late) + i] += x[i];
+        for (double& v : y) v += noise(rng);
+        const std::vector<int> ch{18, 19};
+        const auto w = hand::decode_window(y, tag, ch, hand::SEARCH_SAMPLES, hand::ROUND_FULL, hand::WIDE);
+        check::equal(w.size(), std::size_t{1}, "one WIDE Hand");
+        if (w.size() == 1) check::equal(w[0].payload, p, "its payload");
+        check::equal(hand::decode_window(y, tag, ch, hand::SEARCH_SAMPLES).size(), std::size_t{0}, "not a narrow one");
+    }
     return check::report("hand");
 }
