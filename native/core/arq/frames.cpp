@@ -345,6 +345,7 @@ Bytes pack_cq(const std::string& call, int cap) {
 
 std::pair<std::string, int> unpack_cq(ByteView body) {
     if (body.size() < 9) throw std::invalid_argument("CQ of " + std::to_string(body.size()) + " B");
+    if (body[8] > 2) throw std::invalid_argument("CQ: cap code " + std::to_string(body[8]));
     return {unpack_call(body.first(8)), body[8]};
 }
 
