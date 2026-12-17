@@ -1,6 +1,6 @@
 # Data2G User's Guide
 
-For Data2G 1.0.0-beta1.
+For Data2G 1.0.0-beta4.
 
 Data2G is a data modem for HF amateur radio. It turns the audio going in and out of your SSB transceiver into a reliable data link, so that other programs can chat, send email, or move files over the air. It is free, open source, and has no speed restrictions.
 
@@ -68,8 +68,8 @@ Downloads are on the [Releases page](https://github.com/arodland/Data2G/releases
 
 Download one of:
 
-- `data2g-1.0.0-beta1-windows-x64-setup.exe`: the installer. It installs to `C:\Program Files\Data2G`, adds a Start Menu entry, and can add a desktop shortcut. It needs administrator rights.
-- `data2g-1.0.0-beta1-windows-x64-portable.zip`: no installation. Unzip it anywhere and run `data2g-gui.exe`.
+- `data2g-1.0.0-beta4-windows-x64-setup.exe`: the installer. It installs to `C:\Program Files\Data2G`, adds a Start Menu entry, and can add a desktop shortcut. It needs administrator rights.
+- `data2g-1.0.0-beta4-windows-x64-portable.zip`: no installation. Unzip it anywhere and run `data2g-gui.exe`.
 
 The Start Menu entry opens the GUI. The other programs (`data2g-host.exe`, `data2g-web.exe`) are in the same folder and are run from a Command Prompt or PowerShell window.
 
@@ -77,8 +77,8 @@ The Start Menu entry opens the GUI. The other programs (`data2g-host.exe`, `data
 
 Download the `.dmg` for your Mac:
 
-- `data2g-1.0.0-beta1-macos-arm64.dmg` for Apple Silicon (M1 and later).
-- `data2g-1.0.0-beta1-macos-x86_64.dmg` for Intel Macs.
+- `data2g-1.0.0-beta4-macos-arm64.dmg` for Apple Silicon (M1 and later).
+- `data2g-1.0.0-beta4-macos-x86_64.dmg` for Intel Macs.
 
 Open it and drag Data2G to Applications. The first time Data2G opens the sound card, macOS asks for permission to use the microphone. Say yes: that is how Data2G hears your radio.
 
@@ -93,22 +93,22 @@ The command-line programs live inside the app bundle:
 
 Download the AppImage for your machine:
 
-- `data2g-1.0.0-beta1-linux-x86_64.AppImage` for Intel and AMD PCs.
-- `data2g-1.0.0-beta1-linux-aarch64.AppImage` for 64-bit ARM, including the Raspberry Pi 4 and 5.
-- `data2g-1.0.0-beta1-linux-armhf.AppImage` for 32-bit ARM: a Raspberry Pi running a 32-bit OS (section 10).
+- `data2g-1.0.0-beta4-linux-x86_64.AppImage` for Intel and AMD PCs.
+- `data2g-1.0.0-beta4-linux-aarch64.AppImage` for 64-bit ARM, including the Raspberry Pi 4 and 5.
+- `data2g-1.0.0-beta4-linux-armhf.AppImage` for 32-bit ARM: a Raspberry Pi running a 32-bit OS (section 10).
 
 Make it executable and run it:
 
 ```
-chmod +x data2g-1.0.0-beta1-linux-x86_64.AppImage
-./data2g-1.0.0-beta1-linux-x86_64.AppImage
+chmod +x data2g-1.0.0-beta4-linux-x86_64.AppImage
+./data2g-1.0.0-beta4-linux-x86_64.AppImage
 ```
 
 With no arguments the AppImage opens the GUI. Put `host` or `web` first to run one of the other front ends:
 
 ```
-./data2g-1.0.0-beta1-linux-x86_64.AppImage host --help
-./data2g-1.0.0-beta1-linux-x86_64.AppImage web
+./data2g-1.0.0-beta4-linux-x86_64.AppImage host --help
+./data2g-1.0.0-beta4-linux-x86_64.AppImage web
 ```
 
 There is also a `.tar.gz` for each architecture. Unpack it and run the `data2g` launcher inside, which takes the same `host` and `web` arguments.
@@ -155,7 +155,7 @@ Start it from the Start Menu, the Applications folder, or the AppImage. The firs
 
 ### The web UI
 
-![The web UI's Monitor tab during a contact](user-guide-img/web-monitor.png)
+![The web UI's Modem tab during a contact](user-guide-img/web-monitor.png)
 
 Start `data2g-web`. From a terminal, the first run asks you to choose a password. Then open `http://127.0.0.1:8400/` in a browser on the same machine and log in.
 
@@ -562,6 +562,7 @@ The web UI's Settings tab has the same fields on one page, under the same three 
 
 - **Callsign**: your station's callsign.
 - **Mid-burst BUSY**: detects ongoing Data2G transmissions whose start was missed, lights BUSY and holds KISS broadcasts. Leave on; turn it off if passband interference keeps BUSY stuck on.<!-- FM, unhide when it ships: It is off by default on FM, where it hasn't been tested yet. -->
+- **TX audio path**: used only by the FM build of Data2G. HF ignores it.
 - **CW ID**: adds a Morse ID (`DE` and your callsign, on 1500 Hz) to the normal ID bursts, or sends it in their place. The box beside it sets the speed, from 15 to 40 words per minute.
 
 ### Session
@@ -723,7 +724,7 @@ Listening is not the problem. On a Pi 4, searching for signals takes about half 
 For a Pi with no screen, run the web UI and do everything else from a browser:
 
 ```
-./data2g-1.0.0-beta1-linux-aarch64.AppImage web --web-listen 0.0.0.0
+./data2g-1.0.0-beta4-linux-aarch64.AppImage web --web-listen 0.0.0.0
 ```
 
 The first run asks for a password. Then open `http://<the Pi's address>:8400/` from another computer and set up the radio on the Settings tab. Once it is configured you can keep using the web UI, or switch to `host` for the lowest overhead.
