@@ -21,7 +21,7 @@
 
 namespace data2g::front {
 
-enum class Kind { ofdm, floor, mid };
+enum class Kind { ofdm, floor, mid, narrow };
 
 struct Hit {
     Kind kind;
@@ -65,8 +65,10 @@ std::pair<std::int64_t, double> refine(const cpm::Grid& g, std::span<const std::
 // Every front starting in [lo, hi) (hi < 0: len(x)) over both stages; per template the best within each front's
 // length. An OFDM front is refined, a floor one at the coarse placement. x must hold each front whole.
 // tracks: optional per-grid CoarseTracks for {&OFDM_GRID, &floor_grid()} (x the stream from sample x0).
+// narrow: the 200 Hz head's front instead of the others (a stream scans it narrow_tail() behind its newest sample).
 std::vector<Hit> scan(std::span<const double> x, std::int64_t lo = 0, std::int64_t hi = -1,
-                      const std::array<const cpm::CoarseTrack*, 2>* tracks = nullptr, std::int64_t x0 = 0);
+                      const std::array<const cpm::CoarseTrack*, 2>* tracks = nullptr, std::int64_t x0 = 0,
+                      bool narrow = false);
 
 struct FloorHeader {
     int mode = 0;    // FLOOR_MODES index, or MODE_CONNECT
@@ -91,6 +93,30 @@ struct HeadRead {
 // score (FLOOR_LLR, PRIME_THR).
 HeadRead read_floor_head(std::span<const double> x, std::optional<std::int64_t> s1, std::optional<std::int64_t> s2,
                          double cfo);
+
+// The 200 Hz head (#508): NARROW, then FloorHeader's word on NARROW_HDR_SYMS symbols of the same NARROW_M tones
+// (the sum of the word's set bits' NARROW_GEN rows, mod NARROW_M), sent NARROW_OFFSET_HZ above the grid's tones.
+// Every mode under it is reserved.
+std::array<std::uint8_t, NARROW_HDR_SYMS> narrow_header_tones(const FloorHeader& h);
+std::vector<std::uint8_t> narrow_head_symbols(const FloorHeader& h);
+int narrow_head_samples();
+int narrow_tail();
+struct NarrowRead {
+    FloorHeader header;    // the best word's, known() or not
+    double score, margin;  // its tone LLRs, front and header; and less the next word's
+};
+// read_floor_head for a 200 Hz head at s (cfo floor_grid()'s).
+NarrowRead read_narrow_head(std::span<const double> x, std::int64_t s, double cfo);
+struct NarrowHead {
+    FloorHeader header;
+    std::int64_t head;  // its first sample
+    double cfo;         // the sender's: the hit's, on floor_grid(), less NARROW_OFFSET_HZ
+    double score;       // the front's and the header's tone LLRs
+};
+// A NARROW hit's head, or nullopt: x doesn't hold it whole, or it reads under NARROW_LLR or NARROW_MARGIN.
+// Read as fit_floor_head.
+std::optional<NarrowHead> narrow_head(std::span<const double> x, const Hit& hit);
+
 // spec: a FLOOR_MODES name (or connect_hash's CONNECT_GRIDS grid's spec).
 FloorHeader floor_header_for(const cpm::Spec& spec, int n_data, bool dup, std::optional<int> connect_hash = {});
 // FLOOR then the header (the head); FLOOR_MID then the header (a dup burst's second copy).

@@ -519,16 +519,16 @@ def to_tones(g: Grid, bits: np.ndarray) -> np.ndarray:
     return _gray(g.m)[idx]
 
 
-def tones(g: Grid, sym: np.ndarray, glide: float = 0.0) -> np.ndarray:
+def tones(g: Grid, sym: np.ndarray, glide: float = 0.0, offset_hz: float = 0.0) -> np.ndarray:
     """Tone indices -> constant-envelope audio (unit RMS), phase continuous;
-    `glide`: TxFilter.glide."""
+    `glide`: TxFilter.glide; `offset_hz`: every tone that much higher."""
     T = g.T
     a = np.repeat(sym.astype(float), T)
     n = int(glide * T)
     if n > 1:
         w = np.hanning(n + 2)[1:-1]
         a = np.convolve(np.pad(a, n, mode="edge"), w / w.sum(), mode="same")[n:-n]
-    x = np.sqrt(2) * np.cos(2 * np.pi * np.cumsum(g.f0 + a * g.rate) / FS)
+    x = np.sqrt(2) * np.cos(2 * np.pi * np.cumsum(g.f0 + offset_hz + a * g.rate) / FS)
     n_ramp = int(RAMP_S * FS)
     ramp = (1 - np.cos(np.pi * (np.arange(n_ramp) + 0.5) / n_ramp)) / 2
     x[:n_ramp] *= ramp

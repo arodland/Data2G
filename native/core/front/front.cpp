@@ -31,7 +31,8 @@ struct Template {
     double thr;
 };
 
-std::vector<Template> templates() {
+std::vector<Template> templates(bool narrow) {
+    if (narrow) return {{Kind::narrow, 0, &floor_grid(), NARROW, THRESHOLD_NARROW}};
     std::vector<Template> t;
     for (std::size_t i = 0; i < FAMILY.size(); ++i)
         t.push_back({Kind::ofdm, static_cast<int>(i), &OFDM_GRID, FAMILY[i], THRESHOLD_OFDM});
@@ -133,18 +134,22 @@ std::pair<std::int64_t, double> refine(const cpm::Grid& g, std::span<const std::
 }
 
 std::vector<Hit> scan(std::span<const double> x, std::int64_t lo, std::int64_t hi,
-                      const std::array<const cpm::CoarseTrack*, 2>* tracks, std::int64_t x0) {
+                      const std::array<const cpm::CoarseTrack*, 2>* tracks, std::int64_t x0, bool narrow) {
     const std::int64_t len = static_cast<std::int64_t>(x.size());
     if (hi < 0) hi = len;
     std::vector<Hit> out;
-    const auto tpl = templates();
+    const auto tpl = templates(narrow);
     const cpm::Grid* const grids[2] = {&OFDM_GRID, &floor_grid()};
     for (int gi = 0; gi < 2; ++gi) {
         const cpm::Grid* g = grids[gi];
+        std::size_t longest = 0;  // its templates' rows
+        for (const auto& t : tpl)
+            if (t.g == g) longest = std::max(longest, t.pat.size());
+        if (!longest) continue;
         const int extra = static_cast<int>(std::ceil(REACH_HZ / g->rate)), T = g->T;
         const std::size_t nb = static_cast<std::size_t>(g->m + 2 * extra);
         const std::int64_t a = std::max<std::int64_t>(0, lo - T);
-        const std::int64_t b = std::min(len, hi + (FRONT_LEN + 1) * static_cast<std::int64_t>(T));
+        const std::int64_t b = std::min(len, hi + static_cast<std::int64_t>(longest + 1) * T);
         std::vector<std::pair<std::int64_t, Mat<double>>> rows;  // per timing phase: its offset in seg, coarse_rows
         if (tracks && (*tracks)[static_cast<std::size_t>(gi)] && ((x0 + a) % (T / 4)) == 0) {
             rows = (*tracks)[static_cast<std::size_t>(gi)]->rows(x0 + a, x0 + b);
@@ -198,7 +203,7 @@ std::vector<Hit> scan(std::span<const double> x, std::int64_t lo, std::int64_t h
                 taken.push_back(s0);
                 const double v = lam(*g, t.pat, x, s0, f);
                 if (t.kind != Kind::ofdm) {  // its head's read decides and refines (floor_lock): noise makes many
-                    if (v > FLOOR_LAMBDA_THR) out.push_back({t.kind, t.index, s0, f, score, v});
+                    if (v > (t.kind == Kind::narrow ? NARROW_LAMBDA_THR : FLOOR_LAMBDA_THR) * n / 16) out.push_back({t.kind, t.index, s0, f, score, v});
                 } else if (v > LAMBDA_THR * n / 16) {
                     const auto [s, fr] = refine(*g, t.pat, x, s0, f);
                     out.push_back({t.kind, t.index, s, fr, score, v});
@@ -251,13 +256,16 @@ const std::vector<Tones>& words() {
     return t;
 }
 
-// A word's tone LLRs from row `row0` of L, summed in numpy's pairwise order for 24 terms (8 accumulators of 3,
-// then a tree), as Python's sum over _words
-double word_sum(const Mat<double>& L, const Tones& t, std::size_t row0) {
-    static_assert(FLOOR_HDR_SYMS == 24);
+// A word's tone LLRs from row `row0` of L, summed in numpy's pairwise order (8 accumulators, then a tree), as
+// Python's sum over _words
+template <std::size_t N>
+double word_sum(const Mat<double>& L, const std::array<std::uint8_t, N>& t, std::size_t row0) {
+    static_assert(N % 8 == 0 && N <= 128);  // (past 128 terms numpy splits the sum)
     double r[8];
-    for (std::size_t k = 0; k < 8; ++k)
-        r[k] = L[row0 + k][t[k]] + L[row0 + k + 8][t[k + 8]] + L[row0 + k + 16][t[k + 16]];
+    for (std::size_t k = 0; k < 8; ++k) {
+        r[k] = L[row0 + k][t[k]];
+        for (std::size_t j = k + 8; j < N; j += 8) r[k] += L[row0 + j][t[j]];
+    }
     return ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
 }
 
@@ -300,6 +308,59 @@ HeadRead read_floor_head(std::span<const double> x, std::optional<std::int64_t> 
         if (L2) w += f2 + word_sum(*L2, t[static_cast<std::size_t>(i)], FRONT_LEN);
         return w;
     });
+}
+
+// --- the 200 Hz head (#508) ---
+
+std::array<std::uint8_t, NARROW_HDR_SYMS> narrow_header_tones(const FloorHeader& h) {
+    const int w = (h.value() << HDR_CRC) | crc8(h.value());
+    std::array<std::uint8_t, NARROW_HDR_SYMS> v{};
+    for (std::size_t j = 0; j < v.size(); ++j) {
+        int sum = 0;
+        for (int i = 0; i < K; ++i)
+            if ((w >> (K - 1 - i)) & 1) sum += NARROW_GEN[static_cast<std::size_t>(i)][j];
+        v[j] = static_cast<std::uint8_t>(NARROW_LO + sum % NARROW_M);
+    }
+    return v;
+}
+
+std::vector<std::uint8_t> narrow_head_symbols(const FloorHeader& h) {
+    std::vector<std::uint8_t> s(NARROW.begin(), NARROW.end());
+    const auto t = narrow_header_tones(h);
+    s.insert(s.end(), t.begin(), t.end());
+    return s;
+}
+
+int narrow_head_samples() { return (static_cast<int>(NARROW.size()) + NARROW_HDR_SYMS) * floor_grid().T; }
+int narrow_tail() { return (static_cast<int>(NARROW.size()) + 1) * floor_grid().T; }
+
+NarrowRead read_narrow_head(std::span<const double> x, std::int64_t s, double cfo) {
+    static const auto words = [] {  // front._narrow_words
+        std::vector<std::array<std::uint8_t, NARROW_HDR_SYMS>> v(N_WORDS);
+        for (int i = 0; i < N_WORDS; ++i) v[static_cast<std::size_t>(i)] = narrow_header_tones(FloorHeader::of(i));
+        return v;
+    }();
+    const cpm::Grid& g = floor_grid();
+    const Mat<double> L = cpm::tone_llr(g, cpm::energies(g, x, s, static_cast<int>(NARROW.size()) + NARROW_HDR_SYMS, cfo));
+    const double f = picked_sum(L, NARROW);
+    int best = 0;
+    double sc = -std::numeric_limits<double>::infinity(), next = sc;
+    for (int i = 0; i < N_WORDS; ++i) {
+        const double v = f + word_sum(L, words[static_cast<std::size_t>(i)], NARROW.size());
+        if (v > sc) next = sc, sc = v, best = i;
+        else if (v > next) next = v;
+    }
+    return {FloorHeader::of(best), sc, sc - next};
+}
+
+std::optional<NarrowHead> narrow_head(std::span<const double> x, const Hit& hit) {
+    if (hit.start < 0 || hit.start + narrow_head_samples() > static_cast<std::int64_t>(x.size())) return std::nullopt;
+    const auto r = read_narrow_head(x, hit.start, hit.cfo);
+    if (r.score < NARROW_COARSE_LLR) return std::nullopt;
+    const auto [s, f] = refine(floor_grid(), narrow_head_symbols(r.header), x, hit.start, hit.cfo);
+    const auto q = read_narrow_head(x, s, f);
+    if (q.score < NARROW_LLR || q.margin < NARROW_MARGIN) return std::nullopt;
+    return NarrowHead{q.header, s, f - NARROW_OFFSET_HZ, q.score};
 }
 
 FloorHeader floor_header_for(const cpm::Spec& spec, int n_data, bool dup, std::optional<int> connect_hash) {
@@ -391,7 +452,7 @@ HeadFit fit_floor_head(std::span<const double> x, std::int64_t s0, double cfo, b
 }
 
 std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, double gate, double margin) {
-    if (hit.kind == Kind::ofdm) throw std::invalid_argument("floor_lock: not a floor hit");
+    if (hit.kind != Kind::floor && hit.kind != Kind::mid) throw std::invalid_argument("floor_lock: not a floor hit");
     const bool own = hit.kind == Kind::floor;
     bool both = !own;  // the header read from copies 1 and 2 combined
     std::int64_t s0 = own ? hit.start : hit.start - FLOOR_MID_AT;

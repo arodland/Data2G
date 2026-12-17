@@ -78,7 +78,7 @@ double burst_seconds(const Spec& s, int n_cw, bool dup = false);
 
 std::vector<int> to_tones(const Grid& g, std::span<const std::uint8_t> bits);
 // glide: the frequency trajectory smoothed over this fraction of a symbol (CpmTxFilter).
-std::vector<double> tones(const Grid& g, std::span<const int> sym, double glide = 0.0);
+std::vector<double> tones(const Grid& g, std::span<const int> sym, double glide = 0.0, double offset_hz = 0.0);
 // Every slot's coded bits (control first, twice if dup) -> audio before the
 // TX bandpass, with the bandwidth cap's glide (tx_filter).
 std::vector<double> modulate(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded, bool dup, int cap = 0,
