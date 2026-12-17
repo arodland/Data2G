@@ -82,7 +82,12 @@ input[type=range] { flex: 1; min-width: 120px; }
 .menu { position: fixed; z-index: 10; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 0; min-width: 140px; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
 .menu .title { color: var(--dim); font-size: 12px; padding: 4px 12px; }
 .menu button { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--text); font: inherit; padding: 4px 12px 4px 28px; cursor: pointer; position: relative; }
-.menu button:hover, .menu button:focus { background: var(--line); outline: none; }
+.menu button:hover, .menu button:focus { background: var(--line); }
+.menu button[aria-disabled=true] { color: var(--dim); cursor: default; }
+.menu .sep { border-top: 1px solid var(--line); margin: 4px 0; }
+/* every focused control shows it (docs/ui-guidelines.md section 3): the accent, 3:1 or more on both schemes */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.wf:focus-visible { outline-offset: -2px; }
 .menu button[aria-checked=true]::before { content: "\2713"; position: absolute; left: 10px; }
 .dirty { outline: 1px solid var(--busy); }
 .savebar { position: sticky; bottom: 0; display: flex; gap: 8px; align-items: center; padding: 10px 0; background: var(--bg); }
@@ -94,9 +99,9 @@ input[type=range] { flex: 1; min-width: 120px; }
 <div style="background:#c00000;color:#fff;font-weight:bold;text-align:center;padding:4px">DEVELOPMENT RELEASE</div>
 <header>
   <h1>Data2G</h1>
-  <nav role="tablist">
-    <button role="tab" aria-selected="true" data-tab="monitor">Modem</button>
-    <button role="tab" aria-selected="false" data-tab="settings">Settings</button>
+  <nav role="tablist" aria-label="Pages">
+    <button role="tab" id="tab-btn-monitor" aria-controls="tab-monitor" aria-selected="true" data-tab="monitor">Modem</button>
+    <button role="tab" id="tab-btn-settings" aria-controls="tab-settings" aria-selected="false" tabindex="-1" data-tab="settings">Settings</button>
   </nav>
   <span id="station">-</span>
   <span id="conn"></span>
@@ -104,10 +109,11 @@ input[type=range] { flex: 1; min-width: 120px; }
 </header>
 
 <main>
-<section id="tab-monitor">
+<section id="tab-monitor" role="tabpanel" aria-labelledby="tab-btn-monitor">
   <div class="panel">
     <div class="scope">
-      <div class="wf" title="Right-click: waterfall speed. Click CLIP to clear it"><canvas id="wf" width="512" height="240"></canvas><canvas id="wf-over"></canvas></div>
+      <div class="wf" id="wf-box" tabindex="0" role="img" aria-label="Waterfall" aria-haspopup="menu" aria-keyshortcuts="Shift+F10"
+           title="Right-click, or Shift+F10: waterfall speed and Clear CLIP. Click CLIP to clear it"><canvas id="wf" width="512" height="240" aria-hidden="true"></canvas><canvas id="wf-over" aria-hidden="true"></canvas></div>
       <canvas id="cons"></canvas>
     </div>
     <div class="grid" style="margin-top:10px">
@@ -140,15 +146,17 @@ input[type=range] { flex: 1; min-width: 120px; }
   </div>
 </section>
 
-<div class="menu" id="fps-menu" role="menu" aria-label="Waterfall speed" hidden>
-  <div class="title">Waterfall speed</div>
-  <button role="menuitemradio" data-fps="1">1 fps</button>
-  <button role="menuitemradio" data-fps="2">2 fps</button>
-  <button role="menuitemradio" data-fps="5">5 fps</button>
-  <button role="menuitemradio" data-fps="10">10 fps</button>
+<div class="menu" id="fps-menu" role="menu" aria-label="Waterfall" hidden>
+  <div class="title" role="presentation">Waterfall speed</div>
+  <button role="menuitemradio" tabindex="-1" data-fps="1">1 fps</button>
+  <button role="menuitemradio" tabindex="-1" data-fps="2">2 fps</button>
+  <button role="menuitemradio" tabindex="-1" data-fps="5">5 fps</button>
+  <button role="menuitemradio" tabindex="-1" data-fps="10">10 fps</button>
+  <div class="sep" role="separator"></div>
+  <button role="menuitem" tabindex="-1" id="clear-clip">Clear CLIP</button>
 </div>
 
-<section id="tab-settings" hidden>
+<section id="tab-settings" role="tabpanel" aria-labelledby="tab-btn-settings" hidden>
   <form id="settings" autocomplete="off">
   <!-- docs/ui-guidelines.md section 5: three parts from the air inward, as
        data2g-gui's tabs (Station, Radio, Computer), here on one page. -->
@@ -258,17 +266,29 @@ input[type=range] { flex: 1; min-width: 120px; }
 "use strict";
 const $ = id => document.getElementById(id);
 
-// ---- tabs
-for (const b of document.querySelectorAll("nav button")) {
-  b.onclick = () => {
-    for (const o of document.querySelectorAll("nav button")) {
-      const on = o === b;
-      o.setAttribute("aria-selected", on);
-      $("tab-" + o.dataset.tab).hidden = !on;
-    }
-    if (b.dataset.tab === "settings" && !dirty.size) loadSettings();
-    if (b.dataset.tab === "monitor") resizeScope();
-    try { localStorage.setItem("data2g-tab", b.dataset.tab); } catch (e) {}
+// ---- tabs: the WAI-ARIA tabs pattern (arrow keys, Home and End move and
+// select; only the selected tab is in the Tab order)
+const tabButtons = [...document.querySelectorAll("nav [role=tab]")];
+function selectTab(b) {
+  for (const o of tabButtons) {
+    const on = o === b;
+    o.setAttribute("aria-selected", on);
+    o.tabIndex = on ? 0 : -1;
+    $("tab-" + o.dataset.tab).hidden = !on;
+  }
+  if (b.dataset.tab === "settings" && !dirty.size) loadSettings();
+  if (b.dataset.tab === "monitor") resizeScope();
+  try { localStorage.setItem("data2g-tab", b.dataset.tab); } catch (e) {}
+}
+for (const b of tabButtons) {
+  b.onclick = () => selectTab(b);
+  b.onkeydown = e => {
+    const i = tabButtons.indexOf(b), n = tabButtons.length;
+    const to = {ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1}[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    tabButtons[to].focus();
+    selectTab(tabButtons[to]);
   };
 }
 
@@ -356,28 +376,62 @@ function drawOverlay() {
 // a phone on a slow link may want less than the desk.
 let fps = 10;
 try { fps = Number(localStorage.getItem("data2g-fps")) || 10; } catch (e) {}
-const fpsMenu = $("fps-menu");
-function closeFpsMenu() { fpsMenu.hidden = true; }
-over.oncontextmenu = e => {
-  e.preventDefault();
-  for (const b of fpsMenu.querySelectorAll("button")) b.setAttribute("aria-checked", Number(b.dataset.fps) === fps);
+// The menu (WAI-ARIA menu pattern): a right-click, or Shift+F10 or the menu
+// key with the waterfall focused; arrows, Home and End move, Escape or Tab
+// closes, and focus goes back to the waterfall.
+const fpsMenu = $("fps-menu"), wfBox = $("wf-box");
+const menuItems = () => [...fpsMenu.querySelectorAll("[role^=menuitem]")];
+function closeFpsMenu(refocus) {
+  if (fpsMenu.hidden) return;
+  fpsMenu.hidden = true;
+  wfBox.removeAttribute("aria-expanded");
+  if (refocus) wfBox.focus();
+}
+function openFpsMenu(x, y) {
+  for (const b of fpsMenu.querySelectorAll("[data-fps]")) b.setAttribute("aria-checked", Number(b.dataset.fps) === fps);
+  $("clear-clip").setAttribute("aria-disabled", !clipLatched);
   fpsMenu.hidden = false;
-  fpsMenu.style.left = Math.min(e.clientX, innerWidth - fpsMenu.offsetWidth - 4) + "px";
-  fpsMenu.style.top = Math.min(e.clientY, innerHeight - fpsMenu.offsetHeight - 4) + "px";
-  fpsMenu.querySelector("[aria-checked=true]")?.focus();
+  wfBox.setAttribute("aria-expanded", "true");
+  fpsMenu.style.left = Math.max(4, Math.min(x, innerWidth - fpsMenu.offsetWidth - 4)) + "px";
+  fpsMenu.style.top = Math.max(4, Math.min(y, innerHeight - fpsMenu.offsetHeight - 4)) + "px";
+  (fpsMenu.querySelector("[aria-checked=true]") || menuItems()[0]).focus();
+}
+function clearClip() { clipLatched = false; drawOverlay(); }
+wfBox.oncontextmenu = e => {
+  e.preventDefault();
+  if (e.clientX || e.clientY) { openFpsMenu(e.clientX, e.clientY); return; }
+  const r = wfBox.getBoundingClientRect();  // from the keyboard: at the waterfall's corner
+  openFpsMenu(r.left + 8, r.top + 8);
+};
+wfBox.onkeydown = e => {
+  if (e.key !== "ContextMenu" && !(e.key === "F10" && e.shiftKey)) return;
+  e.preventDefault();  // and no second, native contextmenu
+  const r = wfBox.getBoundingClientRect();
+  openFpsMenu(r.left + 8, r.top + 8);
 };
 fpsMenu.onclick = e => {
-  const f = Number(e.target.dataset?.fps);
-  if (!f) return;
-  fps = f;
-  try { localStorage.setItem("data2g-fps", f); } catch (err) {}
-  send({cmd: "fps", fps: f});
-  closeFpsMenu();
+  const item = e.target.closest("[role^=menuitem]");
+  if (!item) return;
+  if (item.id === "clear-clip") {
+    if (item.getAttribute("aria-disabled") === "true") return;
+    clearClip();
+  } else {
+    fps = Number(item.dataset.fps);
+    try { localStorage.setItem("data2g-fps", fps); } catch (err) {}
+    send({cmd: "fps", fps});
+  }
+  closeFpsMenu(true);
 };
-addEventListener("mousedown", e => { if (!fpsMenu.contains(e.target)) closeFpsMenu(); });
-addEventListener("keydown", e => { if (e.key === "Escape") closeFpsMenu(); });
-addEventListener("blur", closeFpsMenu);
-over.onclick = e => { if (clipLatched && e.offsetX >= over.clientWidth - 30) { clipLatched = false; drawOverlay(); } };
+fpsMenu.onkeydown = e => {
+  const items = menuItems(), i = items.indexOf(document.activeElement), n = items.length;
+  const to = {ArrowDown: (i + 1) % n, ArrowUp: (i + n - 1) % n, Home: 0, End: n - 1}[e.key];
+  if (to !== undefined) { e.preventDefault(); items[to].focus(); }
+  else if (e.key === "Escape") { e.preventDefault(); closeFpsMenu(true); }
+  else if (e.key === "Tab") closeFpsMenu(false);
+};
+addEventListener("mousedown", e => { if (!fpsMenu.contains(e.target)) closeFpsMenu(false); });
+addEventListener("blur", () => closeFpsMenu(false));
+over.onclick = e => { if (clipLatched && e.offsetX >= over.clientWidth - 30) clearClip(); };
 
 // ---- constellation (gui/constellation.cpp)
 const cons = $("cons"), cx = cons.getContext("2d");
@@ -645,7 +699,7 @@ $("cm108-refresh").onclick = async () => {  // re-list, keeping the choice (mark
 $("logout").onclick = async () => { await post("/api/logout", {}); location.reload(); };
 
 // ---- start
-try { const t = localStorage.getItem("data2g-tab"); if (t) document.querySelector(`nav [data-tab=${t}]`)?.click(); } catch (e) {}
+try { const t = localStorage.getItem("data2g-tab"), b = t && document.querySelector(`nav [data-tab=${t}]`); if (b) selectTab(b); } catch (e) {}
 resizeScope();
 connect();
 </script>
