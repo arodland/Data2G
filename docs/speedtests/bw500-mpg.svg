@@ -62,9 +62,9 @@
 <circle cx="584.0" cy="101.8" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
 <circle cx="660.0" cy="98.6" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
 <circle cx="736.0" cy="96.3" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<path d="M52.0,290.3L128.0,224.4L204.0,175.9L280.0,145.7L356.0,125.7L432.0,109.1L508.0,93.9L584.0,77.9L660.0,74.9L736.0,74.9" fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="52.0" cy="290.3" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="128.0" cy="224.4" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<path d="M52.0,292.2L128.0,225.5L204.0,175.9L280.0,145.7L356.0,125.7L432.0,109.1L508.0,93.9L584.0,77.9L660.0,74.9L736.0,74.9" fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="52.0" cy="292.2" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="128.0" cy="225.5" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
 <circle cx="204.0" cy="175.9" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
 <circle cx="280.0" cy="145.7" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
 <circle cx="356.0" cy="125.7" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
