@@ -210,8 +210,7 @@ ColumnLayout {
         Hint {
             text: pane.rig.error
             visible: text !== ""
-            color: "#c62828"
-            opacity: 1
+            color: Colors.error
         }
     }
     // ---- the radio picker: a search box over Hamlib's several hundred rigs

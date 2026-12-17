@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
 import Data2G
 
@@ -19,6 +20,20 @@ ApplicationWindow {
     }
     RigSettings { id: rigSettings }
 
+    component Lamp: Label {
+        property bool lit
+        property color litColor
+        font.bold: true
+        horizontalAlignment: Text.AlignHCenter
+        leftPadding: 8; rightPadding: 8; topPadding: 2; bottomPadding: 2
+        color: lit ? "black" : Colors.lampOff
+        background: Rectangle {
+            radius: 3
+            color: parent.lit ? parent.litColor : "transparent"
+            border.color: parent.lit ? parent.litColor : Colors.lampOff
+        }
+    }
+
     // Back while the modem runs sends the app to the background: ending the
     // activity would end the process, and the modem with it. Stopped, Back
     // leaves as Android users expect.
@@ -30,8 +45,17 @@ ApplicationWindow {
     }
 
     // Edge-to-edge (targetSdk 35+): inset from the system bars ourselves.
+    // A neutral surface in both themes, as the web UI's header: Material's own
+    // toolbar colour (indigo, pale lavender in dark) put the grey of an unlit
+    // lamp at 1.4:1 and the dark theme's white title at 2:1.
     header: ToolBar {
         topPadding: SafeArea.margins.top
+        Material.foreground: Colors.dark ? "#e4e6ea" : "#1c1f24"
+        background: Rectangle {
+            implicitHeight: 48  // Material's toolbar height
+            color: Colors.dark ? "#1f2228" : "#ffffff"
+            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Colors.dark ? "#343841" : "#d5d8de" }
+        }
         contentItem: RowLayout {
             Label {
                 text: "Data2G TNC"
@@ -40,12 +64,10 @@ ApplicationWindow {
                 Layout.leftMargin: 12
             }
             Item { Layout.fillWidth: true }
-            Label {
-                text: tnc.ptt ? "TX" : tnc.busy ? "BUSY" : ""
-                color: tnc.ptt ? "#c62828" : "#e6a01e"
-                font.bold: true
-                Layout.rightMargin: 12
-            }
+            // The lamps, as the other front ends': always there, lit with black
+            // text on their colour, unlit grey (docs/ui-guidelines.md section 5).
+            Lamp { text: "BUSY"; lit: tnc.busy; litColor: Colors.busy }
+            Lamp { text: "TX"; lit: tnc.ptt; litColor: Colors.tx; Layout.rightMargin: 12 }
         }
     }
 
@@ -103,7 +125,7 @@ ApplicationWindow {
                 Layout.rightMargin: 12
                 text: tnc.counters
                 visible: text !== ""
-                color: "#c62828"
+                color: Colors.error
                 font.pixelSize: 11
                 wrapMode: Text.Wrap
             }
@@ -132,8 +154,8 @@ ApplicationWindow {
                     font.family: "monospace"
                     font.pixelSize: 11
                     wrapMode: Text.WrapAnywhere
-                    color: line.indexOf(" ERROR: ") >= 0 ? "#c62828"
-                         : line.indexOf(" WARNING: ") >= 0 ? "#ef6c00" : palette.text
+                    color: line.indexOf(" ERROR: ") >= 0 ? Colors.error
+                         : line.indexOf(" WARNING: ") >= 0 ? Colors.busyText : Material.foreground  // palette.text stays dark in the dark theme
                 }
 
                 // Follow new lines while at the bottom. Decided by where the user left
@@ -175,7 +197,7 @@ ApplicationWindow {
                     text: "Changes take effect the next time the modem starts."
                     visible: tnc.running
                     wrapMode: Text.Wrap
-                    color: "#ef6c00"
+                    color: Colors.busyText
                 }
 
                 Label { text: "Station"; font.bold: true; Layout.topMargin: 8 }
