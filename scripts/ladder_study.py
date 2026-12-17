@@ -42,6 +42,13 @@ import outcome_data as O  # noqa: E402
 
 CHANNELS = ("awgn", "mpg", "mpp", "mpd")
 TRIALS = {0.1: 200, 0.01: 400}  # per SNR point: fail <= FAIL of these
+# fading channels: this many times as many. An MPG trial is about one static fade, so 200 of them left a 10%
+# point about +-1 dB from the fade draws alone (n10-qpsk-r3/4: 16 fails at 9.5 dB, 10 at 11 dB)
+FADING_TRIALS = 4
+# every trial's fade is drawn over this long (hfchannel.fading window_s), longer than any trial's audio (lead
+# <= 1 s, a CPM data burst <= policy.CPM_MAX_S 24 s, 0.5 s tail), so the taps at a given time depend only on
+# the seed: a change of burst length moves the burst within the same fade instead of redrawing it
+FADING_WINDOW_S = 32.0
 
 
 def trial(args):
@@ -59,7 +66,8 @@ def trial(args):
         b.front = True
     x = np.concatenate([np.zeros(lead), tx, np.zeros(FS // 2)])
     y = hfchannel.apply_channel(x, snr_db=snr, freq_offset_hz=float(rng.uniform(-50, 50)), ppm=10,
-                                fading_preset=None if chan == "awgn" else chan, seed=seed)
+                                fading_preset=None if chan == "awgn" else chan, seed=seed,
+                                fading_window_s=FADING_WINDOW_S)
     try:
         r = receive_any(y, lead=FS)
     except Exception:  # noqa: BLE001 (a header read past the audio: a miss)
@@ -71,7 +79,7 @@ def trial(args):
 
 
 def passes(pool, name, chan, snr, fail, seed0=0):
-    n_max = TRIALS[fail]
+    n_max = TRIALS[fail] * (1 if chan == "awgn" else FADING_TRIALS)
     fails = n = 0
     while n < n_max:
         r = pool.map(trial, [(name, chan, snr, seed0 + n + j) for j in range(100)])
