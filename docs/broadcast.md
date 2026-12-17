@@ -212,6 +212,8 @@ and reads any codeword. A mask only decides whose CRC check passes.
   - Noise, carriers, CW, Hands and non-FSK interference don't hold it
     (`scripts/presence_study.py`). The hold ends about 2-3 s after the burst does.
   - It is bounded by `--kiss-busy-limit` (60 s) like any BUSY.
+  - A head of a newer station's mode that states how long to stay off the channel holds them too, to the end it
+    states (at most 120 s) and past that limit (docs/universal-front.md section 6).
   - The host reports it as BUSY too, with nothing locked, so VARA clients wait as well.
 - **One PTT for the queue:** nothing is heard between queued bursts, so they all go
   back to back on one key-up, and every frame's ack comes when the last has gone.

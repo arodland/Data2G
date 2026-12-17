@@ -107,6 +107,50 @@ def test_streaming_receiver_reads_a_narrow_head_and_the_burst_after_it():
         assert rx.narrow_head is None
 
 
+def test_the_hold_rule():
+    """On-air format, frozen with 1.0 (#507): which headers ask for the channel, and for how long."""
+    assert len(front.HOLD_S) == 64 and front.HOLD_S[0] == 0.5 and front.HOLD_S[63] == pytest.approx(120.0)
+    assert all(1.08 < b / a < 1.10 for a, b in zip(front.HOLD_S, front.HOLD_S[1:]))
+    H = front.FloorHeader
+    for narrow in (False, True):
+        assert front.hold_s(H(9, 15, True, reserved=1), narrow) == front.HOLD_S[63]
+        assert front.hold_s(H(13, 1, False), narrow) == front.HOLD_S[4]
+        assert front.hold_s(H(0, 0, False, version=1), narrow) == front.HOLD_S[0]  # any mode under versions 1 and 2
+        assert front.hold_s(H(15, 2, False, version=2, reserved=1), narrow) == front.HOLD_S[9]
+        assert front.hold_s(H(9, 15, True, version=3), narrow) is None  # the escape
+    for h in (H(1, 3, True), H(8, 15, False), H(1, 0, False, reserved=1), H(14, 0, True), H(15, 5, False)):
+        assert front.hold_s(h) is None  # modes 1.0 knows (whatever the rest says), #504's and CONNECT
+        assert front.hold_s(h, narrow=True) is not None  # no mode is known under a 200 Hz head
+    for s in (0.5, 2.24, 70.0, 120.0):
+        h = front.hold_header(11, s, version=1)
+        assert (h.mode, h.version) == (11, 1) and s <= front.hold_s(h) < max(0.51, s * 1.1)
+
+
+def test_unknown_head_reads_only_heads_this_version_does_not_send():
+    g = front.FLOOR_GRID
+    for h in (front.FloorHeader(9, 11, True), front.FloorHeader(3, 2, False, version=2), front.FloorHeader(1, 12, False)):
+        y = _air(front.tones_audio(g, front.floor_head_symbols(h), 1.0), -8.0, 22.0, 31)
+        hit = next(k for k in front.scan(y) if k.kind == "floor")
+        u = front.unknown_head(y, hit)
+        assert u["header"] == h and abs(u["head"] - LEAD) <= g.T // 8 and front.floor_lock(y, hit) is None
+    y = _air(front.tones_audio(g, front.floor_head_symbols(front.FloorHeader(1, 3, False)), 1.0), -8.0, 22.0, 31)
+    assert all(front.unknown_head(y, k) is None for k in front.scan(y))
+
+
+def test_a_front_with_no_header_behind_it_states_no_hold():
+    """A pre-1.0 burst's, or one whose header faded: the front alone scores enough for a head, and the best word is
+    any of 4096, half of which would hold the channel."""
+    g = front.FLOOR_GRID
+    read = 0
+    for seed in range(40):
+        y = np.concatenate([np.zeros(LEAD), front.tones_audio(g, front.FLOOR, 1.0), np.zeros(2 * FS)])
+        y = hfchannel.awgn(y, 0.0, seed=seed, s_power=1.0)
+        for k in front.scan(y, 0, LEAD + FS):
+            assert front.unknown_head(y, k) is None
+            read += k.kind == "floor" and front._floor_scores(y, k.start, None, k.cfo).max() > front.FLOOR_LLR
+    assert read >= 5  # (heads, but for the margin)
+
+
 def test_floor_header_bits_round_trip():
     for h in (front.FloorHeader(0, 0, False), front.FloorHeader(8, 8, True), front.FloorHeader(15, 0b1011, False)):
         assert front.FloorHeader.from_bits(h.bits()) == h

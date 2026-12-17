@@ -22,10 +22,6 @@ py::dict hit_dict(const front::Hit& h) {
                     py::arg("lam") = h.lam);
 }
 
-py::object header_obj(const std::optional<front::FloorHeader>& h) {
-    if (!h) return py::none();
-    return py::make_tuple(h->mode, h->n_data, h->dup, h->version, h->reserved);
-}
 
 front::Hit hit_of(const py::dict& d) {
     const auto k = d["kind"].cast<std::string>();
@@ -51,6 +47,11 @@ front::FloorHeader header_of(int mode, int n_data, bool dup, int version, int re
     return {mode, n_data, dup, version, reserved};
 }
 }  // namespace
+
+py::object header_obj(const std::optional<front::FloorHeader>& h) {
+    if (!h) return py::none();
+    return py::make_tuple(h->mode, h->n_data, h->dup, h->version, h->reserved);
+}
 
 py::object narrow_obj(const std::optional<front::NarrowHead>& h) {
     if (!h) return py::none();
@@ -92,6 +93,12 @@ void bind_front(py::module_& m) {
     });
     f.def("narrow_head", [](const In<double>& x, const py::dict& hit) {
         return narrow_obj(front::narrow_head(view(x), hit_of(hit)));
+    });
+    f.def("hold_s", [](int mode, int n_data, bool dup, int version, int reserved, bool narrow) {
+        return front::hold_s(header_of(mode, n_data, dup, version, reserved), narrow);
+    });
+    f.def("unknown_head", [](const In<double>& x, const py::dict& hit) {
+        return narrow_obj(front::unknown_head(view(x), hit_of(hit)));
     });
     f.def("floor_header_for", [](const std::string& spec, int n_data, bool dup, std::optional<int> connect_hash) {
         const auto* s = cpm::spec(spec);

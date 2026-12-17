@@ -499,7 +499,7 @@ The square plot beside the waterfall shows the last burst as the demodulator saw
 
 ### BUSY and PTT indicators
 
-- **BUSY** lights amber while Data2G hears a signal on the frequency, including a Data2G transmission whose start it missed. Data2G holds back new calls and broadcasts while it is lit, so that it doesn't transmit over someone. Connected applications see it too, and many refuse to start a call while the channel is busy.
+- **BUSY** lights amber while Data2G hears a signal on the frequency, including a Data2G transmission whose start it missed. It can also stay lit for up to two minutes with nothing audible: a newer version's transmission that this version can't decode has asked for the frequency until then. Data2G holds back new calls and broadcasts while it is lit, so that it doesn't transmit over someone. Connected applications see it too, and many refuse to start a call while the channel is busy.
 - **PTT** lights red while Data2G is transmitting.
 
 ### Buttons
@@ -595,7 +595,7 @@ A few options have no place in the dialogs. The ones an operator might want:
 |---|---|
 | `--kiss-bw 500` | Limits KISS and broadcast transmissions to 500 Hz modes. The default is 2400. |
 | `--broadcast-mode MODE` | The submode for broadcast packets when the application doesn't choose one. The default is `qpsk-r1/5`, or `n10-qpsk-r1/5` with `--kiss-bw 500`. |
-| `--kiss-busy-limit S` | A broadcast held back by a busy channel is sent anyway after this many seconds. The default is 60. |
+| `--kiss-busy-limit S` | A broadcast held back by a busy channel is sent anyway after this many seconds. The default is 60. It doesn't cut short a wait that a newer version's transmission asked for, which lasts two minutes at most. |
 | `--dd-budget S` | Time allowed per burst for an extra decoding pass that tracks fast fading. The default is 1 second. In a session it also stops when your reply is due. 0 turns it off. |
 | `--threads N` | CPU threads used for decoding. The default is every core up to 4, 4 threads for 5 to 8 cores, and half the cores above 8. |
 | `--log-level DEBUG` | A much more detailed log. |

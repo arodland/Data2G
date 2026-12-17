@@ -273,14 +273,19 @@ double word_sum(const Mat<double>& L, const std::array<std::uint8_t, N>& t, std:
 template <class Score>
 HeadRead best_word(bool dup_only, Score score) {
     int best = -1;
-    double sc = -std::numeric_limits<double>::infinity();
+    double sc = -std::numeric_limits<double>::infinity(), next = sc;
     for (int i = 0; i < N_WORDS; ++i) {
         if (dup_only && !((i >> 1) & 1)) continue;
-        if (const double v = score(i); v > sc) sc = v, best = i;
+        const double v = score(i);
+        if (v > sc) next = sc, sc = v, best = i;
+        else if (v > next) next = v;
     }
     HeadRead out{std::nullopt, sc};
-    if (best >= 0)
-        if (const auto h = FloorHeader::of(best); known(h)) out.header = h;
+    if (best >= 0) {
+        out.best = FloorHeader::of(best);
+        out.margin = sc - next;
+        if (known(out.best)) out.header = out.best;
+    }
     return out;
 }
 }  // namespace
@@ -289,6 +294,16 @@ bool known(const FloorHeader& h) {
     if (h.version != VERSION || h.reserved) return false;
     if (h.mode == MODE_CONNECT) return (h.n_data >> cpm::CONNECT_HASH_BITS) < static_cast<int>(CONNECT_GRIDS.size());
     return h.mode < static_cast<int>(FLOOR_MODES.size()) && h.n_data <= tables::CPM.max_data;
+}
+
+std::optional<double> hold_s(const FloorHeader& h, bool narrow) {
+    if (h.version == VERSION) {
+        if (!narrow && (h.mode < static_cast<int>(FLOOR_MODES.size()) || h.mode == MODE_CALL || h.mode == MODE_CONNECT))
+            return std::nullopt;
+    } else if (h.version == 3) {
+        return std::nullopt;
+    }
+    return HOLD_S[static_cast<std::size_t>(h.value() & ((1 << HOLD_BITS) - 1))];
 }
 
 HeadRead read_floor_head(std::span<const double> x, std::optional<std::int64_t> s1, std::optional<std::int64_t> s2,
@@ -480,6 +495,18 @@ std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, d
     l.head = s0;
     if (connect) l.connect_hash = h->n_data & ((1 << cpm::CONNECT_HASH_BITS) - 1);
     return l;
+}
+
+std::optional<NarrowHead> unknown_head(std::span<const double> x, const Hit& hit) {
+    if (hit.kind != Kind::floor || hit.start < 0 ||
+        hit.start + floor_head_samples() > static_cast<std::int64_t>(x.size()))
+        return std::nullopt;
+    const auto r = read_floor_head(x, hit.start, std::nullopt, hit.cfo);
+    if (r.header || r.score < COARSE_LLR) return std::nullopt;
+    const auto [s, f] = refine(floor_grid(), floor_head_symbols(r.best), x, hit.start, hit.cfo);
+    const auto q = read_floor_head(x, s, std::nullopt, f);
+    if (q.header || q.score < FLOOR_LLR || q.margin < HOLD_MARGIN) return std::nullopt;
+    return NarrowHead{q.best, s, f, q.score};
 }
 
 std::optional<cpm::Lock> light_lock(std::span<const double> x, const Hit& hit, int copies) {

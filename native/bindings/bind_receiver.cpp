@@ -174,6 +174,12 @@ void bind_receiver(py::module_& m) {
                           double cfo) { r.expect(grid_views(grids), lo, hi, cfo); })
         .def_property_readonly("n_expected", &receiver::Receiver::n_expected)
         .def_property_readonly("narrow_head", [](const receiver::Receiver& r) { return narrow_obj(r.narrow_head()); })
+        .def("take_unknown", [](receiver::Receiver& r) {
+            py::list out;
+            for (const auto& u : r.take_unknown())
+                out.append(py::dict(py::arg("header") = header_obj(u.header), py::arg("narrow") = u.narrow, py::arg("left") = u.left));
+            return out;
+        })
         .def("drop", &receiver::Receiver::drop)
         .def_readwrite("release_s", &receiver::Receiver::release_s)
         .def_readwrite("decode_early", &receiver::Receiver::decode_early)

@@ -405,6 +405,7 @@ protected:
     virtual bool receiver_busy() { return receiver_.busy(); }
     virtual bool receiver_channel_busy() { return receiver_.channel_busy(); }
     virtual bool receiver_data2g_on_air() { return receiver_.data2g_on_air(); }
+    virtual std::vector<receiver::Receiver::Unknown> receiver_take_unknown() { return receiver_.take_unknown(); }
     virtual void receiver_reset() { receiver_.reset(); }
     virtual void receiver_expect(const std::vector<std::string_view>& grids, std::int64_t lo, std::int64_t hi, double cfo) {
         receiver_.expect(grids, lo, hi, cfo);
@@ -424,6 +425,7 @@ private:
         bool busy = false;
         bool on_air = false;  // receiver_.data2g_on_air() (a locked or headerless Data2G burst on air)
         bool cw = false;  // a CW ID heard (cwid::CwSense) with no burst locked
+        bool stated = false;  // stated_hold(): a head of a mode we don't know asked for the channel (#507)
         std::uint64_t gen = 0, seq = 0;
         std::int64_t gap = 0;  // samples dropped just before this block
         std::int64_t rx_end = 0;  // the receiver's stream index past this block's last sample fed
@@ -439,7 +441,7 @@ private:
     Done process(Block& b);  // the session stage
     Done process_safe(Block& b);  // process(); a throw drops the session and plays silence
     void hear(std::vector<receiver::Receiver::Item>& items, double t);
-    std::vector<TxBurstPtr> kiss_burst(std::int64_t k, bool busy);
+    std::vector<TxBurstPtr> kiss_burst(std::int64_t k, bool busy, bool stated);
     bool cq(ModemRx& rx, const receiver::BurstEvent* ev = nullptr);
     bool aborted_disc(ModemRx& rx, double t);  // rx is the aborted session's peer's DISC: answered there
     TxBurstPtr ping_burst(const std::string& to, const std::optional<Bytes>& report) const;
@@ -585,6 +587,11 @@ private:
     std::atomic<std::uint64_t> want_gen_{0};  // the session stage asks for a receiver reset
     std::uint64_t gen_ = 0, seq_ = 0;          // the receiver stage's
     std::int64_t gap_ = 0;                     // the receiver stage's: samples dropped since the last block queued
+    // the receiver stage's: samples stepped, and in them when the latest stated hold ends. Not the receiver's
+    // own: that is reset after each burst of ours (engine.py _stated_hold)
+    std::int64_t stepped_ = 0, hold_to_ = 0;
+    bool stated_hold() const { return stepped_ < hold_to_; }
+    void hear_unknown();
     std::atomic<std::size_t> queued_{0};       // samples in in_
     std::atomic<std::uint64_t> dropped_{0};
     std::mutex mu_;

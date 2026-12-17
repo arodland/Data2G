@@ -259,6 +259,7 @@ class Engine:
         self._ping_sent: set = set()  # stations we pinged, until their reply
         self._probes: list = []  # pings heard whose probe is still arriving: [from, to, report, first sample]
         self._fed = 0  # stream samples heard, this block's included (self.n's basis)
+        self._hold_to = 0  # a head this version doesn't know asked for the channel until then (self.n's basis, #507)
         self._events: list[str] = []  # host notifications from outside the session (CQFRAME)
         self.kiss = kiss
         self.receiver.sense = True  # data2g_on_air: BUSY (channel_busy) and the KISS hold (_kiss_burst)
@@ -316,9 +317,25 @@ class Engine:
 
     @property
     def channel_busy(self) -> bool:
-        """The host's BUSY ON/OFF (receiver.Receiver.channel_busy, or a CW ID
-        heard). Not the receiver's while we transmit: it hears nothing then."""
-        return (self.tx is None and self.receiver.channel_busy) or self._cw_heard
+        """The host's BUSY ON/OFF (receiver.Receiver.channel_busy, a stated hold,
+        or a CW ID heard). Not the first two while we transmit: the receiver
+        hears nothing then, and the channel is ours."""
+        return (self.tx is None and (self.receiver.channel_busy or self._stated_hold)) or self._cw_heard
+
+    @property
+    def _stated_hold(self) -> bool:
+        """A head heard whose mode or version we don't know asked for the channel
+        until later than now (front.hold_s). Kept here, not in the receiver
+        alone: that is reset after each burst of ours."""
+        return self._fed < self._hold_to
+
+    def _hear_unknown(self):
+        """Take what such heads ask for: BUSY (channel_busy) and the KISS hold (_kiss_burst), nothing of a session's."""
+        for u in self.receiver.take_unknown():
+            h = u["header"]
+            self._hold_to = max(self._hold_to, self._fed + u["left"])
+            log.info("RX %shead of a mode we don't know (mode %d, version %d): %s", "200 Hz " if u["narrow"] else "",
+                     h.mode, h.version, f"BUSY for {u['left'] / FS:.1f} s" if u["left"] else "no hold")
 
     @property
     def sense(self) -> bool:
@@ -855,6 +872,7 @@ class Engine:
             self.noise.feed(x, self.now)
             cw = self.cw.feed(x)
             self._hear(x, t)
+            self._hear_unknown()
             if self._probes:
                 self._probe_check(t)
             self._hand_collect(x, k)
@@ -1219,10 +1237,14 @@ class Engine:
         (Receiver.data2g_on_air: one that began while we transmitted, or under
         another; holding only on a lock, two stations that each missed the
         other's start talked over each other), but not past busy_limit_s of it
-        unbroken (a stuck BUSY). `k`: this block's samples."""
+        unbroken (a stuck BUSY). A stated hold (_stated_hold) holds it to its end:
+        at most 120 s from a head that read. `k`: this block's samples."""
         link = self.kiss
         if not link.queue:
             self._kiss_busy, self._kiss_deferred = 0, False
+            return None
+        if self._stated_hold:
+            self._kiss_busy, self._kiss_deferred = 0, True
             return None
         if busy or self.receiver.data2g_on_air:
             self._kiss_busy += k

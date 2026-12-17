@@ -84,9 +84,13 @@ int crc8(int v, int n = HDR_K);
 // The header's FLOOR_HDR_SYMS tones on the floor grid.
 std::array<std::uint8_t, FLOOR_HDR_SYMS> floor_header_tones(const FloorHeader& h);
 bool known(const FloorHeader& h);  // a header this version sends: not a newer one's version, mode or length
+// front.hold_s: how long a head this version doesn't know asks for, seconds from its start (#507); narrow: a 200 Hz one.
+std::optional<double> hold_s(const FloorHeader& h, bool narrow = false);
 struct HeadRead {
     std::optional<FloorHeader> header;  // the best word's; nullopt if it isn't known()
     double score;                       // its tone LLRs, front and header, summed over the copies
+    FloorHeader best{};                 // ... known() or not
+    double margin = 0.0;                // its score less the next word's
 };
 // A floor head at s1, a dup burst's second copy at s2 (then only words that say dup), or both. The caller gates the
 // score (FLOOR_LLR, PRIME_THR).
@@ -109,9 +113,12 @@ NarrowRead read_narrow_head(std::span<const double> x, std::int64_t s, double cf
 struct NarrowHead {
     FloorHeader header;
     std::int64_t head;  // its first sample
-    double cfo;         // the sender's: the hit's, on floor_grid(), less NARROW_OFFSET_HZ
+    double cfo;         // the sender's: for a 200 Hz head the hit's, on floor_grid(), less NARROW_OFFSET_HZ
     double score;       // the front's and the header's tone LLRs
 };
+// front.unknown_head: a FLOOR hit whose head names a mode, length or version this one doesn't know, read by its own copy
+// as floor_lock reads a known one, and HOLD_MARGIN ahead of the next word; else nullopt.
+std::optional<NarrowHead> unknown_head(std::span<const double> x, const Hit& hit);
 // A NARROW hit's head, or nullopt: x doesn't hold it whole, or it reads under NARROW_LLR or NARROW_MARGIN.
 // Read as fit_floor_head.
 std::optional<NarrowHead> narrow_head(std::span<const double> x, const Hit& hit);
