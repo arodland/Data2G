@@ -8,12 +8,9 @@ from data2g import codes, cpm
 from data2g.config import FS
 from data2g.modem import crc6
 
-# every compiled-in grid: the on-air ones, then the wide toolbox ones (DATA2G_CPM_ONAIR may put some on air)
-GRIDS = list(cpm.GRIDS.values()) + [g for n, g in cpm.WIDE_GRIDS.items() if n not in cpm.GRIDS]
-DATA_SPECS = {**cpm.SPECS, **cpm.WIDE_SPECS}  # every data spec, on air or not
-# tables::CPM_SPECS, CPM_CTL (master's grids), then CPM_WIDE_SPECS, CPM_WIDE_CTL
-ALL_SPECS = ([s for s in cpm.SPECS.values() if s.name not in cpm.WIDE_SPECS] + [cpm.CTL[g] for g in cpm.GRIDS if g not in cpm.WIDE_GRIDS]
-             + list(cpm.WIDE_SPECS.values()) + list(cpm.WIDE_CTL.values()))
+GRIDS = list(cpm.GRIDS.values())
+DATA_SPECS = cpm.SPECS
+ALL_SPECS = list(cpm.SPECS.values()) + [cpm.CTL[g] for g in cpm.GRIDS]  # tables::CPM_SPECS, then CPM_CTL
 RTOL = 1e-12  # anything through exp, FFT or a reduction
 
 
@@ -37,10 +34,8 @@ def test_header_tables_are_the_rng_draws(native, reference):
 
 def test_grid_and_spec_tables(native):
     rows = native.cpm.grids()
-    assert [r["name"] for r in rows] == list(cpm.GRIDS)  # on air: DATA2G_CPM_ONAIR's too
+    assert [r["name"] for r in rows] == list(cpm.GRIDS)
     assert native.cpm.on_air_specs() == list(cpm.SPECS)
-    rows = [r for r in rows if r["name"] not in cpm.WIDE_GRIDS] + native.cpm.grids(wide=True)
-    assert [r["name"] for r in rows] == [g.name for g in GRIDS if g.name not in cpm.WIDE_GRIDS] + list(cpm.WIDE_GRIDS)
     for r in rows:
         g = cpm.GRIDS[r["name"]]
         assert (r["L"], r["guard"]) == (g.L, g.guard)
@@ -51,7 +46,7 @@ def test_grid_and_spec_tables(native):
         assert r["hdr_len"] == cpm.hdr_len(g)
         np.testing.assert_array_equal(r["preamble"], cpm.preamble_pattern(g))
         np.testing.assert_array_equal(r["mid_block"], cpm.mid_block(g))
-    assert native.cpm.specs() + native.cpm.specs(wide=True) == [dict(name=s.name, grid=s.grid, code=s.code, index=s.index, k=s.k,
+    assert native.cpm.specs() == [dict(name=s.name, grid=s.grid, code=s.code, index=s.index, k=s.k,
                                        coded_bits=s.coded_bits, n_sym=s.n_sym) for s in ALL_SPECS]
 
 
@@ -100,8 +95,9 @@ def test_modulate(native, reference):
             stream = np.concatenate([ref(reference, "to_tones")(g, c) for c in coded])
             np.testing.assert_array_equal(np.concatenate([native.cpm.to_tones(g.name, c) for c in coded]), stream)
             sym = rng.integers(0, g.m, 50)
-            np.testing.assert_allclose(native.cpm.tones(g.name, sym), ref(reference, "tones")(g, sym), rtol=0,
-                                       atol=1e-12)
+            for kw in ({}, dict(glide=0.2, offset_hz=12.5), dict(offset_hz=-7.0)):
+                np.testing.assert_allclose(native.cpm.tones(g.name, sym, **kw), ref(reference, "tones")(g, sym, **kw),
+                                           rtol=0, atol=1e-11)
             from data2g import front
 
             if front.ENABLED and spec.name not in front.FLOOR_MODES:
@@ -118,8 +114,8 @@ def test_modulate(native, reference):
 # (spec, n_data, dup, cfo Hz, noise sigma)
 CASES = [("fsk16r25-r1/2", 1, False, 0.0, 0.3), ("fsk8r50-r1/3", 2, True, 17.0, 0.5),
          ("fsk32r62-r1/2", 1, True, -40.0, 0.4), ("fsk8r50-r1/2", 0, False, 3.0, 1.0)]
-# the wide toolbox grids (cpm.WIDE_GRIDS: sub-window sums, sub-window coherent rows)
-WIDE_CASES = [("fsk8w50-r1/2", 1, False, 7.0, 0.4), ("fsk16w125-r1/3", 2, True, -20.0, 0.3),
+# the wide-bin grid (c8w50: sub-window sums, sub-window coherent rows)
+WIDE_CASES = [("fsk8w50-r1/2", 1, False, 7.0, 0.4),
               ("fsk8w50-r1/3", 0, True, -3.0, 0.8)]
 
 

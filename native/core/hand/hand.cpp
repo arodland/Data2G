@@ -26,10 +26,8 @@ using cdouble = std::complex<double>;
 constexpr double FS = config::FS;
 constexpr double PI = std::numbers::pi;
 
-constexpr int SYNC_AT[2] = {0, N_SYNC + N_DATA / 2};  // the two Costas blocks' first rows
-
 // Symbol windows per strided block transform: 32 search starts (192 windows)
-// or 8 nail offsets (216 windows), ~4 MB of transforms each.  Big enough that
+// or 8 nail offsets (216 windows), ~4 MB of transforms each (WIDE's: half).  Big enough that
 // pocketfft's per-call setup is noise next to the arithmetic (one call per
 // block instead of one per window) and that its own threads (dsp::fft_thread_count,
 // which splits a batch's rows, never a single row) have something to divide;
@@ -38,42 +36,42 @@ constexpr int SYNC_AT[2] = {0, N_SYNC + N_DATA / 2};  // the two Costas blocks' 
 constexpr int SEARCH_CHUNK = 32;
 constexpr int NAIL_CHUNK = 8;
 
-bool is_sync_row(int r) { return (r >= SYNC_AT[0] && r < SYNC_AT[0] + N_SYNC) || (r >= SYNC_AT[1] && r < SYNC_AT[1] + N_SYNC); }
-
-const std::vector<int>& data_rows() {
-    static const std::vector<int> rows = [] {
-        std::vector<int> v;
-        for (int r = 0; r < N_SYM; ++r)
-            if (!is_sync_row(r)) v.push_back(r);
-        return v;
-    }();
-    return rows;
+// hand.grid of every channel: only m, rate, T, bits and f0 are read.
+std::vector<cpm::Grid> make_grids(const Form& form) {
+    std::vector<cpm::Grid> gs(static_cast<std::size_t>(form.n_channels));
+    for (int i = 0; i < form.n_channels; ++i) {
+        auto& g = gs[static_cast<std::size_t>(i)];
+        g.name = "hand";
+        g.m = M;
+        g.rate = form.rate;
+        g.center = channel_freq(i, form);
+        g.bp = 50.0;
+        g.T = static_cast<int>(std::lround(config::FS / form.rate));
+        g.bits = 3;
+        g.f0 = g.center - (M - 1) * form.rate / 2;
+        // Python's round(): half to even, as nearbyint under the default rounding mode
+        if (!form.exact) g.f0 = std::nearbyint(g.f0 / form.rate) * form.rate;
+    }
+    return gs;
 }
 
-// cpm.Grid(f"hand{freq:g}", 8, 6.25, center=freq): only m, rate, T, bits and f0 are read.
-const cpm::Grid& grid(int c) {
-    static const std::array<cpm::Grid, N_CHANNELS> grids = [] {
-        std::array<cpm::Grid, N_CHANNELS> gs{};
-        for (int i = 0; i < N_CHANNELS; ++i) {
-            auto& g = gs[static_cast<std::size_t>(i)];
-            g.name = "hand";
-            g.m = M;
-            g.rate = RATE;
-            g.center = channel_freq(i);
-            g.bp = 50.0;
-            g.T = static_cast<int>(std::lround(config::FS / RATE));
-            g.bits = 3;
-            // Python's round(): half to even, as nearbyint under the default rounding mode
-            g.f0 = std::nearbyint((g.center - (M - 1) * RATE / 2) / RATE) * RATE;
-        }
-        return gs;
-    }();
-    return grids.at(static_cast<std::size_t>(c));
+bool wide(const Form& form) { return form.e == WIDE.e; }
+
+const cpm::Grid& grid(int c, const Form& form) {
+    static const std::vector<cpm::Grid> narrow_grids = make_grids(NARROW), wide_grids = make_grids(WIDE);
+    return (wide(form) ? wide_grids : narrow_grids).at(static_cast<std::size_t>(c));
 }
 
-const polar::SCLDecoder& decoder() {
-    static const polar::SCLDecoder dec(polar::PolarCode(K, E, polar::ga_info_pos(K, E)), codes::POLAR_LIST);
-    return dec;
+const polar::SCLDecoder& decoder(const Form& form) {
+    static const polar::SCLDecoder narrow_dec(polar::PolarCode(K, NARROW.e, polar::ga_info_pos(K, NARROW.e)), codes::POLAR_LIST),
+        wide_dec(polar::PolarCode(K, WIDE.e, polar::ga_info_pos(K, WIDE.e)), codes::POLAR_LIST);
+    return wide(form) ? wide_dec : narrow_dec;
+}
+
+// Coded bit sent at place j (hand.interleaver). WIDE's is the Hand call's: the same seed and length.
+std::size_t sent_bit(const Form& form, int j) {
+    const auto i = static_cast<std::size_t>(j);
+    return wide(form) ? tables::HAND_CALL_INTERLEAVER[i] : tables::HAND_INTERLEAVER[i];
 }
 
 struct Cand {
@@ -100,10 +98,10 @@ struct Scratch {
 // The margins for one window: the lowest and highest symbol window either pass
 // reaches. `nominal` is the slot; the search walks +-SEARCH_SAMPLES of it, the
 // nailing another half symbol out from any candidate it found.
-void prepare(Scratch& s, std::span<const double> y, std::int64_t nominal, int T) {
+void prepare(Scratch& s, std::span<const double> y, std::int64_t nominal, int T, int n_sym) {
     s.n = static_cast<std::int64_t>(y.size());
     const std::int64_t lo = nominal - SEARCH_SAMPLES - T / 2;
-    const std::int64_t hi = nominal + SEARCH_SAMPLES + T / 2 + static_cast<std::int64_t>(N_SYM) * T;
+    const std::int64_t hi = nominal + SEARCH_SAMPLES + T / 2 + static_cast<std::int64_t>(n_sym) * T;
     s.left = std::max<std::int64_t>(0, -lo);
     s.z.assign(static_cast<std::size_t>(s.left + s.n + std::max<std::int64_t>(0, hi - s.n)), cdouble{0, 0});
 }
@@ -148,10 +146,10 @@ void block_energies(Scratch& s, std::int64_t base, int na, int nb, int stride, i
 // hand.search: top (start, cfo) candidates by the sync blocks' tone shares --
 // a share, so a strong stretch of data can't outscore a sync block in a fade.
 // Each cfo's starts (61 with ROUND_FULL's T/8 step, 31 with ROUND_CHEAP's T/4)
-// go through the two Costas blocks as one strided block transform apiece; the
+// go through the Costas blocks as one strided block transform apiece; the
 // score is the same sum of shares, block by block and tone by tone, that
 // Python's sync_shares built.
-std::vector<Cand> search(const cpm::Grid& g, Scratch& s, std::span<const double> y, std::int64_t nominal, const Round& round) {
+std::vector<Cand> search(const cpm::Grid& g, Scratch& s, std::span<const double> y, std::int64_t nominal, const Round& round, const Form& form) {
     const int T = g.T;
     const int step = T / round.step_div;
     std::vector<std::tuple<double, std::int64_t, double>> cands;
@@ -164,7 +162,7 @@ std::vector<Cand> search(const cpm::Grid& g, Scratch& s, std::span<const double>
         if (cfo >= SEARCH_HZ + 1e-9) break;
         mix(s, g, y, cfo);
         std::vector<double> score(static_cast<std::size_t>(nstarts), 0.0);
-        for (int r0 : SYNC_AT)
+        for (int r0 = 0; r0 < form.n_sym(); r0 += BLOCK)
             for (int a0 = 0; a0 < nstarts; a0 += SEARCH_CHUNK) {
                 const int na = std::min(SEARCH_CHUNK, nstarts - a0);
                 block_energies(s, first + static_cast<std::int64_t>(a0) * step + static_cast<std::int64_t>(r0) * T,
@@ -197,47 +195,45 @@ std::vector<Cand> search(const cpm::Grid& g, Scratch& s, std::span<const double>
 // reading, and the same leak in the soft bits, which is why nailing comes
 // before the decode rather than after the CRC.  Metric: the data rows'
 // winning shares.  df outer, dt inner: a tie goes to the same cell Python's
-// loop order reaches first.  Only the 54 data rows are transformed (the sync
-// rows are thrown away by both passes here), as two strided blocks of 27.
+// loop order reaches first.  Only the data rows are transformed (the sync
+// rows are thrown away by both passes here), as strided blocks of 27.
 std::tuple<std::int64_t, double, Mat<double>> nail(const cpm::Grid& g, Scratch& s, std::span<const double> y,
-                                                   std::int64_t start, double cfo, const Round& round) {
+                                                   std::int64_t start, double cfo, const Round& round, const Form& form) {
     const int T = g.T;
     const int ndt = T / (T / 16) + 1;  // -T/2 .. +T/2 step T/16
-    const int half = N_DATA / 2;
+    const auto nb = static_cast<std::size_t>(form.blocks);
+    const auto n_data = static_cast<std::size_t>(form.n_data());
     // the CFO steps: cheap nails on the search's own CFO grid
     const std::array<double, 3> all_dfs{-g.rate / 16, 0.0, g.rate / 16};
     const std::span<const double> dfs =
         round.nail_cfo ? std::span<const double>(all_dfs) : std::span<const double>(all_dfs.data() + 1, 1);
     std::int64_t best_start = start;
     double best_cfo = cfo, best_v = -std::numeric_limits<double>::infinity();
-    Mat<double> best_En, EA, EB;
+    Mat<double> best_En;
+    std::vector<Mat<double>> Es(nb), Sh(nb);
+    std::vector<double> top(n_data);
     for (double df : dfs) {
         mix(s, g, y, cfo + df);
         for (int d0 = 0; d0 < ndt; d0 += NAIL_CHUNK) {
             const int nd = std::min(NAIL_CHUNK, ndt - d0);
             const std::int64_t base = start - T / 2 + static_cast<std::int64_t>(d0) * (T / 16);
-            block_energies(s, base + static_cast<std::int64_t>(N_SYNC) * T, nd, half, T / 16, T, g.m, EA);
-            block_energies(s, base + static_cast<std::int64_t>(SYNC_AT[1] + N_SYNC) * T, nd, half, T / 16, T, g.m, EB);
-            const auto SA = cpm::shares(EA), SB = cpm::shares(EB);
+            for (std::size_t b = 0; b < nb; ++b) {
+                block_energies(s, base + (static_cast<std::int64_t>(b) * BLOCK + N_SYNC) * T, nd, BLOCK_DATA, T / 16, T, g.m, Es[b]);
+                Sh[b] = cpm::shares(Es[b]);
+            }
             for (int d = 0; d < nd; ++d) {
-                std::vector<double> top(static_cast<std::size_t>(N_DATA));
-                for (int k = 0; k < half; ++k) {
-                    const double* ra = SA[static_cast<std::size_t>(d * half + k)];
-                    const double* rb = SB[static_cast<std::size_t>(d * half + k)];
-                    top[static_cast<std::size_t>(k)] = *std::max_element(ra, ra + g.m);
-                    top[static_cast<std::size_t>(half + k)] = *std::max_element(rb, rb + g.m);
+                const auto row = [&](std::size_t k) { return static_cast<std::size_t>(d) * BLOCK_DATA + k % BLOCK_DATA; };
+                for (std::size_t k = 0; k < n_data; ++k) {
+                    const double* r = Sh[k / BLOCK_DATA][row(k)];
+                    top[k] = *std::max_element(r, r + g.m);
                 }
                 const double v = dsp::pairwise_sum(top);
                 if (v > best_v) {
                     best_v = v;
                     best_start = start - T / 2 + static_cast<std::int64_t>(d0 + d) * (T / 16);
                     best_cfo = cfo + df;
-                    best_En = Mat<double>(static_cast<std::size_t>(N_DATA), static_cast<std::size_t>(g.m));
-                    for (int k = 0; k < half; ++k) {
-                        std::copy_n(EA[static_cast<std::size_t>(d * half + k)], g.m, best_En[static_cast<std::size_t>(k)]);
-                        std::copy_n(EB[static_cast<std::size_t>(d * half + k)], g.m,
-                                    best_En[static_cast<std::size_t>(half + k)]);
-                    }
+                    best_En = Mat<double>(n_data, static_cast<std::size_t>(g.m));
+                    for (std::size_t k = 0; k < n_data; ++k) std::copy_n(Es[k / BLOCK_DATA][row(k)], g.m, best_En[k]);
                 }
             }
         }
@@ -247,9 +243,14 @@ std::tuple<std::int64_t, double, Mat<double>> nail(const cpm::Grid& g, Scratch& 
 
 }  // namespace
 
-double channel_freq(int c) {
+const Form& form_for(bool wide) {
+    if (wide && FM) throw std::invalid_argument("no WIDE Hands on FM");
+    return wide ? WIDE : NARROW;
+}
+
+double channel_freq(int c, const Form& form) {
     if (FM) return CENTER;
-    const double off = PITCH / 2 + (c / 2) * PITCH;
+    const double off = form.pitch / 2 + (c / 2) * form.pitch;
     return CENTER + (c % 2 ? off : -off);
 }
 
@@ -266,10 +267,10 @@ int slot_ms() {
     return ms;
 }
 
-int channels_within(double width_hz) {
+int channels_within(double width_hz, const Form& form) {
     if (FM) return N_CHANNELS;
     int n = 0;
-    for (int c = 0; c < N_CHANNELS; ++c) n += std::abs(channel_freq(c) - CENTER) + M * RATE / 2 <= width_hz / 2;
+    for (int c = 0; c < form.n_channels; ++c) n += std::abs(channel_freq(c, form) - CENTER) + M * form.rate / 2 <= width_hz / 2;
     return n;
 }
 
@@ -316,26 +317,26 @@ std::vector<std::uint8_t> crc16(std::span<const std::uint8_t> bits, unsigned ini
     return out;
 }
 
-std::vector<double> modulate(int tag, std::span<const std::uint8_t> payload, int c) {
-    const cpm::Grid& g = grid(c);
+std::vector<double> modulate(int tag, std::span<const std::uint8_t> payload, int c, const Form& form) {
+    const cpm::Grid& g = grid(c, form);
     Mat<std::uint8_t> u(1, K);
     std::copy(payload.begin(), payload.end(), u[0]);
     const auto crc = crc16(payload, crc_init(tag, c));
     std::copy(crc.begin(), crc.end(), u[0] + PAYLOAD);
-    const auto coded = decoder().code().encode(u);
-    std::vector<std::uint8_t> sent(E);
-    for (int j = 0; j < E; ++j) sent[static_cast<std::size_t>(j)] = coded[0][tables::HAND_INTERLEAVER[static_cast<std::size_t>(j)]];
+    const auto coded = decoder(form).code().encode(u);
+    std::vector<std::uint8_t> sent(static_cast<std::size_t>(form.e));
+    for (int j = 0; j < form.e; ++j) sent[static_cast<std::size_t>(j)] = coded[0][sent_bit(form, j)];
     const auto data = cpm::to_tones(g, sent);
-    std::vector<int> sym(N_SYM);
-    for (int r0 : SYNC_AT)
-        for (int j = 0; j < N_SYNC; ++j) sym[static_cast<std::size_t>(r0 + j)] = tables::HAND_SYNC[static_cast<std::size_t>(j)];
-    const auto& dr = data_rows();
-    for (std::size_t i = 0; i < dr.size(); ++i) sym[static_cast<std::size_t>(dr[i])] = data[i];
+    std::vector<int> sym;
+    for (std::size_t b = 0; b < static_cast<std::size_t>(form.blocks); ++b) {
+        sym.insert(sym.end(), tables::HAND_SYNC.begin(), tables::HAND_SYNC.end());
+        for (std::size_t k = 0; k < BLOCK_DATA; ++k) sym.push_back(data[b * BLOCK_DATA + k]);
+    }
     return cpm::tones(g, sym);
 }
 
-std::vector<double> tx_audio(int tag, std::uint64_t payload, int channel, double cfo) {
-    auto x = modulate(tag, payload_bits(payload), channel);
+std::vector<double> tx_audio(int tag, std::uint64_t payload, int channel, double cfo, const Form& form) {
+    auto x = modulate(tag, payload_bits(payload), channel, form);
     if (cfo != 0.0 && !FM) {  // hfchannel.freq_shift, the phase wrapped to one turn first
         const auto z = dsp::hilbert(x);
         for (std::size_t n = 0; n < x.size(); ++n) {
@@ -349,16 +350,16 @@ std::vector<double> tx_audio(int tag, std::uint64_t payload, int channel, double
 }
 
 std::vector<Decoded> decode_window(std::span<const double> y, int tag, std::span<const int> channels, std::int64_t nominal,
-                                   Round round) {
-    const auto& dec = decoder();
+                                   Round round, const Form& form) {
+    const auto& dec = decoder(form);
     std::vector<Decoded> out;
     if (channels.empty() || y.empty()) return out;
     Scratch s;
-    const int T = grid(channels.front()).T;  // every channel's symbol is the same length
-    if (!FM) prepare(s, y, nominal, T);
+    const int T = grid(channels.front(), form).T;  // every channel's symbol is the same length
+    if (!FM) prepare(s, y, nominal, T, form.n_sym());
     const auto n = static_cast<std::int64_t>(y.size());
     for (int c : channels) {
-        const auto& g = grid(c);
+        const auto& g = grid(c, form);
         std::span<const double> yc = y;
         std::int64_t at = nominal + slot_offset(c);
         if (FM) {  // a slot's own stretch of the round's capture
@@ -367,19 +368,19 @@ std::vector<Decoded> decode_window(std::span<const double> y, int tag, std::span
             if (hi <= lo) continue;
             yc = y.subspan(static_cast<std::size_t>(lo), static_cast<std::size_t>(hi - lo));
             at -= lo;
-            prepare(s, yc, at, T);
+            prepare(s, yc, at, T, form.n_sym());
         }
-        const auto cands = search(g, s, yc, at, round);
+        const auto cands = search(g, s, yc, at, round, form);
         // hand.receive, one candidate at a time instead of all three and then a
         // batched decode: nailing is 2/3 of the work per channel and a burst on
         // the first candidate makes the other two nails dead weight. Same LLRs
         // either way (the decoder's rows are independent).
         for (const auto& cd : cands) {
-            const auto [start, cfo, En] = nail(g, s, yc, cd.start, cd.cfo, round);
+            const auto [start, cfo, En] = nail(g, s, yc, cd.start, cd.cfo, round, form);
             const auto l = cpm::llrs(g, En);
-            Mat<float> llr(1, E);
-            for (int j = 0; j < E; ++j)
-                llr[0][tables::HAND_INTERLEAVER[static_cast<std::size_t>(j)]] = static_cast<float>(l[static_cast<std::size_t>(j)]);
+            Mat<float> llr(1, static_cast<std::size_t>(form.e));
+            for (int j = 0; j < form.e; ++j)
+                llr[0][sent_bit(form, j)] = static_cast<float>(l[static_cast<std::size_t>(j)]);
             const auto res = dec.decode(llr);
             bool done = false;
             const auto& terms = seed_terms(c);
@@ -391,7 +392,7 @@ std::vector<Decoded> decode_window(std::span<const double> y, int tag, std::span
                 if (tag >= 0) t = terms[static_cast<std::size_t>(tag)] == diff ? tag : -1;
                 else t = static_cast<int>(std::find(terms.begin(), terms.end(), diff) - terms.begin());
                 if (t < 0 || t > 255) continue;
-                out.push_back({c, payload_int(u), cpm::measure(g, En, N_DATA).snr_est,
+                out.push_back({c, payload_int(u), cpm::measure(g, En, form.n_data()).snr_est,
                                1000.0 * static_cast<double>(start - at) / config::FS, t});
                 done = true;
             }

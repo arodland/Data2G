@@ -60,6 +60,8 @@ LINK_LOST_S = 90.0  # 60 s of retries past the longest keepalive gap
 # header detection), plus a random backoff, 0-WAKE_JITTER_S doubling with
 # each unanswered send (CSMA-like). A lost wake is repeated identically, at
 # most WAKE_TRIES sends per idle period (CHAT_WAKE_TRIES in chat mode).
+# A DISC wake after a caller that said its data ended waits WAKE_GUARD_S
+# alone (_wake_time).
 WAKE_GUARD_S = 1.0
 WAKE_JITTER_S = 1.0
 WAKE_TRIES = 2
@@ -193,6 +195,25 @@ class Session:
             self._out, self._due, self._deadline = None, None, float("-inf")
         if self._build_at is not None:
             self._build_at = float("-inf")  # the caller's idle poll: a DISC now instead
+
+    def abort(self):
+        """The host's ABORT: closed at once, nothing more sent (a DISC_ACK
+        queued is dropped). The link is kept, so answer_disc() can still
+        answer the peer."""
+        self._close("ABORT")
+
+    def answer_disc(self, rx: B.RxBurst, now: float) -> bool:
+        """A closed session (aborted): whether `rx` is a DISC from its peer
+        under its key, which then gets its DISC_ACK (poll() sends it). Its
+        peer, which never heard of the abort, closes in one exchange instead
+        of trying out its DISCs (#439). Nothing else is taken."""
+        if self.station is None or self.state != CLOSED:
+            return False
+        f = self._session_frame(rx)
+        if f is None or f["sub"] != F.DISC or f["key"] != self.station.key:
+            return False
+        self._on_session_frame(f, now)
+        return True
 
     def write(self, data: bytes):
         st = self.station
@@ -531,7 +552,16 @@ class Session:
         disc = self._want_disc and not st.tx.pending()
         if not self._wakes and not disc and (st.data_in_flight() or not st.tx.pending()):
             return None
-        return max(self._quiet_from + self._wake_wait, self._coalesce_until or float("-inf"))
+        wait = self._wake_wait
+        if disc and not self._wakes and st.peer_drained and not st.recovering:
+            # the caller said its data ended and all of it is here, and my
+            # last burst left it nothing to answer: it idles to a keepalive,
+            # so the DISC goes after the guard alone, not the whole wake
+            # wait (~5 s: LinBPQ ABORTs 3 s after DISCONNECT, #439). Only a
+            # lost reply has the caller retry meanwhile: a collision then
+            # costs a DISC try
+            wait = WAKE_GUARD_S
+        return max(self._quiet_from + wait, self._coalesce_until or float("-inf"))
 
     def _close(self, why: str, final: B.TxBurst | None = None, now: float = 0.0):
         """-> None. `final`: one last burst to send (a DISC_ACK)."""
@@ -605,6 +635,10 @@ class Session:
             else:
                 self._queue(self._disc_burst(), now)
         elif self.state == CONNECTED:
+            if self._disc(now):
+                # the host's DISCONNECT came while this burst (an idle poll)
+                # was out: a DISC now, not poll retries until LINK_LOST (#439)
+                return
             # an identical repeat only after a short burst: after a long one,
             # the lost reply is likelier and a poll recovers it for ~1 s
             # instead of the whole burst again (linksim: repeats of 12 s

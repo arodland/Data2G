@@ -173,6 +173,11 @@ def test_nods_between_cpp_and_python_engines(native, reference, cpp_calls, tmp_p
             m = "fsk16r25-r1/2"
             return m, G.slots_for(G.MODES[m], 12.0, station.tx.pending(), station.peer_wants_dup)
 
+        def recommend(self, station):  # the data goes in fsk16r25 whatever is recommended: one steady mode, so
+            data, size, reply = super().recommend(station)  # that the reply's step fits a nod under any model
+            self.rec0 = getattr(self, "rec0", data)
+            return self.rec0, size, reply
+
     a, b = _pair(native, reference, cpp_calls, tmp_path, cpp=dict(policy=CpmOnly), py=dict(policy=CpmOnly))
     b.listen()
     a.connect(b.call, 2)

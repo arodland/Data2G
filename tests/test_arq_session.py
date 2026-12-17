@@ -506,6 +506,76 @@ def test_disconnect_breaks_idle(by):
         assert r["t"] - at < 8, at
 
 
+def _keyed(monkeypatch, call, **kw):
+    """(run(3, n_a=200, n_b=40, **kw), the times `call` keyed a burst)."""
+    sent, poll = [], S.Session.poll
+
+    def logged(self, now):
+        b = poll(self, now)
+        if b is not None and self.call == call:
+            sent.append(now)
+        return b
+    monkeypatch.setattr(S.Session, "poll", logged)
+    r = run(3, n_a=200, n_b=40, **kw)
+    monkeypatch.undo()
+    return r, sent
+
+
+@pytest.mark.parametrize("dt", [0.3, 1.4, 2.0])
+def test_disconnect_while_a_keepalive_is_out_sends_a_disc(dt, monkeypatch):
+    """#439: the caller's host says DISCONNECT while its idle poll is on air
+    and the callee is gone. The timeout brings DISC tries, and the close is
+    the host's (CLIENT unconfirmed) within the DISC budget, not poll retries
+    until LINK_LOST (60+ s)."""
+    ka = next(t for t in _keyed(monkeypatch, "W1AW", disc_at=1e9, horizon=150.0)[1] if t > 100.0)
+    r = run(3, n_a=200, n_b=40, die_at=ka - 0.01, disc_at=ka + dt, horizon=ka + 200)
+    assert r["a"].close_reason == "CLIENT unconfirmed"
+
+
+@pytest.mark.parametrize("after", [0.2, 1.0, 2.5])
+def test_a_callee_disconnect_after_the_callers_data_ended_goes_at_once(after, monkeypatch):
+    """#439: the callee's host says DISCONNECT soon after its reply to the
+    caller's last data (a BBS after the user's B). The caller said its data
+    ended and has nothing to answer, so the DISC keys a guard past that
+    reply, not at a wake ~5 s on: LinBPQ ABORTs 3 s after DISCONNECT."""
+    _, a_sent = _keyed(monkeypatch, "W1AW", disc_at=1e9, horizon=60.0)
+    _, b_sent = _keyed(monkeypatch, "K2XYZ-7", disc_at=1e9, horizon=60.0)
+    last = max(t for t in b_sent if t < a_sent[-1])  # a callee reply, the caller idling after it
+    at = last + after
+    assert not any(last < t <= at + 3 for t in a_sent)  # (the caller's keepalive is not involved)
+    r, b_disc = _keyed(monkeypatch, "K2XYZ-7", disc_at=at, disc_by="b")
+    disc = next(t for t in b_disc if t > at - 1e-9)
+    # keyed at most the reply's airtime (here under 2 s) and the guard past
+    # it, not a whole wake wait (peer turn + REPLY_START_S + guard + jitter)
+    assert disc - last < 2.0 + S.WAKE_GUARD_S < 1.0 + S.REPLY_START_S + S.WAKE_GUARD_S
+    assert r["b"].close_reason == "CLIENT" and r["a"].close_reason == "PEER" and r["collisions"] == 0
+
+
+def test_an_aborted_session_answers_only_its_peers_disc():
+    """#439: ABORT closes at once and sends nothing, but answer_disc() still
+    takes a DISC from the peer under the session's key and queues its
+    DISC_ACK, which closes the caller as acknowledged. Any other burst of
+    the peer's is left alone."""
+    r = run(3, n_a=200, n_b=40, disc_at=1e9, horizon=40.0)
+    a, b = r["a"], r["b"]
+    assert a.state == b.state == S.CONNECTED
+    rng, stats = random.Random(0), {"mismatch": 0}
+    t = a.next_event()
+    keepalive = a.poll(t)
+    b.abort()
+    assert b.state == S.CLOSED and b.close_reason == "ABORT" and b.poll(t) is None
+    assert not b.answer_disc(FakeRx(keepalive, rng, 0.0, {}, stats), t + 1.0)
+    a.disconnect()
+    a.on_tx_end(keepalive, t + 1.0)
+    disc = a.poll(a.next_event())  # unanswered: a DISC
+    assert a.state == S.DISCONNECTING and disc is not None
+    assert b.answer_disc(FakeRx(disc, rng, 0.0, {}, stats), t + 61.0)
+    ack = b.poll(t + 61.0)
+    assert ack is not None
+    a.on_rx(FakeRx(ack, rng, 0.0, {}, stats), t + 62.0)
+    assert a.state == S.CLOSED and a.close_reason == "CLIENT"
+
+
 @pytest.mark.parametrize("lost", [1, 2, 3])
 def test_lost_wake_is_recovered(lost):
     """Lost wakes (the repeat too, with 2 or more): the caller's keepalive

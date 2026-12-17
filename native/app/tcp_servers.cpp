@@ -116,6 +116,10 @@ KissServer::KissServer(const QHostAddress& addr, quint16 port,
                         if (*on) rxmodes_.insert(c);
                         else rxmodes_.erase(c);
                         logf(INFO, "KISS client: RXMODE %s", *on ? "ON" : "OFF");
+                    } else if (const auto on = (cmd & 0x0F) == tnc::KISS_SETHARDWARE ? tnc::rxfrom_command(payload) : std::nullopt) {
+                        if (*on) rxfroms_.insert(c);
+                        else rxfroms_.erase(c);
+                        logf(INFO, "KISS client: RXFROM %s", *on ? "ON" : "OFF");
                     } else {
                         on_command_(cmd & 0x0F, std::move(payload), cmd >> 4);
                     }
@@ -125,6 +129,7 @@ KissServer::KissServer(const QHostAddress& addr, quint16 port,
                 clients_.erase(c);
                 refs_.erase(c);
                 rxmodes_.erase(c);
+                rxfroms_.erase(c);
                 std::erase_if(acks_, [c](const auto& kv) { return kv.second.first == c; });
                 c->deleteLater();
                 logf(INFO, "KISS client %s disconnected", peer.c_str());
@@ -147,10 +152,14 @@ void KissServer::send_ref(const std::string& line) { send_sub(refs_, tnc::KISS_S
 
 void KissServer::send_rxmode(const std::string& mode) { send_sub(rxmodes_, tnc::KISS_SUB_RXMODE, "RXMODE " + mode); }
 
-void KissServer::send_sub(const std::set<QTcpSocket*>& asked, std::uint8_t sub, const std::string& text) {
+void KissServer::send_from(const std::string& call, int port) {
+    send_sub(rxfroms_, tnc::KISS_SUB_RXFROM, call.empty() ? "RXFROM" : "RXFROM " + call, port);
+}
+
+void KissServer::send_sub(const std::set<QTcpSocket*>& asked, std::uint8_t sub, const std::string& text, int port) {
     tnc::Bytes body{sub};
     body.insert(body.end(), text.begin(), text.end());
-    const auto f = tnc::kiss_encode(body, 0, tnc::KISS_SETHARDWARE);
+    const auto f = tnc::kiss_encode(body, port, tnc::KISS_SETHARDWARE);
     const QByteArray b(reinterpret_cast<const char*>(f.data()), static_cast<qsizetype>(f.size()));
     for (auto* c : asked) c->write(b);
 }

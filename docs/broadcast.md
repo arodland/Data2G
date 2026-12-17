@@ -212,11 +212,15 @@ and reads any codeword. A mask only decides whose CRC check passes.
   - Noise, carriers, CW, Hands and non-FSK interference don't hold it
     (`scripts/presence_study.py`). The hold ends about 2-3 s after the burst does.
   - It is bounded by `--kiss-busy-limit` (60 s) like any BUSY.
+  - A head of a newer station's mode that states how long to stay off the channel holds them too, to the end it
+    states (at most 120 s) and past that limit (docs/universal-front.md section 6).
   - The host reports it as BUSY too, with nothing locked, so VARA clients wait as well.
 - **One PTT for the queue:** nothing is heard between queued bursts, so they all go
   back to back on one key-up, and every frame's ack comes when the last has gone.
   While a HAND LISTEN waits for its named frame's burst, each burst goes alone: the
-  window opens at that burst's end, and nothing of mine may run into it.
+  window opens at that burst's end, and nothing of mine may run into it. A HAND CALL
+  goes ahead of the queue, and a Hand call heard holds it until that call's window is
+  over (arq.md §9).
 
 ## 5. Host interface
 
@@ -287,10 +291,11 @@ SetHardware (command `0x06`). The payload's first byte says which kind it is:
 
 | first byte | direction | contents |
 |---|---|---|
-| `0x20-0x7E` | app to host | ASCII text, a command line: `MODE ...`, `REFS ON` / `REFS OFF` and `RXMODE ON` / `RXMODE OFF`, below. Never assigned as a subcommand, so another TNC's text dialect is logged and ignored |
+| `0x20-0x7E` | app to host | ASCII text, a command line: `MODE ...`, `REFS ON` / `REFS OFF`, `RXMODE ON` / `RXMODE OFF` and `RXFROM ON` / `RXFROM OFF`, below. Never assigned as a subcommand, so another TNC's text dialect is logged and ignored |
 | `0x11` REF | host to app | a heard burst's Hand reference: the ASCII text `REF id end offset snr` follows, below |
 | `0x12` RXMODE | host to app | the mode of the burst whose frames follow: the ASCII text `RXMODE mode` follows, below |
-| the rest | | unassigned. A new binary subcommand takes the next free byte from `0x13` up, and a row here |
+| `0x13` RXFROM | host to app | the sender of the burst whose frames follow: the ASCII text `RXFROM call` (`RXFROM` alone if the control names none or was lost) follows, on the group's port, below |
+| the rest | | unassigned. A new binary subcommand takes the next free byte from `0x14` up, and a row here |
 
 The host logs and ignores a SetHardware frame it doesn't know. Host-to-app subcommands go
 only to clients that asked for them, so a client that never asks sees none.
@@ -334,6 +339,35 @@ subcommand byte `0x12`, then the ASCII text `RXMODE mode`, the mode named as in 
 
 As hex: `C0 06 52 58 4D 4F 44 45 20 4F 4E C0`; a frame heard in `qpsk-r1/5` then
 arrives as `C0 06 12 52 58 4D 4F 44 45 20 71 70 73 6B 2D 72 31 2F 35 C0`, then the frame.
+
+A KISS client can learn who sent each frame: SetHardware `RXFROM ON` (any port; `RXFROM
+OFF` stops it), per connection, read as `REFS ON` is. The command port's `BCAST n HEARD
+call` says who sent a burst, but on another socket, so a client can't safely match it to
+the frames. Each burst that has frames for a KISS port then sends that client an RXFROM
+frame ahead of them: SetHardware (`0x06`) on the group's port, subcommand byte `0x13`,
+then the ASCII text `RXFROM call`, the sender as the burst's control names it (`RXFROM
+VE3/W1AW`). If the control names no sender (its group was opened without `FROM`), or
+was lost but data decoded under the group's key, the text is `RXFROM` alone: the sender
+is unknown.
+
+- **Which frames:** a frame's sender is that of the last RXFROM frame before it on its
+  port. An app that leaves the sender's call out of its frames (it is in every control
+  with group+from) reads it here; one that gets `RXFROM` alone can't tell whose the
+  frames are.
+- **Which bursts:** as RXMODE's. Each port gets its own RXFROM frame. Order: REF,
+  RXMODE, then per port RXFROM and its frames.
+- **More words may follow the call** in a later version: a client reads the second word
+  and ignores the rest.
+- KISS has no reply, and a host without this logs `RXFROM ON` as a bad SetHardware: its
+  client just never gets an RXFROM frame. Clients that never send `RXFROM ON` see
+  nothing new.
+- **Leaving your call out of your frames:** only on a port opened with `FROM`, and only
+  if every client that receives them is known to use RXFROM. Getting RXFROM frames
+  yourself shows that your own host sends them, not that the other stations' do. Even
+  then, a burst whose control is lost arrives with no sender.
+
+As hex: `C0 06 52 58 46 52 4F 4D 20 4F 4E C0`; a frame from W1AW on port 1 then arrives as
+`C0 16 13 52 58 46 52 4F 4D 20 57 31 41 57 C0`, then the frame.
 
 Apps learn when their frames went out through KISS ACKMODE (command `0x0C`, as in BPQ32
 and QtSoundModem):

@@ -29,14 +29,13 @@ namespace data2g::cpm {
 using Grid = tables::CpmGrid;
 using Spec = tables::CpmSpec;
 
-// nullptr if there is no such grid / spec (data modes and control codewords). By name: the wide-bin
-// toolbox grids and their specs too (tables::CPM_WIDE_*, cpm.py's _Toolbox lookup), on air or not.
+// nullptr if there is no such grid / spec (data modes and control codewords).
 const Grid* grid(std::string_view name);
 const Spec* spec(std::string_view name);
 const Grid& grid_of(const Spec& s);
 const Spec& ctl(const Grid& g);
 // cpm.GRIDS' and cpm.SPECS' iteration: the on-air grids (tables::CPM_GRIDS: c16r25, c8r50, c32r62, c8w50)
-// and their data specs (tables::CPM_SPECS). c16w125 stays dormant in tables::CPM_WIDE_*.
+// and their data specs (tables::CPM_SPECS).
 const std::vector<const Grid*>& grids();
 const std::vector<const Spec*>& specs();
 // cpm.grid_specs: grid g's data specs (valid_words' order).
@@ -79,7 +78,7 @@ double burst_seconds(const Spec& s, int n_cw, bool dup = false);
 
 std::vector<int> to_tones(const Grid& g, std::span<const std::uint8_t> bits);
 // glide: the frequency trajectory smoothed over this fraction of a symbol (CpmTxFilter).
-std::vector<double> tones(const Grid& g, std::span<const int> sym, double glide = 0.0);
+std::vector<double> tones(const Grid& g, std::span<const int> sym, double glide = 0.0, double offset_hz = 0.0);
 // Every slot's coded bits (control first, twice if dup) -> audio before the
 // TX bandpass, with the bandwidth cap's glide (tx_filter).
 std::vector<double> modulate(const Spec& s, const std::vector<std::vector<std::uint8_t>>& coded, bool dup, int cap = 0,
@@ -239,6 +238,7 @@ struct Lock {
     std::optional<int> connect_hash{};  // set for CONNECT_HEADER words (docs/pending-header.md)
     // the universal front (front.hpp): its transmission's first sample (the head or family front before start)
     std::optional<std::int64_t> head{};
+    std::optional<int> call{};  // a Hand call (hand/handcall.hpp): its payload's format; spec is handcall::spec()
 };
 // cpm._lock_header then _lock: the lock of a burst of g at a known s0 and cfo from its first `copies` header
 // copies, nullopt unless the header passes the lock gates (front::light_lock).
