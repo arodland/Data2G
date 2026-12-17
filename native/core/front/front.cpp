@@ -280,10 +280,9 @@ HeadRead best_word(bool dup_only, Score score) {
         if (v > sc) next = sc, sc = v, best = i;
         else if (v > next) next = v;
     }
-    HeadRead out{std::nullopt, sc};
+    HeadRead out{std::nullopt, sc, sc - next};
     if (best >= 0) {
         out.best = FloorHeader::of(best);
-        out.margin = sc - next;
         if (known(out.best)) out.header = out.best;
     }
     return out;
@@ -457,14 +456,14 @@ HeadFit fit_floor_head(std::span<const double> x, std::int64_t s0, double cfo, b
                                both ? std::optional(s + FLOOR_MID_AT) : std::nullopt, f);
     };
     const auto r = read(s0, cfo);
-    if (!r.header || r.score < COARSE_LLR) return {std::nullopt, r.score, s0, cfo};
+    if (!r.header || r.score < COARSE_LLR) return {std::nullopt, r.score, r.margin, s0, cfo};
     const std::int64_t at = own ? 0 : FLOOR_MID_AT;
     const auto [s, f] = refine(floor_grid(), own ? floor_head_symbols(*r.header) : floor_copy_symbols(*r.header), x, s0 + at, cfo);
     const auto q = read(s - at, f);
-    return {q.header, q.score, s - at, f};
+    return {q.header, q.score, q.margin, s - at, f};
 }
 
-std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, double gate) {
+std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, double gate, double margin) {
     if (hit.kind != Kind::floor && hit.kind != Kind::mid) throw std::invalid_argument("floor_lock: not a floor hit");
     const bool own = hit.kind == Kind::floor;
     bool both = !own;  // the header read from copies 1 and 2 combined
@@ -473,11 +472,12 @@ std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, d
     const bool have2 = s2 + floor_head_samples() <= static_cast<std::int64_t>(x.size());
     if (own ? s0 < 0 : !have2) return std::nullopt;  // its head starts before x; its copy isn't whole
     auto r = fit_floor_head(x, s0, hit.cfo, own, both);
-    if ((!r.header || r.score < gate) && own && have2) {
+    const auto read = [&] { return r.header && r.score >= gate && r.margin >= margin; };
+    if (!read() && own && have2) {
         r = fit_floor_head(x, s0, hit.cfo, own, true);
         both = true;
     }
-    if (!r.header || r.score < gate) return std::nullopt;
+    if (!read()) return std::nullopt;
     s0 = r.start;
     const double f = r.cfo;
     const FloorHeader* h = &*r.header;
@@ -521,7 +521,7 @@ std::optional<cpm::Lock> light_lock(std::span<const double> x, const Hit& hit, i
 std::optional<cpm::Lock> prime_lock(std::span<const double> x, std::int64_t lo, std::int64_t hi, double cfo) {
     const auto [sc, hit] = prime_score(x, lo, hi, cfo);
     if (!hit || sc < PRIME_THR) return std::nullopt;
-    return floor_lock(x, *hit, PRIME_THR);
+    return floor_lock(x, *hit, PRIME_THR, PRIME_MARGIN);
 }
 
 std::int64_t prime_need(std::span<const std::string_view> grids) {

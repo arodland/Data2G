@@ -44,10 +44,10 @@ def test_read_floor_head(native):
                 y[s:s + F.floor_head_samples()] = F.tones_audio(g, sym, 1.0)
             y = hfchannel.awgn(y, snr, seed=i, s_power=0.5)
             for s1, s2 in ((2000, None), (None, mid), (2000, mid), (2040, None)):
-                got, score = native.front.read_floor_head(y, s1, s2, 1.5)
-                want, sc = F.read_floor_head(y, s1, s2, 1.5)
+                got, score, lead = native.front.read_floor_head(y, s1, s2, 1.5)
+                want, sc, m = F.read_floor_head(y, s1, s2, 1.5)
                 assert got == (None if want is None else (want.mode, want.n_data, want.dup, want.version, want.reserved))
-                assert score == pytest.approx(sc, rel=1e-9, abs=1e-9)
+                assert (score, lead) == pytest.approx((sc, m), rel=1e-9, abs=1e-9)
 
 
 def test_narrow_header(native):
