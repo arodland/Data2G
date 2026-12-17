@@ -1,3 +1,4 @@
+import QtCore
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
@@ -32,9 +33,44 @@ ApplicationWindow {
     }
     RigSettings { id: rigSettings }
 
+    // ---- screen reader announcements (docs/ui-guidelines.md section 3), as
+    // the GUI's and the web UI's: "session" (the default) tells changes of the
+    // status line's link state (Stopped included); "all" adds BUSY and TX,
+    // which change every turn; "off" tells nothing. Nothing on the first state.
+    Settings {
+        id: prefs
+        category: "screen_reader"
+        property string announce: "session"
+    }
+    property string lastAnnouncement: ""  // what was last said: for a test
+    property var said: null
+    function announce(text) {
+        if (prefs.announce === "off" || text === "") return
+        lastAnnouncement = text
+        pages.Accessible.announce(text)
+    }
+    function tell() {
+        const now = { link: tnc.status.split(" · ")[0], busy: tnc.busy, tx: tnc.ptt }
+        if (said) {
+            const news = []
+            if (now.link !== said.link) news.push(now.link)
+            if (prefs.announce === "all") {
+                if (now.busy !== said.busy) news.push(now.busy ? "BUSY on" : "BUSY off")
+                if (now.tx !== said.tx) news.push(now.tx ? "TX on" : "TX off")
+            }
+            announce(news.join(". "))
+        }
+        said = now
+    }
+    Connections { target: tnc; function onChanged() { window.tell() } }
+    Component.onCompleted: tell()
+
     component Lamp: Label {
         property bool lit
         property color litColor
+        // Its state in its name, so a screen reader can look it up at any time,
+        // whatever is announced (docs/ui-guidelines.md section 3).
+        Accessible.name: text + (lit ? ": on" : ": off")
         font.bold: true
         horizontalAlignment: Text.AlignHCenter
         leftPadding: 8; rightPadding: 8; topPadding: 2; bottomPadding: 2
@@ -91,6 +127,7 @@ ApplicationWindow {
     }
 
     StackLayout {
+        id: pages
         anchors.fill: parent
         currentIndex: tabs.currentIndex
 
@@ -100,10 +137,15 @@ ApplicationWindow {
 
             Waterfall {
                 id: waterfall
+                // A picture: named, and described with what an operator acts on from it.
+                Accessible.role: Accessible.Graphic
+                Accessible.name: "Waterfall"
+                Accessible.description: "The receive spectrum, 0 to 4 kHz, newest at the top. " + level.words
                 Layout.fillWidth: true
                 Layout.preferredHeight: window.height * 0.3
             }
             LevelMeter {
+                id: level
                 Layout.fillWidth: true
                 Layout.leftMargin: 12
                 Layout.rightMargin: 12
@@ -213,8 +255,9 @@ ApplicationWindow {
                 }
 
                 Label { text: "Station"; font.bold: true; Layout.topMargin: 8 }
-                Label { text: "Callsign" }
+                Label { id: callsignLabel; text: "Callsign" }
                 TextField {
+                    Accessible.name: callsignLabel.text
                     Layout.fillWidth: true
                     text: tnc.callsign
                     inputMethodHints: Qt.ImhUppercaseOnly | Qt.ImhNoPredictiveText
@@ -222,8 +265,9 @@ ApplicationWindow {
                 }
 
                 Label { text: "Audio"; font.bold: true; Layout.topMargin: 12 }
-                Label { text: "Input (from the radio)" }
+                Label { id: inputLabel; text: "Input (from the radio)" }
                 ComboBox {
+                    Accessible.name: inputLabel.text
                     Layout.fillWidth: true
                     model: tnc.inputDevices
                     function sync() { currentIndex = Math.max(0, model.indexOf(tnc.inputDevice)) }
@@ -231,8 +275,9 @@ ApplicationWindow {
                     onModelChanged: sync()
                     onActivated: tnc.inputDevice = currentText
                 }
-                Label { text: "Output (to the radio)" }
+                Label { id: outputLabel; text: "Output (to the radio)" }
                 ComboBox {
+                    Accessible.name: outputLabel.text
                     Layout.fillWidth: true
                     model: tnc.outputDevices
                     function sync() { currentIndex = Math.max(0, model.indexOf(tnc.outputDevice)) }
@@ -241,14 +286,17 @@ ApplicationWindow {
                     onActivated: tnc.outputDevice = currentText
                 }
                 Button { text: "Refresh devices"; onClicked: tnc.refreshDevices() }
-                Label { text: "Transmit level: " + tnc.txLevelDb.toFixed(0) + " dB" }
+                Label { id: txLevelLabel; text: "Transmit level: " + tnc.txLevelDb.toFixed(0) + " dB" }
                 Slider {
+                    Accessible.name: txLevelLabel.text
+                    Accessible.description: txLevelHint.text
                     Layout.fillWidth: true
                     from: -30; to: 0; stepSize: 1
                     value: tnc.txLevelDb
                     onMoved: tnc.txLevelDb = value
                 }
                 Label {
+                    id: txLevelHint
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     font.pixelSize: window.smallPixels
@@ -257,8 +305,10 @@ ApplicationWindow {
                 }
 
                 Label { text: "Broadcast"; font.bold: true; Layout.topMargin: 12 }
-                Label { text: "Broadcast mode" }
+                Label { id: broadcastLabel; text: "Broadcast mode" }
                 ComboBox {
+                    Accessible.name: broadcastLabel.text
+                    Accessible.description: broadcastHint.text
                     id: broadcastBox
                     Layout.fillWidth: true
                     textRole: "text"
@@ -268,6 +318,7 @@ ApplicationWindow {
                     onActivated: tnc.broadcastMode = currentValue
                 }
                 Label {
+                    id: broadcastHint
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     font.pixelSize: window.smallPixels
@@ -304,14 +355,41 @@ ApplicationWindow {
                     }
                     checked: tnc.listenAll
                     onToggled: tnc.listenAll = checked
+                    Accessible.name: text
+                    Accessible.description: listenAllHint.text
                 }
                 Label {
+                    id: listenAllHint
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
                     font.pixelSize: window.smallPixels
                     text: "Listens on every interface (0.0.0.0) instead of this phone only. Anyone "
                           + "who can reach the phone can then use the TNC, and transmit with your "
                           + "callsign: use it only on a network you trust."
+                }
+                // The GUI's Main window group, as a phone has it.
+                Label { text: "Modem screen"; font.bold: true; Layout.topMargin: 12 }
+                Label { id: announceLabel; text: "Screen reader announcements" }
+                ComboBox {
+                    Layout.fillWidth: true
+                    Accessible.name: announceLabel.text
+                    Accessible.description: announceHint.text
+                    textRole: "text"
+                    valueRole: "value"
+                    model: [
+                        { text: "Off", value: "off" },
+                        { text: "Session and errors", value: "session" },
+                        { text: "Session, errors, BUSY and TX", value: "all" }
+                    ]
+                    Component.onCompleted: currentIndex = Math.max(0, indexOfValue(prefs.announce))
+                    onActivated: prefs.announce = currentValue
+                }
+                Label {
+                    id: announceHint
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    font.pixelSize: window.smallPixels
+                    text: "What a screen reader is told as it happens. BUSY and TX change every turn."
                 }
                 Label {
                     Layout.fillWidth: true

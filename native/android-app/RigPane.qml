@@ -27,9 +27,11 @@ ColumnLayout {
     readonly property bool cat: rig.keying === "cat"
     readonly property bool line: rig.keying === "dtr" || rig.keying === "rts"
 
-    Label { text: "Keyed by" }
+    Label { id: keyingLabel; text: "Keyed by" }
     ComboBox {
         id: keyingBox
+        Accessible.name: keyingLabel.text
+        Accessible.description: keyingHint.text
         Layout.fillWidth: true
         model: ["vox", "cat", "dtr", "rts"]
         function label(v) {
@@ -53,6 +55,7 @@ ColumnLayout {
         onActivated: pane.rig.keying = currentValue
     }
     Hint {
+        id: keyingHint
         text: pane.cat ? "A command keys the radio, over USB serial, Bluetooth or the network."
             : pane.line ? "A serial control line keys the radio, as most interface cables do. Only the "
                           + "cable's USB serial device is needed; choose a radio as well only for CAT."
@@ -61,6 +64,7 @@ ColumnLayout {
     }
     ComboBox {
         id: otherLineBox
+        Accessible.name: displayText
         Layout.fillWidth: true
         visible: pane.line
         readonly property string line: pane.rig.keying === "dtr" ? "RTS" : "DTR"
@@ -86,8 +90,9 @@ ColumnLayout {
         spacing: 8
         visible: pane.rig.keying !== "vox"
 
-        Label { text: "Connection"; visible: pane.cat }
+        Label { id: connectionLabel; text: "Connection"; visible: pane.cat }
         ComboBox {
+            Accessible.name: connectionLabel.text
             Layout.fillWidth: true
             visible: pane.cat
             textRole: "text"
@@ -109,9 +114,10 @@ ColumnLayout {
             spacing: 4
             visible: pane.rig.connection !== "network"
 
-            Label { text: "Device" }
+            Label { id: deviceLabel; text: "Device" }
             ComboBox {
                 id: deviceCombo
+                Accessible.name: deviceLabel.text
                 Layout.fillWidth: true
                 model: pane.rig.devices
                 textRole: "label"
@@ -161,8 +167,9 @@ ColumnLayout {
             }
 
             // The serial speed is CAT's: line keying with no radio chosen doesn't care.
-            Label { text: "Speed"; visible: pane.rig.connection === "usb" && (pane.cat || pane.rig.model !== 0) }
+            Label { id: speedLabel; text: "Speed"; visible: pane.rig.connection === "usb" && (pane.cat || pane.rig.model !== 0) }
             ComboBox {
+                Accessible.name: speedLabel.text
                 Layout.fillWidth: true
                 visible: pane.rig.connection === "usb" && (pane.cat || pane.rig.model !== 0)
                 model: ["Default", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200"]
@@ -177,8 +184,9 @@ ColumnLayout {
             spacing: 4
             visible: pane.rig.connection === "network"
 
-            Label { text: "Host" }
+            Label { id: hostLabel; text: "Host" }
             TextField {
+                Accessible.name: hostLabel.text
                 Layout.fillWidth: true
                 text: pane.rig.host
                 inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
@@ -192,14 +200,16 @@ ColumnLayout {
             }
         }
 
-        Label { text: pane.cat ? "Radio" : "Radio (optional, for CAT)" }
+        Label { id: radioLabel; text: pane.cat ? "Radio" : "Radio (optional, for CAT)" }
         Button {
             Layout.fillWidth: true
             text: pane.rig.modelLabel
+            Accessible.name: radioLabel.text + ": " + text
             onClicked: modelDialog.open()
         }
         ComboBox {
             id: pttAudioBox
+            Accessible.name: displayText
             Layout.fillWidth: true
             visible: pane.rig.pttAudioSupported && pane.cat
             model: ["mic", "data"]
@@ -236,6 +246,7 @@ ColumnLayout {
             spacing: 8
             TextField {
                 id: search
+                Accessible.name: placeholderText
                 Layout.fillWidth: true
                 placeholderText: "Search: maker or model"
                 inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
