@@ -2,7 +2,8 @@
 // §9). 8-FSK at 6.25 Hz, 63 payload bits + CRC-16 seeded with the request
 // tag and the channel, CA-SCL polar K=79/E=162, two Costas blocks; 40
 // channels at 60 Hz, numbered from the centre out. FM: 100 Bd, and a channel
-// is a time slot (SLOT_S), not a frequency.
+// is a time slot (SLOT_S), not a frequency. WIDE (HF, #505): 12.5 Hz tones,
+// E=324, 20 channels at 120 Hz, for fast fading.
 // Python is normative; tests/test_native_hand.py checks parity.
 #pragma once
 
@@ -14,12 +15,26 @@
 
 namespace data2g::hand {
 
-inline constexpr int M = 8, PAYLOAD = 63, K = PAYLOAD + 16, E = 162, N_DATA = E / 3, N_SYNC = 6;
-inline constexpr int N_SYM = 2 * N_SYNC + N_DATA;  // 66
+inline constexpr int M = 8, PAYLOAD = 63, K = PAYLOAD + 16, E = 162, N_SYNC = 6, BLOCK_DATA = 27, BLOCK = N_SYNC + BLOCK_DATA;
+inline constexpr int N_SYM = 2 * BLOCK;  // 66
 inline constexpr bool FM = config::PROFILE == "fm";
 inline constexpr double RATE = FM ? 100.0 : 6.25, LEN_S = N_SYM / RATE;
 inline constexpr int N_CHANNELS = FM ? 64 : 40;
 inline constexpr double PITCH = FM ? 0.0 : 60.0, CENTER = FM ? 1550.0 : 1500.0;
+// hand.Form: a Hand's waveform, `blocks` of [sync 6][data 27] at `rate` carrying `e` coded bits, and its channel
+// map. Every form lasts LEN_S. `exact`: tones centred on channel_freq itself (else moved to multiples of `rate`).
+struct Form {
+    double rate;
+    int blocks, e, n_channels;
+    double pitch;
+    bool exact = false;
+    constexpr int n_sym() const { return blocks * BLOCK; }
+    constexpr int n_data() const { return blocks * BLOCK_DATA; }
+};
+inline constexpr Form NARROW{RATE, 2, E, N_CHANNELS, PITCH};  // the Hand, and FM's
+inline constexpr Form WIDE{12.5, 4, 324, 20, 120.0, true};     // HF only (form_for)
+static_assert(NARROW.n_data() * 3 == NARROW.e && WIDE.n_data() * 3 == WIDE.e && (FM || WIDE.n_sym() / WIDE.rate == LEN_S));
+const Form& form_for(bool wide);  // the round's; throws std::invalid_argument for WIDE on FM
 inline constexpr double SEARCH_S = FM ? 0.25 : 0.6, SEARCH_HZ = FM ? 0.0 : 5.0, LATE_S = FM ? 0.2 : 0.5;
 // FM's slot, ms. SLOT_FIXED_MS is spoken for: the Hand, both neighbours SEARCH_S off, 40 ms of carrier after
 // the audio. The rest is the next station's carrier coming up before its Hand.
@@ -33,8 +48,8 @@ inline constexpr std::int64_t LEN_SAMPLES = FM ? config::FS * N_SYM / 100 : conf
 inline constexpr std::int64_t WINDOW_SAMPLES = 2 * SEARCH_SAMPLES + LEN_SAMPLES;
 static_assert(config::FS != 8000 || (SEARCH_SAMPLES == 4800 && LEN_SAMPLES == 84480));
 
-double channel_freq(int c);  // from the centre out: even below 1500 Hz, odd above; FM: every channel's
-int channels_within(double width_hz);  // how many (a prefix) lie wholly within +-width_hz/2; FM: all
+double channel_freq(int c, const Form& form = NARROW);  // from the centre out: even below 1500 Hz, odd above; FM: every channel's
+int channels_within(double width_hz, const Form& form = NARROW);  // how many (a prefix) lie wholly within +-width_hz/2; FM: all
 // FM: 1500, or DATA2G_HAND_SLOT_MS (read once; every station of a round must run the same). HF: 0.
 // Throws std::invalid_argument outside SLOT_FIXED_MS..SLOT_MS_MAX.
 int slot_ms();
@@ -47,9 +62,9 @@ std::uint64_t payload_int(std::span<const std::uint8_t> bits);
 std::vector<std::uint8_t> crc16(std::span<const std::uint8_t> bits, unsigned init);
 
 // 63 payload bits -> unit-RMS Hand audio in channel c.
-std::vector<double> modulate(int tag, std::span<const std::uint8_t> payload, int c);
+std::vector<double> modulate(int tag, std::span<const std::uint8_t> payload, int c, const Form& form = NARROW);
 // A Hand as it goes out: channel c, shifted by the ref's cfo, envelope peak 1.
-std::vector<double> tx_audio(int tag, std::uint64_t payload, int channel, double cfo);
+std::vector<double> tx_audio(int tag, std::uint64_t payload, int channel, double cfo, const Form& form = NARROW);
 
 struct Decoded {
     int c;
@@ -70,10 +85,10 @@ struct Round {
 };
 inline constexpr Round ROUND_FULL{TOP, 8, true}, ROUND_CHEAP{2, 4, false};
 
-// Net control's round: every channel of the captured window y; `nominal`: a
+// Net control's round, all of one form: every channel of the captured window y; `nominal`: a
 // Hand's expected start sample in y. `tag` < 0: any tag (HAND OVERHEAR), 256
 // times the false passes. Thread-safe.
 std::vector<Decoded> decode_window(std::span<const double> y, int tag, std::span<const int> channels, std::int64_t nominal,
-                                   Round round = ROUND_FULL);
+                                   Round round = ROUND_FULL, const Form& form = NARROW);
 
 }  // namespace data2g::hand

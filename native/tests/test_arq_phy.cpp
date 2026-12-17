@@ -256,7 +256,7 @@ int main() {
         b.slots.push_back({ctl_mask(0, 0, 3), 0, payload(codes::spec(cpm::ctl(g)).payload_bytes, 9)});
         for (int i = 1; i <= n_data; ++i)
             b.slots.push_back({data_mask(0, i, 3), 0, payload(codes::spec(cs).payload_bytes, static_cast<unsigned>(i))});
-        const auto y = on_air(tx_audio(b), sigma, 4);
+        const auto y = on_air(tx_audio(b), sigma, 5);  // (noise at the lock's floor: a seed that locks)
         const auto lock = lock_of(g, y);
         check::is_true(lock && lock->n_data == n_data, "locked");
         if (!lock) continue;

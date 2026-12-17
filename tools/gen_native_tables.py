@@ -254,9 +254,10 @@ FILES["cpm.cpp"] = cpm_cpp
 def polar_ga_cpp() -> str:
     """Polar info sets the live path designs at run time (GA density
     evolution at codes.POLAR_DESIGN_SNR_DB) because no frozen file holds
-    one: the CPM control codewords and the Hand burst's K=79 polar. Keyed
-    by (k, e); hand.py builds its code the same live way."""
-    from data2g import cpm, hand, polar
+    one: the CPM control codewords, the Hand burst's K=79 polar and the Hand
+    call's (its other is the Hand's). Keyed by (k, e); hand.py and
+    handcall.py build their codes the same live way."""
+    from data2g import cpm, hand, handcall, polar
 
     out = [HEADER.format(src="data2g/polar.py (codes.polar_code of cpm.CTL)"), '#include "tables/polar_ga.hpp"\n\n',
            f"// Design SNR {cxx(float(codes.POLAR_DESIGN_SNR_DB))} dB.\n",
@@ -270,9 +271,11 @@ def polar_ga_cpp() -> str:
         seen.add((s.k, s.coded_bits))
         out.append(f"constexpr std::uint16_t ga_{len(rows)}[] = {{{ints(code.info_pos)}}};\n")
         rows.append(f"    {{{s.k}, {s.coded_bits}, ga_{len(rows)}}},\n")
-    hc = polar.PolarCode(hand.K, hand.E, design_snr_db=codes.POLAR_DESIGN_SNR_DB)
-    out.append(f"constexpr std::uint16_t ga_{len(rows)}[] = {{{ints(hc.info_pos)}}};\n")
-    rows.append(f"    {{{hand.K}, {hand.E}, ga_{len(rows)}}},\n")
+    assert handcall.CODED[1] == hand.E
+    for e in (hand.E, handcall.CODED[0]):
+        hc = polar.PolarCode(hand.K, e, design_snr_db=codes.POLAR_DESIGN_SNR_DB)
+        out.append(f"constexpr std::uint16_t ga_{len(rows)}[] = {{{ints(hc.info_pos)}}};\n")
+        rows.append(f"    {{{hand.K}, {e}, ga_{len(rows)}}},\n")
     out.append(f"\nconstexpr PolarDesign designs[] = {{\n{''.join(rows)}}};\n\n")
     ord_rows, seen_ord = [], set()
     for s in [*config.SUBMODES.values(), *cpm.CTL.values()]:
@@ -295,15 +298,19 @@ def hand_cpp() -> str:
     """Hand burst frozen random bits (data2g/hand.py): the interleaver
     (rng seed 0) and the Costas order-6 sync order (the native core has no
     costas(); cpm.costas(8) takes its Welch branch, p=7, giving
-    {0, 2, 1, 5, 3, 4})."""
-    from data2g import hand
+    {0, 2, 1, 5, 3, 4}). And the Hand call's interleaver for its 324 coded
+    bits (data2g/handcall.py; for 162 it is the Hand's)."""
+    from data2g import hand, handcall
 
-    return (HEADER.format(src="data2g/hand.py") + '#include "tables/hand.hpp"\n\nnamespace data2g::tables {\nnamespace {\n\n'
+    assert (handcall.interleaver(1) == hand.interleaver()).all()
+    return (HEADER.format(src="data2g/hand.py and handcall.py") + '#include "tables/hand.hpp"\n\nnamespace data2g::tables {\nnamespace {\n\n'
             f"constexpr std::uint8_t interleaver[] = {{{ints(hand.interleaver())}}};\n"
             f"constexpr std::uint8_t sync[] = {{{ints(hand.SYNC)}}};\n"
+            f"constexpr std::uint16_t call_interleaver[] = {{{ints(handcall.interleaver(0))}}};\n"
             "\n}  // namespace\n\n"
             "const std::span<const std::uint8_t> HAND_INTERLEAVER = interleaver;\n"
-            "const std::span<const std::uint8_t> HAND_SYNC = sync;\n\n"
+            "const std::span<const std::uint8_t> HAND_SYNC = sync;\n"
+            "const std::span<const std::uint16_t> HAND_CALL_INTERLEAVER = call_interleaver;\n\n"
             "}  // namespace data2g::tables\n")
 
 
@@ -628,16 +635,20 @@ def front_hpp() -> str:
     out = [HEADER.format(src="data2g/front.py"),
            "#pragma once\n\n#include <array>\n#include <cstdint>\n#include <string_view>\n\n"
            '#include "tables/cpm.hpp"\n\nnamespace data2g::front {\n\n']
-    for name in ("REACH_HZ", "LAMBDA_THR", "FLOOR_LAMBDA_THR", "FLOOR_LLR", "COARSE_LLR", "FLOOR_MID_AT", "FLOOR_HDR_SYMS", "HDR_K", "HDR_CRC", "CRC8_POLY",
-                 "CRC8_INIT", "MODE_CONNECT", "VERSION", "PRIME_TOP", "PRIME_THR"):
+    for name in ("REACH_HZ", "LAMBDA_THR", "FLOOR_LAMBDA_THR", "FLOOR_LLR", "COARSE_LLR", "FLOOR_MARGIN", "PRIME_MARGIN", "FLOOR_MID_AT", "FLOOR_HDR_SYMS", "HDR_K", "HDR_CRC", "CRC8_POLY",
+                 "CRC8_INIT", "MODE_CALL", "MODE_CONNECT", "VERSION", "HOLD_BITS", "HOLD_MARGIN", "PRIME_TOP", "PRIME_THR", "NARROW_LO", "NARROW_M",
+                 "NARROW_HDR_SYMS", "NARROW_OFFSET_HZ", "NARROW_LAMBDA_THR", "NARROW_LLR", "NARROW_MARGIN",
+                 "NARROW_COARSE_LLR"):
         v = getattr(F, name)
         out.append(f"inline constexpr {'double' if isinstance(v, float) else 'int'} {name} = {cxx(v)};\n")
     out.append("".join(f"inline constexpr double THRESHOLD_{k_.upper()} = {cxx(v)};\n" for k_, v in F.THRESHOLD.items()))
     out.append(array("PRIME_CFO", F.PRIME_CFO, "double"))
+    out.append(array("HOLD_S", F.HOLD_S, "double"))
     out.append(array("FAMILY_BAND", F.FAMILY_BAND, "std::string_view"))
     out.append(array("LIGHT_GRIDS", F.LIGHT_GRIDS, "std::string_view"))
     out.append(array("FLOOR_MODES", F.FLOOR_MODES, "std::string_view"))
     out.append(array("CONNECT_GRIDS", F.CONNECT_GRIDS, "std::string_view"))
+    out.append(array("CALL_SYMS", F.CALL_SYMS, "int"))
     n = len(F.FAMILY[0])
     out.append(f"inline constexpr std::array<std::array<std::uint8_t, {n}>, {len(F.FAMILY)}> FAMILY = {{{{\n"
                + "".join(f"    {{{ints(p)}}},\n" for p in F.FAMILY) + "}};\n")
@@ -645,6 +656,10 @@ def front_hpp() -> str:
     out.append(array("FLOOR_MID", F.FLOOR_MID, "std::uint8_t"))
     out.append(f"inline constexpr std::array<std::array<std::uint8_t, {F.FLOOR_HDR_SYMS}>, {k}> GEN = {{{{\n"
                + "".join(f"    {{{ints(r)}}},\n" for r in gen) + "}};\n")
+    out.append(array("NARROW", F.NARROW, "std::uint8_t"))
+    out.append(f"// the 200 Hz header: word bit i's row, added mod NARROW_M\n"
+               f"inline constexpr std::array<std::array<std::uint8_t, {F.NARROW_HDR_SYMS}>, {k}> NARROW_GEN = {{{{\n"
+               + "".join(f"    {{{ints(r)}}},\n" for r in F.narrow_code()) + "}};\n")
     out.append(f"// OFDM_GRID: the family's tones (cpm.Grid(\"{g.name}\", {g.m}, {g.rate}); no thresholds or tables of "
                "its own)\n"
                f'inline constexpr tables::CpmGrid OFDM_GRID = {{"{g.name}", {g.m}, {cxx(float(g.rate))}, '

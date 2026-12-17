@@ -52,6 +52,7 @@
 #include "arq/nod.hpp"
 #include "arq/session.hpp"
 #include "cwid/cwid.hpp"
+#include "hand/hand.hpp"
 #include "kisslink/kisslink.hpp"
 #include "receiver/noise_profile.hpp"
 #include "receiver/receiver.hpp"
@@ -369,12 +370,15 @@ public:
     // -- Hand bursts (the D2G net's show of hands: hand/hand.hpp, docs/arq.md §9), session stage.
     // hand_send: a Hand `d_s` after heard burst `ref` ends, shifted by its cfo. hand_listen: a window
     // d_s after the burst carrying the KISS frame acked with ACKMODE tag `ack` ends (ack_tag). Both
-    // throw std::invalid_argument on bad input (engine.py's ValueError).
-    void hand_send(int ref, int tag, double d_s, int channel, std::uint64_t payload);
-    void hand_listen(double d_s, int tag, int ack, const std::vector<int>& channels);
+    // throw std::invalid_argument on bad input (engine.py's ValueError). `wide`: hand::WIDE's channels (HF only).
+    void hand_send(int ref, int tag, double d_s, int channel, std::uint64_t payload, bool wide = false);
+    void hand_listen(double d_s, int tag, int ack, const std::vector<int>& channels, bool wide = false);
     // A bystander's window (issue #210): d_s after heard burst `ref` ends (decoded or LOST), any tag.
+    // hand_call: a Hand call (hand/handcall.hpp; `form` one of its, `cap` its TX filter's code) and the window it
+    // opens on channels 0 to `channels` - 1, after its own end. Throws too on FM. engine.py's hand_call.
     // Passive: holds none of my bursts; hand_send / hand_listen end it (HAND END). engine.py's hand_overhear.
-    void hand_overhear(int ref, double d_s, const std::vector<int>& channels);
+    void hand_overhear(int ref, double d_s, const std::vector<int>& channels, bool wide = false);
+    void hand_call(double d_s, int tag, int channels, int client, const std::string& form, int cap = 0, bool wide = false);
     // Stop a waiting Hand and an armed or open window (a gone client's must not hold the radio):
     // a window that existed ends with HAND END. Never throws (engine.py's hand_cancel).
     void hand_cancel();
@@ -407,6 +411,7 @@ protected:
     virtual bool receiver_busy() { return receiver_.busy(); }
     virtual bool receiver_channel_busy() { return receiver_.channel_busy(); }
     virtual bool receiver_data2g_on_air() { return receiver_.data2g_on_air(); }
+    virtual std::vector<receiver::Receiver::Unknown> receiver_take_unknown() { return receiver_.take_unknown(); }
     virtual void receiver_reset() { receiver_.reset(); }
     virtual void receiver_expect(const std::vector<std::string_view>& grids, std::int64_t lo, std::int64_t hi, double cfo) {
         receiver_.expect(grids, lo, hi, cfo);
@@ -426,6 +431,7 @@ private:
         bool busy = false;
         bool on_air = false;  // receiver_.data2g_on_air() (a locked or headerless Data2G burst on air)
         bool cw = false;  // a CW ID heard (cwid::CwSense) with no burst locked
+        bool stated = false;  // stated_hold(): a head of a mode we don't know asked for the channel (#507)
         std::uint64_t gen = 0, seq = 0;
         std::int64_t gap = 0;  // samples dropped just before this block
         std::int64_t rx_end = 0;  // the receiver's stream index past this block's last sample fed
@@ -441,7 +447,8 @@ private:
     Done process(Block& b);  // the session stage
     Done process_safe(Block& b);  // process(); a throw drops the session and plays silence
     void hear(std::vector<receiver::Receiver::Item>& items, double t);
-    std::vector<TxBurstPtr> kiss_burst(std::int64_t k, bool busy);
+    std::vector<TxBurstPtr> kiss_burst(std::int64_t k, bool busy, bool stated);
+    bool clear(std::int64_t k, bool busy, bool stated);
     bool cq(ModemRx& rx, const receiver::BurstEvent* ev = nullptr);
     bool aborted_disc(ModemRx& rx, double t);  // rx is the aborted session's peer's DISC: answered there
     TxBurstPtr ping_burst(const std::string& to, const std::optional<Bytes>& report) const;
@@ -587,6 +594,11 @@ private:
     std::atomic<std::uint64_t> want_gen_{0};  // the session stage asks for a receiver reset
     std::uint64_t gen_ = 0, seq_ = 0;          // the receiver stage's
     std::int64_t gap_ = 0;                     // the receiver stage's: samples dropped since the last block queued
+    // the receiver stage's: samples stepped, and in them when the latest stated hold ends. Not the receiver's
+    // own: that is reset after each burst of ours (engine.py _stated_hold)
+    std::int64_t stepped_ = 0, hold_to_ = 0;
+    bool stated_hold() const { return stepped_ < hold_to_; }
+    void hear_unknown();
     std::atomic<std::size_t> queued_{0};       // samples in in_
     std::atomic<std::uint64_t> dropped_{0};
     std::mutex mu_;
@@ -616,10 +628,12 @@ private:
         std::int64_t d;
         int tag, ack;  // tag < 0: any (an overheard window)
         std::vector<int> channels;
+        const hand::Form* form;  // hand::NARROW or WIDE
         std::int64_t armed;
         bool open = false, passive = false;  // passive: HAND OVERHEAR's
         std::vector<double> buf{};
         std::int64_t first = 0, next = 0, lo = 0, hi = 0, anchor = 0;  // next: the sample after buf's last
+        TxBurstPtr call{};  // hand_call's burst, whose end opens the window
     };
     std::optional<HandListen> hand_listen_;
     // the nod search after my burst (engine.py _watch_nods, docs/arq.md §3b): the peer's reply family, the
@@ -637,6 +651,10 @@ private:
     void watch_nods(std::int64_t end);
     void nod_collect(std::span<const double> x, double t);
     double hand_hold_ = 0.0;  // no CQ/broadcast/CW starts before this (an open window)
+    double call_hold_ = 0.0;  // ... nor before this (a heard Hand call's window): hand_cancel leaves it
+    std::pair<double, double> call_span_{};  // a Hand call arriving: its start and end, s
+    int add_ref(double end, double cfo, double snr, bool lost);  // a Hand reference and its REF line; -> its id
+    void hear_call(const receiver::BurstEvent& ev, double t);
     std::mutex hand_mu_;
     std::vector<std::string> hand_out_;  // under hand_mu_
     std::thread hand_thread_;            // the last round's decoder; joined before the next and in stop()

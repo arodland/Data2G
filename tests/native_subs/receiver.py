@@ -9,7 +9,7 @@ def substitutions(native):
     constants. Specs come back by name and are restored here."""
     import numpy as np
 
-    from data2g import config, cpm, front, modem, receiver
+    from data2g import config, cpm, front, handcall, modem, receiver
     from data2g.arq import engine
     from data2g.waveform import sync
 
@@ -23,6 +23,8 @@ def substitutions(native):
                 and native.front.enabled() == front.ENABLED)
 
     def header(d):
+        if "call" in d:
+            return dict(d, spec=handcall.SPEC)
         return dict(d, spec=(cpm.SPECS if d.get("family") == "cpm" else config.SUBMODES)[d["spec"]])
 
     def rx(d):
@@ -75,6 +77,22 @@ def substitutions(native):
                 return super().feed(x)
             return [event(k, d) for k, d in self._n.feed(np.asarray(x, dtype=np.float64))]
 
+        def take_unknown(self):
+            if self._n is None:
+                return super().take_unknown()
+            return [dict(u, header=front.FloorHeader(*u["header"])) for u in self._n.take_unknown()]
+
+        @property
+        def narrow_head(self):
+            if self._n is None:
+                return self.__dict__.get("_narrow_head")
+            d = self._n.narrow_head
+            return None if d is None else dict(d, header=front.FloorHeader(*d["header"]))
+
+        @narrow_head.setter
+        def narrow_head(self, v):
+            self.__dict__["_narrow_head"] = v
+
         busy = property(lambda s: PyReceiver.busy.fget(s) if s._n is None else s._n.busy)
         channel_busy = property(lambda s: PyReceiver.channel_busy.fget(s) if s._n is None else s._n.channel_busy)
         data2g_on_air = property(lambda s: PyReceiver.data2g_on_air.fget(s) if s._n is None else s._n.data2g_on_air)
@@ -102,6 +120,17 @@ def substitutions(native):
                 self.__dict__["_sense_on"] = bool(v)
             else:
                 self._n.sense = bool(v)
+
+        @property
+        def calls(self):
+            return self.__dict__.get("_calls", False) if self._n is None else self._n.calls
+
+        @calls.setter
+        def calls(self, v):
+            if self._n is None:
+                self.__dict__["_calls"] = bool(v)
+            else:
+                self._n.calls = bool(v)
 
     def receive_any(y, lead=0, cpm_grids=None, band_search=False):
         if not same_config():

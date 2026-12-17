@@ -23,7 +23,8 @@
 // SN snr for each burst decoded, ahead of its CQFRAME or CONNECTED, and BITRATE
 // (level) bps TX at each keydown in a data mode; broadcast statuses (BCAST ...) once the
 // client has sent a BCAST command. Hand bursts (docs/arq.md §9): HAND SEND ref
-// tag d channel hex16, HAND LISTEN d tag ack channel..., HAND CANCEL; REF / HAND
+// tag d channel hex16, HAND LISTEN d tag ack channel..., HAND CALL d tag n client form (each with a last word WIDE
+// for hand::WIDE's channels), HAND CANCEL; REF / CALL / HAND
 // lines (REF, HAND SENT/DROPPED, HAND c hex16 snr dt, HAND SHORT ms, HAND END [EXPIRED])
 // go to a client that has sent DATA2G ON or a HAND command.
 #pragma once

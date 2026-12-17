@@ -206,7 +206,9 @@ BurstEvent decode(DecodeRequest req, const modem::Accept& accept) {
     Pending p = req.header;
     p.shift(-req.at);
     const auto t0 = std::chrono::steady_clock::now();
-    if (p.is_cpm()) {
+    if (p.call()) {
+        ev.call = handcall::receive(req.seg, p.cpm());
+    } else if (p.is_cpm()) {
         ev.rx = req.stream ? req.stream->finish() : cpm::receive(req.seg, p.cpm());
     } else {
         try {
@@ -332,6 +334,12 @@ void Receiver::reset() {
     expected_.reset();
     front_lo_ = 0;
     front_wait_.clear();
+    narrow_lo_ = 0;
+    narrow_wait_.clear();
+    narrow_head_.reset();
+    unknown_.clear();
+    unknown_at_.reset();
+    hold_to_ = 0;
     front_coarse_.reset();
     if (front::enabled())
         front_coarse_.emplace(std::array<cpm::CoarseTrack, 2>{
@@ -859,6 +867,43 @@ int64_t Receiver::decided_mid(const cpm::Grid& g) const {
     return it == decided_mid_.end() ? 0 : it->second;
 }
 
+void Receiver::find_narrow() {
+    const int64_t end = off_ + len(), T = front::floor_grid().T;
+    const int64_t lo = std::max(narrow_lo_, off_), hi = end - front::narrow_tail();
+    if (hi > lo) {
+        std::array<const cpm::CoarseTrack*, 2> tracks{};
+        if (front_coarse_ && std::max(off_, lo - T) % (T / 4) == 0) {  // the floor fronts' rows
+            (*front_coarse_)[1].feed(buf_, off_);
+            tracks[1] = &(*front_coarse_)[1];
+        }
+        for (auto h : front::scan(buf_, lo - off_, hi - off_, &tracks, off_, true)) {
+            h.start += off_;
+            narrow_wait_.push_back(h);
+        }
+        narrow_lo_ = hi;
+    }
+    std::erase_if(narrow_wait_, [&](front::Hit h) {
+        if (end < h.start + front::narrow_head_samples()) return false;
+        h.start -= off_;
+        if (auto r = front::narrow_head(buf_, h)) {
+            hear_unknown(*r, true);
+            r->head += off_;
+            narrow_head_ = *r;
+        }
+        return true;
+    });
+}
+
+void Receiver::hear_unknown(const front::NarrowHead& r, bool narrow) {
+    const int64_t at = off_ + r.head;
+    if (unknown_at_ && std::llabs(at - *unknown_at_) < front::floor_grid().T) return;  // the same head, in two scans' windows
+    unknown_at_ = at;
+    const auto s = front::hold_s(r.header, narrow);
+    const int64_t to = at + (s ? static_cast<int64_t>(std::nearbyint(*s * config::FS)) : 0);
+    hold_to_ = std::max(hold_to_, to);
+    unknown_.push_back({r.header, narrow, std::max<int64_t>(0, to - stream_end())});
+}
+
 std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
     const int64_t end = off_ + len();
     const int64_t lo = std::max(front_lo_, off_), hi = end - front::front_tail();
@@ -884,6 +929,7 @@ std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
         }
         front_lo_ = hi;
     }
+    find_narrow();
     std::erase_if(front_wait_, [&](const front::Hit& h) { return h.start < off_; });
     std::stable_sort(front_wait_.begin(), front_wait_.end(),
                      [](const front::Hit& a, const front::Hit& b) { return a.start < b.start; });
@@ -955,7 +1001,10 @@ std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
         }
         const int64_t last = h.start + front::floor_head_samples();  // its header (a mid hit's: the second copy's)
         if (end < last + (h.tried ? front::FLOOR_MID_AT : 0)) { ++i; continue; }
-        const auto lock = front::floor_lock(buf_, loc);
+        const auto lock = front::floor_lock(buf_, loc, front::FLOOR_LLR, front::FLOOR_MARGIN, calls);
+        if (!lock && h.kind == front::Kind::floor && !h.tried)
+            if (const auto u = front::unknown_head(buf_, loc))
+                hear_unknown(*u, false);  // (and its second copy still gets its read: a known one misread)
         if (!lock && h.kind == front::Kind::floor && end < last + front::FLOOR_MID_AT) {
             front_wait_[i++].tried = true;  // its dup copy still arriving: read again only with it
             continue;
@@ -1191,7 +1240,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             dark_ = 0;
             looked_ = false;
             out.push_back(HeaderEvent{*p, off_ + len()});
-            if (stream_on_ && p->is_cpm()) {  // the buffer as decode() will read it (origin off_, untrimmed till then)
+            if (stream_on_ && p->is_cpm() && !p->call()) {  // the buffer as decode() will read it (origin off_, untrimmed till then)
                 Pending q = *p;
                 q.shift(-off_);
                 stream_ = std::make_shared<cpm::Stream>(buf_, q.cpm(), stream_pass_);

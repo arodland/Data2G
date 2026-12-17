@@ -462,6 +462,7 @@ class Receiver:
         self.blanker = audio.Blanker() if blank else None
         self.band_search = False  # under the front: the band searches too (a CAP_NOFRONT session; the engine sets it)
         self.sense = False  # read data2g_on_air (arq.engine turns it on; offline searches leave it off)
+        self.calls = False  # lock on Hand calls (data2g.handcall; arq.engine turns it on)
         # the block powers the sense gate reads (_sense_gate): kept across resets, so the floor after our own
         # burst is the one before it (we are not fed our own audio), not a burst begun under ours
         self._gate_powers = deque(maxlen=self.FLOOR_BLOCKS)
@@ -512,6 +513,12 @@ class Receiver:
         # waiting for their header (front.Hit, stream indices)
         self.front_lo = 0
         self.front_wait: list = []
+        self.narrow_lo = 0  # ... and the 200 Hz head's (front.NARROW), its own scan
+        self.narrow_wait: list = []
+        self.narrow_head = None  # the latest 200 Hz head read (front.narrow_head's dict, head a stream index)
+        self._unknown: list = []  # take_unknown's
+        self._unknown_at = None  # the latest one's head, a stream index
+        self._hold_to = 0  # the stream index the latest hold ends at (#507)
         self.expected = None  # expect()'s window, until it is looked at
         self._present = False  # data2g_on_air's latest reading with nothing locked
         # after a reset (our own transmission, unheard), data2g_on_air holds
@@ -597,10 +604,13 @@ class Receiver:
     def channel_busy(self) -> bool:
         """What the host reports as BUSY: a burst is being received and its
         frame pilots say it is really there, or with nothing locked one is on
-        the air anyway (data2g_on_air: its start missed). A false lock (a weak
+        the air anyway (data2g_on_air: its start missed), or a head this version
+        doesn't know asked for the channel until now (_hear_unknown). A false lock (a weak
         header off noise or a missed burst's data) held BUSY for the whole
         length it claimed, up to 12 s, and a VARA client doesn't transmit under
         BUSY."""
+        if self._hold_to > self.off + len(self.buf):
+            return True
         if self.pending is None:
             return self._present
         return self.pilots_ok or self.on_air
@@ -1056,6 +1066,49 @@ class Receiver:
         lock, k = best
         return _shift(lock, k)
 
+    def _find_narrow(self):
+        """The 200 Hz head (#508): scan the starts not yet scanned, and read each hit once its header is in. Every
+        mode under it is reserved, so a read is kept (narrow_head) and holds BUSY for the time it states
+        (_hear_unknown)."""
+        from . import front
+
+        end = self.off + len(self.buf)
+        lo, hi = max(self.narrow_lo, self.off), end - front.NARROW_TAIL
+        if hi > lo:
+            for h in front.scan(self.buf, lo - self.off, hi - self.off, narrow=True):
+                self.narrow_wait.append(front.shifted(h, self.off))
+            self.narrow_lo = hi
+        wait = []
+        for h in self.narrow_wait:
+            if end < h.start + front.narrow_head_samples():
+                wait.append(h)
+                continue
+            r = front.narrow_head(self.buf, front.shifted(h, -self.off))
+            if r is not None:
+                self.narrow_head = dict(r, head=r["head"] + self.off)
+                self._hear_unknown(r, True)
+        self.narrow_wait = wait
+
+    def _hear_unknown(self, r: dict, narrow: bool):
+        """A head this version doesn't know (front.narrow_head's or unknown_head's dict, a buffer index): BUSY for the
+        time it states, if it states one (front.hold_s), from its start. Nothing else: no lock, no event."""
+        from . import front
+
+        at = self.off + r["head"]
+        if self._unknown_at is not None and abs(at - self._unknown_at) < front.FLOOR_GRID.T:
+            return  # the same head, found in two scans' windows
+        self._unknown_at = at
+        s = front.hold_s(r["header"], narrow)
+        to = at + (0 if s is None else round(s * FS))
+        self._hold_to = max(self._hold_to, to)
+        self._unknown.append(dict(header=r["header"], narrow=narrow, left=max(0, to - self.off - len(self.buf))))
+
+    def take_unknown(self) -> list[dict]:
+        """The heads heard since the last call whose mode or version this one doesn't know: header, narrow (a 200 Hz
+        head) and left, how many samples past the audio fed its hold still runs (0: none, or over)."""
+        out, self._unknown = self._unknown, []
+        return out
+
     def _find_front(self, before: int | None = None) -> dict | None:
         """Under the universal front (data2g.front): scan the starts not yet scanned, and return the first waiting
         hit whose header reads, as find_burst's / cpm's lock dict (buffer indices), or None. An OFDM hit waits for
@@ -1070,6 +1123,7 @@ class Receiver:
             for h in front.scan(self.buf, lo - self.off, hi - self.off):
                 self.front_wait.append(front.shifted(h, self.off))
             self.front_lo = hi
+        self._find_narrow()
         self.front_wait = [h for h in self.front_wait if h.start >= self.off]
         for h in sorted(self.front_wait, key=lambda h: h.start):
             if before is not None and h.start >= before:
@@ -1117,8 +1171,12 @@ class Receiver:
             last = h.start + front.floor_head_samples()  # its header (a mid hit's: the second copy's)
             if end < last + front.FLOOR_MID_AT * h.tried:
                 continue
-            lock = front.floor_lock(self.buf, loc)
+            lock = front.floor_lock(self.buf, loc, front.FLOOR_LLR, front.FLOOR_MARGIN, self.calls)
             self.front_wait.remove(h)
+            if lock is None and h.kind == "floor" and not h.tried:
+                u = front.unknown_head(self.buf, loc)
+                if u is not None:
+                    self._hear_unknown(u, False)  # (and its second copy still gets its read: a known one misread)
             if lock is None and h.kind == "floor" and end < last + front.FLOOR_MID_AT:
                 self.front_wait.append(replace(h, tried=True))  # its dup copy still arriving: read again only with it
                 continue
@@ -1167,7 +1225,8 @@ class Receiver:
         """-> events in order: ("header", find_burst's dict) as a burst
         starts, then ("burst", {"header": that dict, "rx": modem.receive's
         dict or None if it was lost, "audio": the segment received}). The dicts' start/end are stream
-        sample indices (samples fed since reset)."""
+        sample indices (samples fed since reset). A Hand call (`calls`): its header has "call", and its
+        burst's rx is None, "call" handcall.receive's dict or None."""
         if self.blanker is not None:
             x = self.blanker(x)
         # 0.1 s block powers for the noise floor (feeds may be any size)
@@ -1277,11 +1336,12 @@ class Receiver:
                         continue
                 break
             if p.get("family") == "cpm":
-                from . import cpm
+                from . import cpm, handcall
 
-                r = cpm.receive(self.buf, dict(p, start=p["start"] - self.off))
-                out.append(("burst", {"header": p, "rx": r, "audio": self.buf[max(0, p["start"] - self.off):
-                                                                               p["end"] - self.off]}))
+                loc = dict(p, start=p["start"] - self.off)
+                got = {"rx": None, "call": handcall.receive(self.buf, loc)} if "call" in p else {"rx": cpm.receive(self.buf, loc)}
+                out.append(("burst", {"header": p, **got, "audio": self.buf[max(0, p["start"] - self.off):
+                                                                             p["end"] - self.off]}))
                 self.last_start, self._heard_to = p["start"], p["end"]
                 # keep a little before its end: a CPM burst has no lead-out silence,
                 # and with the sender's clock fast (30 ppm) the next back-to-back

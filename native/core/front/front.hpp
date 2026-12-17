@@ -21,7 +21,7 @@
 
 namespace data2g::front {
 
-enum class Kind { ofdm, floor, mid };
+enum class Kind { ofdm, floor, mid, narrow };
 
 struct Hit {
     Kind kind;
@@ -65,12 +65,14 @@ std::pair<std::int64_t, double> refine(const cpm::Grid& g, std::span<const std::
 // Every front starting in [lo, hi) (hi < 0: len(x)) over both stages; per template the best within each front's
 // length. An OFDM front is refined, a floor one at the coarse placement. x must hold each front whole.
 // tracks: optional per-grid CoarseTracks for {&OFDM_GRID, &floor_grid()} (x the stream from sample x0).
+// narrow: the 200 Hz head's front instead of the others (a stream scans it narrow_tail() behind its newest sample).
 std::vector<Hit> scan(std::span<const double> x, std::int64_t lo = 0, std::int64_t hi = -1,
-                      const std::array<const cpm::CoarseTrack*, 2>* tracks = nullptr, std::int64_t x0 = 0);
+                      const std::array<const cpm::CoarseTrack*, 2>* tracks = nullptr, std::int64_t x0 = 0,
+                      bool narrow = false);
 
 struct FloorHeader {
-    int mode = 0;    // FLOOR_MODES index, or MODE_CONNECT
-    int n_data = 0;  // 0..15; the callee hash under MODE_CONNECT
+    int mode = 0;    // FLOOR_MODES index, MODE_CALL or MODE_CONNECT
+    int n_data = 0;  // 0..15; the callee hash under MODE_CONNECT, the format under MODE_CALL
     bool dup = false;
     int version = VERSION, reserved = 0;
     int value() const;  // the 12 info bits, MSB first
@@ -82,14 +84,45 @@ int crc8(int v, int n = HDR_K);
 // The header's FLOOR_HDR_SYMS tones on the floor grid.
 std::array<std::uint8_t, FLOOR_HDR_SYMS> floor_header_tones(const FloorHeader& h);
 bool known(const FloorHeader& h);  // a header this version sends: not a newer one's version, mode or length
+// front.hold_s: how long a head this version doesn't know asks for, seconds from its start (#507); narrow: a 200 Hz one.
+std::optional<double> hold_s(const FloorHeader& h, bool narrow = false);
 struct HeadRead {
     std::optional<FloorHeader> header;  // the best word's; nullopt if it isn't known()
     double score;                       // its tone LLRs, front and header, summed over the copies
+    double margin = 0.0;                // the score less the next word's
+    FloorHeader best{};                 // ... known() or not
 };
 // A floor head at s1, a dup burst's second copy at s2 (then only words that say dup), or both. The caller gates the
 // score (FLOOR_LLR, PRIME_THR).
 HeadRead read_floor_head(std::span<const double> x, std::optional<std::int64_t> s1, std::optional<std::int64_t> s2,
                          double cfo);
+
+// The 200 Hz head (#508): NARROW, then FloorHeader's word on NARROW_HDR_SYMS symbols of the same NARROW_M tones
+// (the sum of the word's set bits' NARROW_GEN rows, mod NARROW_M), sent NARROW_OFFSET_HZ above the grid's tones.
+// Every mode under it is reserved.
+std::array<std::uint8_t, NARROW_HDR_SYMS> narrow_header_tones(const FloorHeader& h);
+std::vector<std::uint8_t> narrow_head_symbols(const FloorHeader& h);
+int narrow_head_samples();
+int narrow_tail();
+struct NarrowRead {
+    FloorHeader header;    // the best word's, known() or not
+    double score, margin;  // its tone LLRs, front and header; and less the next word's
+};
+// read_floor_head for a 200 Hz head at s (cfo floor_grid()'s).
+NarrowRead read_narrow_head(std::span<const double> x, std::int64_t s, double cfo);
+struct NarrowHead {
+    FloorHeader header;
+    std::int64_t head;  // its first sample
+    double cfo;         // the sender's: for a 200 Hz head the hit's, on floor_grid(), less NARROW_OFFSET_HZ
+    double score;       // the front's and the header's tone LLRs
+};
+// front.unknown_head: a FLOOR hit whose head names a mode, length or version this one doesn't know, read by its own copy
+// as floor_lock reads a known one, and HOLD_MARGIN ahead of the next word; else nullopt.
+std::optional<NarrowHead> unknown_head(std::span<const double> x, const Hit& hit);
+// A NARROW hit's head, or nullopt: x doesn't hold it whole, or it reads under NARROW_LLR or NARROW_MARGIN.
+// Read as fit_floor_head.
+std::optional<NarrowHead> narrow_head(std::span<const double> x, const Hit& hit);
+
 // spec: a FLOOR_MODES name (or connect_hash's CONNECT_GRIDS grid's spec).
 FloorHeader floor_header_for(const cpm::Spec& spec, int n_data, bool dup, std::optional<int> connect_hash = {});
 // FLOOR then the header (the head); FLOOR_MID then the header (a dup burst's second copy).
@@ -97,7 +130,7 @@ std::vector<std::uint8_t> floor_head_symbols(const FloorHeader& h);
 std::vector<std::uint8_t> floor_copy_symbols(const FloorHeader& h);
 
 // The best primed score for a floor head starting in [lo, hi] near `cfo` and its FLOOR hit;
-// (-inf, nullopt) if no candidate's header is known().
+// (-inf, nullopt) if no candidate's header is known() and a reply's (a Hand call is none).
 std::pair<double, std::optional<Hit>> prime_score(std::span<const double> x, std::int64_t lo, std::int64_t hi,
                                                   double cfo);
 
@@ -105,16 +138,18 @@ std::pair<double, std::optional<Hit>> prime_score(std::span<const double> x, std
 // given, then, over COARSE_LLR, again where the word's 40 symbols fit best (on the copy that was hit: `own`, the first).
 struct HeadFit {
     std::optional<FloorHeader> header;
-    double score;
+    double score, margin;
     std::int64_t start;
     double cfo;
 };
 HeadFit fit_floor_head(std::span<const double> x, std::int64_t s0, double cfo, bool own, bool both);
 
 // A FLOOR or FLOOR_MID hit -> the lock of the burst it heads (cpm::receive reads it), or nullopt (fit_floor_head
-// scores under `gate` or knows no such header). A FLOOR hit reads copy 1, else (x holding copy 2) both as a dup
-// burst's; a mid hit both, or copy 2 alone if the head starts before x.
-std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, double gate = FLOOR_LLR);
+// scores under `gate`, leads the next word by less than `margin`, or knows no such header). A FLOOR hit reads copy 1,
+// else (x holding copy 2) both as a dup burst's; a mid hit both, or copy 2 alone if the head starts before x. `calls`:
+// a Hand call locks too (Lock::call; handcall::receive reads it), else it locks nothing.
+std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, double gate = FLOOR_LLR,
+                                    double margin = FLOOR_MARGIN, bool calls = false);
 // A LIGHT_GRIDS front's burst (it starts after the front): cpm's lock from its first header copy, or with
 // copies=2 (x holding the second) from both; nullopt if the header doesn't read.
 std::optional<cpm::Lock> light_lock(std::span<const double> x, const Hit& hit, int copies = 1);

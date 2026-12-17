@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "hand/handcall.hpp"
 #include "config/config.hpp"
 #include "dsp/dsp.hpp"
 #include "waveform/dsp.hpp"
@@ -31,7 +32,8 @@ struct Template {
     double thr;
 };
 
-std::vector<Template> templates() {
+std::vector<Template> templates(bool narrow) {
+    if (narrow) return {{Kind::narrow, 0, &floor_grid(), NARROW, THRESHOLD_NARROW}};
     std::vector<Template> t;
     for (std::size_t i = 0; i < FAMILY.size(); ++i)
         t.push_back({Kind::ofdm, static_cast<int>(i), &OFDM_GRID, FAMILY[i], THRESHOLD_OFDM});
@@ -133,18 +135,22 @@ std::pair<std::int64_t, double> refine(const cpm::Grid& g, std::span<const std::
 }
 
 std::vector<Hit> scan(std::span<const double> x, std::int64_t lo, std::int64_t hi,
-                      const std::array<const cpm::CoarseTrack*, 2>* tracks, std::int64_t x0) {
+                      const std::array<const cpm::CoarseTrack*, 2>* tracks, std::int64_t x0, bool narrow) {
     const std::int64_t len = static_cast<std::int64_t>(x.size());
     if (hi < 0) hi = len;
     std::vector<Hit> out;
-    const auto tpl = templates();
+    const auto tpl = templates(narrow);
     const cpm::Grid* const grids[2] = {&OFDM_GRID, &floor_grid()};
     for (int gi = 0; gi < 2; ++gi) {
         const cpm::Grid* g = grids[gi];
+        std::size_t longest = 0;  // its templates' rows
+        for (const auto& t : tpl)
+            if (t.g == g) longest = std::max(longest, t.pat.size());
+        if (!longest) continue;
         const int extra = static_cast<int>(std::ceil(REACH_HZ / g->rate)), T = g->T;
         const std::size_t nb = static_cast<std::size_t>(g->m + 2 * extra);
         const std::int64_t a = std::max<std::int64_t>(0, lo - T);
-        const std::int64_t b = std::min(len, hi + (FRONT_LEN + 1) * static_cast<std::int64_t>(T));
+        const std::int64_t b = std::min(len, hi + static_cast<std::int64_t>(longest + 1) * T);
         std::vector<std::pair<std::int64_t, Mat<double>>> rows;  // per timing phase: its offset in seg, coarse_rows
         if (tracks && (*tracks)[static_cast<std::size_t>(gi)] && ((x0 + a) % (T / 4)) == 0) {
             rows = (*tracks)[static_cast<std::size_t>(gi)]->rows(x0 + a, x0 + b);
@@ -198,7 +204,7 @@ std::vector<Hit> scan(std::span<const double> x, std::int64_t lo, std::int64_t h
                 taken.push_back(s0);
                 const double v = lam(*g, t.pat, x, s0, f);
                 if (t.kind != Kind::ofdm) {  // its head's read decides and refines (floor_lock): noise makes many
-                    if (v > FLOOR_LAMBDA_THR) out.push_back({t.kind, t.index, s0, f, score, v});
+                    if (v > (t.kind == Kind::narrow ? NARROW_LAMBDA_THR : FLOOR_LAMBDA_THR) * n / 16) out.push_back({t.kind, t.index, s0, f, score, v});
                 } else if (v > LAMBDA_THR * n / 16) {
                     const auto [s, fr] = refine(*g, t.pat, x, s0, f);
                     out.push_back({t.kind, t.index, s, fr, score, v});
@@ -251,13 +257,16 @@ const std::vector<Tones>& words() {
     return t;
 }
 
-// A word's tone LLRs from row `row0` of L, summed in numpy's pairwise order for 24 terms (8 accumulators of 3,
-// then a tree), as Python's sum over _words
-double word_sum(const Mat<double>& L, const Tones& t, std::size_t row0) {
-    static_assert(FLOOR_HDR_SYMS == 24);
+// A word's tone LLRs from row `row0` of L, summed in numpy's pairwise order (8 accumulators, then a tree), as
+// Python's sum over _words
+template <std::size_t N>
+double word_sum(const Mat<double>& L, const std::array<std::uint8_t, N>& t, std::size_t row0) {
+    static_assert(N % 8 == 0 && N <= 128);  // (past 128 terms numpy splits the sum)
     double r[8];
-    for (std::size_t k = 0; k < 8; ++k)
-        r[k] = L[row0 + k][t[k]] + L[row0 + k + 8][t[k + 8]] + L[row0 + k + 16][t[k + 16]];
+    for (std::size_t k = 0; k < 8; ++k) {
+        r[k] = L[row0 + k][t[k]];
+        for (std::size_t j = k + 8; j < N; j += 8) r[k] += L[row0 + j][t[j]];
+    }
     return ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
 }
 
@@ -265,14 +274,18 @@ double word_sum(const Mat<double>& L, const Tones& t, std::size_t row0) {
 template <class Score>
 HeadRead best_word(bool dup_only, Score score) {
     int best = -1;
-    double sc = -std::numeric_limits<double>::infinity();
+    double sc = -std::numeric_limits<double>::infinity(), next = sc;
     for (int i = 0; i < N_WORDS; ++i) {
         if (dup_only && !((i >> 1) & 1)) continue;
-        if (const double v = score(i); v > sc) sc = v, best = i;
+        const double v = score(i);
+        if (v > sc) next = sc, sc = v, best = i;
+        else if (v > next) next = v;
     }
-    HeadRead out{std::nullopt, sc};
-    if (best >= 0)
-        if (const auto h = FloorHeader::of(best); known(h)) out.header = h;
+    HeadRead out{std::nullopt, sc, sc - next};
+    if (best >= 0) {
+        out.best = FloorHeader::of(best);
+        if (known(out.best)) out.header = out.best;
+    }
     return out;
 }
 }  // namespace
@@ -280,7 +293,18 @@ HeadRead best_word(bool dup_only, Score score) {
 bool known(const FloorHeader& h) {
     if (h.version != VERSION || h.reserved) return false;
     if (h.mode == MODE_CONNECT) return (h.n_data >> cpm::CONNECT_HASH_BITS) < static_cast<int>(CONNECT_GRIDS.size());
+    if (h.mode == MODE_CALL) return h.n_data < static_cast<int>(CALL_SYMS.size());
     return h.mode < static_cast<int>(FLOOR_MODES.size()) && h.n_data <= tables::CPM.max_data;
+}
+
+std::optional<double> hold_s(const FloorHeader& h, bool narrow) {
+    if (h.version == VERSION) {
+        if (!narrow && (h.mode < static_cast<int>(FLOOR_MODES.size()) || h.mode == MODE_CALL || h.mode == MODE_CONNECT))
+            return std::nullopt;
+    } else if (h.version == 3) {
+        return std::nullopt;
+    }
+    return HOLD_S[static_cast<std::size_t>(h.value() & ((1 << HOLD_BITS) - 1))];
 }
 
 HeadRead read_floor_head(std::span<const double> x, std::optional<std::int64_t> s1, std::optional<std::int64_t> s2,
@@ -298,6 +322,59 @@ HeadRead read_floor_head(std::span<const double> x, std::optional<std::int64_t> 
         if (L2) w += f2 + word_sum(*L2, t[static_cast<std::size_t>(i)], FRONT_LEN);
         return w;
     });
+}
+
+// --- the 200 Hz head (#508) ---
+
+std::array<std::uint8_t, NARROW_HDR_SYMS> narrow_header_tones(const FloorHeader& h) {
+    const int w = (h.value() << HDR_CRC) | crc8(h.value());
+    std::array<std::uint8_t, NARROW_HDR_SYMS> v{};
+    for (std::size_t j = 0; j < v.size(); ++j) {
+        int sum = 0;
+        for (int i = 0; i < K; ++i)
+            if ((w >> (K - 1 - i)) & 1) sum += NARROW_GEN[static_cast<std::size_t>(i)][j];
+        v[j] = static_cast<std::uint8_t>(NARROW_LO + sum % NARROW_M);
+    }
+    return v;
+}
+
+std::vector<std::uint8_t> narrow_head_symbols(const FloorHeader& h) {
+    std::vector<std::uint8_t> s(NARROW.begin(), NARROW.end());
+    const auto t = narrow_header_tones(h);
+    s.insert(s.end(), t.begin(), t.end());
+    return s;
+}
+
+int narrow_head_samples() { return (static_cast<int>(NARROW.size()) + NARROW_HDR_SYMS) * floor_grid().T; }
+int narrow_tail() { return (static_cast<int>(NARROW.size()) + 1) * floor_grid().T; }
+
+NarrowRead read_narrow_head(std::span<const double> x, std::int64_t s, double cfo) {
+    static const auto words = [] {  // front._narrow_words
+        std::vector<std::array<std::uint8_t, NARROW_HDR_SYMS>> v(N_WORDS);
+        for (int i = 0; i < N_WORDS; ++i) v[static_cast<std::size_t>(i)] = narrow_header_tones(FloorHeader::of(i));
+        return v;
+    }();
+    const cpm::Grid& g = floor_grid();
+    const Mat<double> L = cpm::tone_llr(g, cpm::energies(g, x, s, static_cast<int>(NARROW.size()) + NARROW_HDR_SYMS, cfo));
+    const double f = picked_sum(L, NARROW);
+    int best = 0;
+    double sc = -std::numeric_limits<double>::infinity(), next = sc;
+    for (int i = 0; i < N_WORDS; ++i) {
+        const double v = f + word_sum(L, words[static_cast<std::size_t>(i)], NARROW.size());
+        if (v > sc) next = sc, sc = v, best = i;
+        else if (v > next) next = v;
+    }
+    return {FloorHeader::of(best), sc, sc - next};
+}
+
+std::optional<NarrowHead> narrow_head(std::span<const double> x, const Hit& hit) {
+    if (hit.start < 0 || hit.start + narrow_head_samples() > static_cast<std::int64_t>(x.size())) return std::nullopt;
+    const auto r = read_narrow_head(x, hit.start, hit.cfo);
+    if (r.score < NARROW_COARSE_LLR) return std::nullopt;
+    const auto [s, f] = refine(floor_grid(), narrow_head_symbols(r.header), x, hit.start, hit.cfo);
+    const auto q = read_narrow_head(x, s, f);
+    if (q.score < NARROW_LLR || q.margin < NARROW_MARGIN) return std::nullopt;
+    return NarrowHead{q.header, s, f - NARROW_OFFSET_HZ, q.score};
 }
 
 FloorHeader floor_header_for(const cpm::Spec& spec, int n_data, bool dup, std::optional<int> connect_hash) {
@@ -364,7 +441,7 @@ std::pair<double, std::optional<Hit>> prime_score(std::span<const double> x, std
     for (std::size_t i = 0; i < cands.size() && i < static_cast<std::size_t>(PRIME_TOP); ++i) {
         const auto& c = cands[i];
         const auto r = best_word(false, [&](int w) { return c.fl + word_sum(c.L, words()[static_cast<std::size_t>(w)], FRONT_LEN); });
-        if (r.header && r.score > best.first) best = {r.score, Hit{Kind::floor, 0, c.s0, c.f, 0.0, c.fl}};
+        if (r.header && r.header->mode != MODE_CALL && r.score > best.first) best = {r.score, Hit{Kind::floor, 0, c.s0, c.f, 0.0, c.fl}};
     }
     return best;
 }
@@ -381,15 +458,16 @@ HeadFit fit_floor_head(std::span<const double> x, std::int64_t s0, double cfo, b
                                both ? std::optional(s + FLOOR_MID_AT) : std::nullopt, f);
     };
     const auto r = read(s0, cfo);
-    if (!r.header || r.score < COARSE_LLR) return {std::nullopt, r.score, s0, cfo};
+    if (!r.header || r.score < COARSE_LLR) return {std::nullopt, r.score, r.margin, s0, cfo};
     const std::int64_t at = own ? 0 : FLOOR_MID_AT;
     const auto [s, f] = refine(floor_grid(), own ? floor_head_symbols(*r.header) : floor_copy_symbols(*r.header), x, s0 + at, cfo);
     const auto q = read(s - at, f);
-    return {q.header, q.score, s - at, f};
+    return {q.header, q.score, q.margin, s - at, f};
 }
 
-std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, double gate) {
-    if (hit.kind == Kind::ofdm) throw std::invalid_argument("floor_lock: not a floor hit");
+std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, double gate, double margin,
+                                    bool calls) {
+    if (hit.kind != Kind::floor && hit.kind != Kind::mid) throw std::invalid_argument("floor_lock: not a floor hit");
     const bool own = hit.kind == Kind::floor;
     bool both = !own;  // the header read from copies 1 and 2 combined
     std::int64_t s0 = own ? hit.start : hit.start - FLOOR_MID_AT;
@@ -397,28 +475,45 @@ std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, d
     const bool have2 = s2 + floor_head_samples() <= static_cast<std::int64_t>(x.size());
     if (own ? s0 < 0 : !have2) return std::nullopt;  // its head starts before x; its copy isn't whole
     auto r = fit_floor_head(x, s0, hit.cfo, own, both);
-    if ((!r.header || r.score < gate) && own && have2) {
+    const auto read = [&] { return r.header && r.score >= gate && r.margin >= margin; };
+    if (!read() && own && have2) {
         r = fit_floor_head(x, s0, hit.cfo, own, true);
         both = true;
     }
-    if (!r.header || r.score < gate) return std::nullopt;
+    if (!read()) return std::nullopt;
     s0 = r.start;
     const double f = r.cfo;
     const FloorHeader* h = &*r.header;
-    const bool connect = h->mode == MODE_CONNECT;
-    const cpm::Spec* spec = connect ? cpm::connect_spec_for(CONNECT_GRIDS[static_cast<std::size_t>(h->n_data >> cpm::CONNECT_HASH_BITS)])
-                                    : cpm::spec(FLOOR_MODES[static_cast<std::size_t>(h->mode)]);
-    const int n_data = connect ? 0 : h->n_data;
+    const bool connect = h->mode == MODE_CONNECT, call = h->mode == MODE_CALL;
+    if (call && !calls) return std::nullopt;
+    const cpm::Spec* spec = call      ? &handcall::spec()
+                            : connect ? cpm::connect_spec_for(CONNECT_GRIDS[static_cast<std::size_t>(h->n_data >> cpm::CONNECT_HASH_BITS)])
+                                      : cpm::spec(FLOOR_MODES[static_cast<std::size_t>(h->mode)]);
+    const int n_data = connect || call ? 0 : h->n_data;
     const bool dup = connect ? false : h->dup;
     const std::int64_t start = s0 + floor_head_samples();
     const cpm::Grid& gr = cpm::grid_of(*spec);
-    const cpm::Layout lay = cpm::layout(gr, cpm::stream_symbols(gr, n_data, dup));
-    cpm::Lock l{spec, n_data, dup, start, f, hit.score, hit.lam, 0.0, start + static_cast<std::int64_t>(lay.n) * gr.T,
+    const int n_rows = call ? CALL_SYMS[static_cast<std::size_t>(h->n_data)] + (dup ? floor_copy_rows(gr).second : 0)
+                            : cpm::layout(gr, cpm::stream_symbols(gr, n_data, dup)).n;
+    cpm::Lock l{spec, n_data, dup, start, f, hit.score, hit.lam, 0.0, start + static_cast<std::int64_t>(n_rows) * gr.T,
                 both ? s2 + floor_head_samples() : start};
     l.copies = both ? 2 : 1;
     l.head = s0;
     if (connect) l.connect_hash = h->n_data & ((1 << cpm::CONNECT_HASH_BITS) - 1);
+    if (call) l.call = h->n_data;
     return l;
+}
+
+std::optional<NarrowHead> unknown_head(std::span<const double> x, const Hit& hit) {
+    if (hit.kind != Kind::floor || hit.start < 0 ||
+        hit.start + floor_head_samples() > static_cast<std::int64_t>(x.size()))
+        return std::nullopt;
+    const auto r = read_floor_head(x, hit.start, std::nullopt, hit.cfo);
+    if (r.header || r.score < COARSE_LLR) return std::nullopt;
+    const auto [s, f] = refine(floor_grid(), floor_head_symbols(r.best), x, hit.start, hit.cfo);
+    const auto q = read_floor_head(x, s, std::nullopt, f);
+    if (q.header || q.score < FLOOR_LLR || q.margin < HOLD_MARGIN) return std::nullopt;
+    return NarrowHead{q.best, s, f, q.score};
 }
 
 std::optional<cpm::Lock> light_lock(std::span<const double> x, const Hit& hit, int copies) {
@@ -433,7 +528,7 @@ std::optional<cpm::Lock> light_lock(std::span<const double> x, const Hit& hit, i
 std::optional<cpm::Lock> prime_lock(std::span<const double> x, std::int64_t lo, std::int64_t hi, double cfo) {
     const auto [sc, hit] = prime_score(x, lo, hi, cfo);
     if (!hit || sc < PRIME_THR) return std::nullopt;
-    return floor_lock(x, *hit, PRIME_THR);
+    return floor_lock(x, *hit, PRIME_THR, PRIME_MARGIN);
 }
 
 std::int64_t prime_need(std::span<const std::string_view> grids) {
