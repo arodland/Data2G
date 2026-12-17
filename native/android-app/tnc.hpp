@@ -89,6 +89,12 @@ public:
     // Back while running: the task goes to the background (Background.java),
     // since ending the activity ends the process, and the modem with it.
     Q_INVOKABLE void moveToBackground();
+    // Android's font size setting (Configuration.fontScale), 1 by default. Qt's
+    // Material style sizes its fonts in pixels and applies none of it (Qt 6.11:
+    // qquickmaterialtheme.cpp, and nothing in the Android platform plugin), so
+    // Main.qml scales the window's font by it. Read again as the app returns
+    // to the front: Qt keeps the activity when the setting changes.
+    Q_INVOKABLE double fontScale() const;
 
 Q_SIGNALS:
     void changed();

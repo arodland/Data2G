@@ -13,9 +13,10 @@ ColumnLayout {
     // USB devices come and go with the cable: re-list whenever this shows.
     onVisibleChanged: if (visible) rig.refreshDevices()
 
+    // Visible help: the normal text colour (dimmed text fails contrast), a
+    // little smaller than the window's font, so it follows Android's font size.
     component Hint: Label {
-        font.pixelSize: 11
-        opacity: 0.7
+        font.pixelSize: ApplicationWindow.window ? ApplicationWindow.window.smallPixels : 12
         Layout.fillWidth: true
         wrapMode: Text.Wrap
     }

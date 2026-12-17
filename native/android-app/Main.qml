@@ -11,6 +11,18 @@ ApplicationWindow {
     visible: true
     title: "Data2G TNC"
 
+    // Android's font size setting, which Qt's Material style doesn't apply
+    // (tnc.hpp fontScale): on the window's font, so every control has it, and
+    // small text as a share of that rather than in fixed pixels.
+    property real fontScale: tnc.fontScale()
+    readonly property int basePixels: 14  // the Material style's body text
+    font.pixelSize: Math.round(basePixels * fontScale)
+    readonly property int smallPixels: Math.round(font.pixelSize * 0.86)
+    Connections {
+        target: Qt.application
+        function onStateChanged() { if (Qt.application.state === Qt.ApplicationActive) window.fontScale = tnc.fontScale() }
+    }
+
     Tnc {
         id: tnc
         onError: function(message) {
@@ -60,7 +72,7 @@ ApplicationWindow {
             Label {
                 text: "Data2G TNC"
                 font.bold: true
-                font.pixelSize: 18
+                font.pixelSize: Math.round(window.font.pixelSize * 1.3)
                 Layout.leftMargin: 12
             }
             Item { Layout.fillWidth: true }
@@ -117,7 +129,7 @@ ApplicationWindow {
                 Layout.leftMargin: 12
                 text: tnc.frequency
                 visible: text !== ""
-                font.pixelSize: 16
+                font.pixelSize: Math.round(window.font.pixelSize * 1.15)
             }
             Label {
                 Layout.fillWidth: true
@@ -126,7 +138,7 @@ ApplicationWindow {
                 text: tnc.counters
                 visible: text !== ""
                 color: Colors.error
-                font.pixelSize: 11
+                font.pixelSize: window.smallPixels
                 wrapMode: Text.Wrap
             }
 
@@ -152,7 +164,7 @@ ApplicationWindow {
                     width: log.width
                     text: line
                     font.family: "monospace"
-                    font.pixelSize: 11
+                    font.pixelSize: window.smallPixels
                     wrapMode: Text.WrapAnywhere
                     color: line.indexOf(" ERROR: ") >= 0 ? Colors.error
                          : line.indexOf(" WARNING: ") >= 0 ? Colors.busyText : Material.foreground  // palette.text stays dark in the dark theme
@@ -239,8 +251,7 @@ ApplicationWindow {
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    font.pixelSize: 11
-                    opacity: 0.7
+                    font.pixelSize: window.smallPixels
                     text: "Set the radio's input so the transmit level here stays near 0 dB "
                           + "without ALC action. The receive level is good anywhere in the green."
                 }
@@ -259,8 +270,7 @@ ApplicationWindow {
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    font.pixelSize: 11
-                    opacity: 0.7
+                    font.pixelSize: window.smallPixels
                     text: "The mode KISS frames go out in, until an application picks one with BCAST MODE. "
                           + "A slower, narrower mode reaches further; a faster one takes less air time."
                 }
@@ -281,15 +291,24 @@ ApplicationWindow {
                              ? ", or " + tnc.addresses.join(" or ") + " from the network." : ".")
                 }
                 Switch {
+                    id: listenAllSwitch
+                    // Fills the width and wraps its words: at a large font size its
+                    // one line was wider than the phone, and widened the whole page.
+                    Layout.fillWidth: true
                     text: "Accept connections from the network"
+                    contentItem: Label {
+                        text: listenAllSwitch.text
+                        wrapMode: Text.Wrap
+                        verticalAlignment: Text.AlignVCenter
+                        leftPadding: listenAllSwitch.indicator.width + listenAllSwitch.spacing
+                    }
                     checked: tnc.listenAll
                     onToggled: tnc.listenAll = checked
                 }
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    font.pixelSize: 11
-                    opacity: 0.7
+                    font.pixelSize: window.smallPixels
                     text: "Listens on every interface (0.0.0.0) instead of this phone only. Anyone "
                           + "who can reach the phone can then use the TNC, and transmit with your "
                           + "callsign: use it only on a network you trust."
@@ -297,8 +316,7 @@ ApplicationWindow {
                 Label {
                     Layout.fillWidth: true
                     Layout.bottomMargin: 16
-                    font.pixelSize: 11
-                    opacity: 0.7
+                    font.pixelSize: window.smallPixels
                     text: "Data2G " + Application.version
                 }
             }

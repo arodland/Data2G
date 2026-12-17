@@ -48,6 +48,6 @@ RowLayout {
     }
     Label {
         text: root.words
-        font.pixelSize: 11
+        font.pixelSize: ApplicationWindow.window ? ApplicationWindow.window.smallPixels : 12
     }
 }
