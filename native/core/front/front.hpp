@@ -85,6 +85,7 @@ bool known(const FloorHeader& h);  // a header this version sends: not a newer o
 struct HeadRead {
     std::optional<FloorHeader> header;  // the best word's; nullopt if it isn't known()
     double score;                       // its tone LLRs, front and header, summed over the copies
+    double margin = 0.0;                // the score less the next word's
 };
 // A floor head at s1, a dup burst's second copy at s2 (then only words that say dup), or both. The caller gates the
 // score (FLOOR_LLR, PRIME_THR).
@@ -105,16 +106,17 @@ std::pair<double, std::optional<Hit>> prime_score(std::span<const double> x, std
 // given, then, over COARSE_LLR, again where the word's 40 symbols fit best (on the copy that was hit: `own`, the first).
 struct HeadFit {
     std::optional<FloorHeader> header;
-    double score;
+    double score, margin;
     std::int64_t start;
     double cfo;
 };
 HeadFit fit_floor_head(std::span<const double> x, std::int64_t s0, double cfo, bool own, bool both);
 
 // A FLOOR or FLOOR_MID hit -> the lock of the burst it heads (cpm::receive reads it), or nullopt (fit_floor_head
-// scores under `gate` or knows no such header). A FLOOR hit reads copy 1, else (x holding copy 2) both as a dup
+// scores under `gate`, leads the next word by less than `margin`, or knows no such header). A FLOOR hit reads copy 1, else (x holding copy 2) both as a dup
 // burst's; a mid hit both, or copy 2 alone if the head starts before x.
-std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, double gate = FLOOR_LLR);
+std::optional<cpm::Lock> floor_lock(std::span<const double> x, const Hit& hit, double gate = FLOOR_LLR,
+                                    double margin = FLOOR_MARGIN);
 // A LIGHT_GRIDS front's burst (it starts after the front): cpm's lock from its first header copy, or with
 // copies=2 (x holding the second) from both; nullopt if the header doesn't read.
 std::optional<cpm::Lock> light_lock(std::span<const double> x, const Hit& hit, int copies = 1);

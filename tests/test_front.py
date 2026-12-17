@@ -45,12 +45,34 @@ def test_floor_head_reads_every_known_header_and_scores_noise_under_the_gates():
     sent = [h for h in sent if front.known(h)]
     assert len(sent) == len(front.FLOOR_MODES) * (cpm.MAX_DATA + 1) * 2 + 2 * (len(front.CONNECT_GRIDS) << cpm.CONNECT_HASH_BITS)
     for i, h in enumerate(sent[::17]):
-        got, score = front.read_floor_head(_head(h, 0.0, i), LEAD, None, 0.0)
-        assert got == h and score > 2 * front.FLOOR_LLR
+        got, score, lead = front.read_floor_head(_head(h, 0.0, i), LEAD, None, 0.0)
+        assert got == h and score > 2 * front.FLOOR_LLR and lead > 2 * front.FLOOR_MARGIN
     noise = np.random.default_rng(1).normal(size=60 * FS)
     T = front.FLOOR_GRID.T
     top = max(front.read_floor_head(noise, s, None, 0.0)[1] for s in range(0, len(noise) - front.floor_head_samples(), 4 * T))
     assert top < front.PRIME_THR < front.FLOOR_LLR
+
+
+def test_a_front_whose_header_faded_locks_nothing():
+    """#518: the front alone clears the score gate, and any of the 4096 words wins: 4% of them one this version sends,
+    a burst of up to 115 s. Its own copy, a dup burst's mid front, both, and in an expected reply's window."""
+    g = front.FLOOR_GRID
+    over = primed = 0
+    for seed in range(150):
+        x = np.zeros(LEAD + 5 * FS)
+        for at, pat, when in ((LEAD, front.FLOOR, seed % 3 != 1), (LEAD + front.FLOOR_MID_AT, front.FLOOR_MID, seed % 3 != 0)):
+            if when:
+                a = front.tones_audio(g, pat, 1.0)
+                x[at:at + len(a)] = a
+        y = hfchannel.awgn(x, 0.0, seed=seed, s_power=1.0)
+        for k in front.scan(y, 0, LEAD + 3 * FS):
+            if k.kind in ("floor", "mid"):
+                assert front.floor_lock(y, k) is None
+                over += front.floor_lock(y, k, margin=0.0) is not None
+        if seed % 3 == 0:
+            assert front.prime_lock(y, LEAD - 400, LEAD + 400, 0.0) is None
+            primed += front.prime_score(y, LEAD - 400, LEAD + 400, 0.0)[0] > front.PRIME_THR
+    assert over >= 5 and primed  # (they do lock, but for the margin)
 
 
 @pytest.mark.parametrize("h", [front.FloorHeader(14, 1, False), front.FloorHeader(12, 8, True), front.FloorHeader(2, 12, False),

@@ -73,7 +73,7 @@ void bind_front(py::module_& m) {
     f.def("read_floor_head", [](const In<double>& x, std::optional<std::int64_t> s1, std::optional<std::int64_t> s2,
                                 double cfo) {
         const auto r = front::read_floor_head(view(x), s1, s2, cfo);
-        return py::make_tuple(header_obj(r.header), r.score);
+        return py::make_tuple(header_obj(r.header), r.score, r.margin);
     });
     f.def("floor_header_for", [](const std::string& spec, int n_data, bool dup, std::optional<int> connect_hash) {
         const auto* s = cpm::spec(spec);
