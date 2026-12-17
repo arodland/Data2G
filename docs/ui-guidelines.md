@@ -285,10 +285,15 @@ use the same values in all three.
 | Name | Meaning | On dark | On light |
 |---|---|---|---|
 | busy | The BUSY lamp, levels near the top | `#e6a01e` | `#e6a01e` |
+| busy text | Amber as text or an outline ("Incomplete data", an unsaved setting) | `#e6a01e` | `#8f5f00` |
 | tx | The TX lamp, CLIP | `#f03c3c` | `#f03c3c` |
 | own | Our own transmissions in the monitor | `#f0a040` | `#9a5200` |
 | error | Errors, Audio counters above zero | `#ff7a7a` | `#c03030` |
 | good | Level in range | `#3cb44b` | `#2e7d32` |
+
+Own and error are text colours: they reach 4.5:1 on their own side. The
+BUSY amber is too faint as text on a light background (2.2:1), hence busy
+text. Text on an error-coloured badge is black on dark and white on light.
 
 A lit lamp has black text on its colour in both modes. A lamp that is off
 uses the platform's secondary text colour for its text and border, and meets
@@ -409,23 +414,11 @@ Platform conventions:
   theme, so it always runs light.
 - Semantic colours differ: Android's TX/error red is `#c62828` and its "good"
   green `#2e7d32` on both themes, against `#f03c3c`/`#3cb44b` elsewhere.
-- The web UI's dark-mode error red (`#e05050`) and light-mode orange for our
-  own transmissions (`#b86400`) are the values this table first gave. As text
-  they fall short of 4.5:1 (3.2:1 and 3.9:1). Use the table's values.
 
 Accessibility:
 
-- In the web UI, the waterfall speed menu and clearing CLIP are reachable only
-  with a mouse.
-- The web UI's waterfall and constellation are bare `<canvas>` elements, with
-  no accessible names.
-- The web UI and the Android app don't announce link state, BUSY or TX changes
-  to screen readers.
-- The web UI's Settings page still runs its groups in the old single-tab order
-  (Station with decoding and display settings, then Session, Radio interface,
-  and so on). Follow section 5's three parts.
-- In the web UI, several settings are explained only in `title` attributes
-  (Nods, Drop fronts, Noise rule, Decoder effort, Build ahead, TX audio path).
+- The Android app doesn't announce link state, BUSY or TX changes to screen
+  readers.
 - QML labels sit beside their controls without `Accessible.name` on the
   control.
 

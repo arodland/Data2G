@@ -482,7 +482,7 @@ The waterfall shows received audio from 0 to 4 kHz, left to right, with time run
 - Signals you receive are drawn in blue through green and yellow to white as they get stronger.
 - Your own transmissions are drawn in a purple and pink palette, so you can tell the two sides of a contact apart at a glance.
 - A Data2G burst looks like a solid block: about 500 Hz wide around 1500 Hz for the narrow modes, and from about 350 to 2700 Hz for the widest. FSK modes show as a single tone hopping around inside its band.
-- Right-click the waterfall to change its speed (1, 2, 5 or 10 lines per second). Slower is easier on a small computer, and on a slow network link in the web UI. In the GUI the same menu opens from the keyboard: Tab to the waterfall, then press the menu key or Shift+F10.
+- Right-click the waterfall to change its speed (1, 2, 5 or 10 lines per second). Slower is easier on a small computer, and on a slow network link in the web UI. The same menu opens from the keyboard: Tab to the waterfall, then press the menu key or Shift+F10.
 
 **Level meter.** The thin bar on the right edge of the waterfall is the receive audio level. Green is fine. Amber means you are close to the top. Red means the input is clipping, and the word **CLIP** appears and stays until you click it, or choose **Clear CLIP** from the waterfall's menu. Clipping distorts everything you receive, so turn the receive level down (the radio's audio output, or the sound card's input gain) until it stops.
 
@@ -554,7 +554,7 @@ The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio
 
 Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, noise rule, nods, dropping fronts, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
 
-The web UI's Settings tab has the same fields on one page:
+The web UI's Settings tab has the same fields on one page, under the same three headings: Station, Radio and Computer.
 
 ![The web UI's Settings tab](user-guide-img/web-settings.png)
 
@@ -579,7 +579,7 @@ The web UI's Settings tab has the same fields on one page:
 ### Main window
 
 - **Live constellation**: fills in the constellation plot while a burst is still arriving, at a small cost in CPU. Turn it off on a slow machine.
-- **Screen reader announcements** (GUI only): what a screen reader is told as it happens. **Session and errors**, the default, announces changes of the Link state and the modem stopping. **Session, errors, BUSY and TX** adds the BUSY and TX lamps going on and off, which happens every turn. **Off** announces nothing. Whatever you choose, the BUSY and TX lamps report their state ("TX: on") when your screen reader reads them.
+- **Screen reader announcements**: what a screen reader is told as it happens. The web UI keeps this choice in each browser, and uses it at once. **Session and errors**, the default, announces changes of the Link state and the modem stopping. **Session, errors, BUSY and TX** adds the BUSY and TX lamps going on and off, which happens every turn. **Off** announces nothing. Whatever you choose, the BUSY and TX lamps report their state ("TX: on") when your screen reader reads them.
 
 ### Ports
 
