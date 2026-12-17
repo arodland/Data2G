@@ -1,14 +1,16 @@
 // arq::Engine with no Python: two engines through a noisy channel in sync
-// mode (a session, KISS, the recorder's files), the worker's header
-// latency with a 1.5 s decode in flight, the worker's bounded queue (a stalled
-// decode: blocks dropped, logged, the engine recovers), and two worker-mode
-// engines in real time. Parity with data2g/arq/engine.py is tests/test_native_engine.py's
+// mode (a session, KISS, the recorder's files), the worker hearing a header
+// while a decode is in flight, the worker's bounded queue (a stalled decode:
+// blocks dropped, logged, the engine recovers), and two worker-mode engines
+// in real time. Parity with data2g/arq/engine.py is tests/test_native_engine.py's
 // (a C++ engine against a Python one) and the --native substitution's.
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <complex>
+#include <condition_variable>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <filesystem>
@@ -34,7 +36,7 @@ namespace {
 constexpr double LINK_G = config::PROFILE == "hf" ? 2.2 : config::FM_TX_PEAK;
 
 constexpr int BLOCK = config::FS / 10;
-// Sanitizers slow everything several-fold: wall-clock latency bounds are off.
+// Sanitizers slow everything several-fold: a longer watchdog.
 #if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
 constexpr bool TSAN = true;
 #else
@@ -442,18 +444,47 @@ void units() {
     check::equal(json_str("a\"b"), std::string("\"a\\\"b\""), "json string");
 }
 
-// A burst decode that takes 1.5 s (a long DD pass), on the session stage: the next header
-// arrives ~1 s after a decode starts (protocol 15), so a 1 s one only just overlapped it.
-class SlowEngine : public Engine {
+// A burst decode that starts, then waits until released: one of any length, with no clock in it. Nothing
+// but the test's hang limit ends the wait.
+class HeldEngine : public Engine {
 public:
     using Engine::Engine;
-    ~SlowEngine() override { stop(); }
+    ~HeldEngine() override {
+        release();
+        stop();
+    }
+    void release() {
+        std::lock_guard lock(mu_);
+        released_ = true;
+        cv_.notify_all();
+    }
+    // Waits for a decode to start; false: none did in HANG_S.
+    bool started() {
+        std::unique_lock lock(mu_);
+        return cv_.wait_for(lock, HANG_S, [&] { return started_; });
+    }
+    // No decode got past the hold by itself.
+    bool held() {
+        std::lock_guard lock(mu_);
+        return started_ && !released_ && !gave_up_;
+    }
 
 protected:
     void hear_burst(receiver::BurstEvent& ev, double t) override {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        {
+            std::unique_lock lock(mu_);
+            started_ = true;
+            cv_.notify_all();
+            if (!cv_.wait_for(lock, HANG_S, [&] { return released_; })) gave_up_ = true;
+        }
         Engine::hear_burst(ev, t);
     }
+
+private:
+    static constexpr std::chrono::seconds HANG_S{300};  // only a broken engine waits this long (the watchdog's is 600)
+    std::mutex mu_;
+    std::condition_variable cv_;
+    bool started_ = false, released_ = false, gave_up_ = false;
 };
 
 // Two bursts 0.1 s apart in noise.
@@ -474,50 +505,44 @@ std::vector<double> two_bursts() {
     return y;
 }
 
-// The block in which BUSY rises for the second burst, and how late (wall
-// seconds past that block's arrival at real time) step() returned it.
-template <typename E>
-std::pair<int, double> second_header(E& e, const std::vector<double>& y, bool paced, int want = -1) {
-    const auto t0 = clk::now();
+// The block in which BUSY rises for the second burst (-1: never), fed as fast as step() takes it. fed(i)
+// runs after each block before that.
+template <typename Fed>
+int second_header(Engine& e, const std::vector<double>& y, Fed fed) {
     int edges = 0;
     bool was = false;
     for (std::size_t i = 0; (i + 1) * BLOCK <= y.size(); ++i) {
-        const auto due = t0 + std::chrono::milliseconds(100 * (i + 1));
-        if (paced) std::this_thread::sleep_until(due);
         e.step(std::span<const double>(y).subspan(i * BLOCK, BLOCK));
         const bool busy = e.busy();
-        if (busy && !was && ++edges == 2) {
-            const int at = want >= 0 ? want : static_cast<int>(i);
-            const auto arrived = t0 + std::chrono::milliseconds(100 * (at + 1));
-            return {static_cast<int>(i), std::chrono::duration<double>(clk::now() - arrived).count()};
-        }
+        if (busy && !was && ++edges == 2) return static_cast<int>(i);
         was = busy;
+        fed(static_cast<int>(i));
     }
-    return {-1, 0.0};
+    return -1;
 }
 
-void worker_latency() {
-    check::current_step = "worker: header latency";
+// With the worker, a decode in flight holds up nothing: the next burst's header is heard in the block it is in.
+void worker_hears_during_a_decode() {
+    check::current_step = "worker: a header during a decode";
     const auto y = two_bursts();
     Engine ref("W1AW");
-    const int j = second_header(ref, y, false).first;
-    check::is_true(j > 0, "two headers heard");
-    EngineConfig cs, cw;
-    cw.worker = true;
-    SlowEngine sync_e("W1AW", cs), worker_e("W1AW", cw);
-    const auto [js, late_sync] = second_header(sync_e, y, true, j);
-    const auto [jw, late_worker] = second_header(worker_e, y, true, j);
-    std::printf("second header, 1.5 s decode in flight: %.3f s late in sync mode, %.3f s with the worker\n", late_sync,
-                late_worker);
-    check::equal(js, j, "sync: same block");
-    check::equal(jw, j, "worker: same block");
-    check::is_true(late_worker < late_sync, "the worker hears it sooner");
-    // Absolute wall-clock bounds: not on shared CI runners (macOS under
-    // Rosetta missed 0.15 s); the relative check above runs everywhere.
-    if (!TSAN && !std::getenv("CI")) {
-        check::is_true(late_worker < 0.15, "worker: on time");
-        check::is_true(late_sync > 0.15, "sync: held by the decode");
-    }
+    int heard = 0, decode_at = -1;  // the block whose step() decoded the first burst
+    ref.set_on_burst([&](const BurstHeard&) { ++heard; });
+    const int want = second_header(ref, y, [&](int i) {
+        if (heard && decode_at < 0) decode_at = i;
+    });
+    check::is_true(decode_at >= 0 && decode_at < want, "the second header comes after the first decode starts");
+    EngineConfig c;
+    c.worker = true;
+    c.max_backlog_s = 2.0 * static_cast<double>(y.size()) / config::FS;  // fed flat out: none dropped
+    HeldEngine e("W1AW", c);
+    bool started = false;
+    const int got = second_header(e, y, [&](int i) {
+        if (i == decode_at) started = e.started();
+    });
+    check::is_true(started, "the first decode started");
+    check::is_true(e.held(), "and was still in flight at the second header");
+    check::equal(got, want, "heard in its own block");
 }
 
 // A burst decode that hangs until released (a stalled worker).
@@ -753,7 +778,7 @@ int main() {
     turnaround_budget();
     sync_session(dir);
     sync_kiss();
-    worker_latency();
+    worker_hears_during_a_decode();
     worker_backlog();
     worker_session();
     live_preview();
