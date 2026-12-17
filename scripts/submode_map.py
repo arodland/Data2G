@@ -451,7 +451,7 @@ tr.faded td.nm{color:var(--fadeink);font-weight:600}
 </div>
 <div class="wrap svgwrap" id="chart">{SVG}<div id="tip" hidden></div></div>
 <div class="notes">
-<p>{SOURCE}Thresholds: the smallest ARQ data burst (a control codeword plus one data codeword) through the receiver the ARQ uses, 200 trials a point at 10% failure (400 at 1%). SNR is average transmitted power over noise in 2500 Hz. MPG, MPP and MPD are ITU-R F.1487 channels: 0.1/0.5, 1/2 and 2/4 Hz Doppler / ms delay.</p>
+<p>{SOURCE}Thresholds: the smallest ARQ data burst (a control codeword plus one data codeword) through the receiver the ARQ uses, 200 trials a point on AWGN and 800 on fading channels at 10% failure (400 and 1600 at 1%). SNR is average transmitted power over noise in 2500 Hz. MPG, MPP and MPD are ITU-R F.1487 channels: 0.1/0.5, 1/2 and 2/4 Hz Doppler / ms delay.</p>
 <p>Fading rank: every mode is ranked 1 to {N} by threshold on each channel (1 is most robust). {FADENOTE} Hover or focus a dot for all four channels.</p>
 <p>Raw bps is payload rate without CRC or burst overhead, as on the submode ladder. Bands: the FSK modes sit with their nearest neighbor (8-FSK, wide-bin 8-FSK and 16-FSK at 500 Hz, 32-FSK, 2300 Hz wide, at 2400 Hz). QAM64 and QAM256 are learned, non-square constellations.</p>
 </div>
