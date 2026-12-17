@@ -121,5 +121,7 @@ def substitutions(native):
                                                                                None if cmds is None else [int(c) for c in cmds]),
         (kisslink, "unpack_frames"): lambda payloads, ok: tuple(K.unpack_frames([bytes(p) for p in payloads],
                                                                                 [bool(o) for o in ok])),
+        (kisslink, "pack_inline"): lambda frames, cmds: K.pack_inline([bytes(f) for f in frames], [int(c) for c in cmds]),
+        (kisslink, "unpack_inline"): lambda value: tuple(K.unpack_inline(bytes(value))),
         (kisslink, "KissLink"): KissLink,
     }

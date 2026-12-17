@@ -135,6 +135,7 @@ and reads any codeword. A mask only decides whose CRC check passes.
   | group (1) | packed group, 8 B | every burst except port 0's (absent means "KISS 0", and its key) |
   | group+from (2) | group and sender, 15 B (120 bits packed together) | in place of group, when the port asks for it |
   | reports (3) | sender hash (2 B), then per station [hash 2 B][mode code << 2 \| size hint] | a port with rate shifting on (§4) |
+  | frames (128) | the burst's last frames (Inline frames, below) | OFDM, when that saves a data codeword |
 
   - group+from on CPM: 1 + 2 + 15 = 18 B, which fits 20 B. Separate group and from TLVs
     would be 1 + 10 + 10 = 21 B, which doesn't fit.
@@ -166,6 +167,33 @@ and reads any codeword. A mask only decides whose CRC check passes.
     for a non-zero command), and 1 more for a frame that starts a codeword. A client
     that wants its frames to fill k codewords each makes them k x bytes-per-codeword
     - 3 bytes long for command 0 (up to 253).
+- **Inline frames** (`T_FRAMES`, issue #509): the control is whole codewords in the burst's mode, and
+  the header and group use only part of them. The burst's last frames go in that room when that takes
+  a data codeword off the burst. A short frame's burst is then its control alone: 1.97 s in place of
+  3.12 on `qpsk-r1/5`, 2.28 in place of 3.72 on the n10 modes.
+  - **Not on CPM:** a sender never does it there. CPM data often decodes when the control is lost, which an
+    inline frame can't, and those modes are for the lowest SNR. In a first look (8 seeds, 6 B frame)
+    inlining cost about 1-2 dB on awgn, and about 4 on mpp with `fsk32r62`. A receiver reads `T_FRAMES` in any mode.
+  - **Value:** the frames as in the data (COBS, the command tag if its nibble is non-zero), a zero byte
+    between two. None ends the last, whose end is the TLV's, and none goes before one: there is no
+    codeword to find it in, the control is read whole. At most 255 bytes, a TLV's value.
+  - **Sender:** the fewest last frames that fit and leave the fewest data codewords, whole frames only.
+    It never adds a control codeword, nor displaces the group or reports. No host command: a KISS
+    client sees nothing of it, and acks come as for any frame.
+  - **Room**, for one command 0 frame: control bytes - 4, less the group's 10
+    (group+from: 17). So 32 B on `qpsk-r1/5`, 9 on `n10-qpsk-r1/5`, 46 on `n10-qpsk-r1/2`; with
+    group+from 25, 2 and 39.
+  - **Receiver:** these frames follow the data's. One that isn't COBS (its CRC passed, so its sender's
+    fault) counts as LOST.
+  - **Lost with the control:** the data's frames are still found without it (§2), these aren't, and
+    `LOST` can't count them. A burst of the control alone, lost, is a `MISSED`.
+  - **Cost:** the control gives up padding the receiver knows, which it leans on at low SNR. Offline,
+    a frame's 10% failure point moves up 0.2 dB (awgn) and 0.8 (mpp) on `qpsk-r1/5` with a 20 B frame, 0.3
+    and 1.5 on `n10-qpsk-r1/2` with 38 B, against the same frame in a data codeword (300 paired seeds,
+    7000-7299, equal average power, group+from).
+  - **Critical, and no version change:** 1.0.0-beta3 reads such a burst as one in a format it doesn't
+    know (`NEWER`) and skips it whole, data included. Earlier betas have no `NEWER`: the frames in the
+    control are lost without notice.
 - **What fits:** `BCAST MODE` refuses a mode whose control codewords (at most 4) can't
   hold the port's control: the header, its group TLV, and on a shifting port a
   reports TLV with at least its sender.
@@ -276,7 +304,7 @@ gain fields and new kinds can be added without breaking a client:
   An app can use it to tell its user that the group has traffic this version can't
   show.
 - `BCAST n LOST k`: the burst is the port's (control checked, or data under its key),
-  but k frames were lost.
+  but k frames were lost. Frames that rode in a lost control (§3, Inline frames) can't be counted.
 - Control lost: if a data slot passes under an open port's key, the burst is that
   port's (HEARD / LOST as usual; an ambiguous key as in §2 Collisions). Control and
   all data lost can't be tied to a port: the frozen 16-bit PHY header has no room for
