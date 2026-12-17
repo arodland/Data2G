@@ -66,6 +66,13 @@ legend { color: var(--dim); font-size: 13px; text-transform: uppercase; letter-s
 .row > label:first-child { color: var(--dim); }
 .row .inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .check { margin-top: 8px; display: flex; gap: 6px; align-items: center; }
+/* visible help under a setting (docs/ui-guidelines.md section 3): the normal
+   text colour, since dimmed text fails contrast; under a checkbox, level with its text */
+.hint { margin: 4px 0 0 148px; font-size: .9em; }
+.hint.under-check { margin-left: 1.6em; }
+@media (max-width: 480px) { .hint { margin-left: 0; } .hint.under-check { margin-left: 1.6em; } }
+.part { margin-bottom: 16px; }
+.part-title { font-size: 1.07rem; text-transform: none; letter-spacing: 0; color: var(--text); margin: 4px 0 8px; }
 .note { color: var(--dim); font-size: 12px; margin-top: 6px; }
 input[type=text], input[type=number], input:not([type]), select { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; font: inherit; min-width: 0; }
 input[type=number] { width: 7em; }
@@ -143,40 +150,37 @@ input[type=range] { flex: 1; min-width: 120px; }
 
 <section id="tab-settings" hidden>
   <form id="settings" autocomplete="off">
+  <!-- docs/ui-guidelines.md section 5: three parts from the air inward, as
+       data2g-gui's tabs (Station, Radio, Computer), here on one page. -->
+  <section class="part" aria-labelledby="part-station"><h2 class="part-title" id="part-station">Station</h2>
   <div class="groups">
     <fieldset><legend>Station</legend>
       <div class="row"><label for="mycall">Callsign</label><input id="mycall" data-kind="str" placeholder="NOCALL"></div>
-      <div class="check"><input type="checkbox" id="decode_worker" data-kind="bool"><label for="decode_worker" title="Keeps preamble search and BUSY running during a burst's decode">Decode on a worker thread</label></div>
-      <div class="check"><input type="checkbox" id="live_constellation" data-kind="bool"><label for="live_constellation" title="Fills the constellation plot in as a burst arrives. Costs a little CPU on the receive thread">Live constellation</label></div>
       <div class="check"><input type="checkbox" id="busy_sense" data-kind="bool"><label for="busy_sense" title="Detect ongoing Data2G transmissions whose start was missed and light BUSY. Turn off if interference keeps BUSY stuck on.">Mid-burst BUSY</label></div>
-      <div class="row"><label for="decoder_effort">Decoder effort</label><span class="inline"><input type="range" id="decoder_effort" data-kind="num" min="15" max="40" step="5" title="The LDPC decoder's iteration cap. More decodes a little further into a fade and spends longer on a burst that fails; lower it on a slow machine."><span id="decoder_effort-v"></span></span></div>
       <div class="row"><label for="cw_id">CW ID</label><span class="inline">
         <select id="cw_id" data-kind="str" title="A CW (Morse) ID on 1500 Hz: ahead of the station's turn every 10 minutes in a session and once after it, and after KISS or CQ transmissions. Peers need session version 5 to wait it out.">
           <option value="off">Off (ID frames only)</option><option value="add">With the ID frames</option><option value="only">In place of the ID frames</option></select>
         <input type="number" id="cw_wpm" data-kind="num" min="15" max="40"> wpm</span></div>
       <div class="row"><label for="tx_path">TX audio path</label>
-        <select id="tx_path" data-kind="str" title="The radio's TX audio path, on the FM profile. Mic: the mic input (pre-emphasis and the radio's limiter); the top modes go out quieter. Flat: a 9600 data port; a fixed tilt and no clipping. Mic is safe on either; flat on a mic input overdrives the limiter.">
+        <select id="tx_path" aria-describedby="tx_path-hint" data-kind="str" title="The radio's TX audio path, on the FM profile. Mic: the mic input (pre-emphasis and the radio's limiter); the top modes go out quieter. Flat: a 9600 data port; a fixed tilt and no clipping. Mic is safe on either; flat on a mic input overdrives the limiter.">
           <option value="mic">Mic input</option><option value="flat">Flat (9600 port)</option></select></div>
+      <div class="hint" id="tx_path-hint">FM only. Flat for a 9600 or data port, Mic for a microphone input.</div>
     </fieldset>
 
     <fieldset><legend>Session</legend>
-      <div class="check"><input type="checkbox" id="nods" data-kind="bool"><label for="nods" title="Short replies used in the slowest modes. Turn off if they keep going unheard. Unsteady audio timing at either station can cause that. Takes effect at the next session.">Nods</label></div>
-      <div class="check"><input type="checkbox" id="drop_fronts" data-kind="bool"><label for="drop_fronts" title="Lets the station you are connected to send its OFDM bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session.">Drop fronts in sessions</label></div>
+      <div class="row"><label for="noise_rule">Noise rule</label><span class="inline"><input type="range" id="noise_rule" aria-describedby="noise_rule-hint" data-kind="num" min="0" max="1.5" step="0.01" title="A mode whose band is noisier in the receiver's noise profile than the band last measured is predicted at a lower SNR. The weight is how much its often-loud moments count. 0: off; 1.00: the default."><span id="noise_rule-v"></span></span></div>
+      <div class="hint" id="noise_rule-hint">How far the mode choice keeps away from parts of the band where you hear interference. 0 turns it off.</div>
+      <div class="check"><input type="checkbox" id="nods" aria-describedby="nods-hint" data-kind="bool"><label for="nods" title="Short replies used in the slowest modes. Turn off if they keep going unheard. Unsteady audio timing at either station can cause that. Takes effect at the next session.">Nods</label></div>
+      <div class="hint under-check" id="nods-hint">Very short replies on the slowest modes. Turn off if they keep going unheard.</div>
+      <div class="check"><input type="checkbox" id="drop_fronts" aria-describedby="drop_fronts-hint" data-kind="bool"><label for="drop_fronts" title="Lets the station you are connected to send its OFDM bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session.">Drop fronts in sessions</label></div>
+      <div class="hint under-check" id="drop_fronts-hint">The other station's bursts get shorter, and this computer works harder. Turn off on a slow computer.</div>
       <div class="check"><input type="checkbox" id="tx_const_env" data-kind="bool"><label for="tx_const_env" title="Transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis radios such as the QDX or QMX in DIGI mode. Still receives OFDM from the other station and asks it to recommend only constant-envelope modes. HF only. Takes effect at the next session.">Constant-envelope TX only (QDX / QMX DIGI)</label></div>
-      <div class="row"><label for="noise_rule">Noise rule</label><span class="inline"><input type="range" id="noise_rule" data-kind="num" min="0" max="1.5" step="0.01" title="A mode whose band is noisier in the receiver's noise profile than the band last measured is predicted at a lower SNR. The weight is how much its often-loud moments count. 0: off; 1.00: the default."><span id="noise_rule-v"></span></span></div>
     </fieldset>
+  </div>
+  </section>
 
-    <fieldset><legend>Ports</legend>
-      <div class="row"><label for="listen">Listen address</label><input id="listen" data-kind="str" title="The address the VARA and KISS ports listen on: 127.0.0.1 for this machine only, 0.0.0.0 for any"></div>
-      <div class="row"><label for="command_port">VARA command port</label><span class="inline"><input type="number" id="command_port" data-kind="num" min="1" max="65534"><span id="data-port" class="note" style="margin:0"></span></span></div>
-      <div class="row"><label for="kiss_port">KISS port</label><input type="number" id="kiss_port" data-kind="num" min="1" max="65535"></div>
-    </fieldset>
-
-    <fieldset><legend>Recording</legend>
-      <div class="check"><input type="checkbox" id="record" data-kind="bool"><label for="record" title="For replaying a session offline; each run in a timestamped folder of its own">Record every burst heard and sent</label></div>
-      <div class="row"><label for="record_dir">Folder</label><input id="record_dir" data-kind="str" class="grow" title="On the machine running data2g-web"></div>
-    </fieldset>
-
+  <section class="part" aria-labelledby="part-radio"><h2 class="part-title" id="part-radio">Radio</h2>
+  <div class="groups">
     <fieldset><legend>Radio interface</legend>
       <div class="row"><label for="tci">Interface</label><select id="tci" data-kind="bool"><option value="false">Sound card</option><option value="true">TCI</option></select></div>
       <div class="row" data-show="tci"><label for="tci_host">TCI server</label><input id="tci_host" data-kind="str" title="host:port of the SDR program's TCI server"></div>
@@ -210,9 +214,36 @@ input[type=range] { flex: 1; min-width: 120px; }
     <fieldset><legend>Transmit</legend>
       <div class="row" id="rig_mode-row"><label for="rig_mode">Mode on connect</label><select id="rig_mode" data-kind="str"></select></div>
       <div class="row"><label>PTT delays</label><span class="inline">On <input type="number" id="ptt_on_delay_ms" data-kind="num" min="0" max="2000"> ms Off <input type="number" id="ptt_off_delay_ms" data-kind="num" min="0" max="2000"> ms</span></div>
-      <div class="row"><label>Build ahead</label><span class="inline"><input type="number" id="tx_prebuffer_ms" data-kind="num" min="0" max="10000" title="How much of a long burst is built before keying; the rest is built while it plays. 0 builds every burst whole first."> ms</span></div>
+      <div class="row"><label>Build ahead</label><span class="inline"><input type="number" id="tx_prebuffer_ms" aria-describedby="tx_prebuffer_ms-hint" data-kind="num" min="0" max="10000" title="How much of a long burst is built before keying; the rest is built while it plays. 0 builds every burst whole first."> ms</span></div>
+      <div class="hint" id="tx_prebuffer_ms-hint">How much of a long burst is ready before keying. Raise it if the log says the build fell behind.</div>
     </fieldset>
   </div>
+  </section>
+
+  <section class="part" aria-labelledby="part-computer"><h2 class="part-title" id="part-computer">Computer</h2>
+  <div class="groups">
+    <fieldset><legend>Decoding</legend>
+      <div class="check"><input type="checkbox" id="decode_worker" data-kind="bool"><label for="decode_worker" title="Keeps preamble search and BUSY running during a burst's decode">Decode on a worker thread</label></div>
+      <div class="row"><label for="decoder_effort">Decoder effort</label><span class="inline"><input type="range" id="decoder_effort" aria-describedby="decoder_effort-hint" data-kind="num" min="15" max="40" step="5" title="The LDPC decoder's iteration cap. More decodes a little further into a fade and spends longer on a burst that fails; lower it on a slow machine."><span id="decoder_effort-v"></span></span></div>
+      <div class="hint" id="decoder_effort-hint">How hard the decoder works on each burst. Lower it on a slow computer.</div>
+    </fieldset>
+
+    <fieldset><legend>Main window</legend>
+      <div class="check"><input type="checkbox" id="live_constellation" data-kind="bool"><label for="live_constellation" title="Fills the constellation plot in as a burst arrives. Costs a little CPU on the receive thread">Live constellation</label></div>
+    </fieldset>
+
+    <fieldset><legend>Ports</legend>
+      <div class="row"><label for="listen">Listen address</label><input id="listen" data-kind="str" title="The address the VARA and KISS ports listen on: 127.0.0.1 for this machine only, 0.0.0.0 for any"></div>
+      <div class="row"><label for="command_port">VARA command port</label><span class="inline"><input type="number" id="command_port" data-kind="num" min="1" max="65534"><span id="data-port" class="note" style="margin:0"></span></span></div>
+      <div class="row"><label for="kiss_port">KISS port</label><input type="number" id="kiss_port" data-kind="num" min="1" max="65535"></div>
+    </fieldset>
+
+    <fieldset><legend>Recording</legend>
+      <div class="check"><input type="checkbox" id="record" data-kind="bool"><label for="record" title="For replaying a session offline; each run in a timestamped folder of its own">Record every burst heard and sent</label></div>
+      <div class="row"><label for="record_dir">Folder</label><input id="record_dir" data-kind="str" class="grow" title="On the machine running data2g-web"></div>
+    </fieldset>
+  </div>
+  </section>
   <div class="savebar">
     <button type="submit" class="act primary" id="save" disabled>Save</button>
     <button type="button" class="act" id="revert" disabled>Revert</button>
