@@ -104,8 +104,10 @@ it doesn't, or where the platforms disagree and one answer serves all three.
   to allow it.
 - Draw edge to edge and inset from the system bars (`SafeArea`).
 - Touch targets at least 48 dp square.
-- Text sizes in points that follow the system font scale. Don't use
-  `font.pixelSize`, which ignores it.
+- Text follows Android's font size setting. Qt's Material style sizes its
+  fonts in pixels and Qt doesn't apply the setting (Qt 6.11), so the app
+  scales the window's font by `Configuration.fontScale` (`Tnc::fontScale`).
+  Size other text as a share of the window's font, never in fixed pixels.
 - No tooltips. Anything a desktop tooltip says that the operator needs goes in
   a visible hint below the control.
 
@@ -316,7 +318,8 @@ platform doesn't have, but don't reorder:
 Settings are grouped and ordered the same way in every front end, in three
 parts from the air inward. Station: the Station and Session groups (what goes
 on the air, and how the station behaves there). Radio: Audio, Rig control, PTT,
-Transmit. Computer: Decoding, Main window, Ports, Recording, Web UI password.
+Transmit. Computer: Decoding, Main window (the Android app: Modem screen),
+Ports, Recording, Web UI password.
 The desktop shows the parts as tabs; a front end with room for one page may run
 them together in that order. A setting that applies only to one front end goes
 at the end of the group it belongs to, never in a group of its own.
@@ -406,25 +409,9 @@ without breaking it, but keep the object names.
 Known differences from the rules above, as found when this draft was written.
 Each is a candidate follow-up change. None is fixed by this document.
 
-Platform conventions:
-
-- Android text uses `font.pixelSize`, which ignores the system font scale.
-  Hints are dimmed with `opacity: 0.7`, which may fail contrast.
-- The Android app doesn't follow the system's dark mode: it sets no style or
-  theme, so it always runs light.
-- Semantic colours differ: Android's TX/error red is `#c62828` and its "good"
-  green `#2e7d32` on both themes, against `#f03c3c`/`#3cb44b` elsewhere.
-
-Accessibility:
-
-- The Android app doesn't announce link state, BUSY or TX changes to screen
-  readers.
-- QML labels sit beside their controls without `Accessible.name` on the
-  control.
-
 Language and translation:
 
-- Android's QML strings aren't wrapped in `qsTr()`, and some are built by
-  joining fragments ("KISS on port " + …).
+- The Android app's status line and log lines come from C++
+  (`native/android-app/modem.cpp`) as `std::string`s, not through `tr()`.
 - Mixed casing in a few labels and options. Check each one against section 6
   as you touch it.
