@@ -7,6 +7,7 @@ at the time, with names that may since have moved.
 | Doc | Kind | What |
 |---|---|---|
 | [user-guide.md](user-guide.md) | Guide | For operators: installing, radio setup, connecting apps, the modem in plain terms, the screen, troubleshooting. `user-guide-pdf.sh` makes the PDF; the release workflow attaches it to each release. |
+| [ui-guidelines.md](ui-guidelines.md) | Guidelines (draft) | For the GUI, web UI and Android app: platform conventions, accessibility, one vocabulary for Data2G's terms, plain language, and where the code differs today. |
 | [releasing.md](releasing.md) | Recipe | Release chores: speed sweep, the user's guide (survey, version, screenshots, text), then the Release workflow. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Map | Pipelines, layers, Python and native, the parity contract, where to start. |
 | [EMBEDDING.md](EMBEDDING.md) | Spec | The modem as a library (`native/embed/`, the C API `d2g_*`, the Apple XCFramework): the contract between it and an application that owns the audio and the PTT. |

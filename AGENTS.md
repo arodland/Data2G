@@ -96,6 +96,9 @@ your work.
   `tools/check_includes.py` enforce them in CI). Core logic does not depend on
   UI, audio devices, rigs, network or OS specifics. Those sit behind interfaces,
   so tests can use fakes (simulated channels, fake sound cards, a fake rigctld).
+- Operator-visible text and layout (GUI, web UI, Android app) follow
+  docs/ui-guidelines.md: its vocabulary, accessibility and platform rules. A
+  change lands in every front end that has the feature, in the same PR.
 - Do not abstract prematurely. Build a general mechanism only once there is a
   third real use case.
 - No magic numbers. Use named constants, with units and their source (the study
@@ -269,15 +272,22 @@ that couldn't fail.
 ## 12. The outcome model
 
 - Retrains trade cells: a whole replacement wins some regimes and loses
-  others, whatever the code or data. Ship by routing (`predictor.FAST` /
-  `GearShifter.gate`) to where a new model wins, then distill into one model and
-  confirm on untouched seeds. The installed model is a student chain initialised
-  from its predecessor. Compare a retrain against a from-scratch control on the
-  old data, not only against the installed model.
+  others, whatever the code or data. On trial (#487): spend sessions where the
+  ensemble's pick is in doubt (`scripts/retrain_regret.py`) or a judge shows a
+  loss, held at those cells (`session_data.py --cells`, uniform exploration);
+  continue the members from their predecessors (`cnp_outcome.py --labels
+  --init`); distill one student; judge it as installed on untouched seeds.
+  Repeat on the cells still down. Routing (`predictor.FAST` /
+  `GearShifter.gate`) is the fallback for a cell that won't close. The
+  installed model is a student chain initialised from its predecessor. Compare
+  a retrain against a from-scratch control on the old data, not only against
+  the installed model.
 - A policy change that alters which mode gets measured shifts the model's
   inputs. Regenerate data under it.
 - A receiver change that moves success rates (acquisition, codes, waveform)
   leaves the model's labels stale. Plan a data regeneration and retrain.
+  `scripts/retrain_triage.py` shows where a large change moved outcomes; it
+  misses small ones.
 - Record every dataset (command, seeds, steering model, commit, purpose) in
   `docs/outcome-training-data.md`, so it can be rebuilt.
 - Output-side patches (gates, floors, biases) are fine when the remaining error

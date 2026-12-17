@@ -418,6 +418,8 @@ def pack_cq(call: str, cap: int) -> bytes:
 def unpack_cq(body: bytes) -> tuple[str, int]:
     if len(body) < 9:
         raise ValueError(f"CQ of {len(body)} B")
+    if body[8] > 2:
+        raise ValueError(f"CQ: cap code {body[8]}")
     return unpack_call(body[:8]), body[8]
 
 

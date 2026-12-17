@@ -99,10 +99,21 @@ def _secs_col(bands=T.BANDS) -> int:
 SECS_COL = _secs_col()  # outcome_inputs' log2(seconds) column (after gap); the encoder gets the rest
 
 
+def _split_u(seeds: np.ndarray) -> np.ndarray:
+    """A fixed pseudo-random number in [0, 1) per session seed (Knuth's multiplicative hash)."""
+    return (seeds.astype(np.uint64) * np.uint64(2654435761) % np.uint64(2 ** 32)) / 2 ** 32
+
+
 def train_labels(a):
     """The CNP on the outcomes themselves: each row queries the mode it tried
     (train_outcome's loss: the burst's usability, its codewords binomial),
-    early stopping on held-out sessions."""
+    early stopping on held-out sessions.
+
+    --init: a member continued from its predecessor on old plus new rows (#487): its weights and
+    normalization, --lr, and the predecessor itself is the first candidate for the best validation loss, so
+    the result is never worse than it there. The split is then by each session's seed alone
+    (_split_u), so a session held out now stays held out in every later round; the first round from a
+    member trained with the drawn split still validates on some sessions that member trained on."""
     x, mode, bok, dsent, dok, rows, bmask = T.load(a.data, energy=True)
     assert np.allclose(x[:200, SECS_COL], [np.log2(float(r["cand_seconds"])) for r in rows[:200]])
     secs = x[:, SECS_COL].copy()
@@ -115,14 +126,24 @@ def train_labels(a):
     te = np.isin(seeds, np.random.default_rng(0).choice(us, len(us) // 5, replace=False))
     rest = np.setdiff1d(us, seeds[te])
     va = np.isin(seeds, np.random.default_rng(1).choice(rest, len(rest) // 8, replace=False))
+    if a.init:
+        u = _split_u(seeds)
+        te, va = u < 0.2, (u >= 0.2) & (u < 0.3)
     trn = ~te & ~va & ~np.isin(mode, [T.MODES.index(m) for m in hold])
     mean, std = xe[trn].mean(0), xe[trn].std(0) + 1e-6
+    init = None
+    if a.init:
+        init = dict(np.load(a.init))
+        assert str(init["kind"]) == "cnp" and [str(m) for m in init["modes"]] == list(T.MODES), a.init
+        dmean, dstd, mean, std = init["dmean"], init["dstd"], init["p_mean"], init["p_std"]
     dev = torch.device(a.device)
     Tt = lambda v, dt=torch.float32: torch.tensor(v, dtype=dt, device=dev)  # noqa: E731
     D = Tt((desc - dmean) / dstd)
     torch.manual_seed(a.seed)
     net = CNP(xe.shape[1], desc.shape[1], mean, std, a.enc, a.z, a.head).to(dev)
-    opt = torch.optim.Adam(net.parameters(), lr=1e-3, weight_decay=1e-4)
+    if init is not None:
+        net.load_state_dict({k[2:]: torch.tensor(v) for k, v in init.items() if k.startswith("p_")})
+    opt = torch.optim.Adam(net.parameters(), lr=a.lr, weight_decay=1e-4)
 
     def loss(sel_t):
         X, S, M, B, DS, DO = sel_t
@@ -135,6 +156,10 @@ def train_labels(a):
     pack = lambda s: [Tt(xe[s]), Tt(secs[s]), Tt(mode[s], torch.long), Tt(bok[s]), Tt(dsent[s]), Tt(dok[s])]  # noqa: E731
     tr, vl, ts = pack(trn), pack(va), pack(te)
     best, state = float("inf"), None
+    if init is not None:
+        with torch.no_grad():
+            best, state = loss(vl).item(), {k: t.clone() for k, t in net.state_dict().items()}
+        print(f"start validation {best:.4f}", flush=True)
     for ep in range(a.epochs):
         perm = torch.randperm(len(tr[0]), device=dev)
         for i in range(0, len(perm), 512):
@@ -198,8 +223,8 @@ def main():
     ap.add_argument("--fast-snr-min", type=float, default=None,
                     help="--teacher-fast only where the row's snr_est is at least this (ramped over 2 dB below): "
                          "under -10 dB slow fading can read SPREAD_MAX_HZ on CPM")
-    ap.add_argument("--init",default="", help="start from this CNP's weights (distillation only)")
-    ap.add_argument("--lr", type=float, default=1e-3, help="distillation's learning rate")
+    ap.add_argument("--init",default="", help="start from this CNP's weights (--labels: see train_labels)")
+    ap.add_argument("--lr", type=float, default=1e-3, help="learning rate (distillation, --labels)")
     ap.add_argument("--hold", default="", help="modes left out of training (zero-shot test)")
     ap.add_argument("--cond", default="", help="policy.COND_OFFSETS' spec, applied to the teacher's targets")
     ap.add_argument("--epochs", type=int, default=40)

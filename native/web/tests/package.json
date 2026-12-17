@@ -1,0 +1,12 @@
+{
+  "name": "data2g-web-tests",
+  "private": true,
+  "description": "Browser tests of data2g-web's page: see README.md",
+  "license": "Artistic-2.0",
+  "scripts": {
+    "test": "node --test web.test.js"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

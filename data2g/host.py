@@ -29,7 +29,8 @@ BW500 | BW1200 | BW2300 | BW2750 (session bandwidth cap: BW500 keeps a
 session inside a 500 Hz band-plan segment; BW2300/BW2750 are the full
 2400 Hz; BW1200 is a Data2G extension), CHAT ON|OFF, VERSION, SN (-> SN
 snr: the pilot SNR, dB, of the session peer's last burst decoded; WRONG
-before one), CLEANTXBUFFER (Host._clean), DATA2G ON|OFF (a client that
+before one), TUNE ? (-> TUNE dB, the output volume) and TUNE OFF (OK: there
+is no tune tone), CLEANTXBUFFER (Host._clean), DATA2G ON|OFF (a client that
 knows Data2G: BUFFER is the plain VARA count, CLEANTXBUFFER reports host
 byte offsets, data written before CONNECTED is dropped; off again when the
 client goes), TXPOWER [dB] (DATA2G ON: -> TXPOWER db, the output volume;
@@ -47,17 +48,24 @@ lines: mode_lines); show of hands (Data2G, docs/arq.md §9):
 HAND SEND ref tag d channel hex16 (send a Hand d seconds after the end of
 heard burst ref, shifted by its cfo), HAND LISTEN d tag ack channel [...]
 (decode the window after the burst carrying KISS ACKMODE tag ack ends),
+HAND CALL d tag n client FAST|NORMAL|DUP (HF: a Hand call, data2g.handcall,
+and the window it opens on channels 0 to n - 1),
 HAND OVERHEAR ref d channel [...] (a bystander's window after heard burst
 ref, any tag) and HAND CANCEL (stop a waiting Hand and
 any window). Replies OK / WRONG (MYCALL's
 OK followed by REGISTERED call for each call). Notifications: CONNECTED src
 dst bw, DISCONNECTED (DATA2G ON: DISCONNECTED reason [detail], docs/arq.md
 §9), PTT ON|OFF, BUSY ON|OFF, PENDING and CANCELPENDING (--pending), BUFFER n, IAMALIVE (every 60 s), and (Data2G)
-MODE submode; broadcast statuses (BCAST n HEARD [call] snr, BCAST n LOST k,
+MODE submode; to a VARA client (one that gets no REF lines, below), as VARA sends
+them: BITRATE (level) bps RX (data modes: bitrates) and SN snr for each burst
+decoded, ahead of its CQFRAME or CONNECTED, and BITRATE (level) bps TX at each
+keydown in a data mode; broadcast
+statuses (BCAST n HEARD [call] snr mode=name, BCAST n LOST k,
 BCAST * MISSED submode n_cw [snr], BCAST n DROPPED k, BCAST n NEWER [call] snr
 [ver=N]; key=value words may follow any of them, docs/broadcast.md section 5) once the client has
 sent a BCAST command; hand lines (REF id end offset snr [LOST] per burst heard,
-HAND SENT/DROPPED c, HAND c hex16 snr dt [tag], HAND SHORT ms, HAND END [EXPIRED]) once it has
+CALL id call tag d n client after a heard Hand call's,
+HAND CALLED, HAND SENT/DROPPED c, HAND c hex16 snr dt [tag], HAND SHORT ms, HAND END [EXPIRED]) once it has
 sent a HAND command or DATA2G ON, so VARA clients never see them.
 
     data2g-host --mycall W1AW --input-device USB --output-device USB --rigctld-port 4532
@@ -72,8 +80,10 @@ from . import __version__, threads
 threads.cap_env(1)  # before numpy loads: receiver.py has the reasoning
 
 import argparse  # noqa: E402
+import functools  # noqa: E402
 import itertools  # noqa: E402
 import logging  # noqa: E402
+import math  # noqa: E402
 import queue  # noqa: E402
 import re  # noqa: E402
 import signal  # noqa: E402
@@ -137,6 +147,26 @@ def mode_lines(cap: int) -> list[str]:
     return out
 
 
+@functools.lru_cache(maxsize=None)
+def bitrates() -> dict[str, tuple[int, int]]:
+    """BITRATE's (speed level, bit/s) for each data mode: the payload of a
+    burst of the most codewords over its airtime (mode_lines' figures), and
+    its rank by that, from 1, among all of them whatever the cap. The
+    ACK-only modes have none: a client shows the line as the link's speed."""
+    from . import codes, cpm
+    from .arq import policy as G
+    from .arq.engine import receive_accept
+    from .arq.modes import burst_seconds, is_cpm
+
+    rx = dict(receive_accept().max_cw)
+    bps = {}
+    for s in G.allowed(max(modes.CAP_HZ)):
+        if "ack-" not in s.name:
+            n = 1 + cpm.MAX_DATA if is_cpm(s) else rx[s.name]
+            bps[s.name] = int(8 * codes.payload_bytes(s) * n / burst_seconds(s, n) + 0.5)
+    return {name: (i + 1, bps[name]) for i, name in enumerate(sorted(bps, key=lambda k: (bps[k], k)))}
+
+
 class Host:
     """VARA command semantics over an Engine: no sockets, no audio (those
     are serve()'s). command() and data_in() take the client's side;
@@ -173,6 +203,10 @@ class Host:
         cmd, args = words[0].upper(), words[1:]
         e = self.engine
         ok = True
+        # a HAND command's last word WIDE: hand.WIDE's channels (docs/arq.md §9)
+        wide = cmd == "HAND" and len(args) > 1 and args[0].upper() != "CANCEL" and args[-1].upper() == "WIDE"
+        if wide:
+            args = args[:-1]
         if cmd == "MYCALL" and len(args) >= 1:
             try:
                 e.set_call(*args)  # VARA takes several: all answer connects
@@ -218,21 +252,31 @@ class Host:
             self._hand = True
             try:  # HAND SEND ref tag d channel hex16 (docs/arq.md §9); args strict, see _hand_arg
                 e.hand_send(int(_hand_arg(args[1], "[0-9]+")), int(_hand_arg(args[2], "[0-9]+")), float(_hand_arg(args[3], "[0-9.]+")),
-                            self._hand_channel(args[4]), int(_hand_arg(args[5], "[0-9a-fA-F]{1,16}"), 16))
+                            self._hand_channel(args[4], wide), int(_hand_arg(args[5], "[0-9a-fA-F]{1,16}"), 16), wide)
             except (ValueError, OverflowError):
                 ok = False
         elif cmd == "HAND" and args and args[0].upper() == "LISTEN" and len(args) >= 5:
             self._hand = True
             try:  # HAND LISTEN d tag ack channel [channel...] (docs/arq.md §9); args strict, see _hand_arg
                 e.hand_listen(float(_hand_arg(args[1], "[0-9.]+")), int(_hand_arg(args[2], "[0-9]+")),
-                              int(_hand_arg(args[3], "[0-9a-fA-F]{4}"), 16), [self._hand_channel(a) for a in args[4:]])
+                              int(_hand_arg(args[3], "[0-9a-fA-F]{4}"), 16), [self._hand_channel(a, wide) for a in args[4:]], wide)
+            except (ValueError, OverflowError):
+                ok = False
+        elif cmd == "HAND" and args and args[0].upper() == "CALL" and len(args) == 6:
+            self._hand = True
+            try:  # HAND CALL d tag n client FAST|NORMAL|DUP (docs/arq.md §9); args strict, see _hand_arg
+                n = int(_hand_arg(args[3], "[0-9]+"))
+                if n > hand.channels_within(modes.CAP_HZ[self.cap], hand.form_for(wide)):
+                    raise ValueError(f"{n} channels outside {modes.CAP_HZ[self.cap]} Hz")
+                e.hand_call(float(_hand_arg(args[1], "[0-9.]+")), int(_hand_arg(args[2], "[0-9]+")), n,
+                            int(_hand_arg(args[4], "[0-9]+")), args[5].upper(), self.cap, wide)
             except (ValueError, OverflowError):
                 ok = False
         elif cmd == "HAND" and args and args[0].upper() == "OVERHEAR" and len(args) >= 4:
             self._hand = True
             try:  # HAND OVERHEAR ref d channel [channel...] (docs/arq.md §9); args strict, see _hand_arg
                 e.hand_overhear(int(_hand_arg(args[1], "[0-9]+")), float(_hand_arg(args[2], "[0-9.]+")),
-                                [self._hand_channel(a) for a in args[3:]])
+                                [self._hand_channel(a, wide) for a in args[3:]], wide)
             except (ValueError, OverflowError):
                 ok = False
         elif cmd == "HAND" and args and args[0].upper() == "CANCEL" and len(args) == 1:
@@ -301,6 +345,12 @@ class Host:
         elif cmd == "VERSION":
             self.out_cmd.append(f"VERSION {VERSION}")
             return
+        elif cmd == "TUNE" and len(args) == 1 and args[0] == "?":
+            # VARA's drive level, dB: here the output volume (TXPOWER's), to the nearest dB as VARA's is whole
+            self.out_cmd.append(f"TUNE {math.floor(self.output_volume + 0.5)}")
+            return
+        elif cmd == "TUNE" and len(args) == 1 and args[0].upper() == "OFF":
+            pass  # no tune tone to stop (TUNE -X, which starts VARA's, is WRONG)
         elif cmd == "SN" and e.session_snr is not None:
             self.out_cmd.append(f"SN {e.session_snr:.1f}")
             return
@@ -308,12 +358,12 @@ class Host:
             ok = False
         self.out_cmd.append("OK" if ok else "WRONG")
 
-    def _hand_channel(self, a: str) -> int:
+    def _hand_channel(self, a: str, wide: bool) -> int:
         """A HAND channel argument: ValueError (WRONG) past the channels that fit
         the BW command's width (hand.channels_within: 8 at 500 Hz, 20 at 1200,
-        all 40 at 2400). --kiss-bw is for Port 0 clients and doesn't apply."""
+        all 40 at 2400; WIDE 4, 10 and 20). --kiss-bw is for Port 0 clients and doesn't apply."""
         c = int(_hand_arg(a, "[0-9]+"))
-        if c >= hand.channels_within(modes.CAP_HZ[self.cap]):
+        if c >= hand.channels_within(modes.CAP_HZ[self.cap], hand.form_for(wide)):
             raise ValueError(f"channel {c} outside {modes.CAP_HZ[self.cap]} Hz")
         return c
 
@@ -400,6 +450,12 @@ class Host:
         # 7x its next write (it waited forever on a 6-byte B2F line)
         self._buffer = None
 
+    def _bitrate(self, mode: str | None, way: str):
+        """BITRATE for a burst in a data mode, TX or RX, in VARA's layout
+        (`BITRATE (4)  88 bps TX`: two spaces)."""
+        if b := bitrates().get(mode):
+            self.out_cmd.append(f"BITRATE ({b[0]}) {b[1]:3d} bps {way}")
+
     def after_step(self, ptt: bool):
         e = self.engine
         if e.now - self._alive >= ALIVE_S:  # some VARA clients count on it
@@ -410,6 +466,12 @@ class Host:
             if self.data2g:
                 self.out_cmd.append(f"CLEANTXBUFFER SETTLED {c[0]} {c[1]} {c[2]}")
             st.tx.cleaned = None
+        refs = e.take_hand_events()  # always drained; REF and HAND lines for Data2G clients, further down
+        vara = not (self._hand or self.data2g)  # a client that gets no REF lines: VARA's SN and BITRATE instead
+        for mode, snr in e.take_heard():  # always drained
+            if vara:  # as VARA: unasked, ahead of the line the burst brings (CQFRAME, CONNECTED)
+                self._bitrate(mode, "RX")
+                self.out_cmd.append(f"SN {snr:.1f}")
         for ev in e.events():
             if ev.startswith("CONNECTED"):
                 peer = ev.split()[1]
@@ -436,8 +498,7 @@ class Host:
             events = e.kiss.take_events()
             if self._bcast:
                 self.out_cmd += events
-        refs = e.take_hand_events()  # always drained; gated like the BCAST statuses:
-        if self._hand or self.data2g:  # VARA clients never see REF/HAND lines
+        if not vara:  # gated like the BCAST statuses: VARA clients never see REF/HAND lines
             self.out_cmd += refs
         # ... and the REF lines again for the KISS port (its REFS ON clients), ahead of the burst's frames
         self.out_kiss_refs += [r for r in refs if r.startswith("REF ")]
@@ -447,6 +508,8 @@ class Host:
             if ptt and e.tx_submode is not None and e.tx_submode != self._mode:
                 self._mode = e.tx_submode
                 self.out_cmd.append(f"MODE {self._mode}")
+            if ptt and vara:  # per keydown
+                self._bitrate(e.tx_submode, "TX")
         if e.channel_busy != self._busy:
             self._busy = e.channel_busy
             self.out_cmd.append("BUSY ON" if self._busy else "BUSY OFF")
@@ -643,9 +706,10 @@ def _send_cmd(port, host, asker=None):
 
 def serve(a, pa, stop: threading.Event | None = None):
     """Run until SIGINT/SIGTERM (or `stop` is set)."""
-    from .kisslink import KissLink
+    from .kisslink import FROM, KissLink
 
     link = KissLink(cap=KISS_BW_CAP[a.kiss_bw], broadcast=a.broadcast_mode, busy_limit_s=a.kiss_busy_limit)
+    link.senders = True  # each burst's sender, for the KISS port's RXFROM ON clients (docs/broadcast.md §5)
     engine = Engine(a.mycall or "NOCALL", ptt_delay_s=a.ptt_on_delay_ms / 1000, record_dir=a.record_dir,
                     min_header_score=a.min_header_score, kiss=link, stats_interval_s=a.stats_interval)
     engine.cw_id, engine.cw_wpm = getattr(a, "cw_id", "off"), getattr(a, "cw_wpm", cwid.WPM)  # (a test's args may lack them)
@@ -748,7 +812,10 @@ def serve(a, pa, stop: threading.Event | None = None):
             for mode, frames in engine.take_kiss_bursts():
                 kiss.send_rxmode(mode)  # to its RXMODE ON clients, ahead of the burst's frames
                 for port, f, kcmd in frames:
-                    kiss.broadcast(f, port, kcmd)
+                    if kcmd == FROM:  # the burst's sender: to its RXFROM ON clients (docs/broadcast.md §5)
+                        kiss.send_from(f.decode("ascii", "replace"), port)
+                    else:
+                        kiss.broadcast(f, port, kcmd)
             for port, ack in link.take_acks():
                 kiss.send_ack(ack, port)
     finally:

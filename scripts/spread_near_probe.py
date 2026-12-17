@@ -19,7 +19,7 @@ from data2g import codes, cpm, hfchannel  # noqa: E402
 CELLS = [("awgn", None, 0.0, 2.0), ("flat 1 Hz", 1.0, 0.0, 2.0), ("2 ms / 0.1 Hz", 0.1, 2.0, 2.0),
          ("2 ms / 1 Hz", 1.0, 2.0, 2.0), ("2 ms / 1 Hz -6", 1.0, 2.0, -6.0), ("7 ms / 1 Hz -8", 1.0, 7.0, -8.0),
          ("4 ms / 2 Hz", 2.0, 4.0, 0.0), ("7 ms / 10 Hz", 10.0, 7.0, 0.0), ("7 ms / 30 Hz", 30.0, 7.0, 0.0)]
-MODES = ["fsk16r25-r1/2", "fsk8r50-r1/3", "fsk32r62-r1/3", "fsk8w50-r1/2", "fsk16w125-r1/3"]
+MODES = ["fsk16r25-r1/2", "fsk8r50-r1/3", "fsk32r62-r1/3", "fsk8w50-r1/2"]
 LAGS = "baud"
 
 

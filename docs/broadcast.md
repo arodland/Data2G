@@ -135,6 +135,7 @@ and reads any codeword. A mask only decides whose CRC check passes.
   | group (1) | packed group, 8 B | every burst except port 0's (absent means "KISS 0", and its key) |
   | group+from (2) | group and sender, 15 B (120 bits packed together) | in place of group, when the port asks for it |
   | reports (3) | sender hash (2 B), then per station [hash 2 B][mode code << 2 \| size hint] | a port with rate shifting on (§4) |
+  | frames (128) | the burst's last frames (Inline frames, below) | OFDM, when that saves a data codeword |
 
   - group+from on CPM: 1 + 2 + 15 = 18 B, which fits 20 B. Separate group and from TLVs
     would be 1 + 10 + 10 = 21 B, which doesn't fit.
@@ -166,6 +167,33 @@ and reads any codeword. A mask only decides whose CRC check passes.
     for a non-zero command), and 1 more for a frame that starts a codeword. A client
     that wants its frames to fill k codewords each makes them k x bytes-per-codeword
     - 3 bytes long for command 0 (up to 253).
+- **Inline frames** (`T_FRAMES`, issue #509): the control is whole codewords in the burst's mode, and
+  the header and group use only part of them. The burst's last frames go in that room when that takes
+  a data codeword off the burst. A short frame's burst is then its control alone: 1.97 s in place of
+  3.12 on `qpsk-r1/5`, 2.28 in place of 3.72 on the n10 modes.
+  - **Not on CPM:** a sender never does it there. CPM data often decodes when the control is lost, which an
+    inline frame can't, and those modes are for the lowest SNR. In a first look (8 seeds, 6 B frame)
+    inlining cost about 1-2 dB on awgn, and about 4 on mpp with `fsk32r62`. A receiver reads `T_FRAMES` in any mode.
+  - **Value:** the frames as in the data (COBS, the command tag if its nibble is non-zero), a zero byte
+    between two. None ends the last, whose end is the TLV's, and none goes before one: there is no
+    codeword to find it in, the control is read whole. At most 255 bytes, a TLV's value.
+  - **Sender:** the fewest last frames that fit and leave the fewest data codewords, whole frames only.
+    It never adds a control codeword, nor displaces the group or reports. No host command: a KISS
+    client sees nothing of it, and acks come as for any frame.
+  - **Room**, for one command 0 frame: control bytes - 4, less the group's 10
+    (group+from: 17). So 32 B on `qpsk-r1/5`, 9 on `n10-qpsk-r1/5`, 46 on `n10-qpsk-r1/2`; with
+    group+from 25, 2 and 39.
+  - **Receiver:** these frames follow the data's. One that isn't COBS (its CRC passed, so its sender's
+    fault) counts as LOST.
+  - **Lost with the control:** the data's frames are still found without it (§2), these aren't, and
+    `LOST` can't count them. A burst of the control alone, lost, is a `MISSED`.
+  - **Cost:** the control gives up padding the receiver knows, which it leans on at low SNR. Offline,
+    a frame's 10% failure point moves up 0.2 dB (awgn) and 0.8 (mpp) on `qpsk-r1/5` with a 20 B frame, 0.3
+    and 1.5 on `n10-qpsk-r1/2` with 38 B, against the same frame in a data codeword (300 paired seeds,
+    7000-7299, equal average power, group+from).
+  - **Critical, and no version change:** 1.0.0-beta3 reads such a burst as one in a format it doesn't
+    know (`NEWER`) and skips it whole, data included. Earlier betas have no `NEWER`: the frames in the
+    control are lost without notice.
 - **What fits:** `BCAST MODE` refuses a mode whose control codewords (at most 4) can't
   hold the port's control: the header, its group TLV, and on a shifting port a
   reports TLV with at least its sender.
@@ -212,11 +240,15 @@ and reads any codeword. A mask only decides whose CRC check passes.
   - Noise, carriers, CW, Hands and non-FSK interference don't hold it
     (`scripts/presence_study.py`). The hold ends about 2-3 s after the burst does.
   - It is bounded by `--kiss-busy-limit` (60 s) like any BUSY.
+  - A head of a newer station's mode that states how long to stay off the channel holds them too, to the end it
+    states (at most 120 s) and past that limit (docs/universal-front.md section 6).
   - The host reports it as BUSY too, with nothing locked, so VARA clients wait as well.
 - **One PTT for the queue:** nothing is heard between queued bursts, so they all go
   back to back on one key-up, and every frame's ack comes when the last has gone.
   While a HAND LISTEN waits for its named frame's burst, each burst goes alone: the
-  window opens at that burst's end, and nothing of mine may run into it.
+  window opens at that burst's end, and nothing of mine may run into it. A HAND CALL
+  goes ahead of the queue, and a Hand call heard holds it until that call's window is
+  over (arq.md §9).
 
 ## 5. Host interface
 
@@ -257,13 +289,14 @@ gain fields and new kinds can be added without breaking a client:
 - Positional words never contain `=`. Keys are lower case (`[a-z][a-z0-9_]*`),
   values have no spaces, and they come after every positional word, in any order.
 - A client ignores a `WORD` it doesn't know, and a key it doesn't know.
-- No line below carries a key yet but NEWER's `ver`.
+- The keys sent so far: HEARD's `mode` and NEWER's `ver`.
 
-- `BCAST n HEARD [call] snr`: a burst's control checked for port n (call from group+from).
+- `BCAST n HEARD [call] snr mode=name`: a burst's control checked for port n (call from group+from).
   Its frames follow on the KISS port. It's known only at the burst's end: the receiver
   decodes whole bursts. `snr` is the burst's pilot SNR (dB, average power in 2500 Hz,
   as the monitor shows it), always the last positional word: a callsign always has a
-  letter. (Until a client release that reads it so is out, nothing follows it.)
+  letter. `mode` is the burst's mode, named as in a `MODE` line
+  (`BCAST 3 HEARD K2XYZ 12.5 mode=qpsk-r1/2`), the same as the KISS port's `RXMODE`.
 - `BCAST n NEWER [call] snr [ver=N]`: a burst for port n's group in a format this
   station doesn't read (§3), most likely from a newer Data2G. No frames follow, and
   nothing else is said of the burst. `call` and `snr` as in HEARD. `ver=N` is the
@@ -272,7 +305,7 @@ gain fields and new kinds can be added without breaking a client:
   An app can use it to tell its user that the group has traffic this version can't
   show.
 - `BCAST n LOST k`: the burst is the port's (control checked, or data under its key),
-  but k frames were lost.
+  but k frames were lost. Frames that rode in a lost control (§3, Inline frames) can't be counted.
 - Control lost: if a data slot passes under an open port's key, the burst is that
   port's (HEARD / LOST as usual; an ambiguous key as in §2 Collisions). Control and
   all data lost can't be tied to a port: the frozen 16-bit PHY header has no room for
@@ -287,10 +320,11 @@ SetHardware (command `0x06`). The payload's first byte says which kind it is:
 
 | first byte | direction | contents |
 |---|---|---|
-| `0x20-0x7E` | app to host | ASCII text, a command line: `MODE ...`, `REFS ON` / `REFS OFF` and `RXMODE ON` / `RXMODE OFF`, below. Never assigned as a subcommand, so another TNC's text dialect is logged and ignored |
+| `0x20-0x7E` | app to host | ASCII text, a command line: `MODE ...`, `REFS ON` / `REFS OFF`, `RXMODE ON` / `RXMODE OFF` and `RXFROM ON` / `RXFROM OFF`, below. Never assigned as a subcommand, so another TNC's text dialect is logged and ignored |
 | `0x11` REF | host to app | a heard burst's Hand reference: the ASCII text `REF id end offset snr` follows, below |
 | `0x12` RXMODE | host to app | the mode of the burst whose frames follow: the ASCII text `RXMODE mode` follows, below |
-| the rest | | unassigned. A new binary subcommand takes the next free byte from `0x13` up, and a row here |
+| `0x13` RXFROM | host to app | the sender of the burst whose frames follow: the ASCII text `RXFROM call` (`RXFROM` alone if the control names none or was lost) follows, on the group's port, below |
+| the rest | | unassigned. A new binary subcommand takes the next free byte from `0x14` up, and a row here |
 
 The host logs and ignores a SetHardware frame it doesn't know. Host-to-app subcommands go
 only to clients that asked for them, so a client that never asks sees none.
@@ -334,6 +368,35 @@ subcommand byte `0x12`, then the ASCII text `RXMODE mode`, the mode named as in 
 
 As hex: `C0 06 52 58 4D 4F 44 45 20 4F 4E C0`; a frame heard in `qpsk-r1/5` then
 arrives as `C0 06 12 52 58 4D 4F 44 45 20 71 70 73 6B 2D 72 31 2F 35 C0`, then the frame.
+
+A KISS client can learn who sent each frame: SetHardware `RXFROM ON` (any port; `RXFROM
+OFF` stops it), per connection, read as `REFS ON` is. The command port's `BCAST n HEARD
+call` says who sent a burst, but on another socket, so a client can't safely match it to
+the frames. Each burst that has frames for a KISS port then sends that client an RXFROM
+frame ahead of them: SetHardware (`0x06`) on the group's port, subcommand byte `0x13`,
+then the ASCII text `RXFROM call`, the sender as the burst's control names it (`RXFROM
+VE3/W1AW`). If the control names no sender (its group was opened without `FROM`), or
+was lost but data decoded under the group's key, the text is `RXFROM` alone: the sender
+is unknown.
+
+- **Which frames:** a frame's sender is that of the last RXFROM frame before it on its
+  port. An app that leaves the sender's call out of its frames (it is in every control
+  with group+from) reads it here; one that gets `RXFROM` alone can't tell whose the
+  frames are.
+- **Which bursts:** as RXMODE's. Each port gets its own RXFROM frame. Order: REF,
+  RXMODE, then per port RXFROM and its frames.
+- **More words may follow the call** in a later version: a client reads the second word
+  and ignores the rest.
+- KISS has no reply, and a host without this logs `RXFROM ON` as a bad SetHardware: its
+  client just never gets an RXFROM frame. Clients that never send `RXFROM ON` see
+  nothing new.
+- **Leaving your call out of your frames:** only on a port opened with `FROM`, and only
+  if every client that receives them is known to use RXFROM. Getting RXFROM frames
+  yourself shows that your own host sends them, not that the other stations' do. Even
+  then, a burst whose control is lost arrives with no sender.
+
+As hex: `C0 06 52 58 46 52 4F 4D 20 4F 4E C0`; a frame from W1AW on port 1 then arrives as
+`C0 16 13 52 58 46 52 4F 4D 20 57 31 41 57 C0`, then the frame.
 
 Apps learn when their frames went out through KISS ACKMODE (command `0x0C`, as in BPQ32
 and QtSoundModem):

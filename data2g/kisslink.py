@@ -19,10 +19,17 @@ two when the first fails alone. Data: each frame COBS-encoded, with a
 trailing command tag (CMD_TAG | cmd, 0xF1..0xFF) when its KISS command nibble
 is non-zero (0 bytes overhead for command 0), and ended by a zero byte, back
 to back, zero padded, with a zero byte more wherever a frame would start a
-codeword (pack_frames, unpack_frames); each data codeword's mask carries the
+codeword (pack_frames, unpack_frames). The last frames go in the control's
+spare room instead (T_FRAMES, OFDM only) when that saves a data codeword, so a short
+frame's burst may be its control alone; each data codeword's mask carries the
 slot the data starts at (data_start_mask). A
 failed codeword loses only the frames it touches: the next zero byte in a
 good codeword starts a frame. No resends: AX.25 retries at layer 2.
+
+Senders. With `senders` set (the host sets it, for its RXFROM ON clients:
+docs/broadcast.md section 5), on_burst starts a burst's frames for each port
+with (port, call, FROM): the sender from its control, b"" if the control was
+lost, so an app can tell whose each frame is.
 
 A later format. A control in a later version, or with a critical TLV this
 station doesn't know, still says whose it is: every version keeps the header
@@ -46,7 +53,7 @@ U frames other than UI) and that station has reported on us lately;
 anything else goes in the port's fallback mode. Off, frames are never
 parsed as AX.25 and reports heard are ignored.
 
-Statuses (KissLink.events, for the host): BCAST n HEARD [call] snr, BCAST n
+Statuses (KissLink.events, for the host): BCAST n HEARD [call] snr mode=name, BCAST n
 LOST k, BCAST * MISSED submode n_cw [snr], BCAST n DROPPED k, BCAST n NEWER
 [call] snr [ver=N] (a burst for the port's group in a format this station
 doesn't read). Positional words, then key=value words, which a client
@@ -80,9 +87,16 @@ VERSION = 3
 UNREAD = -1  # read_burst_control's first data slot for a control in a format this station doesn't read
 DUP = 0x08  # the control header's dup bit: each control codeword sent twice, RV 0 then RV 1
 T_GROUP, T_GROUP_FROM, T_REPORTS = 1, 2, 3  # control TLVs (docs/broadcast.md §3)
+# critical control TLV: the burst's last frames, in the control's spare room (docs/broadcast.md §3, Inline frames)
+T_FRAMES = 128
+KNOWN_CRITICAL_TLVS = frozenset({T_FRAMES})  # broadcast's own: an ARQ control knows none of them
+TLV_MAX = 255  # a TLV's value: one length byte
 CMD_TAG = 0xF0  # trailing byte CMD_TAG | cmd (0xF1..0xFF) after cobs(frame) for KISS command nibble 1..15
 PORT0_GROUP = "KISS 0"
 N_PORTS = 16  # KISS port numbers 0-15
+# on_burst's item for a burst's sender (docs/broadcast.md §5, RXFROM), ahead of its frames: the call from its
+# control as ASCII, empty if the control was lost. Not a KISS command (those are 0-15). Only with KissLink.senders
+FROM = 16
 REPORT_MAX_S = 180.0  # a report older than this is not followed
 HEARD_MAX_S = 600.0  # stations reported on: heard this recently
 # robust broadcast mode per cap (data2g.arq.policy.CAP_HZ): what everyone hears
@@ -185,7 +199,7 @@ def parse_tlvs(b: bytes, partial: bool = False) -> dict:
             if partial:
                 break
             raise ValueError("truncated TLV")
-        if t >= F.TLV_CRITICAL and t not in F.KNOWN_CRITICAL_TLVS:
+        if t >= F.TLV_CRITICAL and t not in KNOWN_CRITICAL_TLVS:
             raise UnknownCritical(f"unknown critical TLV {t}")
         out[t] = b[i + 2:i + 2 + n]
         i += 2 + n
@@ -216,9 +230,9 @@ def addressee(c0: bytes) -> tuple[str, str | None] | None:
     return None if any(b[i:]) else (group, call)
 
 
-def read_control(tlvs: dict) -> tuple[str, str | None, bytes | None]:
-    """Control TLVs -> (group, sender's call or None, reports or None);
-    ValueError if malformed."""
+def read_control(tlvs: dict) -> tuple[str, str | None, bytes | None, bytes]:
+    """Control TLVs -> (group, sender's call or None, reports or None, the
+    inline frames' bytes: T_FRAMES, b"" if none); ValueError if malformed."""
     group, call = PORT0_GROUP, None
     if T_GROUP_FROM in tlvs:
         if len(tlvs[T_GROUP_FROM]) != 15:
@@ -231,7 +245,7 @@ def read_control(tlvs: dict) -> tuple[str, str | None, bytes | None]:
     rep = tlvs.get(T_REPORTS)
     if rep is not None and (len(rep) < 2 or (len(rep) - 2) % 3):
         raise ValueError("T_REPORTS length")
-    return group, call, rep
+    return group, call, rep, tlvs.get(T_FRAMES, b"")
 
 
 SETHARDWARE = 6  # KISS command
@@ -247,6 +261,11 @@ def check_mode(mode: str, cap: int):
 def _snr(r: dict) -> str:
     """A heard burst's status suffix: its pilot SNR (snr_est, dB), as the monitor shows it."""
     return f" {PHY.measure(r)['snr_est']:.1f}"
+
+
+def _heard(r: dict) -> str:
+    """HEARD's suffix: the SNR, then the burst's mode as a MODE line names it (docs/broadcast.md section 5)."""
+    return _snr(r) + f" mode={r['spec'].name}"
 
 
 def _tlv(t: int, v: bytes) -> bytes:
@@ -387,6 +406,18 @@ def unpack_frames(payloads: list[bytes], ok: list[bool]) -> tuple[list[tuple[byt
     return out, lost + damaged
 
 
+def pack_inline(frames: list[bytes], cmds: list[int]) -> bytes:
+    """Frames -> T_FRAMES's value: each as in the data (COBS, the command tag
+    if its nibble is non-zero), a zero between two. No zero ends the last (the
+    TLV's length does), and none goes before one: the control is read whole."""
+    return b"\0".join(cobs(f) + (bytes([CMD_TAG | cmd]) if cmd else b"") for f, cmd in zip(frames, cmds, strict=True))
+
+
+def unpack_inline(value: bytes) -> tuple[list[tuple[bytes, int]], int]:
+    """pack_inline undone -> ((frame, cmd) pairs, malformed ones)."""
+    return unpack_frames([value + b"\0"], [True])
+
+
 # --- the link ---------------------------------------------------------------
 
 @dataclass
@@ -426,6 +457,7 @@ class KissLink:
     ports: dict = field(default_factory=dict)  # port number -> Port; 0 always
     events: list = field(default_factory=list)  # statuses for the host, oldest first
     acks: list = field(default_factory=list)  # (port, ack) of frames that went out
+    senders: bool = False  # on_burst's (port, call, FROM) items (docs/broadcast.md §5, RXFROM)
     _inflight: tuple | None = None  # (the last burst handed out, its frames' (port, ack))
 
     def __post_init__(self):
@@ -572,9 +604,9 @@ class KissLink:
             return _tlv(T_GROUP_FROM, pack_pair(p.group, p.from_call))
         return b"" if n == 0 else _tlv(T_GROUP, F.pack_call(p.group))
 
-    def _control(self, spec, n: int, port: Port, sender: int) -> list[bytes]:
-        """Control codeword payloads: header, the group, and on a shifting
-        port as many fresh reports as fit."""
+    def _control(self, spec, n: int, port: Port, sender: int) -> bytes:
+        """The control's content: header, the group, and on a shifting port
+        as many fresh reports as fit."""
         pb, n_max = ctl_payload_bytes(spec), min(F.MAX_CTL, max_ctl(spec))
         body = self._group_tlv(n, port)
         if port.auto:
@@ -589,8 +621,26 @@ class KissLink:
             body += _tlv(T_REPORTS, rep)
         n_ctl = max(1, -(-(1 + len(body)) // pb))
         stream = bytes([VERSION << 4 | (DUP if port.dup else 0) | (n_ctl - 1)]) + body
-        stream += bytes(n_ctl * pb - len(stream))
-        return [stream[i * pb:(i + 1) * pb] for i in range(n_ctl)]
+        return stream
+
+    @staticmethod
+    def _split_inline(taken: list, room: int, pb: int) -> tuple[list, bytes]:
+        """A burst's queued frames `taken` -> (those for its data codewords,
+        T_FRAMES's value for the rest, b"" if none). The control carries the
+        fewest last frames that fit its `room` bytes and leave the fewest data
+        codewords, and none unless that saves one: the bytes cost the control
+        some of its known padding (docs/broadcast.md §3)."""
+        def n_data(frames):
+            return len(pack_frames([q[1] for q in frames], pb, [q[3] for q in frames]))
+
+        best, data, value = n_data(taken), taken, b""
+        for i in range(len(taken) - 1, -1, -1):
+            v = pack_inline([q[1] for q in taken[i:]], [q[3] for q in taken[i:]])
+            if len(v) > min(room, TLV_MAX):
+                break
+            if (k := n_data(taken[:i])) < best:
+                best, data, value = k, taken[:i], v
+        return data, value
 
     def next_bursts(self) -> list[TxBurst]:
         """Every queued frame, in bursts to go back to back on one PTT (no
@@ -606,7 +656,8 @@ class KissLink:
     def next_burst(self) -> TxBurst | None:
         """The next burst to send: the first queued frame's port and mode,
         with every queued frame of that port that goes in the same mode, in
-        queue order, as many as fit. None: nothing queued."""
+        queue order, as many as fit. The last go in the control's spare room
+        (T_FRAMES) when that saves a data codeword (OFDM). None: nothing queued."""
         if not self.queue:
             return None
         n, first, _, first_cmd = self.queue[0]
@@ -618,7 +669,9 @@ class KissLink:
             sender = station_hash(ax.sender)
             self.me.add(sender)
         ctl = self._control(spec, n, port, sender)
-        start = (1 + port.dup) * len(ctl)  # control slots: the first data slot
+        ctl_pb = ctl_payload_bytes(spec)
+        n_ctl = -(-len(ctl) // ctl_pb)
+        start = (1 + port.dup) * n_ctl  # control slots: the first data slot
         seconds = G.SIZE_S[hint] if mode != port.mode else BROADCAST_S
         pb = codes.payload_bytes(spec)
         # the size class is a preference: a burst grows to carry its first frame
@@ -642,7 +695,14 @@ class KissLink:
             self.events.append(f"BCAST {n} DROPPED 1")
             return self.next_burst()
         self.queue = rest
-        data = pack_frames([q[1] for q in taken], pb, [q[3] for q in taken])
+        # not on CPM: its data often decodes with the control lost, which an inline frame can't (docs/broadcast.md §3)
+        room = 0 if is_cpm(spec) else n_ctl * ctl_pb - len(ctl) - 2  # 2: the TLV's type and length
+        in_data, inline = self._split_inline(taken, room, pb)
+        if inline:
+            ctl += _tlv(T_FRAMES, inline)
+        ctl += bytes(n_ctl * ctl_pb - len(ctl))
+        ctl = [ctl[i:i + ctl_pb] for i in range(0, len(ctl), ctl_pb)]
+        data = pack_frames([q[1] for q in in_data], pb, [q[3] for q in in_data])
         key = port.key
         slots = [Slot(ctl_mask(0, i, key), rv, p) for i, p in enumerate(ctl) for rv in range(1 + port.dup)]
         slots += [Slot(data_start_mask(start + j, start, key), 0, p) for j, p in enumerate(data)]
@@ -667,8 +727,8 @@ class KissLink:
     @staticmethod
     def _unread(rx, c0: bytes, f: int):
         """Codeword 0 of a control in a format this station doesn't read (a later version, or an unknown
-        critical TLV), checked under the key of the group it names -> (group, sender's call, None, UNREAD,
-        its version), or None. A later format's data would otherwise be probed as a lost control's (find_data: CPM)."""
+        critical TLV), checked under the key of the group it names -> (group, sender's call, None, b"",
+        UNREAD, its version), or None. A later format's data would otherwise be probed as a lost control's (find_data: CPM)."""
         who = addressee(c0)
         if who is None:
             return None
@@ -676,15 +736,15 @@ class KissLink:
         p = rx.decode(0, mask, 0, None)
         if p is None and f == 2:
             p = rx.decode_pair(0, mask)
-        return (*who, None, UNREAD, c0[0] >> 4) if p == c0 else None
+        return (*who, None, b"", UNREAD, c0[0] >> 4) if p == c0 else None
 
     @staticmethod
     def read_burst_control(rx, n_cw: int):
         """The burst's control, checked under the key of the group it names
-        -> (group, sender's call, reports, the first data slot, the control's
-        version), or None. The first data slot is UNREAD for a control in a
-        format this station doesn't read (_unread): the burst is that group's,
-        and nothing more."""
+        -> (group, sender's call, reports, its inline frames' bytes
+        (T_FRAMES), the first data slot, the control's version), or None. The
+        first data slot is UNREAD for a control in a format this station
+        doesn't read (_unread): the burst is that group's, and nothing more."""
         for c0, paired in KissLink._control_reads(rx):
             if c0[0] >> 4 < VERSION:
                 continue
@@ -720,18 +780,19 @@ class KissLink:
                 # a later control codeword lost. Codeword 0 passed under the
                 # group's key and its header says where the data starts: the
                 # burst is that group's, less what the lost codeword held (the
-                # reports' tail; the sender's call unless it lies whole in
-                # codeword 0). Dropped whole before, and as slot 0 had decoded
+                # reports' tail; the sender's call and inline frames unless
+                # they lie whole in codeword 0). Dropped whole before, and as slot 0 had decoded
                 # on_burst never looked for its data either.
                 try:
                     whole = read_control(parse_tlvs(c0[1:], partial=True))
                 except ValueError:
-                    whole = (None, None, None)
-                return group, whole[1] if whole[0] == group else None, None, f * n_ctl, VERSION
+                    whole = (None, None, None, b"")
+                call, inline = (whole[1], whole[3]) if whole[0] == group else (None, b"")
+                return group, call, None, inline, f * n_ctl, VERSION
             try:
                 return (*read_control(parse_tlvs(b"".join(ctl)[1:])), f * n_ctl, VERSION)
             except UnknownCritical:  # in a codeword the guess had wrong: codeword 0 passed, so the group's
-                return (group, None, None, UNREAD, VERSION)
+                return (group, None, None, b"", UNREAD, VERSION)
             except ValueError as e:
                 log.warning("RX malformed broadcast control (%s): dropped", e)
                 return None
@@ -787,7 +848,7 @@ class KissLink:
         now = self.clock()
         ctl = self.read_burst_control(rx, r["n_cw"])
         if ctl is not None:
-            group, call, rep, start, version = ctl
+            group, call, rep, inline, start, version = ctl
             if start == UNREAD:  # a later format: nothing of it is this station's to read, its data least of all
                 log.info("RX broadcast burst for %s%s in a format this station doesn't read: skipped",
                          group.strip(), f" from {call}" if call else "")
@@ -798,14 +859,19 @@ class KissLink:
                     self.events.append(f"BCAST {i} NEWER" + (f" {call}" if call else "") + _snr(r) + ver)
                 return []
             frames, ok, lost = self.read_burst_frames(rx, start, group_key(group))
+            if inline:  # the burst's last frames
+                more, bad = unpack_inline(inline)
+                frames, lost = frames + more, lost + bad
             ports = sorted(i for i, p in self.ports.items() if p.group == group)
             if rep is not None and any(self.ports[i].auto for i in ports):
                 self._learn(rep, frames, r, rx, ok, now)
-            snr = _snr(r) if ports else ""
+            snr = _heard(r) if ports else ""
             for i in ports:
                 self.events.append(f"BCAST {i} HEARD" + (f" {call}" if call else "") + snr)
                 if lost:
                     self.events.append(f"BCAST {i} LOST {lost}")
+            if self.senders and frames:  # whose they are, first (RXFROM)
+                frames = [((call or "").encode("ascii"), FROM)] + frames
             return [(i, f, cmd) for i in ports for f, cmd in frames]
         # control lost: a data slot passing under an open port's key says the
         # burst is that group's, and its mask where the data starts (docs/broadcast.md §2).
@@ -824,11 +890,13 @@ class KissLink:
             for i in ports:
                 self.events.append(f"BCAST {i} LOST {len(frames) + lost}")
             return []
-        snr = _snr(r) if ports else ""
+        snr = _heard(r) if ports else ""
         for i in ports:
             self.events.append(f"BCAST {i} HEARD{snr}")
             if lost:
                 self.events.append(f"BCAST {i} LOST {lost}")
+        if self.senders and frames:  # the sender went with the control: unknown (RXFROM)
+            frames = [(b"", FROM)] + frames
         return [(i, f, cmd) for i in ports for f, cmd in frames]
 
     def _learn(self, rep: bytes, frames: list, r: dict, rx, ok: list, now: float):

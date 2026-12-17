@@ -55,6 +55,17 @@ void bind_kisslink(py::module_& m) {
         for (const auto& f : frames) out.append(py::make_tuple(pyb(f.data), f.cmd));
         return py::make_tuple(out, lost);
     });
+    k.def("pack_inline", [](const py::list& frames, const std::vector<int>& cmds) {
+        std::vector<Bytes> f;
+        for (const auto& x : frames) f.push_back(bytes_of(x));
+        return pyb(kisslink::pack_inline(f, cmds));
+    });
+    k.def("unpack_inline", [](const py::bytes& value) {
+        auto [frames, bad] = kisslink::unpack_inline(bytes_view(value));
+        py::list out;
+        for (const auto& f : frames) out.append(py::make_tuple(pyb(f.data), f.cmd));
+        return py::make_tuple(out, bad);
+    });
     py::class_<kisslink::Port>(k, "Port")
         .def_readonly("group", &kisslink::Port::group)
         .def_readonly("mode", &kisslink::Port::mode)
@@ -129,6 +140,7 @@ void bind_kisslink(py::module_& m) {
         .def("take_acks", [acks_py](const py::object& self) { return acks_py(self, self.cast<KissLink&>().take_acks(), true); })
         .def_property_readonly("me", [](const KissLink& l) { return l.me; })
         .def_readwrite("n_sent", &KissLink::n_sent)
+        .def_readwrite("senders", &KissLink::senders)
         .def_readonly("broadcast", &KissLink::broadcast)
         .def_readwrite("persist", &KissLink::persist)
         .def_readwrite("slot_s", &KissLink::slot_s)

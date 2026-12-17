@@ -102,11 +102,14 @@ QString Tnc::counters() const {
     if (const auto trouble = s->audio_trouble(); !trouble.empty()) return QString::fromStdString(trouble);
     const auto c = s->counters();
     if (!(c.overflows || c.dropped || c.late || c.underruns || c.decode_dropped)) return {};
-    return tr("Audio trouble: %1 overflows, %2 dropped, %3 late, %4 underruns")
+    // As the desktop's Audio line (gui/main_window.cpp), shown here only while something counts.
+    return tr("Audio: overflows %1, dropped %2, backlog %3 s (late %4), underruns %5, decode dropped %6")
         .arg(c.overflows)
-        .arg(c.dropped + c.decode_dropped)
+        .arg(c.dropped)
+        .arg(c.backlog_s, 0, 'f', 1)
         .arg(c.late)
-        .arg(c.underruns);
+        .arg(c.underruns)
+        .arg(c.decode_dropped);
 }
 
 // --- settings
@@ -221,3 +224,14 @@ void Tnc::start_service() {
 void Tnc::stop() { call_static("org/cleverdomain/data2g/TncService", "stopModem"); }
 
 void Tnc::moveToBackground() { call_static("org/cleverdomain/data2g/Background", "moveToBack"); }
+
+double Tnc::fontScale() const {
+    constexpr double MIN_SCALE = 0.5, MAX_SCALE = 3.0;  // Android offers 0.85 to 2.0; anything else is a bad read
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    QJniObject resources = context.callObjectMethod("getResources", "()Landroid/content/res/Resources;");
+    QJniObject config = resources.isValid() ? resources.callObjectMethod("getConfiguration", "()Landroid/content/res/Configuration;") : QJniObject();
+    const double scale = config.isValid() ? config.getField<jfloat>("fontScale") : 1.0;
+    QJniEnvironment env;
+    if (env.checkAndClearExceptions() || !(scale >= MIN_SCALE && scale <= MAX_SCALE)) return 1.0;
+    return scale;
+}

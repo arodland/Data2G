@@ -247,6 +247,11 @@ bool Monitor::broadcast(PlainRx& rx, Dump& d) {
         return true;
     }
     auto [frames, ok, lost] = kisslink::KissLink::read_burst_frames(rx, start, kisslink::group_key(c.group));
+    if (!c.inline_frames.empty()) {  // the burst's last frames, in its control
+        auto [more, bad] = kisslink::unpack_inline(c.inline_frames);
+        frames.insert(frames.end(), more.begin(), more.end());
+        lost += bad;
+    }
     d.head += "  BCAST \"" + c.group + "\"" + (c.call ? " from " + *c.call : "") + ": " + std::to_string(frames.size()) +
               " frame(s)" + (lost ? ", " + std::to_string(lost) + " lost" : "") + (c.reports ? ", rate reports" : "") + "\n";
     for (std::size_t i = 0; i < frames.size(); ++i) {

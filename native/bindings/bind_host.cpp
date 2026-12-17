@@ -52,6 +52,7 @@ void bind_host(py::module_& m) {
     h.attr("BUFFER_REPEAT_S") = host::BUFFER_REPEAT_S;
     h.def("ignored", [](const std::string& c) { return host::ignored(c); });
     h.def("bw_cap", [](const std::string& c) { return host::bw_cap(c); });
+    h.def("bitrate", [](const std::string& m) { return host::bitrate(m); });
     py::class_<PyHost>(h, "Host")
         .def(py::init([](py::object engine, std::optional<int> credit) {
                  if (engine_of(engine).config().worker) throw py::value_error("Host: a worker-mode engine's session is the worker's");

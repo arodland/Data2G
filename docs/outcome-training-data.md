@@ -16,6 +16,17 @@ record the link history or energy inputs need the shifter in Python: set
 `DATA2G_OUTCOME_MODEL` (then `tools/with_native.py` leaves the shifter
 unsubstituted) and pass `DATA2G_LOGIT_OFFSETS` explicitly.
 
+## Before a retrain: triage
+
+`scripts/retrain_triage.py` (#487) says whether a receiver change moved any
+outcomes, and where, before anything is trained. It scores the previous
+receiver's rows and the changed one's with the same model and flags the bins
+(mode family x snr_est x spread_est) whose residual moved by 0.03 and 3 SE,
+SEs between sessions. It reads unsteered rows only (`explored`, and the
+offline sets): steered rows move with the steering model, receiver or no. No
+bin flagged: no retrain. It does not check whether the readings (snr_est,
+spread_est) themselves moved: that needs paired sets.
+
 ## Session sets
 
 Rows: one per burst a receiver had a measurement for (`session_data.py`
@@ -132,19 +143,56 @@ the bulk sets 24 frames, 4.84 s), 47% ack replies (on air 58%). 800 sessions (as
 spr4/spr5 sessions' 647,668 and lift the cell from 4.1% to ~5.6% of session rows: added to the pile, not weighted
 toward the recordings.
 
+**Regret-targeted pilot (#487; `runs/pilot487/`, not in a shipped model).** `session_data_pilot.csv`:
+`--agc --cells hilat-d:20,hilat-d:10,awgn:-14,lowlat-d:20,lowlat-d:0,lowlat-d:10 --members runs/r427/r427le12.npz
+--sessions 1200 --first 27000000` (`pilot_data.sh`; Python modem and shifter, PEP 5, steered by the installed
+model as shipped, commit e944a20), 70,800 rows, 62 min on 12 workers. The cells are the six where
+`scripts/retrain_regret.py` put the r427 members' regret highest (5-18% of goodput; every other judge cell under
+5%). 40% of recommendations come from a drawn member (`explored=2`). The 12 r427 members continued on the r427
+mix plus sessions 27000000-27000999 (`cnp_outcome --labels --init`, lr 2e-4, 15 epochs; `pilot_train.sh`). On
+the 200 held-out sessions the ensemble's loss fell 0.836 to 0.649 and regret fell in every cell (hilat-d +20
+18.5 to 8.8%, lowlat-d 0 4.5 to 1.1%). Ensemble against ensemble at LCB 0.5, whole model, no routing
+(`pilot_judge.sh`, seeds 12000-12011 and 13000-13023): lowlat-d 0 +14.7% / +14.9% (SE 2.0, +17 bps), lowlat-d
++10 +8.3% / +5.6% (SE 5-7), lowlat-d +20 +5.0% / -1.7% (SE 5-8), hilat-d +20 -3.6% / -4.1% and +10 -1.3% /
+-4.4% (5 bps of 130), awgn -14 -2.6% / +0.7%; controls mpp -8, mpd +10, awgn 0 within 0.7%, mpg 0 +1.7% / +2.6%.
+Control (`session_data_ctl.csv`, `ctl_data.sh`: the same command and seeds without `--members`, 71,692 rows;
+`ctl_train.sh`): the same result. Against r427le12 on seeds 13000-13023 lowlat-d 0 +14.7%, lowlat-d +10 +5.5%,
+hilat-d -3.3% / -3.5%; the member-drawn arm against it within 1 SE on every cell (mean -0.4%), and held-out
+regret the same (hilat-d +20 7.8% for 8.8%). Member-drawn picks bought nothing over uniform exploration, so
+`--members` was removed after e944a20; the rows at the cells are what mattered.
+The member-drawn ensemble as the whole model against the installed routed one, all 36 judge cells
+(`all_judge.sh`, seeds 14000-14011): mean +0.2%; hilat-m +20 +10.2%, nvis-d +10/+20 +6.6%/+4.6%, lowlat-d 0
++6.5%, mpp -12 +9.7%; behind at hilat-m 0 -14.8% (SE 9.2), awgn -8 -8.1% (SE 3.3), mpd 0/+5 -4.2%/-5.0%,
+mpg 0 -2.9%; the rest within 3%. At LCB 1.0 for 0.5 (seeds 13000-13023): hilat-d and lowlat-d 0 unchanged.
+Round 2 (`r2_all.sh`, commit c0e90b1, native): `session_data_r2.csv`, `--agc --cells
+hilat-m:0,awgn:-8,mpd:0,mpd:5,mpg:0 --sessions 1200 --first 27100000`, 103,558 rows, 11 min on 12 workers,
+the installed model steering as shipped. The pilot members continued on the r427 mix plus the pilot, control and
+round-2 rows (sessions x1000+ of each held out): r2le12. r2s_lcb05: the installed main model's weights (`--init`),
+distilled from r2le12 at LCB 0.5, 20 epochs at lr 2e-4 (within 0.0046 of the teacher). r2s_lcb05 as the whole
+model, no routing, against the installed model as shipped, 36 cells, seeds 15000-15011 / 16000-16011: mean
++0.6% / +1.0%. Both sets: lowlat-d 0 +13.2% / +17.8%, mpg +20 +2.2% / +3.9%, awgn +20 +1.7% / +1.7%, hilat-m
++20 +3.3% / +2.6%; mpp -12 -7.7% / -4.4% (5 and 3 bps of 70), mpp -6 -3.1% / -4.1% (5-6 bps), awgn +4 -1.2% /
+-0.9%. The round's cells: awgn -8 -3.6% / -1.6% (from -8.1%), mpd 0 +0.3% / -3.6%, mpd +5 -0.2% / +2.5%, mpg 0
++0.4% / +3.1%, hilat-m 0 +3.8% / -3.1% (SE 8-10). No other cell moved the same way on both sets.
+
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
 
 ### Available, not yet in a set
 
-- `--agc` (issue #257): each station's receiver AGC drawn from
-  `data2g.agc.draw()` (none 1/4 of the time, else threshold 0-6 dB over the
-  floor, depth 10-30 dB, attack 5-50 ms, release 0.1-3 s), applied to every
-  burst it hears with its noise (`phy_session.ContinuousChannel(agc=)`). The
-  range runs from none to a bit more than two volunteer nodes showed on air:
-  the gain under a burst fell about as far as its `snr_est` within 0.1 s and
-  came back over 1-3 s. Rows get an `agc` column (the receiving station's,
-  empty for none). Off by default: without the flag nothing changes.
+- `--agc` (issues #257, #500): each station's receiver AGC drawn from
+  `data2g.agc.draw()`, applied to every burst it hears with its noise
+  (`phy_session.ContinuousChannel(agc=)`). Since #500 it models post-1990
+  rigs: a peak detector on the 300-2700 Hz passband, attack 1-3 ms, knee
+  -10..+25 dB against the idle in-band noise, no depth cap, FAST/MID/SLOW
+  decay and hang; none 1/5 of the time. Sets made before #500 (every
+  `+ AGC` set above) used the earlier model: a 10 ms power follower over the
+  whole audio band, attack 5-50 ms, threshold 0-6 dB, depth 10-30 dB, none
+  1/4. Its gain wobbled inside a burst (AWGN 16 dB: frame power sd 0.07 ->
+  0.66 dB, `spread_est` 0.13 -> 0.9 Hz, first frame -2.5 dB); the #500
+  model's FAST decay ripples less (0.20 dB, 0.46 Hz, -0.55 dB). Rows
+  get an `agc` column (the receiving station's, empty for none). Off by
+  default: without the flag nothing changes.
 - The energy reading (`NoiseProfile.span_snr_db`) scales its floor by the
   out-of-band level's fall under the burst (#257). Without AGC it changes the
   sims' readings by little (see the PR); sets made before it carry the
@@ -282,7 +330,7 @@ sent at the same moment; one row per candidate.
   10000+, 36 cells): means +0.1..+0.5%, but every arm lost `hilat-d` +20 by 22-25%. At the 12 Hz `spread_est` CPM
   read on every channel past 10-15 Hz, it rated `w48-16qam-r1/3` 0.14-0.25 usable, where the data had 0 of 1,600
   codewords: #427.
-- **r427le12 / r427s_lcb05 (installed as the fast region's model):** r368's recipe on f0794c9 (+ #427), seeds
+- **r427le12 / r427s_lcb05 (the fast region's model until r2s_lcb05, #487):** r368's recipe on f0794c9 (+ #427), seeds
   25.0M-25.9M (`runs/r427/`; 834,607 rows: the 8 `_r427` session sets and both `_r427` offline sets).
   `r427le12`: twelve CNPs on the outcomes (`--labels`, seeds 1-12, 60 epochs; held-out test about 1.32).
   `r427s_lcb05`: a student from fronts_lcb05's weights (`--init`, lr 2e-4, 20 epochs) on `r427le12` at LCB 0.5.
@@ -301,3 +349,15 @@ sent at the same moment; one row per candidate.
   -1..-2%; every awgn, mpg, mpp, mpd and nvis-d cell else within +-1.1% (awgn burst for burst). The Python shifter
   gives the same numbers on those seeds. The judges before it ran with the old `DATA2G_LOGIT_OFFSETS`
   (w48-16qam-r1/2 -1.0, n10-256l-r3/4 -0.5) in both arms; the shipped default has none.
+- **r2le12 / r2s_lcb05 (installed; CNP, no fast region):** the regret-targeted rounds of #487 (the pilot
+  paragraph under Session sets: `session_data_pilot`, `_ctl`, `_r2` on top of the r427 mix; `runs/pilot487/`).
+  `r2le12`: r427le12's twelve members continued twice (`--labels --init`, lr 2e-4). `r2s_lcb05`: a student from
+  fronts_lcb05's weights (`--init`, lr 2e-4, 20 epochs) on `r2le12` at LCB 0.5. It replaces both fronts_lcb05
+  and the routed r427s_lcb05 (`outcome_predictor_fast.npz` removed; `policy.FAST_OFDM_*` stays). Installed
+  (native shifter, no study switches; `runs/pilot487/install_judge.sh`, 36 cells, 12 x 600 s, PEP 5) against the
+  routed pair: mean +1.2% on untouched seeds 17000+ (the pair through `DATA2G_OUTCOME_MODEL` / `_FAST`, Python
+  shifter), +0.6% / +1.0% on 15000+ / 16000+ (the pair as shipped). `lowlat-d` 0 +12..+18% (14 to 20 bps of 118)
+  on all three; `lowlat-d` 20 +8% / +3% / +14%. `mpp` -12 and -6, down 3 to 6 bps on 15000+ and 16000+, are -1.4%
+  and -0.8% on 17000+. Largest losses on 17000+: `hilat-m` 10 -3.9% (SE 3.6), `mpg` -8 -2.9% (SE 3.3), `mpd` 0
+  -1.9%. The installed arm's delivered rates equal the same model's through `DATA2G_OUTCOME_MODEL` (Python
+  shifter) on 15000+ and 16000+. The FM profile's predictor holds the same weights and was not judged.

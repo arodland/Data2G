@@ -293,6 +293,15 @@ def test_two_hosts_over_named_pipes(tmp_path, request, worker):
         assert kiss_until(kb, 30, hello) == [rxmode, hello]
         assert kiss_wait(ka, tnc.KissDecoder(), 30, (1 << 4 | tnc.ACKMODE, b"\x00\x07"))
         wait([a, b], lambda: any(ln.startswith("BCAST 1 HEARD A ") for ln in b.lines), 30, "BCAST 1 HEARD A")
+        # sender reports (docs/broadcast.md §5, RXFROM): B's RXFROM ON client gets the burst's sender on the
+        # group's port, after its RXMODE frame and ahead of its frames
+        kb.sendall(tnc.kiss_encode(b"RXFROM ON", 0, tnc.SETHARDWARE))
+        time.sleep(0.3)
+        ka.sendall(tnc.kiss_encode(b"\x00\x08" + b"whose is this", 1, tnc.ACKMODE))
+        frm = (1 << 4 | tnc.SETHARDWARE, bytes([tnc.SUB_RXFROM]) + b"RXFROM A")
+        whose = (1 << 4 | tnc.DATA, b"whose is this")
+        assert kiss_until(kb, 30, whose) == [rxmode, frm, whose]
+        assert kiss_wait(ka, tnc.KissDecoder(), 30, (1 << 4 | tnc.ACKMODE, b"\x00\x08"))
         back = (tnc.DATA, ui_frame("APRS", "B", b"and back"))
         kb.sendall(tnc.kiss_encode(back[1]))
         assert kiss_until(ka, 30, back) == [back]

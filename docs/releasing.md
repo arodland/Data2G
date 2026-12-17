@@ -68,18 +68,21 @@ layout holds:
 
 | File | Size (px) |
 |---|---|
-| `gui-main.png` | 877 x 560 |
+| `gui-main.png` | 886 x 560 (the window's minimum width) |
 | `gui-monitor.png` | 780 x 560 |
 | `gui-settings-rig.png`, `gui-settings-station.png` | 623 x 900 |
 | `web-monitor.png`, `web-settings.png` | 1200 x 940 |
 
 The pictures show two stations, W1AW and K2XYZ, joined by a simulated
 channel with noise and fading, mid-file-transfer (section 7 says so; keep
-it true). Each station runs with `--audio-io pipe:IN,OUT` on named pipes
-(`mkfifo`), with a relay between them that applies
-`data2g.hfchannel.apply_channel`. The 0.5.0 relay was not committed, so
-the first retake writes one; commit it under `scripts/` and update this
-paragraph.
+it true). `scripts/guide_scene.py` sets it up: named pipes, the channel
+(`scripts/channel_relay.py`), K2XYZ as a `data2g-host`, and W1AW as the
+front end you name, with K2XYZ sending the guide itself over and over.
+Its docstring has the command. Give W1AW a throwaway `--config`, never
+your own settings file. For the GUI, run it on a spare X display
+(`Xvfb :57`, `DISPLAY=:57 QT_QPA_PLATFORM=xcb`), size windows with
+`xdotool windowsize` and grab them with `import -window`. For the web UI,
+`native/web/tests`' Playwright (`npm ci`) with a 1200 x 940 viewport.
 
 ### 4. Text
 

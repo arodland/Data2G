@@ -1,5 +1,5 @@
-"""The wide-bin toolbox grids (cpm.WIDE_GRIDS): bursts round-trip through the
-blind lock and the square-law receiver, and stay out of what is on air."""
+"""The wide-bin grid (c8w50): bursts round-trip through the blind lock and
+the square-law receiver, and it is on air."""
 
 from dataclasses import replace
 
@@ -10,31 +10,26 @@ from data2g import codes, cpm
 from data2g.config import FS
 
 
-def test_toolbox_is_not_on_air():
-    """c8w50 is on air and in policy.allowed(); c16w125 stays dormant in WIDE_GRIDS
-    (reachable by name, never in MODES or policy.allowed())."""
+def test_c8w50_is_on_air():
+    """c8w50 is on air and in policy.allowed()."""
     from data2g.arq import policy
     from data2g.arq.modes import MODES
     from data2g.config import PROFILE
 
     assert set(cpm.GRIDS) == {"c16r25", "c8r50", "c32r62", "c8w50"} and len(cpm.CTL) == 4
     assert len(cpm.SPECS) == 9
-    for g in (cpm.GRIDS["c8w50"], *cpm.WIDE_GRIDS.values()):
-        assert g.L > 1 and g.T == g.L * g.nsub and g.baud * g.T == pytest.approx(FS)
-        assert cpm.coherent(g) and not cpm.coherent(replace(g, guard=1))
-    for name, g in cpm.WIDE_GRIDS.items():
-        assert name not in cpm.GRIDS and cpm.GRIDS[name] is g
+    g = cpm.GRIDS["c8w50"]
+    assert g.L > 1 and g.T == g.L * g.nsub and g.baud * g.T == pytest.approx(FS)
+    assert cpm.coherent(g) and not cpm.coherent(replace(g, guard=1))
     assert "fsk8w50-r1/2" in MODES and "fsk8w50-r1/3" in MODES
     if PROFILE != "fm":
         for cap in (0, 1, 2):
             names = {s.name for s in policy.allowed(cap)}
             assert {"fsk8w50-r1/3", "fsk8w50-r1/2"} <= names
-    assert not any(n in MODES for n in cpm.WIDE_SPECS)
-    assert not any(s.name in cpm.WIDE_SPECS for cap in (0, 1, 2) for s in policy.allowed(cap))
 
 
-@pytest.mark.own_sync("the wide-bin toolbox on its own sync and layout")
-@pytest.mark.parametrize("name", ["fsk8w50-r1/3", "fsk8w50-r1/2", *cpm.WIDE_SPECS])
+@pytest.mark.own_sync("the wide-bin grid on its own sync and layout")
+@pytest.mark.parametrize("name", ["fsk8w50-r1/3", "fsk8w50-r1/2"])
 def test_round_trip(name):
     spec = cpm.SPECS[name]
     g = cpm.GRIDS[spec.grid]
@@ -76,7 +71,7 @@ def test_round_trip(name):
 
 
 def test_guard_drops_the_first_sub_window():
-    g = replace(cpm.WIDE_GRIDS["c16w125"], guard=1)
+    g = replace(cpm.GRIDS["c8w50"], guard=1)
     rng = np.random.default_rng(1)
     sym = rng.integers(0, g.m, 50)
     x = cpm.tones(g, sym)
@@ -89,34 +84,10 @@ def test_guard_drops_the_first_sub_window():
     assert cpm._noise_median(1) == np.log(2) and 1.6 < cpm._noise_median(2) < 1.7
 
 
-@pytest.mark.own_sync("the wide-bin toolbox on its own sync and layout")
-def test_streaming_receiver_given_the_grids():
-    """A Receiver handed the wide grids locks and receives their bursts
-    (its default search does not hold them)."""
-    from data2g import modem, receiver
-
-    spec = cpm.SPECS["fsk16w125-r1/3"]
-    g, ctl = cpm.GRIDS[spec.grid], cpm.CTL[spec.grid]
-    rng = np.random.default_rng(5)
-    pay = [bytes(rng.integers(0, 256, codes.payload_bytes(s), dtype=np.uint8)) for s in (ctl, spec)]
-    x = cpm.modulate(spec, [codes.encode(ctl, pay[0], index=0), codes.encode(spec, pay[1], index=1)], False, cap=2)
-    y = np.concatenate([np.zeros(FS), x, np.zeros(2 * FS)])
-    y = 0.1 * (y + rng.normal(scale=1.0, size=len(y)))
-    for grids, want in ((tuple(cpm.WIDE_GRIDS), True), (tuple(cpm.GRIDS), False)):
-        rx = receiver.Receiver(modem.Accept.of(None, 16.0), cpm_grids=grids)
-        step = FS // 10
-        got = [ev for i in range(0, len(y), step) for k, ev in rx.feed(y[i:i + step]) if k == "burst" and ev["rx"]]
-        assert bool(got) == want
-        if want:
-            r = got[0]["rx"]
-            assert r["spec"] == spec
-            assert codes.decode_many(spec, np.asarray(r["soft"][1])[None], index=[1])[0] == (pay[1], True)
-
-
 def test_shared_coarse_rows_are_the_grids_own(pure):
     """c8w50's search rows summed from c8r50's symbols' energies equal its own transforms."""
     g, h = cpm.GRIDS["c8w50"], cpm.GRIDS["c8r50"]
-    assert cpm.shares_rows(g, h) and not cpm.shares_rows(cpm.WIDE_GRIDS["c16w125"], cpm.GRIDS["c32r62"])
+    assert cpm.shares_rows(g, h) and not cpm.shares_rows(g, cpm.GRIDS["c16r25"])
     rng = np.random.default_rng(2)
     x = rng.normal(size=40000)
     src, own = cpm.CoarseTrack(h), cpm.CoarseTrack(g)
@@ -134,13 +105,12 @@ def test_shared_coarse_rows_are_the_grids_own(pure):
     assert len(own.E[0]) > 10
 
 
-@pytest.mark.own_sync("the wide-bin toolbox on its own sync and layout")
-@pytest.mark.parametrize("name", ["fsk8w50-r1/3", "fsk16w125-r1/3"])
-def test_carrier_in_the_grid_gets_its_own_floor(name):
+@pytest.mark.own_sync("the wide-bin grid on its own sync and layout")
+def test_carrier_in_the_grid_gets_its_own_floor():
     """master's per-tone floors (tone_floors) on sub-window sums: a steady
     carrier on one tone is flagged, the burst still locks and decodes, and
     snr_est reads the burst, not the carrier."""
-    spec = cpm.SPECS[name]
+    spec = cpm.SPECS["fsk8w50-r1/3"]
     g, ctl = cpm.GRIDS[spec.grid], cpm.CTL[spec.grid]
     rng = np.random.default_rng(7)
     pay = [bytes(rng.integers(0, 256, codes.payload_bytes(s), dtype=np.uint8)) for s in (ctl, spec)]
@@ -165,8 +135,8 @@ def test_carrier_in_the_grid_gets_its_own_floor(name):
 
 
 def test_band_span_of_a_wide_grid():
-    """predictor.band_span_hz knows the wide grids on air or not (DATA2G_CPM_WIDE=1 puts their modes in MODES)."""
+    """predictor.band_span_hz knows the wide grid."""
     from data2g.arq import predictor
 
-    for g in cpm.WIDE_GRIDS.values():
-        assert predictor.band_span_hz(g.name) == (g.f0 - g.bp, g.f0 + (g.m - 1) * g.rate + g.bp)
+    g = cpm.GRIDS["c8w50"]
+    assert predictor.band_span_hz(g.name) == (g.f0 - g.bp, g.f0 + (g.m - 1) * g.rate + g.bp)
