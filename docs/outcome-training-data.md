@@ -175,6 +175,18 @@ model, no routing, against the installed model as shipped, 36 cells, seeds 15000
 -0.9%. The round's cells: awgn -8 -3.6% / -1.6% (from -8.1%), mpd 0 +0.3% / -3.6%, mpd +5 -0.2% / +2.5%, mpg 0
 +0.4% / +3.1%, hilat-m 0 +3.8% / -3.1% (SE 8-10). No other cell moved the same way on both sets.
 
+**#533 rounds (re-swept ladder thresholds; `runs/retrain533/`, not in a shipped model).** The descriptors carry
+`mode_thresholds.json`, so the re-swept table (#533) reaches the model through a retrain. r3 (`run.sh`): r2l1..12
+continued on round 2's mix with the new descriptors; they did not train (best validation = start, within 0.001),
+and the student r3s_lcb05 judged +0.4% / +0.3% against master (seeds 18000+ / 19000+, 36 cells). r4 (`r4.sh`,
+commit 995090f, native): `session_data_r4.csv`, `--agc --cells
+awgn:-18,awgn:-14,mpp:-14,mpp:-12,mpd:-13,hilat-m:0,hilat-m:10 --sessions 1200 --first 27300000`, 68,228 rows,
+68 min on 12 workers, the installed model steering as shipped (sessions 27301000+ held out). The members trained
+(validation down 0 to 0.0065) and held-out regret fell (hilat-m 10 2.59 to 1.84%, mpd -13 1.63 to 1.13%; every
+cell under 3.1% before), but the student r4s_lcb05 against master: +0.5% / -0.6% (seeds 20000+ / 21000+), no
+cell 1.5% or more the same way on both sets. The table alone (#533, installed model) against master: +0.1% /
++0.1% and -0.1% / -0.1% on all four sets. Neither student installed.
+
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
 

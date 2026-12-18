@@ -1,6 +1,7 @@
 """The whole ladder (OFDM and CPM) on one footing: per mode and channel, the
-SNR (2500 Hz, average power) where the smallest ARQ data burst (control +
-one data codeword) fails FAIL of the time, end to end through the receiver
+SNR (2500 Hz, average power of the payload: an OFDM burst's universal front
+is left out, as snr_est leaves it out) where the smallest ARQ data burst
+(control + one data codeword) fails FAIL of the time, end to end through the receiver
 the ARQ uses (head-only search, as the streaming receiver; the burst's
 header right; both codewords decoded). CFO +-50 Hz, 10 ppm, random lead.
 
@@ -31,15 +32,23 @@ import numpy as np
 
 from data2g import hfchannel
 from data2g.arq import phy as PHY
-from data2g.arq.modes import MODES
+from data2g.arq.modes import MODES, is_cpm
 from data2g.config import FS
 from data2g.receiver import receive_any
+from data2g.waveform.dsp import active_power
 
 sys.path.insert(0, str(Path(__file__).parent))
 import outcome_data as O  # noqa: E402
 
 CHANNELS = ("awgn", "mpg", "mpp", "mpd")
 TRIALS = {0.1: 200, 0.01: 400}  # per SNR point: fail <= FAIL of these
+# fading channels: this many times as many. An MPG trial is about one static fade, so 200 of them left a 10%
+# point about +-1 dB from the fade draws alone (n10-qpsk-r3/4: 16 fails at 9.5 dB, 10 at 11 dB)
+FADING_TRIALS = 4
+# every trial's fade is drawn over this long (hfchannel.fading window_s), longer than any trial's audio (lead
+# <= 1 s, a CPM data burst <= policy.CPM_MAX_S 24 s, 0.5 s tail), so the taps at a given time depend only on
+# the seed: a change of burst length moves the burst within the same fade instead of redrawing it
+FADING_WINDOW_S = 32.0
 
 
 def trial(args):
@@ -47,9 +56,18 @@ def trial(args):
     rng = np.random.default_rng(seed)
     b = O.burst(name, 2, rng)
     lead = int(rng.uniform(0.3, 1.0) * FS)
-    x = np.concatenate([np.zeros(lead), PHY.tx_audio(b), np.zeros(FS // 2)])
+    tx = PHY.tx_audio(b)
+    if not is_cpm(MODES[name]) and PHY.has_front(b):
+        # SNR against the payload, as snr_est reads it, not the whole burst: the universal front (#375) sits
+        # at the OFDM peak, so on this short burst it carried up to 3.2 dB of the active power (w48-256l-r5/8)
+        # and moved every OFDM threshold up by its share with the payload's noise unchanged
+        b.front = False
+        snr += 10 * np.log10(active_power(tx) / active_power(PHY.tx_audio(b)))
+        b.front = True
+    x = np.concatenate([np.zeros(lead), tx, np.zeros(FS // 2)])
     y = hfchannel.apply_channel(x, snr_db=snr, freq_offset_hz=float(rng.uniform(-50, 50)), ppm=10,
-                                fading_preset=None if chan == "awgn" else chan, seed=seed)
+                                fading_preset=None if chan == "awgn" else chan, seed=seed,
+                                fading_window_s=FADING_WINDOW_S)
     try:
         r = receive_any(y, lead=FS)
     except Exception:  # noqa: BLE001 (a header read past the audio: a miss)
@@ -61,7 +79,7 @@ def trial(args):
 
 
 def passes(pool, name, chan, snr, fail, seed0=0):
-    n_max = TRIALS[fail]
+    n_max = TRIALS[fail] * (1 if chan == "awgn" else FADING_TRIALS)
     fails = n = 0
     while n < n_max:
         r = pool.map(trial, [(name, chan, snr, seed0 + n + j) for j in range(100)])
