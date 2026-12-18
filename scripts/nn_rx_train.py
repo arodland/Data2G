@@ -11,6 +11,7 @@ Both train on BCE against the coded bits, i.e. they maximize BMI (scripts/eq_flo
 """
 
 import argparse
+import os
 import pickle
 import time
 from collections import defaultdict
@@ -23,7 +24,7 @@ import torch.nn.functional as F
 from data2g import constellation
 from data2g.config import SUBMODES
 
-DEV = "cuda"
+DEV = os.environ.get("NNRX_DEV", "cuda")
 MODES = ("w48-qpsk-r1/2", "w48-16qam-r1/2")
 M_MAX = 4
 N_IN = 14
