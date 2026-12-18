@@ -108,6 +108,28 @@ Rule: take hand-written layers if they are within 2x of the fastest at the size 
 that builds on every platform that gets the net, LiteRT first if it's close. A runtime is a new dependency, so it
 needs your approval (AGENTS.md section 9).
 
+**Measured, 2026-12-18.** Milliseconds for a 12 s w48 burst on the CM4 (Cortex-A72, no dot-product instructions):
+median of 7 runs, the better of two rounds, 1 thread / 2 threads. Random weights, no normalization. Code:
+`scripts/nnrt/`.
+
+| student | hand-written, float | ONNX Runtime, float | LiteRT, float | ONNX Runtime, int8 | LiteRT, int8 |
+|---|---|---|---|---|---|
+| 24 ch x 4, separable | 191 / 113 | 247 / 145 | 113 / 70 | 129 / 76 | 120 / 80 |
+| 16 ch x 6 | 201 / 114 | 334 / 174 | 238 / 127 | 195 / 144 | 145 / 125 |
+| 32 ch x 6, separable | 373 / 222 | 488 / 290 | 224 / 134 | 220 / 128 | 227 / 154 |
+| 24 ch x 6 | 409 / 221 | 528 / 255 | 372 / 210 | 367 / 207 | 289 / 174 |
+| 32 ch x 6 | 655 / 365 | 827 / 412 | 633 / 342 | 561 / 310 | 421 / 250 |
+| 32 ch x 10 | 1076 / 596 | 1362 / 676 | 1030 / 562 | 921 / 507 | 695 / 411 |
+| 64 ch x 10 (the teacher) | 3918 / 2077 | 4717 / 2336 | 3779 / 1986 | 2250 / 1150 | 2366 / 1301 |
+
+- LiteRT beats ONNX Runtime at every size in float: 15-30% less time on full convolutions, 50% on separable ones.
+- One short NEON kernel matches LiteRT float on full convolutions (16% faster to 10% slower), and takes 60-70% longer
+  on separable ones.
+- int8 saves up to a third on full convolutions and nothing on separable ones. What it costs in accuracy needs a
+  trained net.
+- Within 0.3 s on two threads: everything up to 24 ch x 6, and 32 ch x 6 in int8.
+- By the rule above, hand-written layers win for now: within 2x of the fastest at every size up to 32 ch x 10.
+
 ### Ranking and gate
 
 Rank by the share of the teacher's gain kept, first on decode sets, then in sessions for the best three.
