@@ -135,9 +135,9 @@ def llr_exact(y, h, var, mode):
     """(..., m) log P0/P1, as constellation.llr."""
     pts, lab = points(mode)
     d = -(y[..., None] - h[..., None] * pts).abs() ** 2 / var[..., None]
-    l0 = torch.logsumexp(d[..., None, :].masked_fill(lab.T.bool(), -1e30), -1)
-    l1 = torch.logsumexp(d[..., None, :].masked_fill(~lab.T.bool(), -1e30), -1)
-    return l0 - l1
+    # per bit over each half's indices: a (..., m, 2^m) masked copy was 1.26 GB a batch on 256l
+    return torch.stack([torch.logsumexp(d[..., lab[:, i] == 0], -1) - torch.logsumexp(d[..., lab[:, i] == 1], -1)
+                        for i in range(lab.shape[1])], -1)
 
 
 def run(net, t, mode, arm):
