@@ -52,7 +52,7 @@ def _ray_powers(x, y, lags):
 
 
 def test_four_ray_presets_render():
-    """mpd4 through fading(): power at the four rays' delays (0, 0.5, 4, 4.5 ms = 0, 4, 32, 36 samples), each X
+    """mpd4 through fading(): power at the four rays' delays (0, 0.5, 4, 4.5 ms), each X
     ray about 3 dB under its O ray, and through phy_session.ContinuousChannel the same rays."""
     import sys
     from pathlib import Path
@@ -63,16 +63,16 @@ def test_four_ray_presets_render():
     import phy_session as PS
 
     rays = RAY_PRESETS["mpd4"].rays
-    want = [round(r[0] * 1e-3 * FS) for r in rays]
-    assert want == [0, 4, 32, 36]
+    assert [r[0] for r in rays] == [0, 0.5, 4, 4.5]
+    want = [round(r[0] * 1e-3 * FS) for r in rays]  # 0, 4, 32, 36 samples at HF's 8 kHz
     x = np.random.default_rng(3).normal(size=FS * 120)
-    lags = np.arange(48)
+    lags = np.arange(want[-1] + 12)
     ch = PS.ContinuousChannel("mpd4", 60.0, seed=6, horizon=130)
     pad = int(PS.PAD_S * FS)
     for y in (fading(x, "mpd4", seed=4), _derotate(ch.apply(x, 0.0)[pad:pad + len(x)], PS.CFO_HZ)):
         pw = _ray_powers(x, y, lags)
         assert set(np.argsort(pw)[-4:]) == set(want)
-        o, xr = pw[[0, 32]].sum(), pw[[4, 36]].sum()
+        o, xr = pw[want[::2]].sum(), pw[want[1::2]].sum()
         assert 1.2 < o / xr < 3.5  # 3 dB in expectation; ~240 fades each
 
 
