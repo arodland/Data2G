@@ -1,0 +1,94 @@
+"""The runtime comparison's nets (docs/neural-estimator-plan.md phase 2): random weights, no normalization, ReLU,
+each as .onnx, .tflite (float and int8) and a flat .bin for bench.cpp. Run in its own environment (torch,
+litert-torch, onnx, onnxruntime, ai-edge-quantizer), not the project's.
+
+    python scripts/nnrt/make_models.py OUT
+"""
+import struct
+import sys
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+T, K, N_IN, N_OUT = 499, 48, 12, 3  # a 12 s w48 burst
+NETS = {"f64x10": (64, 10, 0), "f32x10": (32, 10, 0), "f32x6": (32, 6, 0), "f24x6": (24, 6, 0), "f16x6": (16, 6, 0),
+        "s32x6": (32, 6, 5), "s24x4": (24, 4, 5)}  # channels, blocks, separable kernel (0: full 3x3)
+
+
+def conv(c, sep):
+    if not sep:
+        return nn.Conv2d(c, c, 3, padding=1)
+    return nn.Sequential(nn.Conv2d(c, c, sep, padding=sep // 2, groups=c), nn.Conv2d(c, c, 1))
+
+
+class Block(nn.Module):
+    def __init__(self, c, sep):
+        super().__init__()
+        self.a, self.b = conv(c, sep), conv(c, sep)
+
+    def forward(self, x):
+        return x + self.b(torch.relu(self.a(torch.relu(x))))
+
+
+class Net(nn.Module):
+    def __init__(self, c, n, sep):
+        super().__init__()
+        self.i, self.m, self.o = nn.Conv2d(N_IN, c, 3, padding=1), nn.Sequential(*[Block(c, sep) for _ in range(n)]), \
+            nn.Conv2d(c, N_OUT, 1)
+        for p in self.parameters():
+            if p.dim() == 4:
+                nn.init.normal_(p, std=0.5 / p[0].numel() ** 0.5)
+
+    def forward(self, x):
+        return self.o(self.m(self.i(x)))
+
+
+def main():
+    out = Path(sys.argv[1])
+    out.mkdir(parents=True, exist_ok=True)
+    torch.manual_seed(0)
+    x = torch.randn(1, N_IN, T, K)
+    np.save(out / "x.npy", x.numpy())
+    import litert_torch
+    from onnxruntime.quantization import CalibrationDataReader, QuantType, quantize_static
+
+    class Cal(CalibrationDataReader):
+        def __init__(self):
+            self.it = iter([{"x": torch.randn(1, N_IN, T, K).numpy()} for _ in range(2)])
+
+        def get_next(self):
+            return next(self.it, None)
+
+    for name, (c, n, sep) in NETS.items():
+        net = Net(c, n, sep).eval()
+        with torch.no_grad():
+            np.save(out / f"{name}.y.npy", net(x).numpy())
+        torch.onnx.export(net, (x,), out / f"{name}.onnx", input_names=["x"], output_names=["y"], dynamo=False)
+        quantize_static(str(out / f"{name}.onnx"), str(out / f"{name}.i8.onnx"), Cal(), per_channel=True,
+                        activation_type=QuantType.QInt8, weight_type=QuantType.QInt8)
+        last = litert_torch.to_channel_last_io(net, args=[0], outputs=[0])
+        xl = x.permute(0, 2, 3, 1)
+        litert_torch.convert(last.eval(), (xl,)).export(str(out / f"{name}.tflite"))
+        try:
+            from ai_edge_quantizer import quantizer, recipe
+            q = quantizer.Quantizer(str(out / f"{name}.tflite"))
+            q.load_quantization_recipe(recipe.static_wi8_ai8())
+            key = next(iter(q.get_signature_list() if hasattr(q, "get_signature_list") else ["serving_default"]), "serving_default")
+            cal = q.calibrate({key: [{"args_0": torch.randn(1, T, K, N_IN).numpy()} for _ in range(2)]})
+            (out / f"{name}.i8.tflite").unlink(missing_ok=True)
+            q.quantize(cal).export_model(str(out / f"{name}.i8.tflite"))
+        except Exception as e:
+            print(name, "int8 tflite failed:", repr(e)[:300])
+        with open(out / f"{name}.bin", "wb") as f:  # per conv: groups, out, in/groups, k, weights OIHW, bias
+            cs = [m for m in net.modules() if isinstance(m, nn.Conv2d)]
+            f.write(struct.pack("<4i", c, n, sep, len(cs)))
+            for m in cs:
+                w = m.weight.detach().numpy().astype("<f4")
+                f.write(struct.pack("<4i", m.groups, *w.shape[:3]) + w.tobytes() + m.bias.detach().numpy().astype("<f4").tobytes())
+        print(name, sum(p.numel() for p in net.parameters()), flush=True)
+
+
+if __name__ == "__main__":
+    main()

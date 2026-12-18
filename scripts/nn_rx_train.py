@@ -128,6 +128,35 @@ class Net(nn.Module):
         return self.out(self.blocks(self.inp(f)))
 
 
+class Student(nn.Module):
+    """A small "ce" net with no normalization (Net's group norm averages over the whole burst, so its output depends
+    on the burst's length and it can't run on part of one) and ReLU. `sep`: separable convolutions with that kernel
+    (0: full 3x3). Each block starts as the identity (its last layer zero)."""
+
+    def __init__(self, c, blocks, sep=0):
+        super().__init__()
+        self.head, self.pilot_only, self.pos, self.robust = "ce", False, False, True
+        self.shape = (c, blocks, sep)
+
+        def conv():
+            if not sep:
+                return nn.Conv2d(c, c, 3, padding=1)
+            return nn.Sequential(nn.Conv2d(c, c, sep, padding=sep // 2, groups=c), nn.Conv2d(c, c, 1))
+        self.inp = nn.Conv2d(N_IN - 2, c, 3, padding=1)
+        self.a, self.b = (nn.ModuleList(conv() for _ in range(blocks)) for _ in range(2))
+        self.out = nn.Conv2d(c, 3, 1)
+        for m in [*self.b, self.out]:
+            last = m[-1] if sep and m is not self.out else m
+            nn.init.zeros_(last.weight)
+            nn.init.zeros_(last.bias)
+
+    def forward(self, x):
+        x = self.inp(x)
+        for a, b in zip(self.a, self.b):
+            x = x + b(F.relu(a(F.relu(x))))
+        return self.out(x)
+
+
 _PTS = {}
 
 
@@ -249,6 +278,10 @@ def evaluate(net, data, arms=("nn", "lmmse")):
 
 
 def load_net(ck):
+    if "student" in ck:
+        net = Student(*ck["student"]).to(DEV)
+        net.load_state_dict(ck["state"])
+        return net
     net = Net(ck["head"], c=ck["width"], pilot_only=ck.get("pilot_only", False), pos=ck.get("pos", True),
               robust=ck.get("robust", False)).to(DEV)
     net.load_state_dict(ck["state"])
