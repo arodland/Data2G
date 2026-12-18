@@ -15,7 +15,7 @@ import torch.nn.functional as F
 from scripts import nn_rx_train as T
 
 SIZES = {"f32x10": (32, 10, 0), "f32x6": (32, 6, 0), "f24x6": (24, 6, 0), "f16x6": (16, 6, 0), "s32x6": (32, 6, 5),
-         "s24x4": (24, 4, 5)}
+         "s24x4": (24, 4, 5), **{f"f24x6-{c}": (24, 6, 0, c) for c in ("gn", "pool", "win")}}
 W_SOFT, W_EST = 0.5, 0.05  # the teacher's bits' share of the bit loss; the weight of matching its h and variance
 
 
@@ -46,7 +46,8 @@ def main():
     ap.add_argument("--data", nargs="+", required=True)
     ap.add_argument("--val", nargs="+", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--sizes", nargs="+", default=list(SIZES), choices=list(SIZES))
+    ap.add_argument("--sizes", nargs="+", default=list(SIZES)[:6], choices=list(SIZES))
+    ap.add_argument("--kinds", nargs="+", default=["distil", "scratch"])
     ap.add_argument("--epochs", type=int, default=6)
     ap.add_argument("--bs", type=int, default=32)
     ap.add_argument("--lr", type=float, default=2e-3)
@@ -58,7 +59,7 @@ def main():
     steps = a.epochs * len(T.batches(data, a.bs, rng))
     st = {}
     for size in a.sizes:
-        for kind in ("distil", "scratch"):
+        for kind in a.kinds:
             torch.manual_seed(0)  # (the pair starts from the same weights)
             net = T.Student(*SIZES[size]).to(T.DEV)
             opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -103,6 +104,8 @@ def main():
                 x[2].step()
                 x[3] += hard.detach()
             n += 1
+            if n % 1000 == 0:
+                print(f"   step {n} {time.time() - t0:.0f}s", flush=True)
         print(f"ep {ep} {time.time() - t0:.0f}s  bits loss: " + " ".join(f"{k} {float(x[3]) / n:.4f}" for k, x in st.items()), flush=True)
         for name, x in st.items():
             torch.save(dict(state=x[0].state_dict(), student=x[0].shape), f"{a.out}_{name}.pt")

@@ -132,12 +132,20 @@ class Net(nn.Module):
 class Student(nn.Module):
     """A small "ce" net with no normalization (Net's group norm averages over the whole burst, so its output depends
     on the burst's length and it can't run on part of one) and ReLU. `sep`: separable convolutions with that kernel
-    (0: full 3x3). Each block starts as the identity (its last layer zero)."""
+    (0: full 3x3). Each block starts as the identity (its last layer zero). `ctx`, how it sees past its layers'
+    reach (the burst's spread, delays and noise): "" not at all; "gn" group norms, as Net; "pool" the whole burst's
+    mean features, "win" their mean over WIN rows either side and every carrier (fixed reach: a part of a burst gives
+    the same result), added back through a layer before the first and the middle block."""
 
-    def __init__(self, c, blocks, sep=0):
+    WIN = 24  # rows: 4 frames
+
+    def __init__(self, c, blocks, sep=0, ctx=""):
         super().__init__()
         self.head, self.pilot_only, self.pos, self.robust = "ce", False, False, True
-        self.shape = (c, blocks, sep)
+        self.shape, self.ctx = (c, blocks, sep, ctx), ctx
+        self.n = nn.ModuleList(nn.GroupNorm(8, c) for _ in range(2 * blocks)) if ctx == "gn" else None
+        self.p = nn.ModuleDict({str(i): nn.Sequential(nn.Conv2d(c, c, 1), nn.ReLU(), nn.Conv2d(c, c, 1))
+                                for i in sorted({0, blocks // 2})}) if ctx in ("pool", "win") else {}
 
         def conv():
             if not sep:
@@ -153,8 +161,16 @@ class Student(nn.Module):
 
     def forward(self, x):
         x = self.inp(x)
-        for a, b in zip(self.a, self.b):
-            x = x + b(F.relu(a(F.relu(x))))
+        for i, (a, b) in enumerate(zip(self.a, self.b)):
+            if str(i) in self.p:
+                m = x.mean(3, keepdim=True)
+                m = m.mean(2, keepdim=True) if self.ctx == "pool" else F.avg_pool2d(
+                    m, (2 * self.WIN + 1, 1), 1, (self.WIN, 0), count_include_pad=False)
+                x = x + self.p[str(i)](m)
+            if self.n is None:
+                x = x + b(F.relu(a(F.relu(x))))
+            else:
+                x = x + b(F.relu(self.n[2 * i + 1](a(F.relu(self.n[2 * i](x))))))
         return self.out(x)
 
 
