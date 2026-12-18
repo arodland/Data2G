@@ -521,3 +521,33 @@ def test_connect_header_parity(native, py):
             c_nat, _ = native.modem.find_copy(y_cut, band)
             assert c_py is not None and c_nat is not None
             assert c_py["connect_hash"] == c_nat["connect_hash"] == h
+
+
+@pytest.mark.parametrize("band", ["w48", "w", "n10", "n4"] if config.PROFILE == "hf" else ["f55", "f108"])
+def test_header_wiener_matches(native, py, monkeypatch, band):
+    """read_header with HEADER_WIENER on, from slow fading to 10 Hz and noise alone: the same word, score and
+    verdict; and not simply the switch-off result (the scores move)."""
+    from data2g.hfchannel import FadingPreset
+
+    spec = next(s for s in config.SUBMODES.values() if s.band == band)
+    moved = 0
+    monkeypatch.setattr(modem, "HEADER_WIENER", True)
+    for seed, (dop, snr) in enumerate([(0.5, 15.0), (2.0, 3.0), (10.0, 15.0), (20.0, 20.0), (1.0, -30.0)]):
+        x = np.concatenate([np.zeros(2000), py.modulate([bytes(codes.payload_bytes(spec))], spec), np.zeros(2000)])
+        y = hfchannel.apply_channel(x, snr_db=snr, fading_preset=FadingPreset("x", dop, 1.0), seed=seed)
+        z = dsp.to_baseband(y)
+        start = len(x) - 2000 - len(py.modulate_bits(np.zeros(spec.coded_bits, dtype=np.uint8), spec)) + config.LEADIN_SAMPLES
+        sb = spec.sync_band
+        was = native.modem.header_wiener()
+        try:
+            native.modem.set_header_wiener(False)
+            off = native.modem.read_header(z, start, sb)
+            native.modem.set_header_wiener(True)
+            a = native.modem.read_header(z, start, sb)
+        finally:
+            native.modem.set_header_wiener(was)  # (DATA2G_HEADER_WIENER=1 runs the whole suite with it on)
+        b = py._read_header(z, start, sb)
+        assert (a["word"], a["hdr"] is None, a["pending_copy"]) == (b["word"], b["hdr"] is None, b["pending_copy"])
+        close(a["score"], b["score"], CORR_TOL)
+        moved += abs(a["score"] - off["score"]) > 1e-3
+    assert moved >= 3

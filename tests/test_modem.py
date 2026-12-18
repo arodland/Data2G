@@ -543,7 +543,6 @@ def test_sc_cal_ratio_matches_clip_without_cfo_drift():
 
 
 @pytest.mark.hf_only("10 Hz skywave fading; the seed counts are w48 at 8 kHz")
-@pytest.mark.python_only("HEADER_WIENER is a Python study switch")
 def test_header_wiener_tracks_fast_fading(monkeypatch):
     """HEADER_WIENER: under 10 Hz fading (hilat-m, 15 dB) the straight line from the preamble to the closing
     pilot loses w48 headers (24 of 30 read on these seeds); the Wiener filter over every repeat reads all 30."""
