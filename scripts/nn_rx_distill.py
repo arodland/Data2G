@@ -29,11 +29,14 @@ def estimate(net, t, f, s):
     return h, ((t["var_l"] + t["mse_l"]) * s**2 * torch.exp(o[:, 2].clamp(-8, 8))).clamp_min(1e-9)
 
 
-def soft_bce(llr, t, want):
-    """Cross-entropy of LLRs log P0/P1 against the teacher's, in bits, over the data cells."""
-    dat = (t["kind"] == 0)[..., None].float()
-    p1 = torch.sigmoid(-want)
-    return ((F.softplus(-llr) * (1 - p1) + F.softplus(llr) * p1) * dat).sum() / (dat.sum() * llr.shape[-1]) / np.log(2)
+# The exact demapper runs on this many of a batch's data cells, drawn at random (an unbiased loss): on all ~150k it
+# took longer than a student's own forward and backward from 64 points up (75 ms against ~30 on 256l)
+BIT_CELLS = 16384
+
+
+def soft_bce(llr, p1):
+    """Cross-entropy of LLRs log P0/P1 against P(1) = p1 (the sent bits, or the teacher's), in bits."""
+    return (F.softplus(-llr) * (1 - p1) + F.softplus(llr) * p1).mean() / np.log(2)
 
 
 def est_loss(h, v, ht, vt, t):
@@ -53,6 +56,7 @@ def main():
     ap.add_argument("--kinds", nargs="+", default=["distil", "scratch"])
     ap.add_argument("--epochs", type=int, default=6)
     ap.add_argument("--bs", type=int, default=32)
+    ap.add_argument("--steps", type=int, default=0, help="stop after this many (a smoke run; the schedule's length too)")
     ap.add_argument("--lr", type=float, default=2e-3)
     a = ap.parse_args()
     teacher = T.load_net(torch.load(a.teacher, map_location=T.DEV)).eval()
@@ -60,6 +64,8 @@ def main():
     val = {v.rstrip("/").split("/")[-1]: T.load([v], genie=False) for v in a.val}
     rng = np.random.default_rng(1)
     steps = a.epochs * len(T.batches(data, a.bs, rng))
+    if a.steps:
+        a.epochs, steps = 1, a.steps
     st = {}
     for size in a.sizes:
         for kind in a.kinds:
@@ -93,13 +99,17 @@ def main():
                 st_ = s if teacher.robust else T.features(t, teacher.pilot_only, teacher.pos, teacher.robust)[1]
                 ht, vt = estimate(teacher, t, ft, st_)
                 ht, vt = ht / st_ * s, vt / st_**2 * s**2
-                want = T.llr_exact(t["y"] * s, ht, vt, key[0])
+                cells = (t["kind"].reshape(-1) == 0).nonzero()[:, 0]
+                cells = cells[torch.randint(len(cells), (BIT_CELLS,), device=cells.device)]
+                at = lambda z: z.reshape(-1)[cells]  # noqa: E731
+                ys, bits = at(t["y"] * s), t["bits"].reshape(-1, t["bits"].shape[-1])[cells]
+                want = torch.sigmoid(-T.llr_exact(ys, at(ht), at(vt), key[0]))
             for name, x in st.items():
                 h, v = estimate(x[0], t, f, s)
-                llr = T.llr_exact(t["y"] * s, h, v, key[0])
-                loss = hard = T.bce(llr, t)
+                llr = T.llr_exact(ys, at(h), at(v), key[0])
+                loss = hard = soft_bce(llr, bits)
                 if name.endswith("distil"):
-                    loss = (1 - W_SOFT) * hard + W_SOFT * soft_bce(llr, t, want) + W_EST * est_loss(h, v, ht, vt, t)
+                    loss = (1 - W_SOFT) * hard + W_SOFT * soft_bce(llr, want) + W_EST * est_loss(h, v, ht, vt, t)
                 x[1].zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(x[0].parameters(), 1.0)
@@ -109,6 +119,8 @@ def main():
             n += 1
             if n % 1000 == 0:
                 print(f"   step {n} {time.time() - t0:.0f}s", flush=True)
+            if a.steps and n >= a.steps:
+                break
         print(f"ep {ep} {time.time() - t0:.0f}s  bits loss: " + " ".join(f"{k} {float(x[3]) / n:.4f}" for k, x in st.items()), flush=True)
         for name, x in st.items():
             torch.save(dict(state=x[0].state_dict(), student=x[0].shape), f"{a.out}_{name}.pt")

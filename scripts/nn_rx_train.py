@@ -129,6 +129,23 @@ class Net(nn.Module):
         return self.out(self.blocks(self.inp(f)))
 
 
+class Conv(nn.Conv2d):
+    """nn.Conv2d, a dilated full 3x3 done as a plain one on each of the d0 x d1 interleaved grids (the same result):
+    MIOpen's own dilated kernel takes 30x the plain one's time (runs/prof.py, 2026-12-18)."""
+
+    def forward(self, x):
+        d0, d1 = self.dilation
+        if (d0, d1) == (1, 1) or self.groups > 1:
+            return super().forward(x)
+        b, c, r, k = x.shape
+        x = F.pad(x, (0, -k % d1, 0, -r % d0))
+        rr, kk = x.shape[2] // d0, x.shape[3] // d1
+        x = x.view(b, c, rr, d0, kk, d1).permute(0, 3, 5, 1, 2, 4).reshape(b * d0 * d1, c, rr, kk)
+        x = F.conv2d(x, self.weight, self.bias, padding=1)
+        x = x.view(b, d0, d1, -1, rr, kk).permute(0, 3, 4, 1, 5, 2).reshape(b, -1, rr * d0, kk * d1)
+        return x[:, :, :r, :k]
+
+
 class Student(nn.Module):
     """A small "ce" net with no normalization (Net's group norm averages over the whole burst, so its output depends
     on the burst's length and it can't run on part of one) and ReLU. `sep`: separable convolutions with that kernel
@@ -151,7 +168,7 @@ class Student(nn.Module):
 
         def conv(d=(1, 1)):
             k = sep or 3
-            m = nn.Conv2d(c, c, k, padding=(k // 2 * d[0], k // 2 * d[1]), dilation=d, groups=c if sep else 1)
+            m = Conv(c, c, k, padding=(k // 2 * d[0], k // 2 * d[1]), dilation=d, groups=c if sep else 1)
             return nn.Sequential(m, nn.Conv2d(c, c, 1)) if sep else m
         self.inp = nn.Conv2d(N_IN - 2, c, 3, padding=1)
         self.a = nn.ModuleList(conv(self.DIL[i % len(self.DIL)] if dil else (1, 1)) for i in range(blocks))
