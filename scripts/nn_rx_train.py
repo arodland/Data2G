@@ -60,8 +60,10 @@ def load(paths, genie=True):
     return out
 
 
-def to_dev(b, idx):
+def to_dev(b, idx, rows=slice(None)):
+    """Bursts `idx` of bucket b on the device (`rows`: those rows of each)."""
     t = {}
+    b = {k: v[:, rows] if k in FIELDS else v for k, v in b.items()}  # (views: indexed below)
     for f in ("y", "h", "x", "h_l"):
         if f not in b:  # (training: load(genie=False))
             continue
@@ -252,12 +254,13 @@ def bmi_burst(llr, t):
     return best
 
 
-def batches(data, bs, rng, shuffle=True):
+def batches(data, bs, rng, shuffle=True, crop=0):
+    """(bucket, burst indices) batches of about bs x 100 rows (`crop`: counting only that many rows of each burst)."""
     items = []
     for k, b in data.items():
         n = len(b["n0"])
         idx = rng.permutation(n) if shuffle else np.arange(n)
-        step = max(1, bs * 100 // b["y"].shape[1])  # about bs x 100 rows per batch
+        step = max(1, bs * 100 // min(b["y"].shape[1], crop or 10**9))
         items += [(k, idx[i:i + step]) for i in range(0, n, step)]
     if shuffle:
         rng.shuffle(items)

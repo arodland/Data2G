@@ -19,7 +19,9 @@ SIZES = {"f32x10": (32, 10, 0), "f32x6": (32, 6, 0), "f24x6": (24, 6, 0), "f16x6
          "f24x6-gn-d": (24, 6, 0, "gn", True), "f24x6-win-d": (24, 6, 0, "win", True),
          "s32x6-win-d": (32, 6, 5, "win", True), "s48x6-win-d": (48, 6, 5, "win", True),
          "f64x10-gn": (64, 10, 0, "gn")}  # (the last: the teacher's own shape, to judge the schedule by)
-W_SOFT, W_EST = 0.5, 0.05  # the teacher's bits' share of the bit loss; the weight of matching its h and variance
+W_SOFT = 0.5  # the teacher's bits' share of the bit loss
+# The weight of matching the teacher's h and variance, by kind of student ("scratch": no teacher at all)
+W_EST = {"distil": 0.05, "est": 1.0, "est10": 10.0}
 
 
 def estimate(net, t, f, s):
@@ -53,7 +55,9 @@ def main():
     ap.add_argument("--val", nargs="+", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--sizes", nargs="+", default=list(SIZES)[:6], choices=list(SIZES))
-    ap.add_argument("--kinds", nargs="+", default=["distil", "scratch"])
+    ap.add_argument("--kinds", nargs="+", default=["distil", "scratch"],
+                    choices=[*W_EST, "scratch"])
+    ap.add_argument("--crop", type=int, default=0, help="train on random windows of this many rows: more channels a batch")
     ap.add_argument("--epochs", type=int, default=6)
     ap.add_argument("--bs", type=int, default=32)
     ap.add_argument("--steps", type=int, default=0, help="stop after this many (a smoke run; the schedule's length too)")
@@ -63,7 +67,7 @@ def main():
     data = T.load(a.data, genie=False)
     val = {v.rstrip("/").split("/")[-1]: T.load([v], genie=False) for v in a.val}
     rng = np.random.default_rng(1)
-    steps = a.epochs * len(T.batches(data, a.bs, rng))
+    steps = a.epochs * len(T.batches(data, a.bs, rng, crop=a.crop))
     if a.steps:
         a.epochs, steps = 1, a.steps
     st = {}
@@ -91,8 +95,9 @@ def main():
         t0, n = time.time(), 0
         for x in st.values():
             x[3] = 0.0
-        for key, idx in T.batches(data, a.bs, rng):
-            t = T.to_dev(data[key], idx)
+        for key, idx in T.batches(data, a.bs, rng, crop=a.crop):
+            r0 = int(rng.integers(max(1, key[1] - a.crop + 1))) if a.crop else 0
+            t = T.to_dev(data[key], idx, slice(r0, r0 + a.crop) if a.crop else slice(None))
             f, s = T.features(t, pos=False, robust=True)
             with torch.no_grad():
                 ft = f if teacher.robust and not teacher.pos else T.features(t, teacher.pilot_only, teacher.pos, teacher.robust)[0]
@@ -108,8 +113,8 @@ def main():
                 h, v = estimate(x[0], t, f, s)
                 llr = T.llr_exact(ys, at(h), at(v), key[0])
                 loss = hard = soft_bce(llr, bits)
-                if name.endswith("distil"):
-                    loss = (1 - W_SOFT) * hard + W_SOFT * soft_bce(llr, want) + W_EST * est_loss(h, v, ht, vt, t)
+                if (w := W_EST.get(name.rsplit("-", 1)[1])) is not None:
+                    loss = (1 - W_SOFT) * hard + W_SOFT * soft_bce(llr, want) + w * est_loss(h, v, ht, vt, t)
                 x[1].zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(x[0].parameters(), 1.0)
