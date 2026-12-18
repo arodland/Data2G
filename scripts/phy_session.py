@@ -35,6 +35,12 @@ from data2g.arq import phy as PHY
 from data2g.config import BANDS, FS, LEADIN_SAMPLES, SNR_REF_BW_HZ, SUBMODES
 from data2g.receiver import NoiseProfile, ReplySlot, receive_any
 
+if os.environ.get("DATA2G_RX_HOOK"):  # study hook "module:function", wrapping receive_any (scripts/nn_rx_hook.py)
+    import importlib
+
+    _mod, _fn = os.environ["DATA2G_RX_HOOK"].split(":")
+    receive_any = getattr(importlib.import_module(_mod), _fn)(receive_any)
+
 sys.path.insert(0, str(Path(__file__).parent))
 import linksim as L  # noqa: E402
 
