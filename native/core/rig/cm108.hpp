@@ -9,7 +9,9 @@
 // Hamlib cannot key one on Windows or macOS (its default port there is
 // "fixme"), so there Cm108Gpio writes the same HID report through the OS's
 // own HID API: cm108_win.cpp (SetupAPI, WriteFile) and cm108_mac.cpp
-// (IOKit). Each compiles to nothing on the other platforms. Issue #430.
+// (IOKit). Each compiles to nothing on the other platforms. The iOS SDK's
+// IOKit has no hid/IOHIDDevice.h, so on iOS the same file stubs these
+// entry points and opening one throws. Issue #430.
 //
 // Part of data2g_core and needs no libhamlib, so a settings page can list
 // the devices in any build.
@@ -26,6 +28,7 @@
 namespace data2g::rig {
 
 // Whether Hamlib keys the CM108 (Linux), or Cm108Gpio does (Windows, macOS).
+// iOS matches neither: Cm108Gpio's stub throws (no USB HID).
 #if defined(_WIN32) || defined(__APPLE__)
 inline constexpr bool CM108_KEYED_BY_HAMLIB = false;
 #else
