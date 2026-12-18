@@ -1,0 +1,177 @@
+# Neural channel estimator: plan to production
+
+Status: proposal, 2026-12-18. Nothing here is approved or on the live path.
+
+**TLDR.** A small network that corrects the LMMSE channel estimate gains 6-8% on ordinary fading and 23-60% on fast
+or long-delay channels, in paired sessions, with no cell significantly worse. The plan is to find the smallest
+version that keeps the gain, then ship that. If one fits a Raspberry Pi, every station gets it and there is no setting.
+
+- It is receiver-only. No on-air change, no version bump, and a peer can't tell.
+- Three things stand between the study and a release: size, the gear shifter's measurements, and robustness to what it
+  never saw in training.
+- Each phase ends in a gate. Failing one stops the work or narrows it.
+
+## Where it stands
+
+Study code: `scripts/nn_rx_*.py` on branch `nn-rx-study`. The net is a ResNet over the (symbol, carrier) grid: 10
+blocks, 64 channels, 748k weights. It outputs a correction to h and a variance per cell. The demapper, LDPC and HARQ
+are unchanged.
+
+Paired sessions, seeds 12-23, 600 s, PEP 5, against LMMSE + DD:
+
+| cell | delivered |
+|---|---|
+| lowlat-d 20 dB, nvis4 10 dB | +60% |
+| lowlat-d 10 dB, hilat-m 10 dB | +28%, +23% |
+| nvis-d 10 dB | +13% |
+| mpd 0 dB, mpp 10 dB, mpp 0 dB | +8%, +6%, +6% |
+| awgn, mpg, mpd 10 dB, two +25 dB carriers | level |
+
+On 20 on-air soundings of slow, nearly flat paths: 1179 codewords against 1173, soft-bit information better on average
+in all 16 recordings with w/w48 data bursts.
+
+What the study taught:
+
+- **Most of the gain is in the pilots.** A net that never sees the data cells kept about 90% of it on mpp, mpd and
+  nvis-d, and 70-88% at 10 Hz.
+- **With the net, DD adds almost nothing.** At most 8 codewords on seven of eight decode sets. The eighth is a steady
+  tone, where DD recovers 40 (qpsk). DD's budget is 1 s, so dropping it may pay for the net on a slow machine.
+- **The shifter is half the story.** Feeding it the LMMSE's measurements while decoding with the net cut lowlat-d's
+  gain from +83% to +18%. Feeding it the net's cost 28% under carriers, with every codeword decoded.
+- **Unseen conditions can hurt.** An early net lost up to 3 dB on a 3-path channel it had not trained on.
+
+Not covered today: n10 and n4, the polar control modes, FM, CPM.
+
+## Phase 1: a better teacher
+
+Distilled nets inherit the teacher's faults, so fix those first. Study code only.
+
+- Training data: add carriers, impulses, AGC, receiver filters narrower than the band (KiwiSDR 300-2700 Hz) and an
+  overdriven transmitter, to today's two-path, general-multipath and four-ray mix. Record commands and seeds as
+  `docs/outcome-training-data.md` does.
+- Include n10 and n4, whose pilot layout differs, as a separate arm.
+- Try a wider net. If it gains nothing, 748k weights is already the ceiling.
+- Keep some families out of training for good: diffuse modes, hilat-d, and every recording.
+
+**Gate:** no held-out family worse than LMMSE + DD by more than 0.2 dB at the 10% point, and no loss on today's cells.
+
+## Phase 2: distillation
+
+How much of the gain survives at what size? Arithmetic for a 12 s w48 burst, and time on one Ryzen 9900X thread
+(PyTorch):
+
+| student | weights | GMAC | desktop |
+|---|---|---|---|
+| teacher, 64 ch x 10 | 748k | 17.8 | 143 ms |
+| 32 ch x 10 | 190k | 4.5 | 40 ms |
+| 32 ch x 6 | 115k | 2.7 | 25 ms |
+| 24 ch x 6 | 66k | 1.5 | 22 ms |
+| 16 ch x 6 | 30k | 0.7 | 7 ms |
+| 32 ch x 6, separable 5x5 | 27k | 0.6 | 12 ms |
+| 24 ch x 4, separable 5x5 | 13k | 0.3 | 7 ms |
+
+Separable layers save arithmetic but run 2-3 times slower per operation, so time decides, not GMAC.
+
+- **Loss:** the true bits, plus the teacher's bit probabilities and its h.
+- **Control:** every student is also trained from scratch on the same data and steps. Labels are free in simulation,
+  so distillation has to beat plain small training to earn its place.
+- **No whole-burst normalization.** Today's group norm averages over the burst, so results depend on its length and it
+  can't run on part of one. Students use a fixed or per-frame scale, and ReLU.
+- **Narrower jobs, if size alone falls short:** pilots only; or int8 weights.
+- **Runtime and Pi timing early,** with random weights, before any student is chosen: see below.
+
+### Which runtime
+
+The runtime decides how large a net fits, so it is compared here, not after. Same nets, same inputs, on the CM4 and
+the desktop, 1 and 2 threads.
+
+| option | for | against |
+|---|---|---|
+| Hand-written layers | No dependency. Builds wherever we build. Same pattern as the outcome model. | We write and tune NEON and AVX kernels. Likely the slowest, most of all on int8. |
+| LiteRT (Apache 2.0) | Tuned kernels through XNNPACK, int8 support, converts from PyTorch, the natural choice on Android. The maintainer has found it faster than ONNX Runtime across small devices. | Adds about 10-20 MB a platform going by its Python packages. A second file format and converter to keep. |
+| ONNX Runtime (MIT) | Tuned kernels, the widest prebuilt C++ packages, simple export from PyTorch. | Similar size. Kept as the comparison, not the favourite. |
+| XNNPACK alone (BSD-style) | LiteRT's CPU kernels without its model runtime. Weights stay in our generated tables. | We write the graph setup. Its API is less settled, so we pin a commit. |
+
+What to settle for each:
+
+- **Speed:** p50 and worst case for a 12 s burst, float and int8, and start-up time.
+- **Platforms.** We ship Linux x86-64, arm64 and armhf, macOS on both architectures, Windows and Android. As of
+  2026-12-18 neither LiteRT's nor ONNX Runtime's published packages include Linux armhf or Intel macOS. Either needs a
+  source build there, or those platforms go without the net.
+- **Same results everywhere.** Kernels differ by CPU, so outputs differ in the last digits. Check that decodes agree
+  away from threshold.
+- **Threads:** it has to live inside our pool's thread limit, not beside it.
+- **Package size and build time** in CI.
+
+Rule: take hand-written layers if they are within 2x of the fastest at the size that ships. Otherwise take the fastest
+that builds on every platform that gets the net, LiteRT first if it's close. A runtime is a new dependency, so it
+needs your approval (AGENTS.md section 9).
+
+### Ranking and gate
+
+Rank by the share of the teacher's gain kept, first on decode sets, then in sessions for the best three.
+
+**Gate, choosing what ships:**
+
+| result | what ships |
+|---|---|
+| a student keeps 80% of the session gain within 0.3 s for a 12 s burst on a CM4 | one net for everyone, no setting |
+| only a larger one does | the larger net, for capable machines, with a setting |
+| nothing under 200k weights keeps half | the teacher, for capable machines, if phase 3 still favours it |
+
+0.3 s is a target, not a measurement: the turnaround allows 1.3 s, and receive and the first decode already use part.
+
+## Phase 3: safety and the gear shifter
+
+- **Fall back per codeword.** If a codeword fails on the net's soft bits, decode it from the LMMSE (+ DD) as today.
+  The CRC decides, so the net can't lose a codeword today's receiver gets, only the time to try both. Measure that
+  time on failing bursts, where it is worst.
+- **HARQ buffers** keep one estimate's soft bits when both fail. Study which.
+- **Measurements.** The current guard uses the LMMSE's whenever a tone is flagged, and deep fades trip it on 48 of 75
+  clean mpp bursts. Find a better tone test before retraining anything.
+- **Retrain the outcome model once,** after the header fix (#539) and the net are both settled. The mix needs stations
+  with and without the net, since both will exist.
+
+**Gate:** paired study on fresh seeds over today's 17 cells plus on-air presets: no cell worse by 2 SE, and the 10 Hz
+gains hold.
+
+## Phase 4: into the receiver
+
+Two PRs, each behind a switch that defaults off.
+
+1. **Python** (normative). Plain numpy inference, weights in `data2g/codes_data/`, training provenance in docs. This
+   stays the reference whatever the native runtime is, so Python gains no dependency.
+2. **Native,** on the runtime phase 2 picked, behind one small interface (grid in, h and variance out).
+   - Hand-written or XNNPACK: weights generated by `tools/gen_native_tables.py`. At the outcome model's 14 bytes of
+     source per weight, 200k weights is under 3 MB.
+   - LiteRT or ONNX Runtime: a model file made from the same weights by a checked-in tool, with CI checking that it is
+     current, and the version pinned in `native/cmake/`.
+   - If the runtime or model is missing, the station uses the LMMSE.
+
+Single precision means native and Python differ in the last digits, as the LDPC phi does now. Parity is a tolerance on
+h and variance, plus equal decodes away from threshold.
+
+**Gate:** CM4 bench, burst end to payload, passing and failing bursts, against today's receiver. Streamed runs through
+`receiver.Receiver`. Android and armhf builds.
+
+## Phase 5: on air, then on by default
+
+- Replay recordings through both receivers: the OE1EKG soundings and the volunteer stations' corpus. Use them to find
+  bugs, not to tune.
+- Ask for soundings on high-latitude and long-delay NVIS paths. Nothing recorded so far can confirm the large gains.
+- One release with it off by default, then on.
+- If a setting is needed it lands in the desktop, web and Android front ends and the CLI together, with the user's guide.
+
+## Risks
+
+- **The simulator is the teacher's teacher.** Real fading may not reward what Watterson rewards. Phase 5 is the check.
+- **The gains may be reachable in DSP.** A delay-profile prior recovered part of them on decode sets and little in
+  sessions. Not worth more work unless distillation fails.
+- **Upkeep.** A pilot layout, clipper or numerology change means retraining. The recipe has to be one command.
+
+## Decisions needed
+
+1. Is "one net for everyone if it fits a Pi, otherwise a setting" the right rule?
+2. Is 80% of the gain the right bar for the smaller net?
+3. Is leaving out 32-bit ARM or Intel Macs acceptable, if the best runtime doesn't build there?
+4. Start with phases 1 and 2? They are study code and change nothing that ships.
