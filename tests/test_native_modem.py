@@ -551,3 +551,9 @@ def test_header_wiener_matches(native, py, monkeypatch, band):
         close(a["score"], b["score"], CORR_TOL)
         moved += abs(a["score"] - off["score"]) > 1e-3
     assert moved >= 3
+
+
+def test_header_wiener_default_matches(native):
+    """Both sides start from the same default (or DATA2G_HEADER_WIENER): were they to differ, --native would
+    quietly run modem in Python."""
+    assert native.modem.header_wiener() == modem.HEADER_WIENER
