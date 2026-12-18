@@ -473,6 +473,7 @@ SymbolTimes symbol_times(const Received& r);
 // raw's data symbols divided by r.est.h (0 where h is): what soft_bits holds against the
 // constellation, for a display. Frame by frame, carrier fastest.
 std::vector<cd> equalized(const Received& r);
+std::vector<cd> equalized(const Received& r, const DataEstimate& est);  // on another estimate (arq/phy's DD one)
 // A live view of a burst still arriving: one on-air frame's data symbols, each divided by the
 // channel read off the frame's own pilot and the next one's, linear between them, and by spec's
 // clip gain for a burst of n_f frames. x: the frame's FRAME_SAMPLES and the next pilot's NSYM,

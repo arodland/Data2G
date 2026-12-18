@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "arq/engine.hpp"
+#include "arq/phy.hpp"
 #include "constellation/constellation.hpp"
 #include "dsp/fft.hpp"
 #include "cpm/cpm.hpp"
@@ -29,10 +30,10 @@ RxConstellation iq_plot(const std::string& mode, std::span<const std::complex<do
 }
 
 // RxConstellation::weights, at iq_plot's step over the same symbols.
-std::vector<float> channel_weights(const modem::Received& r) {
-    const auto var = modem::data_var(r, r.est);
+std::vector<float> channel_weights(const modem::Received& r, const modem::DataEstimate& est) {
+    const auto var = modem::data_var(r, est);
     std::vector<double> snr(var.data.size());
-    for (std::size_t i = 0; i < snr.size(); ++i) snr[i] = var.data[i] > 0 ? std::norm(r.est.h.data[i]) / var.data[i] : 0.0;
+    for (std::size_t i = 0; i < snr.size(); ++i) snr[i] = var.data[i] > 0 ? std::norm(est.h.data[i]) / var.data[i] : 0.0;
     if (snr.empty()) return {};
     auto sorted = snr;
     const auto mid = sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2);
@@ -91,11 +92,27 @@ bool plot_visible(const RxConstellation& c) {
 std::optional<RxConstellation> rx_constellation(const arq::BurstHeard& b) {
     if (b.heard.ofdm) {
         auto plot = iq_plot(b.submode, modem::equalized(*b.heard.ofdm), *b.heard.ofdm->spec);
-        plot.weights = channel_weights(*b.heard.ofdm);
+        plot.weights = channel_weights(*b.heard.ofdm, b.heard.ofdm->est);
         return plot;
     }
     if (b.heard.cpm) return tone_plot(b.submode, cpm::shares(b.heard.cpm->E));
     return std::nullopt;
+}
+
+std::optional<RxConstellation> rx_constellation(const arq::ModemRx& rx) {
+    const auto est = rx.dd_view();
+    if (!est) return std::nullopt;
+    const auto& r = *rx.heard().ofdm;
+    auto plot = iq_plot(rx.submode(), modem::equalized(r, *est), *r.spec);
+    plot.dd = true;
+    plot.weights = channel_weights(r, *est);
+    std::vector<std::uint8_t> failed(est->h.data.size(), 0);
+    for (int s = 0; s < rx.n_cw(); ++s)
+        if (!rx.has_posterior(s))
+            for (const std::size_t j : modem::slot_cells(r, s)) failed[j] = 1;
+    const std::size_t step = failed.size() / RxConstellation::MAX_SYMBOLS + 1;
+    for (std::size_t i = 0; i < failed.size(); i += step) plot.failed.push_back(failed[i]);
+    return plot;
 }
 
 RxConstellation rx_constellation(const arq::BurstPreview& p) {

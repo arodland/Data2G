@@ -8,6 +8,7 @@
 
 #include <complex>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -16,6 +17,7 @@
 namespace data2g::arq {
 struct BurstHeard;
 struct BurstPreview;
+class ModemRx;
 }  // namespace data2g::arq
 
 namespace data2g::app {
@@ -35,9 +37,10 @@ namespace data2g::app {
 // (dot_alpha), they read as a fade.
 struct RxConstellation {
     std::string mode;
-    bool tones = false, live = false, lost = false;
+    bool tones = false, live = false, lost = false, dd = false;  // dd: equalized on ModemRx::dd_view
     std::vector<std::complex<float>> symbols;  // at most MAX_SYMBOLS, spread over the burst
     std::vector<float> weights;                // one per symbol, 0 .. 1, or empty: all 0.5
+    std::vector<std::uint8_t> failed;          // one per symbol: its codeword did not decode (dd only, else empty)
     std::vector<std::complex<float>> points;   // the ideal: the mode's constellation, or the M tones
     static constexpr std::size_t MAX_SYMBOLS = 4000;
     // Symbol i's dot opacity, 0 .. 1 (web/index.html's too): a faint dot still shows, the median's is 0.55.
@@ -46,6 +49,7 @@ struct RxConstellation {
 // A heard burst's plot; nullopt when it was lost.
 std::optional<RxConstellation> rx_constellation(const arq::BurstHeard& b);
 RxConstellation rx_constellation(const arq::BurstPreview& p);  // live
+std::optional<RxConstellation> rx_constellation(const arq::ModemRx& rx);  // EXPERIMENT: after decoding; nullopt: nothing to add
 // Any symbol inside the plot's square? A broken channel estimate puts
 // every one far outside (recordings/20261013-234857 burst 0: a 10.7 ms
 // gap mid-burst, |eq| ~3e7), a NaN nowhere: then the live view stays.

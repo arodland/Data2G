@@ -69,7 +69,8 @@ void ConstellationPlot::paintEvent(QPaintEvent*) {
     const std::size_t n = c_.symbols.size();
     for (std::size_t i = 0; i < n; ++i) {
         const double t = c_.tones && n > 1 ? double(i) / double(n - 1) : 1.0;
-        p.setPen(QColor(0, static_cast<int>(120 + 135 * t), static_cast<int>(255 - 135 * t), static_cast<int>(255 * c_.dot_alpha(i))));
+        if (i < c_.failed.size() && c_.failed[i]) p.setPen(QColor(230, 160, 30, static_cast<int>(255 * c_.dot_alpha(i))));
+        else p.setPen(QColor(0, static_cast<int>(120 + 135 * t), static_cast<int>(255 - 135 * t), static_cast<int>(255 * c_.dot_alpha(i))));
         p.drawPoint(at(c_.symbols[i]));
     }
 
@@ -85,7 +86,7 @@ void ConstellationPlot::paintEvent(QPaintEvent*) {
     }
 
     p.setPen(Qt::gray);
-    p.drawText(square.adjusted(4, 2, -4, -2), Qt::AlignTop | Qt::AlignLeft, QString::fromStdString(c_.mode) + (c_.live ? tr(" (live)") : c_.lost ? tr(" (lost)") : QString()));
+    p.drawText(square.adjusted(4, 2, -4, -2), Qt::AlignTop | Qt::AlignLeft, QString::fromStdString(c_.mode) + (c_.live ? tr(" (live)") : c_.lost ? tr(" (lost)") : c_.dd ? tr(" (decoded)") : QString()));
 }
 
 }  // namespace data2g::gui

@@ -2851,8 +2851,10 @@ SymbolTimes symbol_times(const Received& r) {
     return out;
 }
 
-std::vector<cd> equalized(const Received& r) {
-    const auto& h = r.est.h;
+std::vector<cd> equalized(const Received& r) { return equalized(r, r.est); }
+
+std::vector<cd> equalized(const Received& r, const DataEstimate& est) {
+    const auto& h = est.h;
     const size_t nc = r.raw.cols, n_f = r.raw.rows / SYMS_PER_FRAME;
     std::vector<cd> out;
     out.reserve(h.data.size());

@@ -172,6 +172,11 @@ public:
     const Heard& heard() const { return r_; }  // the burst (a ping's measurement reads it: arq/ping)
     std::optional<Bytes> decode(int slot, const MaskId& mask, int rv, const SoftKey* key) override;
     void forget(const SoftKey& key) override;
+    // EXPERIMENT (constellation plot): the channel re-estimated with every decoded codeword as pilots, whether or
+    // not decoding needed it (nullptr: not OFDM LDPC, or nothing decoded). Costs one DD re-estimate.
+    std::shared_ptr<const modem::DataEstimate> dd_view() const { return r_.ofdm && !post_.empty() ? dd_estimate() : nullptr; }
+    bool has_posterior(int slot) const { return post_.count(slot) > 0; }  // decoded, so a pilot in dd_view
+
     // Runs the first pass of each request's slot at once on the pool (only on the burst's own estimate, and
     // with every key distinct), for decode() to use. Same answers as decoding one at a time.
     void prepare(std::span<const DecodeRequest> reqs) override;
