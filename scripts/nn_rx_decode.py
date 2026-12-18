@@ -24,8 +24,7 @@ def infer(a):
     nets = []
     for p in a.models:
         ck = torch.load(p, map_location=T.DEV)
-        net = T.Net(ck["head"], c=ck["width"], pilot_only=ck.get("pilot_only", False)).to(T.DEV)
-        net.load_state_dict(ck["state"])
+        net = T.load_net(ck)
         net.eval()
         nets.append((p.split("/")[-1].removesuffix(".pt"), net))
     for d in a.data:
@@ -37,7 +36,7 @@ def infer(a):
                 t = T.to_dev(b, idx)
                 seeds = [b["seed"][i] for i in idx]
                 for name, net in nets:
-                    f, s = T.features(t, net.pilot_only)
+                    f, s = T.features(t, net.pilot_only, net.pos)
                     o = net(f)
                     if net.head == "ce":
                         h = (t["h_l"] * s + torch.complex(o[:, 0], o[:, 1])) / s
@@ -105,6 +104,14 @@ def _decode_one(job):
         res["gspread"] = 0 if rg is None else count(rg, False)
         res["gspread+dd"] = 0 if rg is None else count(dict(rg), True)
     res["genie"] = count(with_est(_nat2send(h_true, r), np.zeros(r["est"]["mse"].shape)), False)
+    if os.environ.get("NNRX_PDP") == "1":
+        modem.SC_PDP = True
+        try:
+            rp = burst(Draw(**draw), seed)[4]
+        finally:
+            modem.SC_PDP = False
+        res["pdp"] = 0 if rp is None else count(rp, False)
+        res["pdp+dd"] = 0 if rp is None else count(dict(rp), True)
     for name, o in (nn or {}).items():
         if o[0] == "ce":
             h = _nat2send(o[1], r)
@@ -161,6 +168,7 @@ def main():
     d.add_argument("--data", nargs="+", required=True)
     d.add_argument("--workers", type=int, default=12)
     d.add_argument("--genie-spread", action="store_true")
+    d.add_argument("--pdp", action="store_true", help="also modem.SC_PDP on")
     a = ap.parse_args()
     if a.cmd == "infer":
         infer(a)
@@ -169,6 +177,8 @@ def main():
             os.environ.setdefault(v, "1")
         if "numpy" in sys.modules:
             raise SystemExit("numpy imported before the thread caps")
+        if a.pdp:
+            os.environ["NNRX_PDP"] = "1"
         if a.genie_spread:
             os.environ["NNRX_GENIE_SPREAD"] = "1"  # pool workers are forkserver children
         decode(a)

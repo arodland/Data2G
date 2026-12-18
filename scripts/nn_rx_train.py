@@ -70,7 +70,7 @@ def to_dev(b, idx):
     return t
 
 
-def features(t, pilot_only=False):
+def features(t, pilot_only=False, pos=True):
     """(B, N_IN, T, nc) inputs, everything scaled by the burst's pilot power. `pilot_only`: the data cells'
     y hidden (ablation: what the net gets from them, as DD does)."""
     y, kind, x, h_l = t["y"], t["kind"], t["x"], t["h_l"]
@@ -89,7 +89,7 @@ def features(t, pilot_only=False):
     tpos = torch.linspace(-1, 1, T, device=y.device)[None, :, None].expand_as(ls.real)
     kpos = torch.linspace(-1, 1, K, device=y.device)[None, None, :].expand_as(ls.real)
     feats = [ys.real, ys.imag, lss.real, lss.imag, hls.real, hls.imag, lmse, lvar, pil, dat,
-             (kind == 2).float(), torch.log(n0).expand_as(ls.real), tpos, kpos]
+             (kind == 2).float(), torch.log(n0).expand_as(ls.real)] + ([tpos, kpos] if pos else [])
     return torch.stack(feats, 1).float(), s
 
 
@@ -105,10 +105,10 @@ class Block(nn.Module):
 
 
 class Net(nn.Module):
-    def __init__(self, head, c=64, dils=((1, 1),) * 10, pilot_only=False):  # MIOpen: dilated 3x slower (runs/nnrx/bench.py)
+    def __init__(self, head, c=64, dils=((1, 1),) * 10, pilot_only=False, pos=True):  # MIOpen: dilated 3x slower
         super().__init__()
-        self.head, self.pilot_only = head, pilot_only
-        self.inp = nn.Conv2d(N_IN, c, 3, padding=1)
+        self.head, self.pilot_only, self.pos = head, pilot_only, pos
+        self.inp = nn.Conv2d(N_IN if pos else N_IN - 2, c, 3, padding=1)
         self.blocks = nn.Sequential(*[Block(c, d) for d in dils])
         n_out = 3 if head == "ce" else M_MAX * len(MODES)
         self.out = nn.Conv2d(c, n_out, 1)
@@ -147,7 +147,7 @@ def run(net, t, mode, arm):
     if arm == "genie":
         h = t["h"]
         return llr_exact(t["y"], h, t["n0"][:, None, None] + t["clip"][:, None, None] * h.abs() ** 2, mode)
-    f, s = features(t, net.pilot_only)
+    f, s = features(t, net.pilot_only, net.pos)
     o = net(f)
     if net.head == "ce":
         hs = t["h_l"] * s + torch.complex(o[:, 0], o[:, 1])
@@ -193,7 +193,7 @@ def train(a):
     torch.manual_seed(0)
     data = load(a.data)
     val = load(a.val) if a.val else None
-    net = Net(a.head, c=a.width, pilot_only=a.pilot_only).to(DEV)
+    net = Net(a.head, c=a.width, pilot_only=a.pilot_only, pos=not a.no_pos).to(DEV)
     print(f"{sum(p.numel() for p in net.parameters()) / 1e6:.2f}M params, "
           f"{sum(len(b['n0']) for b in data.values())} bursts", flush=True)
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -220,7 +220,7 @@ def train(a):
             r = evaluate(net, val)
             msg += " | " + " ".join(f"{k}: nn {v['nn']:.4f} lmmse {v['lmmse']:.4f}" for k, v in r.items())
         print(msg, flush=True)
-        torch.save(dict(state=net.state_dict(), head=a.head, width=a.width, pilot_only=a.pilot_only), a.out)
+        torch.save(dict(state=net.state_dict(), head=a.head, width=a.width, pilot_only=a.pilot_only, pos=not a.no_pos), a.out)
 
 
 @torch.no_grad()
@@ -236,6 +236,12 @@ def evaluate(net, data, arms=("nn", "lmmse")):
     return {m: {arm: float(np.mean(np.concatenate(v))) for arm, v in d.items()} for m, d in acc.items()}
 
 
+def load_net(ck):
+    net = Net(ck["head"], c=ck["width"], pilot_only=ck.get("pilot_only", False), pos=ck.get("pos", True)).to(DEV)
+    net.load_state_dict(ck["state"])
+    return net
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -249,6 +255,7 @@ def main():
     t.add_argument("--lr", type=float, default=1e-3)
     t.add_argument("--width", type=int, default=64)
     t.add_argument("--pilot-only", action="store_true")
+    t.add_argument("--no-pos", action="store_true", help="no position features (bursts longer than trained)")
     e = sub.add_parser("eval")
     e.add_argument("--model", nargs="*", default=[])
     e.add_argument("--data", nargs="+", required=True)
@@ -259,8 +266,7 @@ def main():
         nets = []
         for p in a.model:
             ck = torch.load(p, map_location=DEV)
-            net = Net(ck["head"], c=ck["width"], pilot_only=ck.get("pilot_only", False)).to(DEV)
-            net.load_state_dict(ck["state"])
+            net = load_net(ck)
             nets.append((p, net))
         for d in a.data:
             data = load([d])

@@ -66,12 +66,24 @@ def random_draw_general(rng, modes) -> Draw:
                    "taps": "butter" if rng.random() < 0.3 else "gaussian", "rays": "random" if four else ""})
 
 
+MAX_SECS = 0.0  # --max-secs: codeword counts log-uniform up to bursts this long (0: 1-4 codewords)
+
+
+def n_cw_draw(rng, mode) -> int:
+    if not MAX_SECS:
+        return int(rng.integers(1, 5))
+    from data2g.config import FRAME_SAMPLES, FS
+    top = max(1, int(MAX_SECS * FS / FRAME_SAMPLES) // SUBMODES[mode].frames_per_cw)
+    return int(np.clip(np.round(np.exp(rng.uniform(0, np.log(top)))), 1, top))
+
+
 def random_draw(rng, modes) -> Draw:
     """The training distribution: 2-path Watterson, Gaussian Doppler log-uniform 0.05-12 Hz, delay 0-7.5 ms,
     10% AWGN, SNR -6..30 dB, CFO +-60 Hz, clock +-30 ppm."""
     awgn = rng.random() < 0.1
+    mode = str(rng.choice(modes))
     return Draw(
-        mode=str(rng.choice(modes)), n_cw=int(rng.integers(1, 5)), snr=float(rng.uniform(-6, 30)),
+        mode=mode, n_cw=n_cw_draw(rng, mode), snr=float(rng.uniform(-6, 30)),
         doppler=0.0 if awgn else float(np.exp(rng.uniform(np.log(0.05), np.log(12.0)))),
         delay=0.0 if awgn else float(rng.uniform(0, 7.5)),
         cfo=float(rng.uniform(-60, 60)), ppm=float(rng.uniform(-30, 30)), taps="gaussian", paths=2)
@@ -287,6 +299,11 @@ def one(args) -> dict | None:
                 replay_err=check)
 
 
+def _init(max_secs):
+    global MAX_SECS
+    MAX_SECS = max_secs
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -301,13 +318,21 @@ def main():
     ap.add_argument("--n-cw", type=int, default=4)
     ap.add_argument("--general", action="store_true", help="random draws from random_draw_general")
     ap.add_argument("--tone-db", type=float, default=0.0)
+    ap.add_argument("--max-secs", type=float, default=0.0)
+    ap.add_argument("--mix", action="store_true", help="half random_draw, half random_draw_general")
+    ap.add_argument("--lean", action="store_true", help="keep only what nn_rx_train reads")
     a = ap.parse_args()
+    global MAX_SECS
+    MAX_SECS = a.max_secs
+    if a.modes == ["all"]:
+        a.modes = [k for k, sp in SUBMODES.items() if getattr(sp, "band", None) in ("w", "w48") and sp.code == "ldpc"]
     jobs = []
     for i in range(a.bursts):
         seed = a.seed0 + i
         rng = np.random.default_rng([seed, 7])
         if a.fixed is None:
-            d = (random_draw_general if a.general else random_draw)(rng, a.modes)
+            gen = a.general or (a.mix and rng.random() < 0.5)
+            d = (random_draw_general if gen else random_draw)(rng, a.modes)
         else:
             p = {**hfchannel.FADING_PRESETS, **hfchannel.ITU_PRESETS}.get(a.fixed)
             ray = hfchannel.RAY_PRESETS.get(a.fixed)
@@ -323,8 +348,12 @@ def main():
     from multiprocessing import Pool
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    with Pool(a.workers) as pool:
+    with Pool(a.workers, initializer=_init, initargs=(a.max_secs,)) as pool:
         res = pool.map(one, jobs, chunksize=4)
+    if a.lean:
+        for r in res:
+            for k in ("y_clean", "xd", "x_clean"):
+                r.pop(k, None)
     import pickle
     with open(out / "bursts.pkl", "wb") as fh:
         pickle.dump(res, fh, protocol=5)
