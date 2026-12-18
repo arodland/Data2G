@@ -542,6 +542,7 @@ def test_sc_cal_ratio_matches_clip_without_cfo_drift():
         assert 0.0 < ratio <= cap * spec.clip.ratio, (spec.name, ratio, spec.clip.ratio)
 
 
+@pytest.mark.hf_only("10 Hz skywave fading; the seed counts are w48 at 8 kHz")
 @pytest.mark.python_only("HEADER_WIENER is a Python study switch")
 def test_header_wiener_tracks_fast_fading(monkeypatch):
     """HEADER_WIENER: under 10 Hz fading (hilat-m, 15 dB) the straight line from the preamble to the closing
