@@ -978,6 +978,21 @@ void test_constellation_plot() {
     c->set(rc);
     check::is_true(c->accessibleDescription().contains(QStringLiteral("qpsk-r1/2 burst, still arriving")),
                    "its description names the mode, and that it is live");
+    // a faded symbol's dot is dimmer than a strong one's, and still there
+    rc.live = false;
+    rc.points = {{1, 1}};  // sets the scale; the dots sit clear of its cross
+    rc.symbols = {{-0.5f, -0.5f}, {0.5f, -0.5f}};
+    rc.weights = {1.0f, 0.0f};
+    c->set(rc);
+    const QImage shot = c->grab().toImage();
+    int left = 0, right = 0;  // the greenest pixel in each lower quadrant, off the axes
+    for (int y = shot.width() / 2 + 3; y < shot.width(); ++y)
+        for (int x = 0; x < shot.width(); ++x) {
+            if (std::abs(x - shot.width() / 2) < 3) continue;
+            int& g = x < shot.width() / 2 ? left : right;
+            g = std::max(g, shot.pixelColor(x, y).green());
+        }
+    check::is_true(right > 10 && left > 2 * right, "the faded dot dimmer, but visible");
 }
 
 // The burst log stays pinned to the top (newest) by default even when a

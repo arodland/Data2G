@@ -481,9 +481,10 @@ function drawCons() {
   cx.beginPath(); cx.moveTo(mid, 0); cx.lineTo(mid, side); cx.moveTo(0, mid); cx.lineTo(side, mid); cx.stroke();
   if (plot.tones) { cx.beginPath(); cx.arc(mid, mid, scale, 0, 2 * Math.PI); cx.stroke(); }
   const n = S.length / 2, dot = 1.5;
-  for (let i = 0; i < n; i++) {  // tones: early blue to late green, so drift and fades show by when
+  for (let i = 0; i < n; i++) {  // tones: early blue to late green, so drift and fades show by when; OFDM: faded symbols dim
     const t = plot.tones && n > 1 ? i / (n - 1) : 1;
-    cx.fillStyle = `rgba(0,${Math.round(120 + 135 * t)},${Math.round(255 - 135 * t)},.55)`;
+    const a = 0.15 + 0.8 * (plot.weights[i] ?? 0.5);  // RxConstellation::dot_alpha
+    cx.fillStyle = `rgba(0,${Math.round(120 + 135 * t)},${Math.round(255 - 135 * t)},${a.toFixed(3)})`;
     cx.fillRect(X(S[2 * i]) - dot / 2, Y(S[2 * i + 1]) - dot / 2, dot, dot);
   }
   cx.strokeStyle = "#ff5050"; cx.beginPath();
