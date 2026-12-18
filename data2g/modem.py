@@ -85,12 +85,13 @@ from .waveform.sync import SyncError
 # The receiver's constants are mirrored into native/core/generated/modem.hpp
 # (tools/gen_native_tables.py modem_hpp names them): regenerate after a change.
 REF_REPEATS = 4
-# DATA2G_HEADER_WIENER=1 (study switch, default off; native reads it too): the header symbols' channel by a time Wiener
-# filter over every preamble repeat and the header's own pilots (_header_wiener), its Doppler spread picked per
-# burst by leave-one-out from HEADER_SPREADS, in place of a straight line from the last REF_REPEATS repeats'
-# mean to the closing pilot. Under 10 Hz fading that line spans ~150 ms: 15-18% of w48 headers lost at 20-25 dB
-# on hilat-m/lowlat-d (scripts/nn_rx_data.py study, 2026-12-18).
-HEADER_WIENER = os.environ.get("DATA2G_HEADER_WIENER", "0") == "1"
+# The header symbols' channel by a time Wiener filter over every preamble repeat and the header's own pilots
+# (_header_wiener), its Doppler spread picked per burst by leave-one-out from HEADER_SPREADS, in place of a straight
+# line from the last REF_REPEATS repeats' mean to the closing pilot. That line spans ~150 ms, which 10 Hz fading
+# outruns: 15-18% of w48 headers lost at 20-25 dB on hilat-m/lowlat-d. Loss study (12 seeds x 600 s, PEP 5): hilat-m
+# 10 dB +17% delivered on two seed sets, lowlat-d +8..19%, slow channels level (#537, PR #539). On for HF; FM's
+# headers have not been studied with it. DATA2G_HEADER_WIENER=0/1 overrides (native reads it too).
+HEADER_WIENER = os.environ.get("DATA2G_HEADER_WIENER", "1" if config.PROFILE == "hf" else "0") == "1"
 HEADER_SPREADS = (0.1, 0.35, 1.0, 2.0, 4.0, 7.0, 10.0, 15.0, 20.0)  # Hz (2 sigma)
 # The header is read before the delay profile is known, at acquisition's
 # timing: window centred in the CP, so timing may be off by +-16 samples

@@ -1001,7 +1001,7 @@ namespace {
 std::atomic<bool>& header_wiener_flag() {
     static std::atomic<bool> on = [] {
         const char* v = std::getenv("DATA2G_HEADER_WIENER");
-        return v != nullptr && std::string_view(v) == "1";
+        return v != nullptr ? std::string_view(v) == "1" : PROFILE == "hf";
     }();
     return on;
 }

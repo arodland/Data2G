@@ -208,8 +208,9 @@ struct HeaderRead {
     double n0_pre = 0.0;
     std::vector<double> n0_pre_k;
 };
-// modem.HEADER_WIENER: DATA2G_HEADER_WIENER=1 (default off), read once; set_header_wiener is for tests. The header
-// symbols' channel by a time Wiener filter over every preamble repeat and the header's pilots (modem._header_wiener).
+// modem.HEADER_WIENER: on by default on HF, off on FM; DATA2G_HEADER_WIENER=0/1 overrides, read once;
+// set_header_wiener is for tests. The header symbols' channel by a time Wiener filter over every preamble repeat
+// and the header's pilots (modem._header_wiener).
 bool header_wiener();
 void set_header_wiener(bool on);
 HeaderRead read_header(std::span<const cd> z, std::int64_t start, std::string_view band = "w",
