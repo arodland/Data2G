@@ -9,6 +9,9 @@ from data2g.config import FS, SUBMODES
 from data2g.waveform import ofdm
 
 
+pytestmark = pytest.mark.hf_only("scattered pilots are HF only")
+
+
 def test_pdp_weights_find_two_paths():
     """Two equal paths 24 samples apart: full weight at both, the floor halfway between."""
     bb = ofdm.band("w48").bb
