@@ -56,6 +56,25 @@ Distilled nets inherit the teacher's faults, so fix those first. Study code only
 
 **Gate:** no held-out family worse than LMMSE + DD by more than 0.2 dB at the 10% point, and no loss on today's cells.
 
+**Passed, 2026-12-18** (`t2`, 748k weights, 229k bursts, fine-tuned from the study's net). On 20 decode sets no mode is
+over 1% of codewords or 0.2 dB at the 90% point behind LMMSE + DD, with or without DD after it. Totals: 30,887
+codewords today, 34,174 with the study's net, 35,268 with this one. DD after it adds 0.2%. Paired sessions, 12 seeds x
+600 s, PEP 5, the header fix on in both:
+
+| cell | 2400 Hz | 500 Hz cap |
+|---|---|---|
+| hilat-m 10 dB | +32 ± 2% | 40 -> 159 bps |
+| nvis4 10 dB | +68 ± 7% | +14 ± 8% |
+| lowlat-d 10 / 20 dB | +24 ± 7% / +66 ± 5% | not run |
+| hilat-m 20 dB | +13 ± 4% | not run |
+| nvis-d 10 dB | +10 ± 3% | not run |
+| mpd 0 / 10 dB | +7 ± 2% / +1 ± 1% | +6 ± 2% / +17 ± 4% |
+| mpp 0 / 10 dB | +4 ± 1% / +5 ± 2% | 0 / +3 ± 1% |
+| awgn 10 dB, two +25 dB carriers | 0 | not run |
+| mpp 10 dB, the same / impulses | 0 ± 2% / +4 ± 2% | not run |
+
+On air (OE1EKG, 20 recordings): 1185 codewords against 1173. Not done: a wider net, and fresh seeds.
+
 ## Phase 2: distillation
 
 How much of the gain survives at what size? Arithmetic for a 12 s w48 burst, and time on one Ryzen 9900X thread
