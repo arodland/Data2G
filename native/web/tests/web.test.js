@@ -250,3 +250,19 @@ test("unsaved settings survive a tab change, and aren't lost without a question"
   assert.equal(leave, "beforeunload");
   await page.close();
 });
+
+test("constellation: a faded symbol's dot is dimmer than a strong one's, and still shows", async () => {
+  const page = await open();
+  const [strong, faded] = await page.evaluate(() => {
+    plot = { mode: "test", tones: false, live: false, lost: false, points: [1, 1], symbols: [-0.5, -0.5, 0.5, -0.5], weights: [1, 0] };
+    drawCons();
+    const w = cons.width, mid = w / 2, data = cx.getImageData(0, 0, w, w).data, max = [0, 0];
+    for (let y = Math.ceil(mid) + 4; y < w; y++)  // the greenest pixel in each lower quadrant, off the axes
+      for (let x = 0; x < w; x++)
+        if (Math.abs(x - mid) > 4) max[+(x > mid)] = Math.max(max[+(x > mid)], data[4 * (y * w + x) + 1]);
+    return max;
+  });
+  assert.ok(faded > 10 && strong > 2 * faded, `strong ${strong}, faded ${faded}`);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});

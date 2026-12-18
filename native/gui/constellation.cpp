@@ -65,11 +65,11 @@ void ConstellationPlot::paintEvent(QPaintEvent*) {
     p.drawLine(QPointF(0, mid.y()), QPointF(side, mid.y()));
     if (c_.tones) p.drawEllipse(mid, scale, scale);  // a tone's share, all of it
 
-    // tones: early blue to late green, so drift and fades show by when
+    // tones: early blue to late green, so drift and fades show by when; OFDM: faded symbols dim
     const std::size_t n = c_.symbols.size();
     for (std::size_t i = 0; i < n; ++i) {
         const double t = c_.tones && n > 1 ? double(i) / double(n - 1) : 1.0;
-        p.setPen(QColor(0, static_cast<int>(120 + 135 * t), static_cast<int>(255 - 135 * t), 140));
+        p.setPen(QColor(0, static_cast<int>(120 + 135 * t), static_cast<int>(255 - 135 * t), static_cast<int>(255 * c_.dot_alpha(i))));
         p.drawPoint(at(c_.symbols[i]));
     }
 

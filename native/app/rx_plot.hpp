@@ -28,12 +28,20 @@ namespace data2g::app {
 // live: the burst is still arriving (--live-constellation), OFDM frames
 // equalized one at a time (modem::preview_frame); lost: it ended undecoded,
 // the live view all there is.
+// weights (a decoded OFDM burst's only, else empty): how well each symbol was
+// received, its |h|^2 / noise over twice the burst's median, at most 1: 0.5
+// is the median. Equalizing divides by h, so a faded carrier's symbols
+// scatter widely though the decoder counts them for little: drawn dim
+// (dot_alpha), they read as a fade.
 struct RxConstellation {
     std::string mode;
     bool tones = false, live = false, lost = false;
     std::vector<std::complex<float>> symbols;  // at most MAX_SYMBOLS, spread over the burst
+    std::vector<float> weights;                // one per symbol, 0 .. 1, or empty: all 0.5
     std::vector<std::complex<float>> points;   // the ideal: the mode's constellation, or the M tones
     static constexpr std::size_t MAX_SYMBOLS = 4000;
+    // Symbol i's dot opacity, 0 .. 1 (web/index.html's too): a faint dot still shows, the median's is 0.55.
+    float dot_alpha(std::size_t i) const { return 0.15f + 0.8f * (i < weights.size() ? weights[i] : 0.5f); }
 };
 // A heard burst's plot; nullopt when it was lost.
 std::optional<RxConstellation> rx_constellation(const arq::BurstHeard& b);
