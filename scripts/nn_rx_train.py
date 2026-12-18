@@ -70,7 +70,7 @@ def to_dev(b, idx):
     return t
 
 
-def features(t, pilot_only=False, pos=True):
+def features(t, pilot_only=False, pos=True, robust=False):
     """(B, N_IN, T, nc) inputs, everything scaled by the burst's pilot power. `pilot_only`: the data cells'
     y hidden (ablation: what the net gets from them, as DD does)."""
     y, kind, x, h_l = t["y"], t["kind"], t["x"], t["h_l"]
@@ -79,8 +79,15 @@ def features(t, pilot_only=False, pos=True):
     pil, dat = (kind == 1).float(), (kind == 0).float()
     ls = torch.where(kind == 1, y / torch.where(kind == 1, x, torch.ones_like(x)), torch.zeros_like(y))
     p = (ls.abs() ** 2 * pil).sum((1, 2)) / pil.sum((1, 2))
+    if robust:  # the median carrier's pilot power, and amplitudes limited: a tone on a few carriers neither
+        # rescales the burst nor fills the group norms' statistics
+        n_k = pil.sum(1)
+        p_k = (ls.abs() ** 2 * pil).sum(1) / n_k.clamp_min(1)
+        p = torch.where(n_k > 0, p_k, p[:, None]).median(1).values
     s = p.clamp_min(1e-12).rsqrt()[:, None, None]
     ys, lss, hls = y * s, ls * s, h_l * s
+    if robust:
+        ys, lss, hls = (z * (4.0 / z.abs().clamp_min(4.0)) for z in (ys, lss, hls))
     s2 = s**2
     n0 = (t["n0"][:, None, None] * s2).clamp_min(1e-6)
     lmse = torch.log((t["mse_l"] * s2).clamp_min(1e-6)) * dat
@@ -105,9 +112,9 @@ class Block(nn.Module):
 
 
 class Net(nn.Module):
-    def __init__(self, head, c=64, dils=((1, 1),) * 10, pilot_only=False, pos=True):  # MIOpen: dilated 3x slower
+    def __init__(self, head, c=64, dils=((1, 1),) * 10, pilot_only=False, pos=True, robust=False):
         super().__init__()
-        self.head, self.pilot_only, self.pos = head, pilot_only, pos
+        self.head, self.pilot_only, self.pos, self.robust = head, pilot_only, pos, robust
         self.inp = nn.Conv2d(N_IN if pos else N_IN - 2, c, 3, padding=1)
         self.blocks = nn.Sequential(*[Block(c, d) for d in dils])
         n_out = 3 if head == "ce" else M_MAX * len(MODES)
@@ -147,7 +154,7 @@ def run(net, t, mode, arm):
     if arm == "genie":
         h = t["h"]
         return llr_exact(t["y"], h, t["n0"][:, None, None] + t["clip"][:, None, None] * h.abs() ** 2, mode)
-    f, s = features(t, net.pilot_only, net.pos)
+    f, s = features(t, net.pilot_only, net.pos, net.robust)
     o = net(f)
     if net.head == "ce":
         hs = t["h_l"] * s + torch.complex(o[:, 0], o[:, 1])
@@ -193,7 +200,9 @@ def train(a):
     torch.manual_seed(0)
     data = load(a.data)
     val = load(a.val) if a.val else None
-    net = Net(a.head, c=a.width, pilot_only=a.pilot_only, pos=not a.no_pos).to(DEV)
+    net = Net(a.head, c=a.width, pilot_only=a.pilot_only, pos=not a.no_pos, robust=a.robust).to(DEV)
+    if a.init:
+        net.load_state_dict(torch.load(a.init, map_location=DEV)["state"])
     print(f"{sum(p.numel() for p in net.parameters()) / 1e6:.2f}M params, "
           f"{sum(len(b['n0']) for b in data.values())} bursts", flush=True)
     opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
@@ -220,7 +229,8 @@ def train(a):
             r = evaluate(net, val)
             msg += " | " + " ".join(f"{k}: nn {v['nn']:.4f} lmmse {v['lmmse']:.4f}" for k, v in r.items())
         print(msg, flush=True)
-        torch.save(dict(state=net.state_dict(), head=a.head, width=a.width, pilot_only=a.pilot_only, pos=not a.no_pos), a.out)
+        torch.save(dict(state=net.state_dict(), head=a.head, width=a.width, pilot_only=a.pilot_only, pos=not a.no_pos,
+                        robust=a.robust), a.out)
 
 
 @torch.no_grad()
@@ -237,7 +247,8 @@ def evaluate(net, data, arms=("nn", "lmmse")):
 
 
 def load_net(ck):
-    net = Net(ck["head"], c=ck["width"], pilot_only=ck.get("pilot_only", False), pos=ck.get("pos", True)).to(DEV)
+    net = Net(ck["head"], c=ck["width"], pilot_only=ck.get("pilot_only", False), pos=ck.get("pos", True),
+              robust=ck.get("robust", False)).to(DEV)
     net.load_state_dict(ck["state"])
     return net
 
@@ -255,6 +266,8 @@ def main():
     t.add_argument("--lr", type=float, default=1e-3)
     t.add_argument("--width", type=int, default=64)
     t.add_argument("--pilot-only", action="store_true")
+    t.add_argument("--robust", action="store_true", help="tone-robust input scaling (features)")
+    t.add_argument("--init", help="a checkpoint to continue from")
     t.add_argument("--no-pos", action="store_true", help="no position features (bursts longer than trained)")
     e = sub.add_parser("eval")
     e.add_argument("--model", nargs="*", default=[])

@@ -53,6 +53,7 @@ class Draw:
     taps: str
     paths: int  # 2 Watterson equal power; 3 unequal three-path; 0 general_paths; 4 diffuse (out of distribution)
     tone_db: float = 0.0  # a steady carrier this far over the noise in 50 Hz (0: none)
+    tones: bool = False  # random_tones: 1-3 carriers, steady or keyed (training breadth)
     rays: str = ""  # an hfchannel.RAY_PRESETS name (four-ray), or "random" (random_four_ray); "" none
 
 
@@ -143,8 +144,26 @@ def tone(y, d: Draw, seed: int, s_power: float) -> np.ndarray:
     return y + a * np.cos(2 * np.pi * rng.uniform(250, 2350) * t + rng.uniform(0, 2 * np.pi))
 
 
+def random_tones(y, d: Draw, seed: int, s_power: float) -> np.ndarray:
+    """1-3 carriers at random frequencies in 250-2700 Hz, each 5-35 dB over the noise in 50 Hz; half steady, half
+    starting or stopping once inside the audio."""
+    rng = np.random.default_rng([seed, 8])
+    n_psd = s_power / 10 ** (d.snr / 10) / hfchannel.SNR_REF_BW_HZ
+    t = np.arange(len(y)) / hfchannel.FS
+    for _ in range(int(rng.integers(1, 4))):
+        a = np.sqrt(2 * n_psd * 50 * 10 ** (rng.uniform(5, 35) / 10))
+        w = a * np.cos(2 * np.pi * rng.uniform(250, 2700) * t + rng.uniform(0, 2 * np.pi))
+        if rng.random() < 0.5:
+            on = np.arange(len(y)) >= rng.integers(len(y))
+            w = w * (on if rng.random() < 0.5 else ~on)
+        y = y + w
+    return y
+
+
 def channel(x, d: Draw, seed: int, noise: bool) -> np.ndarray:
     y = _channel(x, d, seed, noise)
+    if noise and d.tones:
+        y = random_tones(y, d, seed, hfchannel.active_power(x.astype(np.float64)))
     if noise and d.tone_db:
         y = tone(y, d, seed, hfchannel.active_power(x.astype(np.float64)))
     return y
@@ -318,6 +337,7 @@ def main():
     ap.add_argument("--n-cw", type=int, default=4)
     ap.add_argument("--general", action="store_true", help="random draws from random_draw_general")
     ap.add_argument("--tone-db", type=float, default=0.0)
+    ap.add_argument("--tones", action="store_true", help="random_tones on every random draw")
     ap.add_argument("--max-secs", type=float, default=0.0)
     ap.add_argument("--mix", action="store_true", help="half random_draw, half random_draw_general")
     ap.add_argument("--lean", action="store_true", help="keep only what nn_rx_train reads")
@@ -333,6 +353,8 @@ def main():
         if a.fixed is None:
             gen = a.general or (a.mix and rng.random() < 0.5)
             d = (random_draw_general if gen else random_draw)(rng, a.modes)
+            if a.tones:
+                d = Draw(**{**asdict(d), "tones": True})
         else:
             p = {**hfchannel.FADING_PRESETS, **hfchannel.ITU_PRESETS}.get(a.fixed)
             ray = hfchannel.RAY_PRESETS.get(a.fixed)

@@ -102,7 +102,7 @@ def apply(r, y):
     t["kind"] = t["kind"].long()
     net = _net()
     with torch.no_grad():
-        f, s = T.features(t, net.pilot_only, net.pos)
+        f, s = T.features(t, net.pilot_only, net.pos, net.robust)
         o = net(f)
         h = ((t["h_l"] * s + torch.complex(o[:, 0], o[:, 1])) / s)[0].numpy()
         var = ((t["var_l"] + t["mse_l"]) * torch.exp(o[:, 2]))[0].numpy()
@@ -111,6 +111,11 @@ def apply(r, y):
     out = dict(r)
     out.pop("_soft", None)
     out["est"] = dict(r["est"], h=hs, mse=mse)
+    if os.environ.get("NNRX_MEASURE", "lmmse") == "lmmse":
+        # the net's soft bits only: phy.measure and data_mer keep reading the LMMSE estimate the gear shifter is
+        # calibrated to. With the net's h and mse there, awgn 10 dB with two +25 dB carriers decoded every
+        # codeword but ran at 16qam-r1/3 for 16qam-r1/2 (-28% delivered)
+        return dict(r, _soft=modem.burst_soft(out))
     return out
 
 
