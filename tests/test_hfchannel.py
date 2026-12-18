@@ -41,3 +41,42 @@ def test_onair_presets_render(name, doppler, delay_ms):
     f = np.fft.fftfreq(len(g), 40 / FS)
     m = np.abs(f) < 5  # the fade, not the Hilbert transform's edge leakage
     assert abs(2 * np.sqrt(np.sum((P * f**2)[m]) / np.sum(P[m])) / doppler - 1) < 0.1
+
+
+def _ray_powers(x, y, lags):
+    """Per-second cross-correlation power of x against its faded copy y at each lag."""
+    zx, zy = signal.hilbert(x), signal.hilbert(y)
+    n = len(x) // FS - 1
+    return np.array([np.sum(np.abs((zy[k:] * np.conj(zx[:len(zx) - k]))[:FS * n].reshape(n, FS).sum(1)) ** 2)
+                     for k in lags])
+
+
+def test_four_ray_presets_render():
+    """mpd4 through fading(): power at the four rays' delays (0, 0.5, 4, 4.5 ms), each X
+    ray about 3 dB under its O ray, and through phy_session.ContinuousChannel the same rays."""
+    import sys
+    from pathlib import Path
+
+    from data2g.hfchannel import RAY_PRESETS
+
+    sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
+    import phy_session as PS
+
+    rays = RAY_PRESETS["mpd4"].rays
+    assert [r[0] for r in rays] == [0, 0.5, 4, 4.5]
+    want = [round(r[0] * 1e-3 * FS) for r in rays]  # 0, 4, 32, 36 samples at HF's 8 kHz
+    x = np.random.default_rng(3).normal(size=FS * 120)
+    lags = np.arange(want[-1] + 12)
+    ch = PS.ContinuousChannel("mpd4", 60.0, seed=6, horizon=130)
+    pad = int(PS.PAD_S * FS)
+    for y in (fading(x, "mpd4", seed=4), _derotate(ch.apply(x, 0.0)[pad:pad + len(x)], PS.CFO_HZ)):
+        pw = _ray_powers(x, y, lags)
+        assert set(np.argsort(pw)[-4:]) == set(want)
+        o, xr = pw[want[::2]].sum(), pw[want[1::2]].sum()
+        assert 1.2 < o / xr < 3.5  # 3 dB in expectation; ~240 fades each
+
+
+def _derotate(y, cfo):
+    """ContinuousChannel's CFO undone."""
+    z = signal.hilbert(y) * np.exp(-2j * np.pi * cfo * np.arange(len(y)) / FS)
+    return np.real(z)
