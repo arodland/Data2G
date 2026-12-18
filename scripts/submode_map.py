@@ -480,11 +480,11 @@ tr.dom td{color:var(--faint)}
 const D={DATA};
 const CHS=["awgn","mpg","mpp","mpd"];
 const wrap=document.getElementById("chart"),tip=document.getElementById("tip");
-const f=v=>v==null?"never":v.toFixed(2).replace("-","\\u2212");
+const f=v=>v==null?"\\u2014":v.toFixed(2).replace("-","\\u2212")+" dB";
 function show(g){
   const m=g.dataset.m,d=D[m];if(!d)return;
   const cost=c=>c==="awgn"||d.th[c]==null||d.th.awgn==null?"":(d.th[c]-d.th.awgn>=0?"+":"\u2212")+Math.abs(d.th[c]-d.th.awgn).toFixed(1);
-  const rows=CHS.map(c=>`<tr class="${d.niche&&d.niche.includes(c)?"hl":""}"><td>${c.toUpperCase()}</td><td>${f(d.th[c])} dB</td>${d.p1?`<td>${f(d.p1[c])} dB</td>`:""}<td>${cost(c)}</td><td>${d.front.includes(c)?"\u25CF":"\u2013"}</td></tr>`).join("");
+  const rows=CHS.map(c=>`<tr class="${d.niche&&d.niche.includes(c)?"hl":""}"><td>${c.toUpperCase()}</td><td>${f(d.th[c])}</td>${d.p1?`<td>${f(d.p1[c])}</td>`:""}<td>${cost(c)}</td><td>${d.front.includes(c)?"\u25CF":"\u2013"}</td></tr>`).join("");
   const by=d.beat?[...new Set(Object.values(d.beat))]:[];
   const beat=d.beat?(by.length===1?`Beaten on every channel by ${by[0]}`:"Beaten on every channel: "+CHS.map(c=>`${c.toUpperCase()} by ${d.beat[c]}`).join(", "))+(d.role?`; kept for its role (${d.role})`:""):"";
   tip.innerHTML=`<h3>${m}</h3><div class="sub">${d.hz} Hz · ${d.mod} · rate ${d.rate} · ${Math.round(d.bps)} bps</div>`+
