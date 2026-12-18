@@ -540,3 +540,20 @@ def test_sc_cal_ratio_matches_clip_without_cfo_drift():
         # payload draws, w48 single values up to 1.17x clip.ratio, 1.25x for one (means 0.82-0.95x).
         cap = 1.4 if spec.band in ("w", "w48") else 1.6
         assert 0.0 < ratio <= cap * spec.clip.ratio, (spec.name, ratio, spec.clip.ratio)
+
+
+@pytest.mark.hf_only("10 Hz skywave fading; the seed counts are w48 at 8 kHz")
+def test_header_wiener_tracks_fast_fading(monkeypatch):
+    """HEADER_WIENER: under 10 Hz fading (hilat-m, 15 dB) the straight line from the preamble to the closing
+    pilot loses w48 headers (24 of 30 read on these seeds); the Wiener filter over every repeat reads all 30."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))
+    from header_wiener_study import header_read
+
+    read = {}
+    for on in (False, True):
+        monkeypatch.setattr(modem, "HEADER_WIENER", on)
+        read[on] = sum(header_read("w48-qpsk-r1/2", "hilat-m", 15.0, 2 * s) for s in range(30))
+    assert read[False] <= 26 and read[True] == 30
