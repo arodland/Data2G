@@ -185,7 +185,7 @@ awgn:-18,awgn:-14,mpp:-14,mpp:-12,mpd:-13,hilat-m:0,hilat-m:10 --sessions 1200 -
 (validation down 0 to 0.0065) and held-out regret fell (hilat-m 10 2.59 to 1.84%, mpd -13 1.63 to 1.13%; every
 cell under 3.1% before), but the student r4s_lcb05 against master: +0.5% / -0.6% (seeds 20000+ / 21000+), no
 cell 1.5% or more the same way on both sets. The table alone (#533, installed model) against master: +0.1% /
-+0.1% and -0.1% / -0.1% on all four sets. Neither student installed.
++0.1% and -0.1% / -0.1% on all four sets. r4s_lcb05 installed later as a flat baseline (the models list).
 
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
@@ -361,7 +361,7 @@ sent at the same moment; one row per candidate.
   -1..-2%; every awgn, mpg, mpp, mpd and nvis-d cell else within +-1.1% (awgn burst for burst). The Python shifter
   gives the same numbers on those seeds. The judges before it ran with the old `DATA2G_LOGIT_OFFSETS`
   (w48-16qam-r1/2 -1.0, n10-256l-r3/4 -0.5) in both arms; the shipped default has none.
-- **r2le12 / r2s_lcb05 (installed; CNP, no fast region):** the regret-targeted rounds of #487 (the pilot
+- **r2le12 / r2s_lcb05 (installed until r4s_lcb05; CNP, no fast region):** the regret-targeted rounds of #487 (the pilot
   paragraph under Session sets: `session_data_pilot`, `_ctl`, `_r2` on top of the r427 mix; `runs/pilot487/`).
   `r2le12`: r427le12's twelve members continued twice (`--labels --init`, lr 2e-4). `r2s_lcb05`: a student from
   fronts_lcb05's weights (`--init`, lr 2e-4, 20 epochs) on `r2le12` at LCB 0.5. It replaces both fronts_lcb05
@@ -373,3 +373,12 @@ sent at the same moment; one row per candidate.
   and -0.8% on 17000+. Largest losses on 17000+: `hilat-m` 10 -3.9% (SE 3.6), `mpg` -8 -2.9% (SE 3.3), `mpd` 0
   -1.9%. The installed arm's delivered rates equal the same model's through `DATA2G_OUTCOME_MODEL` (Python
   shifter) on 15000+ and 16000+. The FM profile's predictor holds the same weights and was not judged.
+- **r4le12 / r4s_lcb05 (installed; CNP, no fast region):** the r4 round under Session sets (#533 rounds;
+  `runs/retrain533/r4.sh`): r2le12's members continued (`--labels --init`, lr 2e-4, 15 epochs) on round 2's mix plus
+  `session_data_r4` (current receiver, CPM floor cells and hilat-m 0/10), with descriptors from #533's re-swept
+  `mode_thresholds.json`; a student from r2s_lcb05's weights at LCB 0.5 (20 epochs, lr 2e-4). Installed although
+  flat, as the baseline for the next retrain: its descriptors and its members' newest rows are this receiver's.
+  Against master (r2s_lcb05, the old table), 36 cells, 12 x 600 s, PEP 5, native: +0.5% (seeds 20000+), -0.6%
+  (21000+); against #533 with r2s_lcb05: -0.0% (22000+, `confirm.sh`). Same sign on all three sets, all small:
+  `mpd` 20 -13..-57 bps of ~3000, `lowlat-d` 20 -2..-15 of ~520, `mpg` 10 +9..+22 of ~1700. The FM profile's
+  predictor holds the same weights and was not judged.
