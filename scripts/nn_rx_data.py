@@ -53,6 +53,7 @@ class Draw:
     taps: str
     paths: int  # 2 Watterson equal power; 3 unequal three-path; 0 general_paths; 4 diffuse (out of distribution)
     tone_db: float = 0.0  # a steady carrier this far over the noise in 50 Hz (0: none)
+    rays: str = ""  # an hfchannel.RAY_PRESETS name (four-ray), or "random" (random_four_ray); "" none
 
 
 def random_draw_general(rng, modes) -> Draw:
@@ -60,8 +61,9 @@ def random_draw_general(rng, modes) -> Draw:
     d = random_draw(rng, modes)
     if d.doppler == 0:
         return d
+    four = rng.random() < 1 / 3  # a third four-ray (random_four_ray), the rest general_paths
     return Draw(**{**asdict(d), "paths": 0, "delay": float(rng.uniform(0.3, 9.0)),
-                   "taps": "butter" if rng.random() < 0.3 else "gaussian"})
+                   "taps": "butter" if rng.random() < 0.3 else "gaussian", "rays": "random" if four else ""})
 
 
 def random_draw(rng, modes) -> Draw:
@@ -136,7 +138,22 @@ def channel(x, d: Draw, seed: int, noise: bool) -> np.ndarray:
     return y
 
 
+def random_four_ray(d: Draw, seed: int) -> "hfchannel.RayPreset":
+    """Training breadth: hfchannel._four_ray with d's spread and mode delay, an O/X split of 0.05-1 ms, the X ray
+    0-6 dB under the O, and Doppler shifts of +-0-0.5 Hz (independent per mode)."""
+    rng = np.random.default_rng([seed, 6])
+    rays = []
+    for m in (0.0, d.delay):
+        ox, px, sh = rng.uniform(0.05, 1.0), rng.uniform(-6, 0), rng.uniform(0, 0.5)
+        rays += [(m, 0.0, d.doppler, sh), (m + ox, px, d.doppler, -sh)]
+    return hfchannel.RayPreset("random", tuple(rays))
+
+
 def _channel(x, d: Draw, seed: int, noise: bool) -> np.ndarray:
+    if d.rays:
+        preset = random_four_ray(d, seed) if d.rays == "random" else hfchannel.RAY_PRESETS[d.rays]
+        return hfchannel.apply_channel(x, snr_db=d.snr if noise else None, freq_offset_hz=d.cfo, ppm=d.ppm,
+                                       fading_preset=preset, seed=seed, taps=d.taps)
     if d.paths in (0, 3, 4):
         y = x.astype(np.float64)
         s_power = hfchannel.active_power(y)
@@ -293,12 +310,15 @@ def main():
             d = (random_draw_general if a.general else random_draw)(rng, a.modes)
         else:
             p = {**hfchannel.FADING_PRESETS, **hfchannel.ITU_PRESETS}.get(a.fixed)
+            ray = hfchannel.RAY_PRESETS.get(a.fixed)
+            if ray is not None:  # spread and mode delay recorded from its rays, for the genie-spread arm
+                p = hfchannel.FadingPreset(a.fixed, ray.rays[0][2], ray.rays[2][0])
             if p is None and a.fixed != "awgn":
                 raise SystemExit(f"unknown channel {a.fixed}")
             d = Draw(mode=a.modes[i % len(a.modes)], n_cw=a.n_cw, snr=a.snr[(i // len(a.modes)) % len(a.snr)],
                      doppler=p.doppler_hz if p else 0.0, delay=p.delay_ms if p else 0.0,
                      cfo=float(rng.uniform(-60, 60)), ppm=float(rng.uniform(-30, 30)), taps=a.taps, paths=a.paths,
-                     tone_db=a.tone_db)
+                     tone_db=a.tone_db, rays=a.fixed if a.fixed in hfchannel.RAY_PRESETS else "")
         jobs.append((d, seed * 2))  # channel uses seed and seed + 1
     from multiprocessing import Pool
     out = Path(a.out)
