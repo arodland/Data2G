@@ -395,6 +395,8 @@ void bind_modem(py::module_& m) {
     }, py::arg("z"), py::arg("p"), py::arg("n_f"), py::arg("shift"), py::arg("phi_ref"),
        py::arg("steps_in") = py::none(), py::arg("band") = "w", py::arg("slips_in") = py::none(),
        py::arg("pil") = py::none(), py::arg("close_at") = py::none());
+    d.def("header_wiener", &mo::header_wiener);
+    d.def("set_header_wiener", &mo::set_header_wiener);
     d.def("read_header", [](const In<cd>& z, std::int64_t start, const std::string& band, const py::object& accept) {
         const auto a = accept_of(accept);
         return header_dict(mo::read_header(view(z), start, band, a ? &*a : nullptr));

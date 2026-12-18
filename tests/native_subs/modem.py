@@ -30,6 +30,7 @@ def substitutions(native):
     def same_config():
         return (modem.PROTOCOL_VERSION == config.PROTOCOL_VERSION and modem.HEADER_MIN_SCORE == min_score
                 and sc_same() and native.front.enabled() == front.ENABLED  # (the universal front's switch)
+                and N.header_wiener() == modem.HEADER_WIENER  # (a test that patches one side runs in Python)
                 and config.CELL_ROTATE == rotate0)  # (codes.spread's rotation, compiled in)
 
     def own(spec):

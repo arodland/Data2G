@@ -85,7 +85,7 @@ from .waveform.sync import SyncError
 # The receiver's constants are mirrored into native/core/generated/modem.hpp
 # (tools/gen_native_tables.py modem_hpp names them): regenerate after a change.
 REF_REPEATS = 4
-# DATA2G_HEADER_WIENER=1 (study switch, default off; Python only): the header symbols' channel by a time Wiener
+# DATA2G_HEADER_WIENER=1 (study switch, default off; native reads it too): the header symbols' channel by a time Wiener
 # filter over every preamble repeat and the header's own pilots (_header_wiener), its Doppler spread picked per
 # burst by leave-one-out from HEADER_SPREADS, in place of a straight line from the last REF_REPEATS repeats'
 # mean to the closing pilot. Under 10 Hz fading that line spans ~150 ms: 15-18% of w48 headers lost at 20-25 dB

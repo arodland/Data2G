@@ -560,6 +560,7 @@ def modem_hpp() -> str:
                  "PRESENCE_PATTERN_SCALE", "PRESENCE_PATTERN_CAP"):
         v = getattr(modem, name)
         out.append(f"inline constexpr {'double' if isinstance(v, float) else 'int'} {name} = {cxx(v)};\n")
+    out.append(array("HEADER_SPREADS", modem.HEADER_SPREADS, "double"))
     out.append(array("COPY_EARLIER", modem.COPY_EARLIER, "int"))
     out.append(array("PRESENCE_CONTRAST", modem.PRESENCE_CONTRAST, "double"))
     out.append(array("SYNC_BANDS", modem.SYNC_BANDS, "std::string_view"))
