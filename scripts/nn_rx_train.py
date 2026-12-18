@@ -135,24 +135,27 @@ class Student(nn.Module):
     (0: full 3x3). Each block starts as the identity (its last layer zero). `ctx`, how it sees past its layers'
     reach (the burst's spread, delays and noise): "" not at all; "gn" group norms, as Net; "pool" the whole burst's
     mean features, "win" their mean over WIN rows either side and every carrier (fixed reach: a part of a burst gives
-    the same result), added back through a layer before the first and the middle block."""
+    the same result), added back through a layer before the first and the middle block. `dil`: each block's first
+    layer spread by DIL, so six blocks of 3x3 see the whole band (27 carriers either side; 13 without)."""
 
     WIN = 24  # rows: 4 frames
+    DIL = ((1, 1), (1, 4), (2, 8), (1, 2), (4, 4), (1, 1))  # (rows, carriers), cycled over the blocks
 
-    def __init__(self, c, blocks, sep=0, ctx=""):
+    def __init__(self, c, blocks, sep=0, ctx="", dil=False):
         super().__init__()
         self.head, self.pilot_only, self.pos, self.robust = "ce", False, False, True
-        self.shape, self.ctx = (c, blocks, sep, ctx), ctx
+        self.shape, self.ctx = (c, blocks, sep, ctx, dil), ctx
         self.n = nn.ModuleList(nn.GroupNorm(8, c) for _ in range(2 * blocks)) if ctx == "gn" else None
         self.p = nn.ModuleDict({str(i): nn.Sequential(nn.Conv2d(c, c, 1), nn.ReLU(), nn.Conv2d(c, c, 1))
                                 for i in sorted({0, blocks // 2})}) if ctx in ("pool", "win") else {}
 
-        def conv():
-            if not sep:
-                return nn.Conv2d(c, c, 3, padding=1)
-            return nn.Sequential(nn.Conv2d(c, c, sep, padding=sep // 2, groups=c), nn.Conv2d(c, c, 1))
+        def conv(d=(1, 1)):
+            k = sep or 3
+            m = nn.Conv2d(c, c, k, padding=(k // 2 * d[0], k // 2 * d[1]), dilation=d, groups=c if sep else 1)
+            return nn.Sequential(m, nn.Conv2d(c, c, 1)) if sep else m
         self.inp = nn.Conv2d(N_IN - 2, c, 3, padding=1)
-        self.a, self.b = (nn.ModuleList(conv() for _ in range(blocks)) for _ in range(2))
+        self.a = nn.ModuleList(conv(self.DIL[i % len(self.DIL)] if dil else (1, 1)) for i in range(blocks))
+        self.b = nn.ModuleList(conv() for _ in range(blocks))
         self.out = nn.Conv2d(c, 3, 1)
         for m in [*self.b, self.out]:
             last = m[-1] if sep and m is not self.out else m

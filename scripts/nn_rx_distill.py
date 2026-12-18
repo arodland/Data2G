@@ -15,7 +15,10 @@ import torch.nn.functional as F
 from scripts import nn_rx_train as T
 
 SIZES = {"f32x10": (32, 10, 0), "f32x6": (32, 6, 0), "f24x6": (24, 6, 0), "f16x6": (16, 6, 0), "s32x6": (32, 6, 5),
-         "s24x4": (24, 4, 5), **{f"f24x6-{c}": (24, 6, 0, c) for c in ("gn", "pool", "win")}}
+         "s24x4": (24, 4, 5), **{f"f24x6-{c}": (24, 6, 0, c) for c in ("gn", "pool", "win")},
+         "f24x6-gn-d": (24, 6, 0, "gn", True), "f24x6-win-d": (24, 6, 0, "win", True),
+         "s32x6-win-d": (32, 6, 5, "win", True), "s48x6-win-d": (48, 6, 5, "win", True),
+         "f64x10-gn": (64, 10, 0, "gn")}  # (the last: the teacher's own shape, to judge the schedule by)
 W_SOFT, W_EST = 0.5, 0.05  # the teacher's bits' share of the bit loss; the weight of matching its h and variance
 
 
