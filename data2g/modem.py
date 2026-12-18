@@ -85,6 +85,13 @@ from .waveform.sync import SyncError
 # The receiver's constants are mirrored into native/core/generated/modem.hpp
 # (tools/gen_native_tables.py modem_hpp names them): regenerate after a change.
 REF_REPEATS = 4
+# DATA2G_HEADER_WIENER=1 (study switch, default off; Python only): the header symbols' channel by a time Wiener
+# filter over every preamble repeat and the header's own pilots (_header_wiener), its Doppler spread picked per
+# burst by leave-one-out from HEADER_SPREADS, in place of a straight line from the last REF_REPEATS repeats'
+# mean to the closing pilot. Under 10 Hz fading that line spans ~150 ms: 15-18% of w48 headers lost at 20-25 dB
+# on hilat-m/lowlat-d (scripts/nn_rx_data.py study, 2026-12-18).
+HEADER_WIENER = os.environ.get("DATA2G_HEADER_WIENER", "0") == "1"
+HEADER_SPREADS = (0.1, 0.35, 1.0, 2.0, 4.0, 7.0, 10.0, 15.0, 20.0)  # Hz (2 sigma)
 # The header is read before the delay profile is known, at acquisition's
 # timing: window centred in the CP, so timing may be off by +-16 samples
 # either way. (SSTVAE's DEMOD_BACKOFF, 6, allows only 6 late; with 4
@@ -953,6 +960,30 @@ def _demod_frames(
     return raw[:n_f], hp, steps, slips
 
 
+def _header_wiener(t_obs: np.ndarray, obs: np.ndarray, t_out: np.ndarray, bb: np.ndarray, n0_fallback: float):
+    """HEADER_WIENER: the channel at sample times t_out from pilot observations obs (rows at t_obs), each
+    frequency-smoothed onto the header's delay support, then a Gaussian-Doppler time Wiener filter whose spread
+    is the widest of HEADER_SPREADS within equalizer.LOO_TOL of the best leave-one-out error above the noise
+    (equalizer.filter_spread's rule). Noise: the smaller of the smoothing residual's and `n0_fallback` (the
+    preamble's)."""
+    hs, n0, r, _ = equalizer.freq_smooth(obs, (HEADER_BACKOFF, HEADER_BACKOFF + NCP), bb)
+    # each estimate errs high on its own: the residual holds channel past the CP-long support (n10 on mpd4: 4.5 ms
+    # rays), the repeats' differences hold fast fading (10 Hz: rho(20 ms) 0.82)
+    n0 = min(n0, n0_fallback)
+    n0_s = n0 * r / len(bb)
+    p = max(float(np.mean(np.abs(hs) ** 2)) - n0_s, 1e-12)
+    dt = (t_obs[:, None] - t_obs[None, :]) / FS
+    eye = np.eye(len(t_obs))
+    err = []
+    for sp in HEADER_SPREADS:
+        ki = np.linalg.inv(p * equalizer._doppler_corr(dt, sp) + n0_s * eye)
+        err.append(float(np.mean(np.abs((ki @ hs) / np.diag(ki)[:, None]) ** 2)))
+    err = np.array(err)
+    sp = max(v for v, e in zip(HEADER_SPREADS, err) if e <= err.min() + equalizer.LOO_TOL * max(err.min() - n0_s, 0.0))
+    k = p * equalizer._doppler_corr((t_out[:, None] - t_obs[None, :]) / FS, sp)
+    return k @ np.linalg.solve(p * equalizer._doppler_corr(dt, sp) + n0_s * eye, hs)
+
+
 def _read_header(z: np.ndarray, start: int, band: str = "w", accept: Accept | None = None) -> HeaderRead:
     """Header decode assuming the preamble starts at `start`."""
     b = ofdm.band(band)
@@ -988,6 +1019,11 @@ def _read_header(z: np.ndarray, start: int, band: str = "w", accept: Accept | No
     # wide band, -8 dB AWGN 43% -> 14%, mpd 0 dB 4.7% -> 3.2%
     h_p = equalizer.freq_smooth(h_p, (HEADER_BACKOFF, HEADER_BACKOFF + NCP), b.bb)[0]
     ys, hs = y_all[~layout], (1 - a) * h_p[j] + a * h_p[j + 1]
+    if HEADER_WIENER:
+        t_rep = start + PREAMBLE_CP + np.arange(R) * M + M / 2
+        hs = _header_wiener(np.concatenate([t_rep, t_sym[layout], t_end]),
+                            np.concatenate([h_reps, y_all[layout] / b.pilot] + [h[None] for h in h_end]),
+                            t_sym[~layout], b.bb, equalizer.preamble_noise(h_reps))
     soft = constellation.llr(ys, hs, np.ones(ys.shape), QPSK)
     floor = max(HEADER_MIN_SCORE[band], accept.min_score if accept else 0.0)
     word, hdr, score = decode_header(soft, band, accept)
