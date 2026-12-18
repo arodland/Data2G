@@ -61,19 +61,24 @@ over 1% of codewords or 0.2 dB at the 90% point behind LMMSE + DD, with or witho
 codewords today, 34,174 with the study's net, 35,268 with this one. DD after it adds 0.2%. Paired sessions, 12 seeds x
 600 s, PEP 5, the header fix on in both:
 
-| cell | 2400 Hz | 500 Hz cap |
-|---|---|---|
-| hilat-m 10 dB | +32 ± 2% | 40 -> 159 bps |
-| nvis4 10 dB | +68 ± 7% | +14 ± 8% |
-| lowlat-d 10 / 20 dB | +24 ± 7% / +66 ± 5% | not run |
-| hilat-m 20 dB | +13 ± 4% | not run |
-| nvis-d 10 dB | +10 ± 3% | not run |
-| mpd 0 / 10 dB | +7 ± 2% / +1 ± 1% | +6 ± 2% / +17 ± 4% |
-| mpp 0 / 10 dB | +4 ± 1% / +5 ± 2% | 0 / +3 ± 1% |
-| awgn 10 dB, two +25 dB carriers | 0 | not run |
-| mpp 10 dB, the same / impulses | 0 ± 2% / +4 ± 2% | not run |
+| cell | 2400 Hz, seeds 0-11 | fresh seeds 12-23 | 500 Hz cap, seeds 0-11 | fresh seeds 12-23 |
+|---|---|---|---|---|
+| hilat-m 10 dB | +32 ± 2% | +33 ± 2% | 40 -> 159 bps | 41 -> 164 bps |
+| nvis4 10 dB | +68 ± 7% | +56 ± 8% | +14 ± 8% | +3 ± 6% |
+| lowlat-d 20 dB | +66 ± 5% | +65 ± 7% | | |
+| lowlat-d 10 dB | +24 ± 7% | +43 ± 8% | | |
+| hilat-m 20 dB | +13 ± 4% | +10 ± 2% | | |
+| nvis-d 10 dB | +10 ± 3% | +16 ± 5% | | |
+| mpd 0 dB | +7 ± 2% | +7 ± 3% | +6 ± 2% | +4 ± 2% |
+| mpd 10 dB | +1 ± 1% | +1 ± 1% | +17 ± 4% | +14 ± 2% |
+| mpp 0 dB | +4 ± 1% | +4 ± 1% | 0 | 0 |
+| mpp 10 dB | +5 ± 2% | +6 ± 1% | +3 ± 1% | +3 ± 1% |
+| mpp 10 dB, impulses | +4 ± 2% | +6 ± 2% | | |
 
-On air (OE1EKG, 20 recordings): 1185 codewords against 1173. Not done: a wider net, and fresh seeds.
+Level on both seed sets: awgn, mpg, mpd4, and two +25 dB carriers on awgn and mpp. The 500 Hz gain on nvis4 did not
+repeat.
+
+On air (OE1EKG, 20 recordings): 1185 codewords against 1173. Not done: a wider net.
 
 ## Phase 2: distillation
 
