@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "arq/engine.hpp"
+#include "arq/phy.hpp"
 #include "constellation/constellation.hpp"
 #include "dsp/fft.hpp"
 #include "cpm/cpm.hpp"
@@ -42,6 +43,12 @@ std::vector<float> channel_weights(const modem::Received& r) {
     for (std::size_t i = 0; i < snr.size(); i += step)
         out.push_back(*mid > 0 ? static_cast<float>(std::min(1.0, snr[i] / (2 * *mid))) : 0.5f);
     return out;
+}
+
+RxConstellation ofdm_plot(const std::string& mode, const modem::Received& r) {
+    auto plot = iq_plot(mode, modem::equalized(r), *r.spec);
+    plot.weights = channel_weights(r);
+    return plot;
 }
 
 // Above 1, the strongest tone's excess counts for more: 32 tones' clusters
@@ -89,13 +96,24 @@ bool plot_visible(const RxConstellation& c) {
 }
 
 std::optional<RxConstellation> rx_constellation(const arq::BurstHeard& b) {
-    if (b.heard.ofdm) {
-        auto plot = iq_plot(b.submode, modem::equalized(*b.heard.ofdm), *b.heard.ofdm->spec);
-        plot.weights = channel_weights(*b.heard.ofdm);
-        return plot;
-    }
+    if (b.heard.ofdm) return ofdm_plot(b.submode, *b.heard.ofdm);
     if (b.heard.cpm) return tone_plot(b.submode, cpm::shares(b.heard.cpm->E));
     return std::nullopt;
+}
+
+std::optional<RxConstellation> rx_constellation(const arq::ModemRx& rx) {
+    if (!rx.heard().ofdm || !rx.n_decoded() || !rx.n_failed()) return std::nullopt;
+    const auto& r = *rx.heard().ofdm;
+    auto plot = ofdm_plot(rx.submode(), r);
+    plot.n_failed = rx.n_failed();
+    plot.n_cw = rx.n_cw();
+    std::vector<std::uint8_t> failed(r.est.h.data.size(), 0);
+    for (int s = 0; s < rx.n_cw(); ++s)
+        if (rx.failed(s))
+            for (const std::size_t j : modem::slot_cells(r, s)) failed[j] = 1;
+    const std::size_t step = failed.size() / RxConstellation::MAX_SYMBOLS + 1;  // iq_plot's
+    for (std::size_t i = 0; i < failed.size(); i += step) plot.failed.push_back(failed[i]);
+    return plot;
 }
 
 RxConstellation rx_constellation(const arq::BurstPreview& p) {

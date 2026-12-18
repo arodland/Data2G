@@ -613,6 +613,11 @@ void Station::start() {
         });
         // the monitor reads what the session read, on its own thread: monitoring off, the decoder is dropped
         engine_->set_on_read([this](const arq::BurstHeard& b, std::shared_ptr<arq::ModemRx> rx) {
+            if (rx)
+                if (auto plot = rx_constellation(*rx); plot && plot_visible(*plot)) {
+                    std::lock_guard lock(status_mu_);
+                    constellation_ = std::move(plot);
+                }
             if (monitor_on_) monitor_->push(std::pair(b, std::move(rx)));
         });
         engine_->set_on_send([this](const arq::TxBurstPtr& b) {

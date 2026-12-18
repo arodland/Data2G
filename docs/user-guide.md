@@ -488,7 +488,7 @@ The waterfall shows received audio from 0 to 4 kHz, left to right, with time run
 
 ### Constellation
 
-The square plot beside the waterfall shows the last burst as the demodulator saw it. Each dot is one received symbol. On a clean signal the dots gather into tight clusters: 4 for QPSK, 16 for 16-QAM, and so on. As the signal gets worse the clusters smear and run together. On OFDM modes, once the burst is in, dim dots are symbols received on faded or noisy carriers: they scatter widely, but the decoder gives them little weight. Scattered bright dots point to something other than fading, such as distortion or a bad channel estimate. It is a quick visual check on signal quality and on whether a signal is overdriven or distorted.
+The square plot beside the waterfall shows the last burst as the demodulator saw it. Each dot is one received symbol. On a clean signal the dots gather into tight clusters: 4 for QPSK, 16 for 16-QAM, and so on. As the signal gets worse the clusters smear and run together. On OFDM modes, once the burst is in, dim dots are symbols received on faded or noisy carriers: they scatter widely, but the decoder gives them little weight. Scattered bright dots point to something other than fading, such as distortion or a bad channel estimate. When only some of the codewords decoded ("Incomplete data" in the burst log), the symbols of the ones that failed are amber, and the caption counts those that decoded. It is a quick visual check on signal quality and on whether a signal is overdriven or distorted.
 
 ### Status lines
 
