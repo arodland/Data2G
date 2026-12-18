@@ -1,6 +1,7 @@
 # Neural channel estimator: plan to production
 
-Status: proposal, 2026-12-18. Nothing here is approved or on the live path.
+Status: phases 1 and 2 approved 2026-12-18 and under way. Nothing is on the live path. Later phases each need approval
+at their gate.
 
 **TLDR.** A small network that corrects the LMMSE channel estimate gains 6-8% on ordinary fading and 23-60% on fast
 or long-delay channels, in paired sessions, with no cell significantly worse. The plan is to find the smallest
@@ -158,7 +159,9 @@ h and variance, plus equal decodes away from threshold.
 
 - Replay recordings through both receivers: the OE1EKG soundings and the volunteer stations' corpus. Use them to find
   bugs, not to tune.
-- Ask for soundings on high-latitude and long-delay NVIS paths. Nothing recorded so far can confirm the large gains.
+- High-latitude tests with Finnish stations, once there are strong candidates. Nothing recorded so far can confirm the
+  large gains, and auroral paths are where they should show. Soundings first: one recording scores every candidate
+  against today's receiver on the same audio. Then sessions.
 - One release with it off by default, then on.
 - If a setting is needed it lands in the desktop, web and Android front ends and the CLI together, with the user's guide.
 
@@ -169,9 +172,10 @@ h and variance, plus equal decodes away from threshold.
   sessions. Not worth more work unless distillation fails.
 - **Upkeep.** A pilot layout, clipper or numerology change means retraining. The recipe has to be one command.
 
-## Decisions needed
+## Decisions (2026-12-18)
 
-1. Is "one net for everyone if it fits a Pi, otherwise a setting" the right rule?
-2. Is 80% of the gain the right bar for the smaller net?
-3. Is leaving out 32-bit ARM or Intel Macs acceptable, if the best runtime doesn't build there?
-4. Start with phases 1 and 2? They are study code and change nothing that ships.
+1. One net for everyone if it fits a Pi (0.3 s for a 12 s burst on a CM4), otherwise a setting.
+2. A smaller net has to keep 80% of the gain.
+3. 32-bit ARM Linux and Intel Macs may go without the net if the best runtime doesn't build there. They keep today's
+   receiver.
+4. Phases 1 and 2 go ahead. Runtime tests use their own environment, not the project's.

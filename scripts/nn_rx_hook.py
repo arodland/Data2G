@@ -14,7 +14,8 @@ from data2g.config import SUBMODES, SYMS_PER_FRAME
 from data2g.waveform import ofdm
 
 _NET = None
-MODES = {k for k, s in SUBMODES.items() if getattr(s, "band", None) in ("w", "w48") and s.code == "ldpc"}
+BANDS = tuple(os.environ.get("NNRX_BANDS", "w w48").split())  # (n10 and n4 from the teacher trained on them on)
+MODES = {k for k, s in SUBMODES.items() if getattr(s, "band", None) in BANDS and s.code == "ldpc"}
 
 
 def natural(r, y_audio) -> np.ndarray:

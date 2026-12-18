@@ -32,8 +32,8 @@ N_IN = 14
 FIELDS = ("y", "h", "kind", "x", "bits", "h_l", "mse_l", "var_l")
 
 
-def load(paths):
-    """Buckets {(mode, T): dict of stacked numpy arrays} from one or more nn_rx_data dirs, a file at a time (the
+def load(paths, genie=True):
+    """(genie False: without the true channel, a fifth less memory.) Buckets {(mode, T): dict of stacked numpy arrays} from one or more nn_rx_data dirs, a file at a time (the
     pickles are tens of GB; fields training doesn't use are dropped)."""
     parts = defaultdict(list)
     for p in paths:
@@ -45,7 +45,7 @@ def load(paths):
                 by[(r["draw"]["mode"], r["y"].shape[0])].append(r)
         del rs
         for k, group in by.items():
-            b = {f: np.stack([r[f] for r in group]) for f in FIELDS}
+            b = {f: np.stack([r[f] for r in group]) for f in FIELDS if genie or f != "h"}
             b["n0"] = np.array([r["n0"] for r in group], dtype=np.float32)
             b["clip"] = np.array([r["clip_ratio"] for r in group], dtype=np.float32)
             b["draw"] = [r["draw"] for r in group]
@@ -62,6 +62,8 @@ def load(paths):
 def to_dev(b, idx):
     t = {}
     for f in ("y", "h", "x", "h_l"):
+        if f not in b:  # (training: load(genie=False))
+            continue
         t[f] = torch.from_numpy(b[f][idx]).to(DEV)
     for f in ("mse_l", "var_l", "n0", "clip"):
         t[f] = torch.from_numpy(b[f][idx]).to(DEV).float()
@@ -198,7 +200,7 @@ def batches(data, bs, rng, shuffle=True):
 
 def train(a):
     torch.manual_seed(0)
-    data = load(a.data)
+    data = load(a.data, genie=False)
     val = load(a.val) if a.val else None
     net = Net(a.head, c=a.width, pilot_only=a.pilot_only, pos=not a.no_pos, robust=a.robust).to(DEV)
     if a.init:

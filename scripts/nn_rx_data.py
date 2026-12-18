@@ -54,6 +54,7 @@ class Draw:
     paths: int  # 2 Watterson equal power; 3 unequal three-path; 0 general_paths; 4 diffuse (out of distribution)
     tone_db: float = 0.0  # a steady carrier this far over the noise in 50 Hz (0: none)
     tones: bool = False  # random_tones: 1-3 carriers, steady or keyed (training breadth)
+    impair: bool = False  # impaired(): QRM, carriers, AGC, receiver filter, TX overdrive (training breadth)
     rays: str = ""  # an hfchannel.RAY_PRESETS name (four-ray), or "random" (random_four_ray); "" none
 
 
@@ -67,6 +68,7 @@ def random_draw_general(rng, modes) -> Draw:
                    "taps": "butter" if rng.random() < 0.3 else "gaussian", "rays": "random" if four else ""})
 
 
+LEAN = False  # --lean
 MAX_SECS = 0.0  # --max-secs: codeword counts log-uniform up to bursts this long (0: 1-4 codewords)
 
 
@@ -160,7 +162,40 @@ def random_tones(y, d: Draw, seed: int, s_power: float) -> np.ndarray:
     return y
 
 
+def overdrive(x, rng) -> np.ndarray:
+    """A transmitter driven past linear: tanh at 1-3x the burst's peak, the peak kept."""
+    k = rng.uniform(1.0, 3.0) / np.max(np.abs(x))
+    return np.tanh(k * x) * np.max(np.abs(x)) / np.tanh(k * np.max(np.abs(x)))
+
+
+def impaired(x, d: Draw, seed: int) -> np.ndarray:
+    """channel() with what a station's receiver adds, each drawn on its own: TX overdrive 15%; the outcome model's
+    QRM and impulse mix (interference.draw) 50%; random_tones 25%; a receiver filter 100-350 to 2350-2900 Hz 40%; an
+    AGC by agc.draw (its 20% without one)."""
+    from scipy import signal as sps
+
+    from data2g import agc as AGC
+    from data2g import interference as INTF
+
+    rng = np.random.default_rng([seed, 9])
+    if rng.random() < 0.15:
+        x = overdrive(x, rng)
+    s_power = hfchannel.active_power(x.astype(np.float64))
+    y = _channel(x, d, seed, True)
+    sigma = float(np.sqrt(s_power * (hfchannel.FS / 2) / hfchannel.SNR_REF_BW_HZ / 10 ** (d.snr / 10)))
+    if rng.random() < 0.5:
+        y = y + INTF.Interference(INTF.draw(rng), seed, 60.0).render(float(rng.uniform(0, 30)), len(y), sigma)
+    if rng.random() < 0.25:
+        y = random_tones(y, d, seed, s_power)
+    if rng.random() < 0.4:
+        taps = sps.firwin(161, (rng.uniform(100, 350), rng.uniform(2350, 2900)), pass_zero=False, fs=hfchannel.FS)
+        y = np.convolve(y, taps, mode="same")
+    return AGC.apply(AGC.draw(rng), y, sigma**2)
+
+
 def channel(x, d: Draw, seed: int, noise: bool) -> np.ndarray:
+    if noise and d.impair:
+        return impaired(x, d, seed)
     y = _channel(x, d, seed, noise)
     if noise and d.tones:
         y = random_tones(y, d, seed, hfchannel.active_power(x.astype(np.float64)))
@@ -231,10 +266,12 @@ def burst(d: Draw, seed: int):
             + (n_air * SYMS_PER_FRAME + 1) * NSYM + LEADOUT_SAMPLES)
     lead = len(xm) - body  # modulate's universal front, ahead of the burst
     x = np.concatenate([np.zeros(PAD), xm, np.zeros(PAD)])
+    audio = channel(x, d, seed, True)
     try:
-        r = modem.receive(channel(x, d, seed, True), bands=[spec.sync_band])
+        r = modem.receive(audio, bands=[spec.sync_band])
     except modem.SyncError:
         return spec, sent, x, lead, None
+    r["_audio"] = audio
     if r["spec"].name != spec.name or r["n_cw"] != d.n_cw:
         return spec, sent, x, lead, None
     return spec, sent, x, lead, r
@@ -250,9 +287,12 @@ def one(args) -> dict | None:
         return dict(draw=asdict(d), seed=seed, sync_fail=True)
     kc, n_f = r["kc"], len(r["raw"])
     assert n_air == len(r["hp"]) - 1
-    y = natural(r, channel(x, d, seed, True))
-    y_clean = natural(r, channel(x, d, seed, False))
-    ht = natural(r, channel(pilot_twin(len(x), n_air, spec, lead), d, seed, False)) / b.pilot
+    y = natural(r, r["_audio"])
+    if LEAN:  # training reads no genie: a stand-in, and 2 of the 4 channel passes saved
+        y_clean = ht = np.ones_like(y)
+    else:
+        y_clean = natural(r, channel(x, d, seed, False))
+        ht = natural(r, channel(pilot_twin(len(x), n_air, spec, lead), d, seed, False)) / b.pilot
 
     T = n_air * SYMS_PER_FRAME + 1
     kind = np.zeros((T, nc), dtype=np.int8)
@@ -318,9 +358,9 @@ def one(args) -> dict | None:
                 replay_err=check)
 
 
-def _init(max_secs):
-    global MAX_SECS
-    MAX_SECS = max_secs
+def _init(max_secs, lean=False):
+    global MAX_SECS, LEAN
+    MAX_SECS, LEAN = max_secs, lean
 
 
 def main():
@@ -337,6 +377,7 @@ def main():
     ap.add_argument("--n-cw", type=int, default=4)
     ap.add_argument("--general", action="store_true", help="random draws from random_draw_general")
     ap.add_argument("--tone-db", type=float, default=0.0)
+    ap.add_argument("--impair", action="store_true", help="impaired() on every burst")
     ap.add_argument("--tones", action="store_true", help="random_tones on every random draw")
     ap.add_argument("--max-secs", type=float, default=0.0)
     ap.add_argument("--mix", action="store_true", help="half random_draw, half random_draw_general")
@@ -344,8 +385,9 @@ def main():
     a = ap.parse_args()
     global MAX_SECS
     MAX_SECS = a.max_secs
-    if a.modes == ["all"]:
-        a.modes = [k for k, sp in SUBMODES.items() if getattr(sp, "band", None) in ("w", "w48") and sp.code == "ldpc"]
+    if a.modes in (["all"], ["narrow"]):  # every LDPC data mode of w and w48, or of n10 and n4
+        want = ("w", "w48") if a.modes == ["all"] else ("n10", "n4")
+        a.modes = [k for k, sp in SUBMODES.items() if getattr(sp, "band", None) in want and sp.code == "ldpc"]
     jobs = []
     for i in range(a.bursts):
         seed = a.seed0 + i
@@ -353,6 +395,8 @@ def main():
         if a.fixed is None:
             gen = a.general or (a.mix and rng.random() < 0.5)
             d = (random_draw_general if gen else random_draw)(rng, a.modes)
+            if a.impair:
+                d = Draw(**{**asdict(d), "impair": True})
             if a.tones:
                 d = Draw(**{**asdict(d), "tones": True})
         else:
@@ -365,12 +409,12 @@ def main():
             d = Draw(mode=a.modes[i % len(a.modes)], n_cw=a.n_cw, snr=a.snr[(i // len(a.modes)) % len(a.snr)],
                      doppler=p.doppler_hz if p else 0.0, delay=p.delay_ms if p else 0.0,
                      cfo=float(rng.uniform(-60, 60)), ppm=float(rng.uniform(-30, 30)), taps=a.taps, paths=a.paths,
-                     tone_db=a.tone_db, rays=a.fixed if a.fixed in hfchannel.RAY_PRESETS else "")
+                     tone_db=a.tone_db, impair=a.impair, rays=a.fixed if a.fixed in hfchannel.RAY_PRESETS else "")
         jobs.append((d, seed * 2))  # channel uses seed and seed + 1
     from multiprocessing import Pool
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    with Pool(a.workers, initializer=_init, initargs=(a.max_secs,)) as pool:
+    with Pool(a.workers, initializer=_init, initargs=(a.max_secs, a.lean)) as pool:
         res = pool.map(one, jobs, chunksize=4)
     if a.lean:
         for r in res:
