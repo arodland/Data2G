@@ -168,8 +168,11 @@ void WebUi::poll() {
     if (auto c = s.take_constellation()) {
         QJsonArray weights;
         for (const float w : c->weights) weights.append(std::round(w * 100.0) / 100.0);
+        QJsonArray failed;
+        for (const auto f : c->failed) failed.append(int(f));
         constellation_.push(QJsonObject{{"mode", qs(c->mode)}, {"tones", c->tones}, {"live", c->live}, {"lost", c->lost},
-                                        {"symbols", points(c->symbols)}, {"weights", weights}, {"points", points(c->points)}});
+                                        {"symbols", points(c->symbols)}, {"weights", weights},
+                                        {"failed", failed}, {"n_failed", c->n_failed}, {"n_cw", c->n_cw}, {"points", points(c->points)}});
     }
     for (const auto& b : s.take_bursts()) {
         const QString result = b.lost           ? QStringLiteral("Lost")

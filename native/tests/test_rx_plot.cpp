@@ -4,6 +4,8 @@
 #include <cmath>
 #include <complex>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <random>
 #include <string>
 #include <utility>
@@ -15,6 +17,7 @@
 #include "arq/phy.hpp"
 #include "check.hpp"
 #include "generated/config.hpp"
+#include "modem/modem.hpp"
 #include "receiver/receiver.hpp"
 
 using namespace data2g;
@@ -96,6 +99,56 @@ void test_weights() {
     if (n[0] && n[1]) check::is_true(err[0] / double(n[0]) > 3 * err[1] / double(n[1]), "the faded ones scatter more");
 }
 
+// Two codewords, the second's cells overwritten with noise: its symbols marked, the first's not.
+void test_failed() {
+    check::current_step = "constellation: failed codewords";
+    const auto& m = arq::mode_at("w48-qpsk-r1/2");
+    arq::TxBurst b;
+    b.submode = m.name;
+    const auto n = static_cast<std::size_t>(arq::payload_bytes(m));
+    b.slots.push_back({{7, 0, 0}, 0, arq::Bytes(n, 0x55)});
+    b.slots.push_back({{7, 0, 1}, 0, arq::Bytes(n, 0xa3)});
+    std::vector<double> y(config::FS / 2, 0.0);
+    const auto x = arq::tx_audio(b);
+    y.insert(y.end(), x.begin(), x.end());
+    y.insert(y.end(), config::FS / 2, 0.0);
+    auto rx = receiver::receive_any(y, config::FS);
+    check::is_true(rx.has_value(), "the OFDM burst received");
+    if (!rx) return;
+    auto heard = arq::heard_of(std::move(*rx));
+    const auto read = [&](int key1) {  // each slot's decode, then its plot
+        arq::ModemRx r(heard);
+        r.decode(0, {7, 0, 0}, 0, nullptr);
+        r.decode(1, {key1, 0, 1}, 0, nullptr);
+        return app::rx_constellation(r);
+    };
+    check::is_true(!read(7), "all decoded: nothing to mark");
+
+    auto bad = std::make_shared<modem::Received>(*heard.ofdm);
+    const auto cells = modem::slot_cells(*bad, 1);
+    std::mt19937 rng(1);
+    std::normal_distribution<double> noise;
+    for (const std::size_t j : cells) {
+        const std::size_t row = j / bad->raw.cols, frame = row / config::DATA_SYMS_PER_FRAME;
+        bad->raw[frame * config::SYMS_PER_FRAME + 1 + row % config::DATA_SYMS_PER_FRAME][j % bad->raw.cols] = {noise(rng), noise(rng)};
+    }
+    heard.ofdm = bad;
+    const auto plot = read(7);
+    check::is_true(plot.has_value(), "one failed: marked");
+    if (!plot) return;
+    check::equal(plot->n_failed, 1, "one failed");
+    check::equal(plot->n_cw, 2, "of two");
+    check::equal(plot->failed.size(), plot->symbols.size(), "a mark per symbol");
+    check::equal(plot->symbols.size(), bad->est.h.data.size(), "every symbol plotted, so the marks are the cells");
+    std::vector<std::uint8_t> want(plot->failed.size(), 0);
+    for (const std::size_t j : cells) want.at(j) = 1;
+    check::is_true(plot->failed == want, "the second codeword's symbols, and only those");
+
+    arq::ModemRx other(heard);
+    other.decode(0, {8, 0, 0}, 0, nullptr);
+    check::is_true(!app::rx_constellation(other), "none of it ours: not marked");
+}
+
 void test_visible() {
     check::current_step = "constellation: visible";
     app::RxConstellation c;
@@ -112,6 +165,7 @@ void test_visible() {
 int main() {
     test_cpm();
     test_weights();
+    test_failed();
     test_visible();
     return check::report("rx_plot");
 }

@@ -286,7 +286,7 @@ use the same values in all three.
 
 | Name | Meaning | On dark | On light |
 |---|---|---|---|
-| busy | The BUSY lamp, levels near the top | `#e6a01e` | `#e6a01e` |
+| busy | The BUSY lamp, levels near the top, a failed codeword's symbols on the constellation | `#e6a01e` | `#e6a01e` |
 | busy text | Amber as text or an outline ("Incomplete data", an unsaved setting) | `#e6a01e` | `#8f5f00` |
 | tx | The TX lamp, CLIP | `#f03c3c` | `#f03c3c` |
 | own | Our own transmissions in the monitor | `#f0a040` | `#9a5200` |

@@ -254,7 +254,7 @@ test("unsaved settings survive a tab change, and aren't lost without a question"
 test("constellation: a faded symbol's dot is dimmer than a strong one's, and still shows", async () => {
   const page = await open();
   const [strong, faded] = await page.evaluate(() => {
-    plot = { mode: "test", tones: false, live: false, lost: false, points: [1, 1], symbols: [-0.5, -0.5, 0.5, -0.5], weights: [1, 0] };
+    plot = { mode: "test", tones: false, live: false, lost: false, points: [1, 1], symbols: [-0.5, -0.5, 0.5, -0.5], weights: [1, 0], failed: [], n_failed: 0, n_cw: 0 };
     drawCons();
     const w = cons.width, mid = w / 2, data = cx.getImageData(0, 0, w, w).data, max = [0, 0];
     for (let y = Math.ceil(mid) + 4; y < w; y++)  // the greenest pixel in each lower quadrant, off the axes
@@ -263,6 +263,26 @@ test("constellation: a faded symbol's dot is dimmer than a strong one's, and sti
     return max;
   });
   assert.ok(faded > 10 && strong > 2 * faded, `strong ${strong}, faded ${faded}`);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("constellation: a failed codeword's symbols are amber, and counted in words", async () => {
+  const page = await open();
+  const [failed, decoded] = await page.evaluate(() => {
+    plot = { mode: "test", tones: false, live: false, lost: false, points: [1, 1], symbols: [-0.5, -0.5, 0.5, -0.5], weights: [1, 1],
+             failed: [1, 0], n_failed: 2, n_cw: 6 };
+    drawCons();
+    const w = cons.width, mid = w / 2, data = cx.getImageData(0, 0, w, w).data, max = [-255, -255];
+    for (let y = Math.ceil(mid) + 4; y < w; y++)  // the most red over green in each lower quadrant, off the axes
+      for (let x = 0; x < w; x++) {
+        const i = 4 * (y * w + x);
+        if (Math.abs(x - mid) > 4) max[+(x > mid)] = Math.max(max[+(x > mid)], data[i] - data[i + 1]);
+      }
+    return max;
+  });
+  assert.ok(failed > 30 && decoded <= 0, `failed ${failed}, decoded ${decoded}`);
+  assert.match(await text(page, "cons-desc"), /4 of 6 codewords decoded/);
   assert.deepEqual(page.errors, []);
   await page.close();
 });

@@ -993,6 +993,23 @@ void test_constellation_plot() {
             g = std::max(g, shot.pixelColor(x, y).green());
         }
     check::is_true(right > 10 && left > 2 * right, "the faded dot dimmer, but visible");
+    // a failed codeword's symbol is amber (more red than green), one that decoded isn't; the count is in words too
+    rc.weights = {1.0f, 1.0f};
+    rc.failed = {1, 0};
+    rc.n_failed = 2;
+    rc.n_cw = 6;
+    c->set(rc);
+    const QImage marked = c->grab().toImage();
+    int red[2] = {0, 0};  // the most red over green in each lower quadrant, off the axes and the crosses
+    for (int y = marked.width() / 2 + 3; y < marked.width(); ++y)
+        for (int x = 0; x < marked.width(); ++x)
+            if (std::abs(x - marked.width() / 2) >= 3) {
+                const QColor q = marked.pixelColor(x, y);
+                int& r = red[x > marked.width() / 2];
+                r = std::max(r, q.red() - q.green());
+            }
+    check::is_true(red[0] > 30 && red[1] <= 0, "the failed codeword's dot amber, the other green");
+    check::is_true(c->accessibleDescription().contains(QStringLiteral("4 of 6 codewords decoded")), "its description counts them");
 }
 
 // The burst log stays pinned to the top (newest) by default even when a
