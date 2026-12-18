@@ -86,6 +86,10 @@ def apply(r, y):
     """r with its estimate from the net (in place of the LMMSE's); r unchanged if not a w/w48 LDPC burst."""
     if r is None or r.get("family") == "cpm" or r["spec"].name not in MODES or "sc" not in r:
         return r
+    if os.environ.get("NNRX_TONE_GUARD") == "1" and np.ptp(r["est"]["n0_k"]) > 0:
+        # a steady tone flagged (per-carrier noise): unseen in training, awgn 10 dB with two +25 dB carriers
+        # delivered 28% less with the net. Off by default: it also fires on 48 of 75 clean mpp bursts
+        return r
     import torch
 
     from scripts import nn_rx_train as T
