@@ -111,12 +111,19 @@ def apply(r, y):
     out = dict(r)
     out.pop("_soft", None)
     out["est"] = dict(r["est"], h=hs, mse=mse)
-    if os.environ.get("NNRX_MEASURE", "lmmse") == "lmmse":
-        # the net's soft bits only: phy.measure and data_mer keep reading the LMMSE estimate the gear shifter is
-        # calibrated to. With the net's h and mse there, awgn 10 dB with two +25 dB carriers decoded every
-        # codeword but ran at 16qam-r1/3 for 16qam-r1/2 (-28% delivered)
-        return dict(r, _soft=modem.burst_soft(out))
-    return out
+    # What the gear shifter measures (phy.measure, data_mer), NNRX_MEASURE; the decoder gets the net's soft bits
+    # in all four. Two +25 dB carriers on awgn 10 dB: every codeword decoded with "net", but the shifter, calibrated
+    # to the LMMSE's estimate, ran a rate lower (-28% delivered); "lmmse" fixes that and gives up most of the gain
+    # on 10 Hz fading, where the shifter must see the better estimate to use it (lowlat-d 20 dB +18% for +83%).
+    #   guard (default): "lmmse" on a burst with a tone flagged (per-carrier noise), else "min"
+    #   min: the net's channel, no cell's error over the LMMSE's
+    how = os.environ.get("NNRX_MEASURE", "guard")
+    if how == "net":
+        return out
+    soft = modem.burst_soft(out)
+    if how == "lmmse" or (how == "guard" and np.ptp(r["est"]["n0_k"]) > 0):
+        return dict(r, _soft=soft)
+    return dict(r, _soft=soft, est=dict(out["est"], mse=np.minimum(mse, r["est"]["mse"])))
 
 
 def wrap(receive_any):

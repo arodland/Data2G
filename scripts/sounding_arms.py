@@ -45,7 +45,8 @@ def bmi_of(r, tx) -> float | None:
     if r["n_cw"] != len(tx.slots):
         return None
     bits = np.stack([codes.encode(spec, s.payload, 0, phy.mask_value(s.mask_id), index=i) for i, s in enumerate(tx.slots)])
-    return float(bmi(np.asarray(modem.burst_soft(r)).reshape(-1), bits.reshape(-1)))
+    soft = r["_soft"] if "_soft" in r else modem.burst_soft(r)  # (the net's: nn_rx_hook)
+    return float(bmi(np.asarray(soft).reshape(-1), bits.reshape(-1)))
 
 
 def one(job):
