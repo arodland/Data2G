@@ -174,7 +174,33 @@ keeps 83% at 2400 Hz and 63% under the 500 Hz cap, 48 ch x 10 82% and 68%. The g
 hilat-m 10 dB is most of the gap (today 40 bps, teacher 162, students 93 and 99). mpd 10 dB is -0.8 ± 0.4% and
 -0.6 ± 0.5%, the teacher +1.5 ± 0.7%.
 
-The same two nets pass the phase 1 gate on single bursts: on 20 decode sets no mode is over 1% of codewords or 0.2 dB
+**After 300,000 more steps, the same 24 seeds.** Share of the teacher's gain, with 90% intervals (bootstrap over seeds):
+
+| student | 2400 Hz | 500 Hz cap |
+|---|---|---|
+| 48 ch x 6, 200,000 steps | 83% (78-88) | 63% (57-69) |
+| 48 ch x 6, 500,000 steps | 78% (74-83) | 73% (68-78) |
+| 48 ch x 10, 200,000 steps | 82% (78-87) | 68% (63-72) |
+| 48 ch x 10, 500,000 steps | 83% (79-88) | 72% (67-77) |
+
+None keeps 80% under the cap, so the two-net fallback applies. 48 ch x 10 is not measurably better than 48 ch x 6,
+which needs no int8. mpd 10 dB is level with today for the 500,000-step nets (0.0 ± 0.5%, -0.3 ± 0.6%). Training
+longer has little left to give: 1-5 points of burst BMI share for the last 300,000 steps.
+
+The 500,000-step nets pass the phase 1 gate on single bursts: 33,892 codewords for 48 ch x 6 and 34,089 for 48 ch x 10
+without DD, against 30,887 today, no mode worse. On air (OE1EKG) 1182 and 1184 against 1173.
+
+**Proposed for phase 3:** 48 ch x 6 at 500,000 steps for the Pi, the teacher for faster machines.
+
+| net | file (in the study's ignored `runs/nnrx/`) | SHA-256, first 16 |
+|---|---|---|
+| 48 ch x 6 on 2 x 2 cells | `k16_p22-f48x6-soft.pt` | `40abe802228d68d8` |
+| the teacher | `t2.pt` | `1fca9d637394415f` |
+
+Recipe: teacher `t2`; data imp0-3, trainL0-1, impn; `nn_rx_distill --crop 64 --kinds fadeest --steps 200000`, then
+`--init` from it with `--kinds soft --lr 1e-3 --steps 300000`.
+
+The two 200,000-step nets pass the phase 1 gate on single bursts: on 20 decode sets no mode is over 1% of codewords or 0.2 dB
 at the 90% point behind LMMSE + DD. Totals without DD: 30,887 today (with DD), 33,735 for 48 ch x 6, 33,952 for
 48 ch x 10, 35,268 for the teacher. DD after them adds 0.4-0.5%. On air (OE1EKG): 1182 and 1184 codewords against 1173;
 the teacher 1185.
