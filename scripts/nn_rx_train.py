@@ -173,15 +173,16 @@ class Student(nn.Module):
     reach (the burst's spread, delays and noise): "" not at all; "gn" group norms, as Net; "pool" the whole burst's
     mean features, "win" their mean over WIN rows either side and every carrier (fixed reach: a part of a burst gives
     the same result), added back through a layer before the first and the middle block. `dil`: each block's first
-    layer spread by DIL, so six blocks of 3x3 see the whole band (27 carriers either side; 13 without)."""
+    layer spread by DIL, so six blocks of 3x3 see the whole band (27 carriers either side; 13 without).
+    `patch`: (rows, carriers) folded into the channels, so 2 x 2 gives twice the channels for the same arithmetic."""
 
     WIN = 24  # rows: 4 frames
     DIL = ((1, 1), (1, 4), (2, 8), (1, 2), (4, 4), (1, 1))  # (rows, carriers), cycled over the blocks
 
-    def __init__(self, c, blocks, sep=0, ctx="", dil=False, soft=False):
+    def __init__(self, c, blocks, sep=0, ctx="", dil=False, soft=False, patch=(1, 1)):
         super().__init__()
         self.head, self.pilot_only, self.pos, self.robust = "ce", False, False, True
-        self.shape, self.ctx = (c, blocks, sep, ctx, dil, soft), ctx
+        self.shape, self.ctx = (c, blocks, sep, ctx, dil, soft, patch), ctx
         self.soft = soft  # takes soft_features too
         self.n = nn.ModuleList(nn.GroupNorm(8, c) for _ in range(2 * blocks)) if ctx == "gn" else None
         self.p = nn.ModuleDict({str(i): nn.Sequential(nn.Conv2d(c, c, 1), nn.ReLU(), nn.Conv2d(c, c, 1))
@@ -191,28 +192,35 @@ class Student(nn.Module):
             k = sep or 3
             m = Conv(c, c, k, padding=(k // 2 * d[0], k // 2 * d[1]), dilation=d, groups=c if sep else 1)
             return nn.Sequential(m, nn.Conv2d(c, c, 1)) if sep else m
-        self.inp = nn.Conv2d(N_IN - 2 + 4 * soft, c, 3, padding=1)
+        self.patch, n_p = patch, patch[0] * patch[1]
+        self.win = self.WIN // patch[0]
+        self.inp = nn.Conv2d((N_IN - 2 + 4 * soft) * n_p, c, 3, padding=1)
         self.a = nn.ModuleList(conv(self.DIL[i % len(self.DIL)] if dil else (1, 1)) for i in range(blocks))
         self.b = nn.ModuleList(conv() for _ in range(blocks))
-        self.out = nn.Conv2d(c, 3, 1)
+        self.out = nn.Conv2d(c, 3 * n_p, 1)
         for m in [*self.b, self.out]:
             last = m[-1] if sep and m is not self.out else m
             nn.init.zeros_(last.weight)
             nn.init.zeros_(last.bias)
 
     def forward(self, x):
+        (pr, pk), (n, _, rows, cols) = self.patch, x.shape
+        x = F.pad(x, (0, -cols % pk, 0, -rows % pr))
+        r, k = x.shape[2] // pr, x.shape[3] // pk
+        x = x.view(n, -1, r, pr, k, pk).permute(0, 1, 3, 5, 2, 4).reshape(n, -1, r, k)
         x = self.inp(x)
         for i, (a, b) in enumerate(zip(self.a, self.b)):
             if str(i) in self.p:
                 m = x.mean(3, keepdim=True)
                 m = m.mean(2, keepdim=True) if self.ctx == "pool" else F.avg_pool2d(
-                    m, (2 * self.WIN + 1, 1), 1, (self.WIN, 0), count_include_pad=False)
+                    m, (2 * self.win + 1, 1), 1, (self.win, 0), count_include_pad=False)
                 x = x + self.p[str(i)](m)
             if self.n is None:
                 x = x + b(F.relu(a(F.relu(x))))
             else:
                 x = x + b(F.relu(self.n[2 * i + 1](a(F.relu(self.n[2 * i](x))))))
-        return self.out(x)
+        x = self.out(x).view(n, 3, pr, pk, r, k).permute(0, 1, 4, 2, 5, 3).reshape(n, 3, r * pr, k * pk)
+        return x[:, :, :rows, :cols]
 
 
 _PTS = {}

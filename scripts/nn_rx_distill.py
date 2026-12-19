@@ -22,7 +22,9 @@ SIZES = {"f32x10": (32, 10, 0), "f32x6": (32, 6, 0), "f24x6": (24, 6, 0), "f16x6
          **{f"{n}-s": (*v, True) for n, v in {
              "f16x6-win-d": (16, 6, 0, "win", True), "f24x6-win-d": (24, 6, 0, "win", True),
              "f24x6-gn-d": (24, 6, 0, "gn", True), "s32x6-win-d": (32, 6, 5, "win", True),
-             "f64x10-gn": (64, 10, 0, "gn", False)}.items()}}  # (the last: the teacher's own shape, to judge the schedule by)
+             "f64x10-gn": (64, 10, 0, "gn", False)}.items()},
+         **{f"p{r}{k}-f{c}x{n}": (c, n, 0, "win", True, True, (r, k))
+            for r, k, c, n in ((2, 2, 48, 6), (2, 2, 32, 6), (1, 2, 32, 6), (2, 2, 40, 8))}}  # (the last: the teacher's own shape, to judge the schedule by)
 W_SOFT = 0.5  # the teacher's bits' share of the bit loss
 # The weight of matching the teacher's h and variance, by kind of student ("scratch": no teacher at all)
 W_EST = {"distil": 0.05, "est": 1.0, "est10": 10.0}
