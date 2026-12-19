@@ -115,12 +115,15 @@ def apply(r, y):
     # to the LMMSE's estimate, ran a rate lower (-28% delivered); "lmmse" fixes that and gives up most of the gain
     # on 10 Hz fading, where the shifter must see the better estimate to use it (lowlat-d 20 dB +18% for +83%).
     #   guard (default): "lmmse" on a burst with a tone flagged (per-carrier noise), else "min"
-    #   min: the net's channel, no cell's error over the LMMSE's
+    #   min: the net's channel, no cell's error over the LMMSE's (the lower of two noisy errors reads high: a small
+    #     student delivered 1.5% less on mpd 10 dB, 24 seeds, level with "lmmse" or "net")
+    #   gnet: "lmmse" on a burst with a tone flagged, else "net"
     how = os.environ.get("NNRX_MEASURE", "guard")
-    if how == "net":
+    tone = np.ptp(r["est"]["n0_k"]) > 0
+    if how == "net" or (how == "gnet" and not tone):
         return out
     soft = modem.burst_soft(out)
-    if how == "lmmse" or (how == "guard" and np.ptp(r["est"]["n0_k"]) > 0):
+    if how in ("lmmse", "gnet") or (how == "guard" and tone):
         return dict(r, _soft=soft)
     return dict(r, _soft=soft, est=dict(out["est"], mse=np.minimum(mse, r["est"]["mse"])))
 
