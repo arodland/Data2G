@@ -174,6 +174,8 @@ between them by machine.
 - Burst BMI share tracks session share, so short runs can rank students.
 - A second small net starting from the first one's estimate adds nothing: two passes of 48 ch x 6 on 2 x 2 cells
   score 62 / 39 / 19%.
+- The teacher's help is worth a lot: without it the 48 ch x 6 net keeps 40 / 11 / 9% after 12,000 steps. Fading its
+  terms out between 20% and 60% of the run changes nothing at that length (within 3 points, the run-to-run noise).
 - The local average does as well as burst-wide normalization, and works on a part of a burst.
 - The hand-written kernel runs either at full speed or about 1.5x slower for a whole launch on the CM4. Cause not
   found.
