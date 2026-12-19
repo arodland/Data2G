@@ -12,7 +12,7 @@ def substitutions(native):
 
     import numpy as np
 
-    from data2g import host, modem
+    from data2g import host, modem, neural
     from data2g.arq import engine as E
     from data2g.arq import phy as PHY
 
@@ -52,7 +52,7 @@ def substitutions(native):
 
         def __new__(cls, call, policy=None, ptt_delay_s=0.1, record_dir=None, seed=None, min_header_score=0.0,
                     kiss=None, stats_interval_s=60.0):
-            if kiss is not None and not isinstance(kiss, KL):
+            if (kiss is not None and not isinstance(kiss, KL)) or neural.DEFAULT != "off":  # (C++ has no nets yet)
                 return PyEngine(call, policy, ptt_delay_s, record_dir, seed, min_header_score, kiss, stats_interval_s)
             return super().__new__(cls)
 
@@ -90,6 +90,16 @@ def substitutions(native):
         cw_id = property(lambda s: s._n.cw_id, lambda s, v: setattr(s._n, "cw_id", v))
         pending = property(lambda s: s._n.pending, lambda s, v: setattr(s._n, "pending", v))
         hand_round = property(lambda s: s._n.hand_round, lambda s, v: setattr(s._n, "hand_round", v))
+
+        @property
+        def channel_estimator(self):
+            return "off"
+
+        @channel_estimator.setter
+        def channel_estimator(self, v):
+            if v != "off":
+                raise ValueError(f"channel_estimator {v!r}: the C++ engine has no nets yet")
+
         cw_wpm = property(lambda s: s._n.cw_wpm, lambda s, v: setattr(s._n, "cw_wpm", v))
         sense = property(lambda s: s._n.sense, lambda s, v: setattr(s._n, "sense", bool(v)))
 

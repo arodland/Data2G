@@ -17,6 +17,7 @@ it, then `--check`, after changing one).
 | `clip_constants.json` | `scripts/clip_constants.py --write`, `scripts/pick_ace.py --json` | `config.clip_consts` | `modem.hpp` |
 | `outcome_predictor.npz` | `scripts/train_outcome.py` (data: `scripts/outcome_data.py`) | `arq/predictor.py`, `arq/policy.py` | `predictor.cpp` |
 | `outcome_predictor_gate.npz` | `scripts/train_outcome.py` (`runs/n10f_round.sh`'s n10qf) | `arq/predictor.GATE_MODEL` | `predictor.cpp` |
+| `neural_lite.npz`, `neural_full.npz` | `scripts/nn_rx_distill.py`, `scripts/nn_rx_train.py` (branch `nn-rx-study`; recipe and checksums in `docs/neural-estimator-plan.md`), stored at half precision | `neural.weights` | none yet |
 | `capacity_tables.npz` | `scripts/rx_audit.py` | `arq/predictor.py` | `predictor.cpp` |
 | `mode_thresholds.json` | `scripts/ladder_study.py` results (`runs/ladder_dd_*.csv`) | `arq/policy.MODE_THRESHOLDS` | `predictor.cpp` |
 | `link_abstraction.json` | `scripts/link_abstraction.py --write` | `arq/predictor.abstraction` (`scripts/linksim.py`) | none |

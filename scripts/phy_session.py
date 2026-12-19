@@ -332,6 +332,7 @@ class RealPhy:
         self.sessions = {}
         self.tx_end = {}
         self.slots = {0: ReplySlot(), 1: ReplySlot()}
+        self.estimators = (neural.DEFAULT, neural.DEFAULT)  # each station's neural.SETTINGS
 
     def listen(self, burst, t0: float, end: float) -> int:
         """-> the station that hears `burst` (direction 0 is station 0's: 1
@@ -360,7 +361,7 @@ class RealPhy:
             s = self.sessions.get(rx) if rx is not None and front.ENABLED else None
             kw = dict(band_search=s.band_search()) if s is not None else {}
             r = receive_any(y, lead=int(PAD_S * FS) + FS // 2, **kw)
-            r = neural.refine(r, y, neural.DEFAULT)  # (DATA2G_CHANNEL_ESTIMATOR)
+            r = neural.refine(r, y, self.estimators[rx or 0])
         except modem.SyncError:  # ponytail: an OFDM header read past the audio
             r = None
         if r is None and rx is not None:
