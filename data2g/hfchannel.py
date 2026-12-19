@@ -179,20 +179,30 @@ _TAPS = {"gaussian": _gaussian_taps, "butter": _butter_taps}
 
 
 def fading(
-    x: np.ndarray, preset: str | FadingPreset, seed: int = 0, taps: str = "gaussian"
+    x: np.ndarray, preset: str | FadingPreset, seed: int = 0, taps: str = "gaussian", window_s: float = 0.0
 ) -> np.ndarray:
     """Two independent equal-power Rayleigh paths (Watterson model).
-    `taps="butter"` reproduces SSTVAE's harsher simulator."""
+    `taps="butter"` reproduces SSTVAE's harsher simulator.
+
+    window_s: draw the taps over at least this long, then use their start. The
+    taps at time t then depend only on the seed and t, not on len(x): without
+    it a burst 0.32 s longer (the universal front) redrew the whole fade, so a
+    seeded study was not paired across a change of burst length (n10 MPG 10%
+    points moved 2.75 dB, scripts/ladder_study.py). It also keeps a short
+    burst's fade from being periodic over the burst (the shaping is circular)."""
     if isinstance(preset, str) and preset in RAY_PRESETS:
         preset = RAY_PRESETS[preset]
     if isinstance(preset, RayPreset):
+        if window_s:
+            raise ValueError("window_s: not for ray presets")
         return rays_fading(x, preset, seed, taps)
     p = FADING_PRESETS[preset] if isinstance(preset, str) else preset
     rng = np.random.default_rng(seed)
     z = _analytic(x)
     delay = int(round(p.delay_ms * 1e-3 * FS))
-    g1 = _TAPS[taps](len(z), p.doppler_hz, rng)
-    g2 = _TAPS[taps](len(z), p.doppler_hz, rng)
+    n = max(len(z), int(window_s * FS))
+    g1 = _TAPS[taps](n, p.doppler_hz, rng)[: len(z)]
+    g2 = _TAPS[taps](n, p.doppler_hz, rng)[: len(z)]
     z2 = np.concatenate([np.zeros(delay, dtype=complex), z[: len(z) - delay]])
     return np.real((z * g1 + z2 * g2) / np.sqrt(2))
 
@@ -247,7 +257,9 @@ def apply_channel(
     spans: list[tuple[float, float]] | None = None,
     seed: int = 0,
     taps: str = "gaussian",
+    fading_window_s: float = 0.0,
 ) -> np.ndarray:
+    """fading_window_s: fading()'s window_s."""
     y = x.astype(np.float64)
     # SNR is against the transmitted power, i.e. the average received
     # power (the taps are unit power in expectation), not this burst's:
@@ -258,7 +270,7 @@ def apply_channel(
     if freq_offset_hz:
         y = freq_shift(y, freq_offset_hz)
     if fading_preset:
-        y = fading(y, fading_preset, seed=seed, taps=taps)
+        y = fading(y, fading_preset, seed=seed, taps=taps, window_s=fading_window_s)
     if spans:
         y = zero_spans(y, spans)
     if snr_db is not None:
