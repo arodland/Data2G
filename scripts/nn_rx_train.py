@@ -223,6 +223,20 @@ class Student(nn.Module):
         return x[:, :, :rows, :cols]
 
 
+class TwoPass(nn.Module):
+    """Two Students in turn: the second starts from the first's estimate in place of the LMMSE's, so from better
+    guesses at the symbols (10 Hz fading, where the LMMSE's are poor)."""
+
+    def __init__(self, first, second):
+        super().__init__()
+        self.head, self.shape = "ce", ("two", first, second)
+        self.first, self.second = Student(*first), Student(*second)
+
+
+def student(*shape):
+    return TwoPass(*shape[1:]) if shape[0] == "two" else Student(*shape)
+
+
 _PTS = {}
 
 
@@ -250,6 +264,23 @@ def inputs(net, t, mode):
     return (torch.cat([f, soft_features(t, s, mode)], 1) if getattr(net, "soft", False) else f), s
 
 
+def estimate(net, t, mode, passes=None):
+    """A "ce" net's (h, variance, scale s), the first two in the burst's scaled units (h / s, variance / s^2 are the
+    receiver's). `passes`, a list: gets each pass's (h, variance)."""
+    if isinstance(net, TwoPass):
+        h, v, s = estimate(net.first, t, mode, passes)
+        z = s * s
+        t = dict(t, h_l=(h / s).detach(), var_l=(v / z).detach(), mse_l=torch.zeros_like(v))
+        net = net.second
+    f, s = inputs(net, t, mode)
+    o = net(f)
+    h = t["h_l"] * s + torch.complex(o[:, 0], o[:, 1])
+    v = ((t["var_l"] + t["mse_l"]) * s**2 * torch.exp(o[:, 2].clamp(-8, 8))).clamp_min(1e-9)
+    if passes is not None:
+        passes.append((h, v))
+    return h, v, s
+
+
 def run(net, t, mode, arm):
     """(B, T, nc, m) LLRs on every cell (only data cells mean anything)."""
     if arm == "lmmse":
@@ -257,12 +288,11 @@ def run(net, t, mode, arm):
     if arm == "genie":
         h = t["h"]
         return llr_exact(t["y"], h, t["n0"][:, None, None] + t["clip"][:, None, None] * h.abs() ** 2, mode)
+    if net.head == "ce":
+        h, v, s = estimate(net, t, mode)
+        return llr_exact(t["y"] * s, h, v, mode)
     f, s = inputs(net, t, mode)
     o = net(f)
-    if net.head == "ce":
-        hs = t["h_l"] * s + torch.complex(o[:, 0], o[:, 1])
-        var = (t["var_l"] + t["mse_l"]) * s**2 * torch.exp(o[:, 2])
-        return llr_exact(t["y"] * s, hs, var.clamp_min(1e-9), mode)
     m = SUBMODES[mode].bits_per_cu
     i = MODES.index(mode)
     return o[:, i * M_MAX:i * M_MAX + m].permute(0, 2, 3, 1)
@@ -352,7 +382,7 @@ def evaluate(net, data, arms=("nn", "lmmse")):
 
 def load_net(ck):
     if "student" in ck:
-        net = Student(*ck["student"]).to(DEV)
+        net = student(*ck["student"]).to(DEV)
         net.load_state_dict(ck["state"])
         return net
     net = Net(ck["head"], c=ck["width"], pilot_only=ck.get("pilot_only", False), pos=ck.get("pos", True),

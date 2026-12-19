@@ -24,17 +24,12 @@ SIZES = {"f32x10": (32, 10, 0), "f32x6": (32, 6, 0), "f24x6": (24, 6, 0), "f16x6
              "f24x6-gn-d": (24, 6, 0, "gn", True), "s32x6-win-d": (32, 6, 5, "win", True),
              "f64x10-gn": (64, 10, 0, "gn", False)}.items()},
          **{f"p{r}{k}-f{c}x{n}": (c, n, 0, "win", True, True, (r, k))
-            for r, k, c, n in ((2, 2, 48, 6), (2, 2, 32, 6), (1, 2, 32, 6), (2, 2, 40, 8))}}  # (the last: the teacher's own shape, to judge the schedule by)
+            for r, k, c, n in ((2, 2, 48, 6), (2, 2, 32, 6), (1, 2, 32, 6), (2, 2, 40, 8), (2, 2, 64, 6), (2, 2, 48, 10))},
+         "p22-f48x6-gn": (48, 6, 0, "gn", True, True, (2, 2))}  # (the last: the teacher's own shape, to judge the schedule by)
+SIZES |= {f"2x-{a}": ("two", SIZES[a], SIZES[a]) for a in ("p22-f32x6", "p22-f48x6", "f16x6-win-d-s")}
 W_SOFT = 0.5  # the teacher's bits' share of the bit loss
 # The weight of matching the teacher's h and variance, by kind of student ("scratch": no teacher at all)
 W_EST = {"distil": 0.05, "est": 1.0, "est10": 10.0}
-
-
-def estimate(net, t, f, s):
-    """The net's (h, var) in the burst's scaled units (nn_rx_train.run's "ce" head)."""
-    o = net(f)
-    h = t["h_l"] * s + torch.complex(o[:, 0], o[:, 1])
-    return h, ((t["var_l"] + t["mse_l"]) * s**2 * torch.exp(o[:, 2].clamp(-8, 8))).clamp_min(1e-9)
 
 
 # The exact demapper runs on this many of a batch's data cells, drawn at random (an unbiased loss): on all ~150k it
@@ -80,7 +75,7 @@ def main():
     for size in a.sizes:
         for kind in a.kinds:
             torch.manual_seed(0)  # (the pair starts from the same weights)
-            net = T.Student(*SIZES[size]).to(T.DEV)
+            net = T.student(*SIZES[size]).to(T.DEV)
             opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
             st[f"{size}-{kind}"] = [net, opt, torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps, pct_start=0.05), 0.0]
     print(f"{sum(len(b['n0']) for b in data.values())} bursts, {steps} steps, {len(st)} students", flush=True)
@@ -104,24 +99,23 @@ def main():
         for key, idx in T.batches(data, a.bs, rng, crop=a.crop):
             r0 = int(rng.integers(max(1, key[1] - a.crop + 1))) if a.crop else 0
             t = T.to_dev(data[key], idx, slice(r0, r0 + a.crop) if a.crop else slice(None))
-            f, s = T.features(t, pos=False, robust=True)
-            soft = torch.cat([f, T.soft_features(t, s, key[0])], 1) if any(x[0].soft for x in st.values()) else None
             with torch.no_grad():
-                ft = f if teacher.robust and not teacher.pos else T.features(t, teacher.pilot_only, teacher.pos, teacher.robust)[0]
-                st_ = s if teacher.robust else T.features(t, teacher.pilot_only, teacher.pos, teacher.robust)[1]
-                ht, vt = estimate(teacher, t, ft, st_)
-                ht, vt = ht / st_ * s, vt / st_**2 * s**2
+                ht, vt, s = T.estimate(teacher, t, key[0])
                 cells = (t["kind"].reshape(-1) == 0).nonzero()[:, 0]
                 cells = cells[torch.randint(len(cells), (BIT_CELLS,), device=cells.device)]
                 at = lambda z: z.reshape(-1)[cells]  # noqa: E731
                 ys, bits = at(t["y"] * s), t["bits"].reshape(-1, t["bits"].shape[-1])[cells]
                 want = torch.sigmoid(-T.llr_exact(ys, at(ht), at(vt), key[0]))
             for name, x in st.items():
-                h, v = estimate(x[0], t, soft if x[0].soft else f, s)
-                llr = T.llr_exact(ys, at(h), at(v), key[0])
-                loss = hard = soft_bce(llr, bits)
-                if (w := W_EST.get(name.rsplit("-", 1)[1])) is not None:
-                    loss = (1 - W_SOFT) * hard + W_SOFT * soft_bce(llr, want) + w * est_loss(h, v, ht, vt, t)
+                passes, loss = [], 0.0
+                T.estimate(x[0], t, key[0], passes)  # (every student scales a burst as the "robust" teacher does)
+                for h, v in passes:
+                    llr = T.llr_exact(ys, at(h), at(v), key[0])
+                    hard = soft_bce(llr, bits)
+                    if (w := W_EST.get(name.rsplit("-", 1)[1])) is None:
+                        loss = loss + hard
+                    else:
+                        loss = loss + (1 - W_SOFT) * hard + W_SOFT * soft_bce(llr, want) + w * est_loss(h, v, ht, vt, t)
                 x[1].zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(x[0].parameters(), 1.0)

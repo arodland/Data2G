@@ -103,10 +103,8 @@ def apply(r, y):
     t["kind"] = t["kind"].long()
     net = _net()
     with torch.no_grad():
-        f, s = T.inputs(net, t, r["spec"].name)
-        o = net(f)
-        h = ((t["h_l"] * s + torch.complex(o[:, 0], o[:, 1])) / s)[0].numpy()
-        var = ((t["var_l"] + t["mse_l"]) * torch.exp(o[:, 2]))[0].numpy()
+        h, var, s = T.estimate(net, t, r["spec"].name)
+        h, var = (h / s)[0].numpy(), (var / s**2)[0].numpy()
     hs = _nat2send(h.astype(np.complex128), r)
     mse = np.maximum(_nat2send(var.astype(np.float64), r) - modem.noise_var(hs, r["est"]), 0.0)
     out = dict(r)

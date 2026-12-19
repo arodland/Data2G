@@ -36,11 +36,9 @@ def infer(a):
                 t = T.to_dev(b, idx)
                 seeds = [b["seed"][i] for i in idx]
                 for name, net in nets:
-                    f, s = T.inputs(net, t, mode)
-                    o = net(f)
                     if net.head == "ce":
-                        h = (t["h_l"] * s + torch.complex(o[:, 0], o[:, 1])) / s
-                        var = (t["var_l"] + t["mse_l"]) * torch.exp(o[:, 2])
+                        h, var, s = T.estimate(net, t, mode)
+                        h, var = h / s, var / s**2
                         for k, sd in enumerate(seeds):
                             out[sd][name] = ("ce", h[k].cpu().numpy(), var[k].cpu().numpy())
                     else:
