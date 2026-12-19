@@ -169,6 +169,11 @@ between them by machine.
 | 48 ch x 6 on 2 x 2 cells, 60,000 steps | 64% | 57% | 81 / 65 / 43% | 200 ms |
 | 48 ch x 10 on 2 x 2 cells, 60,000 steps | 66% | 68% | 87 / 72 / 54% | 319 ms, int8 210 ms |
 
+**After 200,000 steps, 24 seeds (0-23), 600 s, PEP 5, `gnet`, against the teacher under the same rule:** 48 ch x 6
+keeps 83% at 2400 Hz and 63% under the 500 Hz cap, 48 ch x 10 82% and 68%. The gate is met at 2400 Hz. Under the cap
+hilat-m 10 dB is most of the gap (today 40 bps, teacher 162, students 93 and 99). mpd 10 dB is -0.8 ± 0.4% and
+-0.6 ± 0.5%, the teacher +1.5 ± 0.7%.
+
 Both 48 ch students lost 2-3% on mpd 10 dB at 2400 Hz. The cause was the gear shifter's input, the lower of the net's
 and the LMMSE's error per cell, which reads high. With the net's own estimate, and the LMMSE's on a burst with a tone
 flagged (`NNRX_MEASURE=gnet`), 48 ch x 10 goes from 66 to 70% at 2400 Hz (68 to 67% under the cap) and mpd 10 dB is
