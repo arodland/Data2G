@@ -250,6 +250,12 @@ Rank by the share of the teacher's gain kept, first on decode sets, then in sess
   clean mpp bursts. Find a better tone test before retraining anything.
 - **Retrain the outcome model once,** after the header fix (#539) and the net are both settled. The mix needs stations
   with and without the net, since both will exist.
+- **The tone guard is provisional, decided 2026-12-19.** It makes the net's readings look like the LMMSE's to a model
+  that has only seen those. The retrain's data uses the net's own readings with no guard (`NNRX_MEASURE=net`), single
+  carriers included, and the guard is judged after it: the old and the new model, each with and without the guard, on
+  the carrier cells and the clean ones. Drop the guard if the new model does as well without it.
+- **Open:** the same reading then means different things at an off, lite and full station. If the model can't serve all
+  three from the readings alone, give it the station's setting as an input.
 
 **Measured, 2026-12-19** (`scripts/nn_rx_hook.py`; 24 seeds x 600 s, PEP 5, 2400 Hz unless stated):
 
