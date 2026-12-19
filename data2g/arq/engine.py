@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import codes, config, cpm, cwid, front, hand, handcall, modem
+from .. import codes, config, cpm, cwid, front, hand, handcall, modem, neural
 from ..config import FS, LEADIN_SAMPLES, PROFILE, SPREAD_WINDOW, max_codewords
 from ..kisslink import KissLink
 from ..receiver import NoiseProfile, Receiver, ReplySlot
@@ -286,6 +286,7 @@ class Engine:
         self._pend: list | None = None  # PENDING raised: [deadline, its burst heard]
         self.cw_wpm = cwid.WPM
         self._hand_round = "full"  # hand_round's
+        self._channel_estimator = neural.DEFAULT  # channel_estimator's
         self.cw = cwid.CwSense()  # a CW ID heard holds what would key over it (_cw_hold)
         self._cw_heard = False  # the last block's (logged once per ID)
         self._cw_until = 0.0  # nothing outside a session goes before this: ID_GUARD_S past a CW ID heard
@@ -482,6 +483,17 @@ class Engine:
         if v not in hand.ROUNDS:
             raise ValueError(f"hand_round: {v!r} not in {sorted(hand.ROUNDS)}")
         self._hand_round = v
+
+    @property
+    def channel_estimator(self) -> str:
+        """neural.SETTINGS': "off" (the LMMSE alone), "lite" or "full" (a net corrects its estimate)."""
+        return self._channel_estimator
+
+    @channel_estimator.setter
+    def channel_estimator(self, v: str):
+        if v not in neural.SETTINGS:
+            raise ValueError(f"channel_estimator: {v!r} not in {neural.SETTINGS}")
+        self._channel_estimator = v
 
     # -- Hand bursts (the D2G net's show of hands: data2g/hand.py, docs/arq.md §9) ----
 
@@ -1134,7 +1146,7 @@ class Engine:
             if self._pend is not None:
                 self._pend[1] = True  # resolved once the session has read it (events)
             span, self._span = self._span, None
-            r, h = ev["rx"], ev["header"]
+            r, h = neural.refine(ev["rx"], ev["audio"], self.channel_estimator), ev["header"]
             meas = PHY.measure(r) if r is not None else None
             # every burst heard is a Hand reference (docs/arq.md §9); one whose header was heard but
             # not its data (the bursts behind BUSY and BCAST * MISSED) is LOST, its snr from power alone
@@ -1161,7 +1173,7 @@ class Engine:
                 rx = inc[1]
                 rx.advance(r, self._dd_budget(end, t))  # the rest: the last groups, DD within the turn's budget
             else:
-                rx = PHY.ModemRx(r, self.store, self._dd_budget(end, t))
+                rx = PHY.burst_rx(r, self.store, self._dd_budget(end, t))
             # in a session, its peer's bursts are the likely ones: the session
             # claims the burst before KISS tries its keys on it (two failed
             # decodes per ARQ burst: ~10% of a Pat exchange's CPU). Asked

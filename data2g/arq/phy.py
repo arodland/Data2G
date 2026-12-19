@@ -911,3 +911,67 @@ class ModemRx:
 
     def forget(self, key: tuple) -> None:
         self.store.pop(key, None)
+
+
+_ModemRx = ModemRx  # (--native substitutes ModemRx: NeuralRx is this one either way)
+
+
+class NeuralRx(_ModemRx):
+    """A burst with a neural estimate (neural.refine), each codeword its soft bits don't decode tried again as
+    ModemRx reads the burst without it (r["lmmse"]), DD included: the CRC decides, so the net can't lose a codeword,
+    only the time of a second try. Whole bursts only (no advance()).
+
+    A codeword that fails both ways keeps the net's soft bits for its resend: on weak fading bursts sent twice (800
+    codewords) that read as many as keeping each estimate's."""
+
+    def __init__(self, r: dict, store: dict, dd_budget: float | None = None):
+        super().__init__(r, store, dd_budget)
+        self._lmmse = None  # made at the first failure
+        self._learned = []  # _learn's calls until then
+
+    def _without(self) -> _ModemRx:
+        if self._lmmse is None:
+            left = None if self.dd_until is None else max(0.0, self.dd_until - time.monotonic())
+            self._lmmse = _ModemRx(self.r["lmmse"], {}, left)
+            for a in self._learned:
+                self._lmmse._learn(*a)
+        return self._lmmse
+
+    def _learn(self, *a) -> None:
+        super()._learn(*a)
+        self._learned.append(a)
+        if self._lmmse is not None:
+            self._lmmse._learn(*a)
+
+    def decode(self, slot: int, mask_id: tuple, rv: int, key: tuple | None) -> bytes | None:
+        before = self.store.get(key)
+        got = super().decode(slot, mask_id, rv, key)
+        if got is not None or slot >= self.n_cw:
+            return got
+        other = self._without()
+        other.store = {} if before is None else {key: before}
+        got = other.decode(slot, mask_id, rv, key)
+        if got is not None:
+            super()._learn(slot, self._spec(slot), got, rv, mask_value(mask_id))
+        return got
+
+    def raw(self, slot: int) -> list[bytes]:
+        return super().raw(slot) or self._without().raw(slot)
+
+    def converged(self, slot: int, pair: bool = False) -> bool:
+        return super().converged(slot, pair) or self._without().converged(slot, pair)
+
+    def raw_pair(self, slot: int) -> list[bytes]:
+        return super().raw_pair(slot) or self._without().raw_pair(slot)
+
+    def decode_pair(self, slot: int, mask_id: tuple) -> bytes | None:
+        return super().decode_pair(slot, mask_id) or self._without().decode_pair(slot, mask_id)
+
+    def decode_known(self, slot: int, mask_id: tuple, template: bytes, tmask: bytes, pair: bool = False) -> bytes | None:
+        return (super().decode_known(slot, mask_id, template, tmask, pair)
+                or self._without().decode_known(slot, mask_id, template, tmask, pair))
+
+
+def burst_rx(r: dict, store: dict, dd_budget: float | None = None):
+    """The decoder for a received burst: NeuralRx after neural.refine, else ModemRx."""
+    return (NeuralRx if "lmmse" in r else ModemRx)(r, store, dd_budget)
