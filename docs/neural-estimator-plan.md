@@ -251,6 +251,18 @@ Rank by the share of the teacher's gain kept, first on decode sets, then in sess
 - **Retrain the outcome model once,** after the header fix (#539) and the net are both settled. The mix needs stations
   with and without the net, since both will exist.
 
+**Measured, 2026-12-19** (`scripts/nn_rx_hook.py`; 24 seeds x 600 s, PEP 5, 2400 Hz unless stated):
+
+- **Fallback.** On weak fading bursts sent twice (800 codewords) it loses nothing today's receiver reads, and rescues
+  nothing either: the net had read all of it. In sessions it is neutral. It is insurance for channels outside the
+  training set. One HARQ buffer, the net's, reads as many codewords as one per estimate.
+- **The net's DD stays.** Without it lite loses 3% on hilat-m 10 dB.
+- **Tone guard.** The gear shifter is calibrated to a reading that leaves a single carrier's interference out. The net
+  reports it (8x the noise on flagged carriers, the LMMSE 0.02x), so with two +25 dB carriers on awgn both nets
+  deliver 12-24% less. Giving up the net's reading for the whole burst fixes that and loses its gain on fading. The
+  rule now (`cellcap`): the LMMSE's reading on the flagged carriers, and on a burst with one flagged no other cell's
+  error over the LMMSE's. awgn with carriers is then level (-0.1 to -1.1%), mpd with carriers +4%.
+
 **Gate:** paired study on fresh seeds over today's 17 cells plus on-air presets: no cell worse by 2 SE, and the 10 Hz
 gains hold.
 
