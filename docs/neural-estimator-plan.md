@@ -285,6 +285,12 @@ outcome model. Passed on these cells: none is worse by 2 SE (worst: lite, awgn 1
 
 Lite keeps 80% of full's mean log gain at 2400 Hz and 74% under the cap.
 
+The on-air presets, the same seeds and settings (lite / full): mpa 0, 10, 20 dB +2.7 / +1.5%, +0.9 / +1.1%,
++2.2 / +2.3%; mpl 0, 10, 20 dB +4.0 / +5.1%, +0.4 / +0.6%, +3.7 / +5.8%; under the cap mpa 10 dB +0.3 / +1.4%, mpl 10 dB
++5.0 / +7.2% (± 0.4-2.6%).
+
+**Left in phase 3:** the outcome-model retrain, then judging the tone guard. Both wait for #539.
+
 **Gate:** paired study on fresh seeds over today's 17 cells plus on-air presets: no cell worse by 2 SE, and the 10 Hz
 gains hold.
 
