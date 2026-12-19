@@ -227,12 +227,16 @@ public:
         // still being built past ready() (streaming TX: TxBuffer::wait before reading on),
         // so a front end can play it on a clock of its own instead of block by block from this step's.
         std::shared_ptr<const TxBuffer> tx_burst;
+        std::size_t tx_from = 0, tx_to = static_cast<std::size_t>(-1);  // the part of tx_burst to play now (Tx::keyed)
         bool tx_abort = false;  // abort() was called since the last step: whatever is playing should stop
     };
     struct Tx {
         TxBurstPtr burst;
         std::shared_ptr<TxBuffer> audio;
         std::size_t pos = 0;
+        // the parts of it to key for, [first, last) in samples, each handed over (Out::tx_burst) in its turn; the
+        // channel stays ours between them. Empty: all of it at once
+        std::deque<std::pair<std::size_t, std::size_t>> keyed{};
     };
 
     explicit Engine(std::string call, EngineConfig cfg = {}, EngineHooks hooks = {});
@@ -322,10 +326,11 @@ public:
     void send_cq(const std::string& call, int cap);  // throws std::runtime_error, std::invalid_argument (call)
     // FM: a ping to `to` (arq/ping), cap 1 NARROW or 2 WIDE; PINGACK / PINGVERDICT events. Throws as send_cq.
     void send_ping(const std::string& to, int cap = 1);
-    // The live sounding (arq/sounding.hpp, docs/sounding.md; HF, native only): `call`'s, on the bands of `set`, on
-    // one PTT from the next block. The operator's, so never queued: throws std::runtime_error when it can't go now
+    // The live sounding (arq/sounding.hpp, docs/sounding.md; HF, native only): `call`'s, on the bands of `set`, from
+    // the next block. On one PTT, or with `unkey` one for each burst and ID, at the same times: the PTT delay must
+    // fit in the 1.1 s between them (Station::start_sounding checks). The operator's, so never queued: throws std::runtime_error when it can't go now
     // (a session, a transmission, BUSY), std::invalid_argument for another `set`. A no-op while one is on air.
-    void send_sounding(const std::string& call, std::string_view set);
+    void send_sounding(const std::string& call, std::string_view set, int rounds, bool unkey);
     void cancel_sounding();  // off the air at once; nothing else is touched
     bool sounding() const;
     // A control-only burst anyone can read (frame type SESSION, mask 0), in the cap's connect mode.

@@ -20,6 +20,7 @@
 #include "app/web_password.hpp"
 #include "arq/modes.hpp"
 #include "arq/session.hpp"
+#include "arq/sounding.hpp"
 #include "generated/config.hpp"
 #include "rig/cm108.hpp"
 #ifdef DATA2G_HAVE_RIG
@@ -253,7 +254,8 @@ void WebUi::command(Client& c, const QString& message) {
     } else if (cmd == QLatin1String("abort")) {
         station_->abort_session();
     } else if (cmd == QLatin1String("sounding")) {
-        station_->start_sounding(in.value(QStringLiteral("set")).toString().toStdString());
+        station_->start_sounding(in.value(QStringLiteral("set")).toString().toStdString(),
+                                 in.value(QStringLiteral("repeats")).toInt(arq::sounding::ROUNDS), in.value(QStringLiteral("unkey")).toBool());
     } else if (cmd == QLatin1String("cancel_sounding")) {
         station_->cancel_sounding();
     } else if (cmd == QLatin1String("monitor")) {
@@ -401,7 +403,11 @@ WebUi::Reply WebUi::handle(const QByteArray& method, const QByteArray& target, c
         if (path == "/api/settings") return {200, "application/json", json(settings())};
         if (path == "/api/sounding" && config::PROFILE == "hf") {
             QJsonObject o;
-            for (const char* set : {"narrow", "wide", "all"}) o[QLatin1String(set)] = station_->sounding_seconds(set);
+            for (const char* set : {"narrow", "wide", "all"}) {
+                QJsonArray seconds;
+                for (int n = 1; n <= arq::sounding::MAX_ROUNDS; ++n) seconds.append(station_->sounding_seconds(set, n));
+                o[QLatin1String(set)] = seconds;
+            }
             return {200, "application/json", json(o)};
         }
         if (path == "/api/cm108") return {200, "application/json", json({{"cm108", cm108_list()}})};  // the Refresh button

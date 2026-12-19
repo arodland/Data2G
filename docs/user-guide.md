@@ -704,14 +704,14 @@ This needs the output wired back to the input, for example with a loopback cable
 
 ### Sending a sounding
 
-A sounding sends every mode of the bands you choose, twice each, in one long transmission with your callsign in CW at each end. Another station, or a web receiver, records it. The recording then shows which modes got through on that path, and how well. HF only for now.
+A sounding sends every mode of the bands you choose, usually twice each, with your callsign in CW at each end. Another station, or a web receiver, records it. The recording then shows which modes got through on that path, and how well. HF only for now.
 
 1. Arrange for someone to record your signal, or start a recording on a web receiver such as a KiwiSDR.
 2. Open **Sounding…** in the GUI's **File** menu, or the **Sounding** tab of the web UI.
-3. Choose the bands. **Narrow** is the modes up to 500 Hz wide, about 6 minutes. **Wide** is the wider ones, about 4 minutes. **All** is both, about 10 minutes. The exact duration is shown under the choice.
+3. Choose the bands. **Narrow** is the modes up to 500 Hz wide, about 6 minutes. **Wide** is the wider ones, about 4 minutes. **All** is both, about 10 minutes. Change **Repeats** to send each mode more or fewer times than 2. The exact duration is shown below.
 4. Find a clear frequency and click **Send**. The button becomes **Cancel**, which stops the transmission at once.
 
-The radio stays keyed the whole time. Check that its time-out timer allows that, and that its duty cycle rating does too: reduce power if in doubt. Closing the dialog or the browser doesn't stop a sounding.
+The radio stays keyed the whole time, unless you turn on **Unkey between bursts**, which lets it drop to receive for a moment after each one. Use that if the radio has a time-out timer or won't stay keyed for long. It adds no time. It does need short PTT delays: Data2G says so if yours are too long. Either way the radio works hard, so check its duty cycle rating and reduce power if in doubt. Closing the dialog or the browser doesn't stop a sounding.
 
 Data2G won't start a sounding while BUSY is lit, during a session, or without a callsign. It says why, and doesn't try again by itself. Applications have to wait until a sounding is over.
 
@@ -895,7 +895,7 @@ A good report includes:
 | rigctld | Hamlib's network daemon. It lets several programs share control of one radio. |
 | Session | One connected-mode contact, from connect to disconnect. |
 | SNR | Signal-to-noise ratio, in decibels. Data2G reports peak signal power against the noise in 2500 Hz. |
-| Sounding | One long transmission of many modes, recorded by another station to see which get through. |
+| Sounding | A long sequence of bursts in many modes, recorded by another station to see which get through. |
 | Submode | One of Data2G's 50 combinations of width, modulation and code rate. Usually just "mode". |
 | TCI | A network protocol offered by some SDR software that carries audio, PTT and frequency over one connection. |
 | TNC | Terminal node controller. The traditional name for a packet radio modem. |

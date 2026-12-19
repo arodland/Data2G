@@ -17,7 +17,8 @@ void bind_sounding(py::module_& m) {
         const auto b = S::bands(set);
         return std::vector<std::string>(b.begin(), b.end());
     });
-    s.def("samples", [](const std::string& call, const std::string& set) { return S::samples(call, set); });
+    s.def("samples", [](const std::string& call, const std::string& set, int rounds) { return S::samples(call, set, rounds); },
+          py::arg("call"), py::arg("set"), py::arg("rounds") = S::ROUNDS);
     // (submode, cap, [payload per slot]) per burst
     s.def("bursts", [](const std::string& set) {
         py::list out;
@@ -30,15 +31,15 @@ void bind_sounding(py::module_& m) {
         }
         return out;
     });
-    s.def("audio", [](const std::string& call, const std::string& set) {
-        const auto a = S::audio(call, set);
+    s.def("audio", [](const std::string& call, const std::string& set, int rounds) {
+        const auto a = S::audio(call, set, rounds);
         {
             py::gil_scoped_release release;
             while (!a->wait(a->size(), std::chrono::seconds(1))) {}
         }
         const auto v = a->view();
         return np(std::vector<double>(v.begin(), v.end()));
-    });
+    }, py::arg("call"), py::arg("set"), py::arg("rounds") = S::ROUNDS);
 }
 
 }  // namespace data2g::bind

@@ -181,11 +181,13 @@ public:
     // command clients told DISCONNECTED (host::Host::abort_session).
     void abort_session();
     // Over-the-air sounding (arq/sounding.hpp, docs/sounding.md), HF only: the sequence for `set` ("narrow", "wide",
-    // "all") with the configured callsign, now or not at all (SoundingStatus::refused).
-    void start_sounding(const std::string& set);
+    // "all"), `rounds` times over, with the configured callsign, now or not at all (SoundingStatus::refused).
+    // `unkey`: PTT drops between its bursts, at least MIN_UNKEYED_S of each 1.1 s gap.
+    static constexpr double MIN_UNKEYED_S = 0.3;
+    void start_sounding(const std::string& set, int rounds, bool unkey);
     void cancel_sounding();
     SoundingStatus sounding() const;
-    double sounding_seconds(const std::string& set) const;  // on the air, the PTT delay apart
+    double sounding_seconds(const std::string& set, int rounds) const;  // on the air, the PTT delay apart
     std::vector<monitor::Dump> take_dumps();  // since the last call (the newest 256 kept)
     // New settings without a restart, sessions and clients kept: true when
     // running and only LIVE_SETTINGS differ (app/settings.hpp); false: the

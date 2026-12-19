@@ -21,6 +21,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStatusBar>
 #include <QTableWidget>
 #include <QTextCharFormat>
@@ -30,11 +31,13 @@
 
 #include <algorithm>
 #include <functional>
+#include <initializer_list>
 #include <utility>
 
 #include "arq/modes.hpp"
 #include "generated/config.hpp"
 #include "arq/session.hpp"
+#include "arq/sounding.hpp"
 #include "monitor/monitor.hpp"
 #ifdef DATA2G_HAVE_RIG
 #include "rig/hamlib/hamlib.hpp"  // hamlib_version
@@ -160,8 +163,8 @@ public:
         setWindowTitle(tr("Sounding"));
         setObjectName(QStringLiteral("sounding"));
         auto* top = new QVBoxLayout(this);
-        auto* about = new QLabel(tr("Sends every mode of the chosen bands twice, with a CW ID before and after, for another station to "
-                                    "record and analyze. The radio stays keyed throughout. Choose a clear frequency."));
+        auto* about = new QLabel(tr("Sends every mode of the chosen bands, with a CW ID before and after, for another station to "
+                                    "record and analyze. Choose a clear frequency."));
         about->setWordWrap(true);
         top->addWidget(about);
         auto* form = new QFormLayout;
@@ -171,6 +174,17 @@ public:
         bands_->addItem(tr("Wide (w, w48, c32r62)"), QStringLiteral("wide"));
         bands_->addItem(tr("All"), QStringLiteral("all"));
         form->addRow(tr("&Bands"), bands_);
+        repeats_ = new QSpinBox;
+        repeats_->setObjectName(QStringLiteral("sounding_repeats"));
+        repeats_->setRange(1, arq::sounding::MAX_ROUNDS);
+        repeats_->setValue(arq::sounding::ROUNDS);
+        form->addRow(tr("&Repeats"), repeats_);
+        unkey_ = new QCheckBox(tr("&Unkey between bursts"));
+        unkey_->setObjectName(QStringLiteral("sounding_unkey"));
+        form->addRow(unkey_);
+        auto* hint = new QLabel(tr("For a radio that can't stay keyed for the whole sounding."));
+        hint->setWordWrap(true);
+        form->addRow(hint);
         duration_ = new QLabel;
         duration_->setObjectName(QStringLiteral("sounding_duration"));
         form->addRow(tr("Duration"), duration_);
@@ -185,9 +199,10 @@ public:
         top->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
         connect(bands_, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
+        connect(repeats_, &QSpinBox::valueChanged, this, [this] { refresh(); });
         connect(send_, &QPushButton::clicked, this, [this] {
             if (sending_) station_().cancel_sounding();
-            else station_().start_sounding(bands_->currentData().toString().toStdString());
+            else station_().start_sounding(bands_->currentData().toString().toStdString(), repeats_->value(), unkey_->isChecked());
         });
     }
 
@@ -195,8 +210,8 @@ public:
         const auto s = station_().sounding();
         sending_ = s.sending && station_().running();
         send_->setText(sending_ ? tr("Ca&ncel") : tr("&Send"));
-        bands_->setEnabled(!sending_);
-        const int n = qRound(station_().sounding_seconds(bands_->currentData().toString().toStdString()));
+        for (QWidget* w : std::initializer_list<QWidget*>{bands_, repeats_, unkey_}) w->setEnabled(!sending_);
+        const int n = qRound(station_().sounding_seconds(bands_->currentData().toString().toStdString(), repeats_->value()));
         duration_->setText(tr("%1 min %2 s").arg(n / 60).arg(n % 60));
         state_->setText(sending_              ? tr("Sending: %1 of %2").arg(clock(s.elapsed_s), clock(s.total_s))
                         : s.refused.empty() ? tr("Not sending")
@@ -210,6 +225,8 @@ private:
     }
     Station station_;
     QComboBox* bands_;
+    QSpinBox* repeats_;
+    QCheckBox* unkey_;
     QLabel *duration_, *state_;
     QPushButton* send_;
     bool sending_ = false;

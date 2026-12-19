@@ -156,9 +156,13 @@ test("the Sounding tab says how long, sends and cancels", async () => {
     notes.add(await text(page, "sounding-duration"));
   }
   assert.equal(notes.size, 3, "each its own duration");
+  assert.equal(await page.inputValue("#sounding-repeats"), "2");
+  await page.fill("#sounding-repeats", "3");
+  assert.match(await text(page, "sounding-duration"), /^14 min/);
+  await page.check("#sounding-unkey");
   if (process.env.SOUNDING_SHOT) await page.screenshot({ path: process.env.SOUNDING_SHOT });
   await page.click("#sounding-send");
-  await page.waitForFunction(() => /^Sending: 0:0\d of 9:/.test(document.getElementById("sounding-state").textContent), null, { timeout: 10000 });
+  await page.waitForFunction(() => /^Sending: 0:0\d of 14:/.test(document.getElementById("sounding-state").textContent), null, { timeout: 10000 });
   assert.equal(await text(page, "sounding-send"), "Cancel");
   assert.equal(await text(page, "ptt"), "TX: on");
   await page.click("#sounding-send");

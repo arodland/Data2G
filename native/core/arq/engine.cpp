@@ -524,7 +524,7 @@ void Engine::send_ping(const std::string& to, int cap) {
 
 bool Engine::sounding() const { return tx_ && tx_->burst->submode == sounding::NAME; }
 
-void Engine::send_sounding(const std::string& call, std::string_view set) {
+void Engine::send_sounding(const std::string& call, std::string_view set, int rounds, bool unkey) {
     if (sounding()) return;
     if (tx_ || hand_tx_) throw std::runtime_error("the modem is transmitting");
     if (!idle()) throw std::runtime_error("a session is under way");
@@ -532,15 +532,18 @@ void Engine::send_sounding(const std::string& call, std::string_view set) {
     const double t = now();
     if (busy_now_ || channel_busy_now_ || id_pending_ || t < std::max({hold_, cw_until_, hand_hold_, call_hold_, peer_id_hold_}))
         throw std::runtime_error("the frequency is in use");
-    auto audio = sounding::audio(call, set, static_cast<std::size_t>(ptt_delay_));
+    auto audio = sounding::audio(call, set, rounds, static_cast<std::size_t>(ptt_delay_));
     static const TxBurstPtr marker = std::make_shared<const TxBurst>(TxBurst{.submode = sounding::NAME});
     const std::size_t len = audio->size();
-    log_write(LOG, INFO, format("TX sounding (%s), %.0f s", std::string(set).c_str(), static_cast<double>(len) / config::FS));
+    log_write(LOG, INFO, format("TX sounding (%s x%d%s), %.0f s", std::string(set).c_str(), rounds, unkey ? ", unkeying between bursts" : "", static_cast<double>(len) / config::FS));
     tx_ = Tx{marker, std::move(audio), 0};
+    if (unkey)  // the audio is the PTT delay late in the buffer: keyed where each sound was, silent until where it is
+        for (const auto& [first, last] : sounding::sounds(call, set, rounds))
+            tx_->keyed.emplace_back(first, last + static_cast<std::size_t>(ptt_delay_));
     tx_kiss_ = true;  // nobody's session: no reply timer
     cw_plan({marker}, {len - static_cast<std::size_t>(ptt_delay_)}, t);  // cut short, it is owed an ID as any burst is
     if (rec_)
-        rec_->event("sounding_tx", {{"t", json_num(rec_->t(t))}, {"set", json_str(set)}, {"seconds", json_num(static_cast<double>(len) / config::FS)}});
+        rec_->event("sounding_tx", {{"t", json_num(rec_->t(t))}, {"set", json_str(set)}, {"rounds", std::to_string(rounds)}, {"seconds", json_num(static_cast<double>(len) / config::FS)}});
 }
 
 void Engine::cancel_sounding() {
@@ -1052,8 +1055,15 @@ Engine::Done Engine::process(Block& b) {
     }
     if (tx_) {
         const TxBuffer& a = *tx_->audio;
-        if (tx_->pos == 0) d.out.tx_burst = tx_->audio;
         const auto n = std::min<std::size_t>(static_cast<std::size_t>(k), a.size() - tx_->pos);
+        if (tx_->keyed.empty()) {
+            if (tx_->pos == 0) d.out.tx_burst = tx_->audio;
+        } else if (tx_->keyed.front().first < tx_->pos + n) {  // from this block's start: the engine's clock is kept
+            d.out.tx_burst = tx_->audio;
+            d.out.tx_from = tx_->pos;
+            d.out.tx_to = tx_->keyed.front().second;
+            tx_->keyed.pop_front();
+        }
         if (a.ready() < tx_->pos + n) {  // the build fell behind the air: wait for it (the burst's own audio)
             ++tx_build_waits_;
             log_write(LOG, WARNING, format("tx build behind playback at %.2f s of %.2f s", static_cast<double>(tx_->pos) / config::FS,

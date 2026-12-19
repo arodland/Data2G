@@ -823,7 +823,7 @@ void sounding_tx() {
     const std::vector<double> silence(BLOCK, 0.0);
     const auto refusal = [](Engine& e) -> std::string {
         try {
-            e.send_sounding("W1AW", "wide");
+            e.send_sounding("W1AW", "wide", 2, false);
         } catch (const std::runtime_error& ex) {
             return ex.what();
         }
@@ -854,7 +854,7 @@ void sounding_tx() {
         Engine e("W1AW");
         e.listen();
         e.step(silence);
-        e.send_sounding("W1AW", "narrow");
+        e.send_sounding("W1AW", "narrow", 2, true);
         for (int i = 0; i < 5; ++i) e.step(silence);
         e.connect("W2AW", 2);  // an application calls meanwhile
         e.cancel_sounding();
@@ -868,6 +868,26 @@ void sounding_tx() {
         check::is_true(e.step(silence).ptt, "cancel leaves other bursts alone");
         while (o.ptt) o = e.step(silence);
         check::equal(refusal(e), std::string("a session is under way"), "nor in a session");
+    }
+    {  // unkeyed between bursts: each ID and burst handed over whole, on the sequence's own times
+        Engine e("W1AW");
+        e.step(silence);
+        e.send_sounding("W1AW", "wide", 1, true);
+        const auto sounds = sounding::sounds("W1AW", "wide", 1);
+        const auto delay = static_cast<std::size_t>(e.ptt_delay());
+        std::size_t pos = 0, seen = 0, last = 0;
+        bool timed = true, apart = true;
+        for (auto o = e.step(silence); o.ptt; o = e.step(silence), pos += BLOCK) {
+            if (!o.tx_burst) continue;
+            timed &= seen < sounds.size() && o.tx_from == pos && o.tx_from <= sounds[seen].first &&
+                     sounds[seen].first < pos + BLOCK && o.tx_to == sounds[seen].second + delay;
+            apart &= !seen || static_cast<double>(o.tx_from - last) > 0.8 * config::FS;
+            last = o.tx_to;
+            ++seen;
+        }
+        check::equal(seen, sounds.size(), "a key-up for every ID and burst");
+        check::is_true(timed, "each from the block its PTT delay starts in, to its end");
+        check::is_true(apart, "most of a second unkeyed between them");
     }
     {
         Engine e("W1AW"), far("W2AW");

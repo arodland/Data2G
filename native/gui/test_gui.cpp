@@ -931,13 +931,20 @@ void test_sounding(const QTemporaryDir& dir) {
         bands->setCurrentIndex(i);
         notes << duration->text();
     }
+    auto* repeats = w.findChild<QSpinBox*>(QStringLiteral("sounding_repeats"));
+    auto* unkey = w.findChild<QCheckBox*>(QStringLiteral("sounding_unkey"));
+    check::is_true(repeats && unkey && repeats->value() == 2 && !unkey->isChecked(), "2 repeats on one PTT by default");
+    if (!(repeats && unkey)) return;
+    repeats->setValue(3);
+    check::is_true(duration->text() != notes[2], "the duration follows the repeats");
+    unkey->setChecked(true);
     std::printf("  soundings: %s\n", notes.join(QStringLiteral(", ")).toStdString().c_str());
     check::is_true(notes[0] != notes[1] && notes[1] != notes[2] && !notes[0].startsWith(QStringLiteral("0 min")), "each choice's duration");
 
     send->click();
     check::is_true(wait_for([&] { return w.station().ptt() && state->text().startsWith(QStringLiteral("Sending")); }, 10000), "sending");
     check_mnemonics(dialog, QString(), "sounding dialog, sending");
-    check::is_true(send->text().remove(QLatin1Char('&')) == QStringLiteral("Cancel") && !bands->isEnabled(), "the button cancels now");
+    check::is_true(send->text().remove(QLatin1Char('&')) == QStringLiteral("Cancel") && !bands->isEnabled() && !repeats->isEnabled() && !unkey->isEnabled(), "the button cancels now");
     const QString shot = qEnvironmentVariable("DATA2G_GUI_SOUNDING_SHOT");
     if (!shot.isEmpty()) dialog->grab().save(shot);
     send->click();

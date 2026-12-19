@@ -39,11 +39,12 @@ void Transmitter::stop() {
     if (thread_.joinable()) thread_.join();
 }
 
-void Transmitter::submit(std::shared_ptr<const arq::TxBuffer> burst, double behind_s) {
+void Transmitter::submit(std::shared_ptr<const arq::TxBuffer> burst, double behind_s, std::size_t from, std::size_t to) {
+    to = std::min(to, burst->size());
     const auto t = std::chrono::steady_clock::now() - std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(behind_s));
     {
         std::lock_guard lock(mu_);
-        q_.push_back({std::move(burst), generation_.load(), t});
+        q_.push_back({std::move(burst), generation_.load(), t, std::min(from, to), to});
     }
     cv_.notify_one();
 }
@@ -75,7 +76,7 @@ void Transmitter::run() {
         }
         if (job.generation != generation_) continue;  // aborted before it began
         if (play_.stopped()) {
-            logf(WARNING, "transmit: no audio output: a %.1f s burst not sent", static_cast<double>(job.audio->size()) / config::FS);
+            logf(WARNING, "transmit: no audio output: a %.1f s burst not sent", static_cast<double>(job.to - job.from) / config::FS);
             continue;
         }
         const auto stopped = [&] { return stop_ || job.generation != generation_; };
@@ -86,7 +87,7 @@ void Transmitter::run() {
             on_ptt_(true);
             audio::Interpolator interp(rate_);
             const auto& buf = *job.audio;
-            const auto a = buf.view();
+            const auto a = buf.view().subspan(job.from, job.to - job.from);
             // this burst's account (logged at its end): underruns, waits on the build, and the least audio queued
             // ahead of the card when a block went in (the margin a dropout would have used up)
             const std::uint64_t under0 = play_.underruns();
@@ -109,10 +110,10 @@ void Transmitter::run() {
                 }
                 // streaming TX (#412): the build is far ahead of the air; a wait here is what an underrun would be
                 const std::size_t end = std::min(a.size(), pos + block);
-                if (buf.ready() < end) {
+                if (buf.ready() < job.from + end) {
                     logf(WARNING, "transmit: build behind the air at %.2f s", static_cast<double>(pos) / config::FS);
                     const auto t0 = std::chrono::steady_clock::now();
-                    while (!buf.wait(end, std::chrono::milliseconds(50)) && !stopped()) {}
+                    while (!buf.wait(job.from + end, std::chrono::milliseconds(50)) && !stopped()) {}
                     ++build_waits;
                     build_wait_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
                 }
@@ -121,7 +122,7 @@ void Transmitter::run() {
                 if (pos == 0 && on_latency_)  // what is queued (the lead) and the card go out ahead of this block
                     on_latency_(std::chrono::duration<double>(std::chrono::steady_clock::now() - job.engine_t).count() +
                                 static_cast<double>(play_.queued()) / rate_ + play_.output_latency());
-                auto y = interp(std::span<const double>(a).subspan(pos, std::min(block, a.size() - pos)));
+                auto y = interp(a.subspan(pos, std::min(block, a.size() - pos)));
                 const double gain = gain_;
                 for (auto& v : y) v = std::clamp(v * gain, -1.0, 1.0);
                 play_.write(y);

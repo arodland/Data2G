@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#include <string>
 #include <tuple>
 #include <utility>
 
@@ -132,6 +133,34 @@ std::size_t burst_samples(const Mode& m) {
     return static_cast<std::size_t>(std::llround(s * config::FS));
 }
 
+struct Item {
+    std::size_t first, last;  // samples
+    std::string id;           // a CW ID's text; empty: the next burst
+};
+std::vector<Item> layout(const std::string& call, std::string_view set, int rounds) {
+    if (rounds < 1 || rounds > MAX_ROUNDS) throw std::invalid_argument("sounding: 1 to " + std::to_string(MAX_ROUNDS) + " repeats");
+    std::vector<std::size_t> lens;
+    std::size_t round = 0;
+    for (const Mode* m : order(set)) round += LEAD + lens.emplace_back(burst_samples(*m)) + GAP;
+    const std::string id = cwid::id_text(call);
+    const std::size_t id_n = cwid::audio(id).size(), closing = cwid::audio(id + " SK").size();
+    std::vector<Item> out = {{0, id_n, id}};
+    std::size_t t = id_n + GAP, id_t = 0;
+    for (int r = 0; r < rounds; ++r) {
+        if (r && t + round + closing > id_t + static_cast<std::size_t>(ID_EVERY_S * config::FS)) {  // the next chance is too late
+            id_t = t;
+            out.push_back({t, t + id_n, id});
+            t += id_n + GAP;
+        }
+        for (const std::size_t n : lens) {
+            out.push_back({t + LEAD, t + LEAD + n, {}});
+            t += LEAD + n + GAP;
+        }
+    }
+    out.push_back({t, t + closing, id + " SK"});
+    return out;
+}
+
 }  // namespace
 
 std::vector<std::string_view> bands(std::string_view set) {
@@ -153,10 +182,10 @@ Bytes random_bytes(std::uint32_t seed, std::uint32_t n, std::uint32_t slot, std:
     return out;
 }
 
-std::vector<TxBurst> bursts(std::string_view set) {
+std::vector<TxBurst> bursts(std::string_view set, int rounds) {
     std::vector<TxBurst> out;
     const auto round = order(set);
-    for (int r = 0; r < ROUNDS; ++r)
+    for (int r = 0; r < rounds; ++r)
         for (const Mode* m : round) {
             const auto n = static_cast<std::uint32_t>(out.size());
             TxBurst b;
@@ -177,37 +206,31 @@ std::vector<TxBurst> bursts(std::string_view set) {
     return out;
 }
 
-std::size_t samples(const std::string& call, std::string_view set) {
-    std::size_t n = 0;
-    for (const Mode* m : order(set)) n += LEAD + burst_samples(*m) + GAP;
-    const std::string id = cwid::id_text(call);
-    return cwid::audio(id).size() + GAP + static_cast<std::size_t>(ROUNDS) * n + cwid::audio(id + " SK").size();
+std::size_t samples(const std::string& call, std::string_view set, int rounds) { return layout(call, set, rounds).back().last; }
+
+std::vector<std::pair<std::size_t, std::size_t>> sounds(const std::string& call, std::string_view set, int rounds) {
+    std::vector<std::pair<std::size_t, std::size_t>> out;
+    for (const Item& i : layout(call, set, rounds)) out.emplace_back(i.first, i.last);
+    return out;
 }
 
-std::shared_ptr<TxBuffer> audio(const std::string& call, std::string_view set, std::size_t lead) {
-    const std::string id = cwid::id_text(call);
+std::shared_ptr<TxBuffer> audio(const std::string& call, std::string_view set, int rounds, std::size_t lead) {
+    const auto items = layout(call, set, rounds);
     std::vector<double> head(lead, 0.0);
-    const auto first = cwid::audio(id);
-    head.insert(head.end(), first.begin(), first.end());
+    const auto id = cwid::audio(items.front().id);
+    head.insert(head.end(), id.begin(), id.end());
     head.resize(head.size() + GAP, 0.0);
-    const std::size_t start = head.size();
-    return std::make_shared<TxBuffer>(std::move(head), lead + samples(call, set),
-                                      [start, id, seq = bursts(set)](TxBuffer& buf) {
+    return std::make_shared<TxBuffer>(std::move(head), lead + items.back().last,
+                                      [lead, items, seq = bursts(set, rounds)](TxBuffer& buf) {
         const auto out = buf.fill();
-        std::size_t at = start;
-        const auto put = [&](const std::vector<double>& x) {
-            if (x.size() > out.size() - at) throw std::logic_error("sounding: longer than samples()");
-            std::copy(x.begin(), x.end(), out.begin() + static_cast<std::ptrdiff_t>(at));
-            at += x.size();
-        };
-        for (const TxBurst& b : seq) {
+        auto b = seq.begin();
+        for (auto i = items.begin() + 1; i != items.end(); ++i) {
             if (buf.cancelled()) return;
-            at += LEAD;
-            put(full_scale(tx_audio(b)));  // at its own peak, as the script's
-            at += GAP;
-            buf.publish(at);
+            const auto x = i->id.empty() ? full_scale(tx_audio(*b++)) : cwid::audio(i->id);  // a burst at its own peak, as the script's
+            if (x.size() != i->last - i->first) throw std::logic_error("sounding: not the length planned");
+            std::copy(x.begin(), x.end(), out.begin() + static_cast<std::ptrdiff_t>(lead + i->first));
+            buf.publish(lead + i->last);
         }
-        put(cwid::audio(id + " SK"));
     });
 }
 

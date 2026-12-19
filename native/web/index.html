@@ -177,9 +177,12 @@ input[type=range] { flex: 1; min-width: 120px; }
 <!-- gui/main_window.cpp's SoundingDialog; HF only (the state says) -->
 <section id="tab-sounding" role="tabpanel" aria-labelledby="tab-btn-sounding" hidden>
   <div class="panel">
-    <p style="margin-top:0">Sends every mode of the chosen bands twice, with a CW ID before and after, for another station to record and analyze. The radio stays keyed throughout. Choose a clear frequency.</p>
+    <p style="margin-top:0">Sends every mode of the chosen bands, with a CW ID before and after, for another station to record and analyze. Choose a clear frequency.</p>
     <div class="row"><label for="sounding-bands">Bands</label><select id="sounding-bands" aria-describedby="sounding-duration">
       <option value="narrow">Narrow (n4, n10, c8r50, c16r25, c8w50)</option><option value="wide">Wide (w, w48, c32r62)</option><option value="all">All</option></select></div>
+    <div class="row"><label for="sounding-repeats">Repeats</label><span class="inline"><input type="number" id="sounding-repeats" aria-describedby="sounding-duration" min="1" max="10" value="2"></span></div>
+    <div class="check"><input type="checkbox" id="sounding-unkey" aria-describedby="sounding-unkey-hint"><label for="sounding-unkey">Unkey between bursts</label></div>
+    <div class="hint under-check" id="sounding-unkey-hint">For a radio that can't stay keyed for the whole sounding.</div>
     <div class="hint">Duration: <span id="sounding-duration">-</span></div>
     <div class="controls">
       <button class="act" id="sounding-send">Send</button>
@@ -538,7 +541,7 @@ $("abort").onclick = () => send({cmd: "abort"});
 let soundingSeconds = {}, soundingOn = false;
 const clock = s => `${Math.floor(Math.round(s) / 60)}:${String(Math.round(s) % 60).padStart(2, "0")}`;
 function showDuration() {
-  const s = soundingSeconds[$("sounding-bands").value];
+  const s = soundingSeconds[$("sounding-bands").value]?.[Number($("sounding-repeats").value) - 1];
   $("sounding-duration").textContent = s === undefined ? "-" : `${Math.floor(Math.round(s) / 60)} min ${Math.round(s) % 60} s`;
 }
 async function loadSounding() {  // on each visit: the CW ID's length follows the callsign
@@ -548,14 +551,15 @@ async function loadSounding() {  // on each visit: the CW ID's length follows th
   } catch (e) {}  // no connection: the header says so
   showDuration();
 }
-$("sounding-bands").onchange = showDuration;
-$("sounding-send").onclick = () => send(soundingOn ? {cmd: "cancel_sounding"} : {cmd: "sounding", set: $("sounding-bands").value});
+$("sounding-bands").onchange = $("sounding-repeats").oninput = showDuration;
+$("sounding-send").onclick = () => send(soundingOn ? {cmd: "cancel_sounding"} : {cmd: "sounding", set: $("sounding-bands").value,
+  repeats: Number($("sounding-repeats").value), unkey: $("sounding-unkey").checked});
 function showSounding(s) {
   $("tab-btn-sounding").hidden = !s;
   if (!s) return;
   soundingOn = s.sending;
   $("sounding-send").textContent = s.sending ? "Cancel" : "Send";
-  $("sounding-bands").disabled = s.sending;
+  for (const id of ["sounding-bands", "sounding-repeats", "sounding-unkey"]) $(id).disabled = s.sending;
   $("sounding-state").textContent = s.sending ? `Sending: ${clock(s.elapsed_s)} of ${clock(s.total_s)}` : s.refused ? "" : "Not sending";
   const refused = s.refused && !s.sending ? `Not sent: ${s.refused}.` : "";
   if ($("sounding-refused").textContent !== refused) $("sounding-refused").textContent = refused;  // a live region: only on a change

@@ -38,8 +38,8 @@ mono or stereo (the first channel is used), 8/16/24/32-bit integer or float.
 On HF, `data2g-gui` (File, Sounding…) and `data2g-web` (the Sounding tab) send
 the sequence live, through the running station's radio, PTT, transmit level and
 callsign (`native/core/arq/sounding.hpp`). It is what `make` writes with the
-default seed and rounds, sample for sample. To decode a recording, give
-`--bands` as chosen:
+default seed, sample for sample. To decode a recording, give `--bands` as
+chosen, and `--reps` if **Repeats** wasn't 2 (the lengths below are for 2):
 
 | Choice | Length (W1AW's) | `decode` |
 |---|---|---|
@@ -47,8 +47,11 @@ default seed and rounds, sample for sample. To decode a recording, give
 | Wide | 4:10 | `--bands w w48 c32r62` |
 | All | 9:46 | (no `--bands`) |
 
-- The radio stays keyed for the whole sequence, gaps included. Check its
-  time-out timer first.
+- The radio stays keyed for the whole sequence, gaps included, unless
+  **Unkey between bursts** is on: then PTT drops in each 1.1 s gap. The
+  bursts go out at the same times either way, so decoding is the same. The
+  PTT on and off delays and the TX lead must come to 0.7 s or less together,
+  which leaves at least 0.3 s unkeyed.
 - It goes at once or not at all: BUSY, a session or another transmission
   refuses it, and nothing is queued. A call or a broadcast an application asks
   for meanwhile waits for its end.
@@ -73,8 +76,8 @@ The operator transmits; the script never keys anything.
    in the 1.1 s gaps is the same as the engine keying each burst. Any
    player works (`aplay -D <device> seq.wav`, `pw-play`, Audacity).
 4. The file starts and ends with a CW ID (`DE <call>`, then `DE <call> SK`
-   at the end) at 20 wpm on 1500 Hz. A sequence longer than 10 minutes
-   (more `--reps`) needs an ID inside it too: make two files.
+   at the end) at 20 wpm on 1500 Hz. Where 10 minutes would pass without one (more
+   `--reps`), an ID goes between two rounds as well.
 
 Transmitting it in a busy segment is not a test of anything; pick a clear
 frequency, as for any data QSO. Live Data2G stations ignore the bursts:

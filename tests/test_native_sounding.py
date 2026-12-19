@@ -42,13 +42,20 @@ def test_bursts_match(native, which):
     assert [(b.submode, b.cap, [(tuple(s.mask_id), s.payload) for s in b.slots]) for b in want] == got
 
 
-@pytest.mark.parametrize("which", ["narrow", "wide"])
-def test_audio_matches(native, which):
-    want, _ = S.sequence("W1AW", modes=modes_of(native, which))
-    got = native.sounding.audio("W1AW", which)
-    assert len(got) == len(want) == native.sounding.samples("W1AW", which)
+@pytest.mark.parametrize("which,rounds", [("narrow", 2), ("wide", 2), ("wide", 1), ("wide", 5)])
+def test_audio_matches(native, which, rounds):
+    """wide x5 is over 10 minutes: an ID goes between two of its rounds."""
+    want, _ = S.sequence("W1AW", reps=rounds, modes=modes_of(native, which))
+    got = native.sounding.audio("W1AW", which, rounds)
+    assert len(got) == len(want) == native.sounding.samples("W1AW", which, rounds)
     np.testing.assert_allclose(got, want, atol=1e-6)
 
 
 def test_all_has_its_ids_within_ten_minutes(native):
     assert native.sounding.samples("VK2ABC/P", "all") / FS < 600  # a CW ID at each end only
+
+
+def test_rounds_are_bounded(native):
+    for rounds in (0, 11):
+        with pytest.raises(ValueError):
+            native.sounding.samples("W1AW", "wide", rounds)
