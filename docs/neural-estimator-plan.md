@@ -258,6 +258,10 @@ gains hold.
 
 Two PRs, each behind a switch that defaults off.
 
+**The setting, decided 2026-12-19:** `off` (today's LMMSE only), `lite` (48 ch x 6 on 2 x 2 cells) or `full` (the
+teacher). The operator chooses; this replaces choosing by machine. `lite` and `full` both keep the per-codeword
+fallback.
+
 1. **Python** (normative). Plain numpy inference, weights in `data2g/codes_data/`, training provenance in docs. This
    stays the reference whatever the native runtime is, so Python gains no dependency.
 2. **Native,** on the runtime phase 2 picked, behind one small interface (grid in, h and variance out).
@@ -281,7 +285,7 @@ h and variance, plus equal decodes away from threshold.
   large gains, and auroral paths are where they should show. Soundings first: one recording scores every candidate
   against today's receiver on the same audio. Then sessions.
 - One release with it off by default, then on.
-- If a setting is needed it lands in the desktop, web and Android front ends and the CLI together, with the user's guide.
+- The off / lite / full setting lands in the desktop, web and Android front ends and the CLI together, with the user's guide.
 
 ## Risks
 
