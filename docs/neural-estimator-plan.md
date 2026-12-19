@@ -160,14 +160,17 @@ median of 7 runs, the better of two rounds, 1 thread / 2 threads. Random weights
 forward: the best student that does fit, and the teacher or any variant that keeps 90% or more. The receiver chooses
 between them by machine.
 
-**So far, 2026-12-18.** Share of the teacher's gain kept, after 12,000 steps:
+**So far, 2026-12-18.** Share of the teacher's gain kept (sessions: seeds 0-11):
 
 | student | mean log session gain, 2400 Hz | the same, 500 Hz cap | burst BMI, mpd / hilat-m / n10 hilat-m | CM4, 2 threads |
 |---|---|---|---|---|
-| the teacher's shape | 75% | 73% | 83 / 70 / 63% | ~2 s |
-| 24 ch x 6 | 45% | 31% | 56 / 37 / 21% | 229 ms |
-| 48 ch x 6 on 2 x 2 cells | not run | not run | 64 / 41 / 20% | 200 ms |
-| 48 ch x 10 on 2 x 2 cells | not run | not run | 66 / 47 / 25% | 319 ms |
+| the teacher's shape, 12,000 steps | 75% | 73% | 83 / 70 / 63% | ~2 s |
+| 24 ch x 6, 12,000 steps | 45% | 31% | 56 / 37 / 21% | 229 ms |
+| 48 ch x 6 on 2 x 2 cells, 60,000 steps | 64% | 57% | 81 / 65 / 43% | 200 ms |
+| 48 ch x 10 on 2 x 2 cells, 60,000 steps | 66% | 68% | 87 / 72 / 54% | 319 ms, int8 210 ms |
+
+Both 48 ch students lose 2-3% on mpd 10 dB at 2400 Hz (1 seed up, 9-10 down), where the teacher is level. Under
+investigation.
 
 - The soft-decision inputs (the likely symbol, and its pull on the channel) mattered most. Without them a 24 ch x 6
   student was worse than LMMSE on most sets after 2,000 steps.
