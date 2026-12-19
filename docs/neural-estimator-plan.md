@@ -269,6 +269,22 @@ Rank by the share of the teacher's gain kept, first on decode sets, then in sess
   rule now (`cellcap`): the LMMSE's reading on the flagged carriers, and on a burst with one flagged no other cell's
   error over the LMMSE's. awgn with carriers is then level (-0.1 to -1.1%), mpd with carriers +4%.
 
+**Gate run, 2026-12-19:** seeds 24-47, used for nothing before; 600 s, PEP 5; fallback, the net's DD, `cellcap`; today's
+outcome model. Passed on these cells: none is worse by 2 SE (worst: lite, awgn 10 dB with carriers, -0.25%, 1.3 SE).
+
+| cell | lite | full | | cell | lite | full |
+|---|---|---|---|---|---|---|
+| lowlat-d 20 dB | +72 ± 6% | +85 ± 6% | | mpp 10 dB | +0.2 ± 1.4% | +3.9 ± 1.3% |
+| nvis4 10 dB | +52 ± 5% | +63 ± 5% | | mpp 10 dB, impulses | +2.9 ± 0.8% | +2.9 ± 0.9% |
+| lowlat-d 10 dB | +39 ± 6% | +66 ± 4% | | mpp 0 dB | +2.3 ± 1.3% | +2.0 ± 1.0% |
+| hilat-m 10 dB | +26 ± 2% | +29 ± 1% | | mpd 10 dB | +1.1 ± 0.8% | +1.4 ± 0.7% |
+| nvis-d 10 dB | +15 ± 3% | +17 ± 3% | | mpg 0 dB | +0.1 ± 1.1% | +2.8 ± 1.3% |
+| hilat-m 20 dB | +11 ± 2% | +16 ± 2% | | awgn 0 dB | +0.1% | +0.2% |
+| mpd 0 dB | +5 ± 1% | +6 ± 1% | | 500 Hz cap, hilat-m 10 dB | 42 -> 106 bps | 42 -> 161 bps |
+| carriers: hilat-m 10 dB | +20 ± 6% | +25 ± 6% | | 500 Hz cap, mpd 10 dB | +19 ± 3% | +19 ± 3% |
+
+Lite keeps 80% of full's mean log gain at 2400 Hz and 74% under the cap.
+
 **Gate:** paired study on fresh seeds over today's 17 cells plus on-air presets: no cell worse by 2 SE, and the 10 Hz
 gains hold.
 
