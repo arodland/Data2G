@@ -10,6 +10,7 @@ import os
 import numpy as np
 
 from data2g import modem
+from data2g.arq import phy
 from data2g.config import SUBMODES, SYMS_PER_FRAME
 from data2g.waveform import ofdm
 
@@ -110,6 +111,8 @@ def apply(r, y):
     out = dict(r)
     out.pop("_soft", None)
     out["est"] = dict(r["est"], h=hs, mse=mse)
+    if HARQ:
+        out["_fb"] = r = {k: v for k, v in r.items() if k != "_soft"}  # today's, for FallbackRx
     # What the gear shifter measures (phy.measure, data_mer), NNRX_MEASURE; the decoder gets the net's soft bits
     # in all four. Two +25 dB carriers on awgn 10 dB: every codeword decoded with "net", but the shifter, calibrated
     # to the LMMSE's estimate, ran a rate lower (-28% delivered); "lmmse" fixes that and gives up most of the gain
@@ -124,11 +127,79 @@ def apply(r, y):
         return out
     soft = modem.burst_soft(out)
     if how in ("lmmse", "gnet") or (how == "guard" and tone):
-        return dict(r, _soft=soft)
-    return dict(r, _soft=soft, est=dict(out["est"], mse=np.minimum(mse, r["est"]["mse"])))
+        return dict(out, _soft=soft, est=r["est"])
+    return dict(out, _soft=soft, est=dict(out["est"], mse=np.minimum(mse, r["est"]["mse"])))
+
+
+HARQ = os.environ.get("NNRX_HARQ", "")  # "": no fallback
+NET_DD = os.environ.get("NNRX_DD", "1") == "1"
+phy_ModemRx = phy.ModemRx
+
+
+class FallbackRx(phy.ModemRx):
+    """A burst with the net's estimate, each codeword that fails decoded again from the LMMSE's as today (DD
+    included): the CRC decides, so nothing today's receiver reads is lost. Whole bursts only (no advance()).
+
+    NNRX_HARQ, the soft bits a codeword that failed both ways keeps for its resend:
+      both: each estimate's, in buffers of their own (the LMMSE's side is then exactly today's receiver)
+      net, lmmse: one buffer, that estimate's; both decodes combine with it
+    NNRX_DD=0: no DD on the net's estimate."""
+
+    def __init__(self, r, store, dd_budget=None):
+        super().__init__(r, store, dd_budget)
+        self._today, self._learned, self._budget = None, [], dd_budget
+
+    def _fb(self):
+        if self._today is None and "_fb" in self.r:
+            own = self.store.setdefault("lmmse", {}) if HARQ == "both" else {}
+            self._today = phy_ModemRx(self.r["_fb"], own, self._budget)
+            for a in self._learned:
+                self._today._learn(*a)
+        return self._today
+
+    def _dd(self, spec):
+        return super()._dd(spec) and (NET_DD or "_fb" not in self.r)
+
+    def _learn(self, *a):
+        super()._learn(*a)
+        self._learned.append(a)
+        if self._today is not None:
+            self._today._learn(*a)
+
+    def decode(self, slot, mask_id, rv, key):
+        before = self.store.get(key)
+        got = super().decode(slot, mask_id, rv, key)
+        if got is not None or slot >= self.n_cw or self._fb() is None:
+            return got
+        if key is not None and HARQ != "both":
+            self._today.store = {} if before is None else {key: before}
+        got = self._today.decode(slot, mask_id, rv, key)
+        if got is not None:
+            super()._learn(slot, self._spec(slot), got, rv, phy.mask_value(mask_id))
+        elif key is not None and HARQ == "lmmse":
+            self.store[key] = self._today.store[key]
+        return got
+
+    def forget(self, key):
+        super().forget(key)
+        self.store.get("lmmse", {}).pop(key, None)
+
+
+def _either(name):
+    def f(self, *a, **kw):
+        got = getattr(phy_ModemRx, name)(self, *a, **kw)
+        return got if got or self._fb() is None else getattr(self._today, name)(*a, **kw)
+    return f
+
+
+for _n in ("raw", "converged", "raw_pair", "decode_pair", "decode_known"):
+    setattr(FallbackRx, _n, _either(_n))
 
 
 def wrap(receive_any):
+    if HARQ:
+        phy.ModemRx = FallbackRx
+
     def hooked(y, *a, **kw):
         return apply(receive_any(y, *a, **kw), y)
     return hooked
