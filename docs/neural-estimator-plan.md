@@ -174,6 +174,11 @@ keeps 83% at 2400 Hz and 63% under the 500 Hz cap, 48 ch x 10 82% and 68%. The g
 hilat-m 10 dB is most of the gap (today 40 bps, teacher 162, students 93 and 99). mpd 10 dB is -0.8 ± 0.4% and
 -0.6 ± 0.5%, the teacher +1.5 ± 0.7%.
 
+The same two nets pass the phase 1 gate on single bursts: on 20 decode sets no mode is over 1% of codewords or 0.2 dB
+at the 90% point behind LMMSE + DD. Totals without DD: 30,887 today (with DD), 33,735 for 48 ch x 6, 33,952 for
+48 ch x 10, 35,268 for the teacher. DD after them adds 0.4-0.5%. On air (OE1EKG): 1182 and 1184 codewords against 1173;
+the teacher 1185.
+
 Both 48 ch students lost 2-3% on mpd 10 dB at 2400 Hz. The cause was the gear shifter's input, the lower of the net's
 and the LMMSE's error per cell, which reads high. With the net's own estimate, and the LMMSE's on a burst with a tone
 flagged (`NNRX_MEASURE=gnet`), 48 ch x 10 goes from 66 to 70% at 2400 Hz (68 to 67% under the cap) and mpd 10 dB is
