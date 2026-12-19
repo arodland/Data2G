@@ -30,7 +30,7 @@ SIZES |= {f"2x-{a}": ("two", SIZES[a], SIZES[a]) for a in ("p22-f32x6", "p22-f48
 # (the teacher's bits' share of the bit loss, the weight of matching its h and variance) by kind of student, at the
 # start and after FADE of the run ("scratch": no teacher at all)
 KINDS = {"distil": ((0.5, 0.05),) * 2, "est": ((0.5, 1.0),) * 2, "est10": ((0.5, 10.0),) * 2,
-         "fade": ((0.5, 10.0), (0.0, 0.0)), "fadeest": ((0.5, 10.0), (0.5, 0.0)), "scratch": ((0.0, 0.0),) * 2}
+         "fade": ((0.5, 10.0), (0.0, 0.0)), "fadeest": ((0.5, 10.0), (0.5, 0.0)), "soft": ((0.5, 0.0),) * 2, "scratch": ((0.0, 0.0),) * 2}
 FADE = (0.2, 0.6)  # linear between these parts of the run: gone while the learning rate is still worth having
 
 
@@ -70,6 +70,7 @@ def main():
     ap.add_argument("--epochs", type=int, default=6)
     ap.add_argument("--bs", type=int, default=32)
     ap.add_argument("--steps", type=int, default=0, help="stop after this many (a smoke run; the schedule's length too)")
+    ap.add_argument("--init", help="start each size from {this}{size}-fadeest.pt (with --kinds soft: fadeest continued)")
     ap.add_argument("--lr", type=float, default=2e-3)
     a = ap.parse_args()
     teacher = T.load_net(torch.load(a.teacher, map_location=T.DEV)).eval()
@@ -84,6 +85,8 @@ def main():
         for kind in a.kinds:
             torch.manual_seed(0)  # (the pair starts from the same weights)
             net = T.student(*SIZES[size]).to(T.DEV)
+            if a.init:
+                net.load_state_dict(torch.load(f"{a.init}{size}-fadeest.pt", map_location=T.DEV)["state"])
             opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
             st[f"{size}-{kind}"] = [net, opt, torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps, pct_start=0.05), 0.0, 0.0]
     print(f"{sum(len(b['n0']) for b in data.values())} bursts, {steps} steps, {len(st)} students", flush=True)
