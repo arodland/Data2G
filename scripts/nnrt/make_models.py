@@ -4,6 +4,7 @@ litert-torch, onnx, onnxruntime, ai-edge-quantizer), not the project's.
 
     python scripts/nnrt/make_models.py OUT
 """
+import os
 import struct
 import sys
 from pathlib import Path
@@ -13,9 +14,12 @@ import torch
 import torch.nn as nn
 
 T, K, N_IN, N_OUT = 499, 48, 16, 3  # a 12 s w48 burst
+if os.environ.get("PATCH") == "22":  # 2 x 2 cells folded into the channels (bench.cpp: -DPATCH22)
+    T, K, N_IN, N_OUT = 250, 24, 64, 12
 NETS = {"f64x10": (64, 10, 0), "f32x10": (32, 10, 0), "f32x6": (32, 6, 0), "f24x6": (24, 6, 0), "f16x6": (16, 6, 0),
         "s32x6": (32, 6, 5), "s24x4": (24, 4, 5), "f16x6d": (16, 6, 0, True), "f24x6d": (24, 6, 0, True),
-        "s32x6d": (32, 6, 5, True)}  # channels, blocks, separable kernel (0: full 3x3), dilated (nn_rx_train.Student.DIL)
+        "s32x6d": (32, 6, 5, True), "p48x6d": (48, 6, 0, True), "p32x6d": (32, 6, 0, True),
+        "p64x6d": (64, 6, 0, True), "p48x10d": (48, 10, 0, True)}  # channels, blocks, separable kernel (0: full 3x3), dilated (nn_rx_train.Student.DIL)
 DIL = ((1, 1), (1, 4), (2, 8), (1, 2), (4, 4), (1, 1))
 
 
@@ -38,7 +42,7 @@ class Net(nn.Module):
     def __init__(self, c, n, sep, dil=False):
         super().__init__()
         self.i, self.m, self.o = nn.Conv2d(N_IN, c, 3, padding=1), nn.Sequential(
-            *[Block(c, sep, DIL[i] if dil else (1, 1)) for i in range(n)]), \
+            *[Block(c, sep, DIL[i % 6] if dil else (1, 1)) for i in range(n)]), \
             nn.Conv2d(c, N_OUT, 1)
         for p in self.parameters():
             if p.dim() == 4:

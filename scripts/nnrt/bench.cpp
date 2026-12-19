@@ -14,7 +14,11 @@
 #ifdef __aarch64__
 #include <arm_neon.h>
 #endif
+#ifdef PATCH22
+constexpr int T = 250, K = 24, NI = 64, NO = 12;
+#else
 constexpr int T = 499, K = 48, NI = 16, NO = 3;
+#endif
 using V = std::vector<float>;
 struct Conv {
     int groups, co, ci, k, d0, d1;
