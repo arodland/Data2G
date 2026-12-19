@@ -172,6 +172,8 @@ between them by machine.
 - The soft-decision inputs (the likely symbol, and its pull on the channel) mattered most. Without them a 24 ch x 6
   student was worse than LMMSE on most sets after 2,000 steps.
 - Burst BMI share tracks session share, so short runs can rank students.
+- A second small net starting from the first one's estimate adds nothing: two passes of 48 ch x 6 on 2 x 2 cells
+  score 62 / 39 / 19%.
 - The local average does as well as burst-wide normalization, and works on a part of a burst.
 - The hand-written kernel runs either at full speed or about 1.5x slower for a whole launch on the CM4. Cause not
   found.
