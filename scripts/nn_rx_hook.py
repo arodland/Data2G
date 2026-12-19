@@ -123,12 +123,16 @@ def apply(r, y):
     #   gnet: "lmmse" on a burst with a tone flagged, else "net"
     #   cell: the LMMSE's on the cells of carriers flagged as interfered with, the net's on the rest (today's reading
     #     leaves a single carrier's interference out, est["n0"] for every cell; the net puts it in its variance)
+    #   cellcap: cell, and on a burst with a carrier flagged no other cell's error over the LMMSE's either (the net marks
+    #     down a hit carrier's neighbours: awgn with two +25 dB carriers still delivered 2-4% less with "cell")
     how = os.environ.get("NNRX_MEASURE", "guard")
     tone = np.ptp(r["est"]["n0_k"]) > 0
     if how == "net" or (how == "gnet" and not tone):
         return out
     soft = modem.burst_soft(out)
-    if how == "cell":
+    if how in ("cell", "cellcap"):
+        if how == "cellcap" and tone:
+            mse = np.minimum(mse, r["est"]["mse"])
         hot = np.broadcast_to(r["est"]["n0_k"], hs.shape) > 1.0001 * r["est"]["n0"]
         return dict(out, _soft=soft, est=dict(r["est"], h=np.where(hot, r["est"]["h"], hs),
                                               mse=np.where(hot, r["est"]["mse"], mse)))
