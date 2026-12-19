@@ -179,6 +179,8 @@ between them by machine.
 - Training length was the limit. Burst BMI shares after 60,000 steps on all 229k bursts, the estimate term fading out
   (constant is level or up to 6 points lower): mpd / hilat-m / lowlat-d / n10 hilat-m 81 / 65 / 71 / 43% for 48 ch x 6
   on 2 x 2 cells, 87 / 72 / 76 / 54% for 48 ch x 10.
+- int8 weights cost nothing. int8 activations cost 1-6% of the BMI gain, and about 20% of the small one on mpp
+  (simulated, `scripts/nn_rx_int8.py`). 48 ch x 10 on 2 x 2 cells takes 210 ms in int8 on the CM4 (LiteRT).
 - The local average does as well as burst-wide normalization, and works on a part of a burst.
 - The hand-written kernel runs either at full speed or about 1.5x slower for a whole launch on the CM4. Cause not
   found.
