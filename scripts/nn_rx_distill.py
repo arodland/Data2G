@@ -27,9 +27,17 @@ SIZES = {"f32x10": (32, 10, 0), "f32x6": (32, 6, 0), "f24x6": (24, 6, 0), "f16x6
             for r, k, c, n in ((2, 2, 48, 6), (2, 2, 32, 6), (1, 2, 32, 6), (2, 2, 40, 8), (2, 2, 64, 6), (2, 2, 48, 10))},
          "p22-f48x6-gn": (48, 6, 0, "gn", True, True, (2, 2))}  # (the last: the teacher's own shape, to judge the schedule by)
 SIZES |= {f"2x-{a}": ("two", SIZES[a], SIZES[a]) for a in ("p22-f32x6", "p22-f48x6", "f16x6-win-d-s")}
-W_SOFT = 0.5  # the teacher's bits' share of the bit loss
-# The weight of matching the teacher's h and variance, by kind of student ("scratch": no teacher at all)
-W_EST = {"distil": 0.05, "est": 1.0, "est10": 10.0}
+# (the teacher's bits' share of the bit loss, the weight of matching its h and variance) by kind of student, at the
+# start and after FADE of the run ("scratch": no teacher at all)
+KINDS = {"distil": ((0.5, 0.05),) * 2, "est": ((0.5, 1.0),) * 2, "est10": ((0.5, 10.0),) * 2,
+         "fade": ((0.5, 10.0), (0.0, 0.0)), "fadeest": ((0.5, 10.0), (0.5, 0.0)), "scratch": ((0.0, 0.0),) * 2}
+FADE = (0.2, 0.6)  # linear between these parts of the run: gone while the learning rate is still worth having
+
+
+def weights(kind, at):
+    """The kind's two weights `at` (0-1) through the run."""
+    u = min(max((at - FADE[0]) / (FADE[1] - FADE[0]), 0.0), 1.0)
+    return [(1 - u) * a + u * b for a, b in zip(*KINDS[kind])]
 
 
 # The exact demapper runs on this many of a batch's data cells, drawn at random (an unbiased loss): on all ~150k it
@@ -57,7 +65,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--sizes", nargs="+", default=list(SIZES)[:6], choices=list(SIZES))
     ap.add_argument("--kinds", nargs="+", default=["distil", "scratch"],
-                    choices=[*W_EST, "scratch"])
+                    choices=list(KINDS))
     ap.add_argument("--crop", type=int, default=0, help="train on random windows of this many rows: more channels a batch")
     ap.add_argument("--epochs", type=int, default=6)
     ap.add_argument("--bs", type=int, default=32)
@@ -77,7 +85,7 @@ def main():
             torch.manual_seed(0)  # (the pair starts from the same weights)
             net = T.student(*SIZES[size]).to(T.DEV)
             opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
-            st[f"{size}-{kind}"] = [net, opt, torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps, pct_start=0.05), 0.0]
+            st[f"{size}-{kind}"] = [net, opt, torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps, pct_start=0.05), 0.0, 0.0]
     print(f"{sum(len(b['n0']) for b in data.values())} bursts, {steps} steps, {len(st)} students", flush=True)
 
     def score():
@@ -95,7 +103,7 @@ def main():
     for ep in range(a.epochs):
         t0, n = time.time(), 0
         for x in st.values():
-            x[3] = 0.0
+            x[3] = x[4] = 0.0
         for key, idx in T.batches(data, a.bs, rng, crop=a.crop):
             r0 = int(rng.integers(max(1, key[1] - a.crop + 1))) if a.crop else 0
             t = T.to_dev(data[key], idx, slice(r0, r0 + a.crop) if a.crop else slice(None))
@@ -112,10 +120,13 @@ def main():
                 for h, v in passes:
                     llr = T.llr_exact(ys, at(h), at(v), key[0])
                     hard = soft_bce(llr, bits)
-                    if (w := W_EST.get(name.rsplit("-", 1)[1])) is None:
-                        loss = loss + hard
-                    else:
-                        loss = loss + (1 - W_SOFT) * hard + W_SOFT * soft_bce(llr, want) + w * est_loss(h, v, ht, vt, t)
+                    w_soft, w_est = weights(name.rsplit("-", 1)[1], done / steps)
+                    loss = loss + (1 - w_soft) * hard
+                    if w_soft:
+                        loss = loss + w_soft * soft_bce(llr, want)
+                    if w_est:
+                        est = est_loss(h, v, ht, vt, t)
+                        loss, x[4] = loss + w_est * est, x[4] + est.detach()
                 x[1].zero_grad()
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(x[0].parameters(), 1.0)
@@ -127,7 +138,8 @@ def main():
                 print(f"   step {done} {time.time() - t0:.0f}s", flush=True)
             if done >= steps:
                 break
-        print(f"ep {ep} step {done} {time.time() - t0:.0f}s  bits loss: " + " ".join(f"{k} {float(x[3]) / n:.4f}" for k, x in st.items()), flush=True)
+        print(f"ep {ep} step {done} {time.time() - t0:.0f}s  bits loss: " + " ".join(f"{k} {float(x[3]) / n:.4f}" for k, x in st.items())
+              + "  est loss: " + " ".join(f"{float(x[4]) / n:.4f}" for x in st.values()), flush=True)
         for name, x in st.items():
             torch.save(dict(state=x[0].state_dict(), student=x[0].shape), f"{a.out}_{name}.pt")
         r = score()
