@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "arq/ping.hpp"
+#include "arq/sounding.hpp"
 #include "codes/codes.hpp"
 #include "front/front.hpp"
 #include "hand/hand.hpp"
@@ -519,6 +520,37 @@ void Engine::send_ping(const std::string& to, int cap) {
     pack_call(to);  // throws now, not at send
     ping_sent_.insert(to);
     extra_.push_back(ping_burst(to, std::nullopt));
+}
+
+bool Engine::sounding() const { return tx_ && tx_->burst->submode == sounding::NAME; }
+
+void Engine::send_sounding(const std::string& call, std::string_view set) {
+    if (sounding()) return;
+    if (tx_ || hand_tx_) throw std::runtime_error("the modem is transmitting");
+    if (!idle()) throw std::runtime_error("a session is under way");
+    // what process() holds a CQ or a KISS burst for
+    const double t = now();
+    if (busy_now_ || channel_busy_now_ || id_pending_ || t < std::max({hold_, cw_until_, hand_hold_, call_hold_, peer_id_hold_}))
+        throw std::runtime_error("the frequency is in use");
+    auto audio = sounding::audio(call, set, static_cast<std::size_t>(ptt_delay_));
+    static const TxBurstPtr marker = std::make_shared<const TxBurst>(TxBurst{.submode = sounding::NAME});
+    const std::size_t len = audio->size();
+    log_write(LOG, INFO, format("TX sounding (%s), %.0f s", std::string(set).c_str(), static_cast<double>(len) / config::FS));
+    tx_ = Tx{marker, std::move(audio), 0};
+    tx_kiss_ = true;  // nobody's session: no reply timer
+    cw_plan({marker}, {len - static_cast<std::size_t>(ptt_delay_)}, t);  // cut short, it is owed an ID as any burst is
+    if (rec_)
+        rec_->event("sounding_tx", {{"t", json_num(rec_->t(t))}, {"set", json_str(set)}, {"seconds", json_num(static_cast<double>(len) / config::FS)}});
+}
+
+void Engine::cancel_sounding() {
+    if (!sounding()) return;
+    log_write(LOG, INFO, "TX sounding: cancelled");
+    abort_pending_ = true;
+    tx_.reset();
+    tx_kiss_ = false;
+    transmitting_ = false;
+    request_reset();
 }
 
 // A ping (or, with report, a reply): its identity burst at the top modes' level, the probe behind it.
@@ -1035,6 +1067,10 @@ Engine::Done Engine::process(Block& b) {
         if (tx_->pos >= a.size()) {
             const TxBurstPtr sent = tx_->burst;
             tx_.reset();
+            if (sent->submode == sounding::NAME) {  // it ended with a CW ID, for all before it too
+                cw_last_ = now();
+                cw_at_.reset();
+            }
             noise_.mark(now(), now() + static_cast<double>(n) / config::FS + receiver::NoiseProfile::RECOVER_S);
             auto acked = cfg_.kiss ? cfg_.kiss->on_sent(sent) : std::vector<std::pair<int, std::int64_t>>{};  // a broadcast burst's frames are acked
             acked.insert(acked.end(), test_acks.begin(), test_acks.end());

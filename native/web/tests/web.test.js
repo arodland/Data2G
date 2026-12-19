@@ -133,6 +133,9 @@ test("settings come in the guidelines' three parts, with visible help", async ()
 test("the tabs work from the keyboard", async () => {
   const page = await open();
   await page.focus("#tab-btn-monitor");
+  await page.waitForSelector("#tab-btn-sounding:not([hidden])");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(page), "tab-btn-sounding");
   await page.keyboard.press("ArrowRight");
   assert.equal(await focused(page), "tab-btn-settings");
   assert.equal(await page.isVisible("#tab-settings"), true);
@@ -140,6 +143,29 @@ test("the tabs work from the keyboard", async () => {
   await page.keyboard.press("Home");
   assert.equal(await focused(page), "tab-btn-monitor");
   assert.equal(await page.isVisible("#tab-monitor"), true);
+  await page.close();
+});
+
+test("the Sounding tab says how long, sends and cancels", async () => {
+  const page = await open();
+  await page.click("#tab-btn-sounding");
+  const notes = new Set();
+  for (const set of ["narrow", "wide", "all"]) {
+    await page.selectOption("#sounding-bands", set);
+    await page.waitForFunction(() => /^\d+ min \d+ s$/.test(document.getElementById("sounding-duration").textContent), null, { timeout: 5000 });
+    notes.add(await text(page, "sounding-duration"));
+  }
+  assert.equal(notes.size, 3, "each its own duration");
+  if (process.env.SOUNDING_SHOT) await page.screenshot({ path: process.env.SOUNDING_SHOT });
+  await page.click("#sounding-send");
+  await page.waitForFunction(() => /^Sending: 0:0\d of 9:/.test(document.getElementById("sounding-state").textContent), null, { timeout: 10000 });
+  assert.equal(await text(page, "sounding-send"), "Cancel");
+  assert.equal(await text(page, "ptt"), "TX: on");
+  await page.click("#sounding-send");
+  await page.waitForFunction(() => document.getElementById("sounding-state").textContent === "Not sending"
+                                   && document.getElementById("ptt").textContent === "TX: off", null, { timeout: 5000 });
+  assert.equal(await text(page, "sounding-send"), "Send");
+  assert.deepEqual(page.errors, []);
   await page.close();
 });
 
@@ -218,7 +244,7 @@ test("the page reflows at 320 px, and at 200% text", async () => {
     const page = await open({ viewport: { width, height: 800 } });
     // 200% text, as the browser's text size setting does to a page sized in rem
     if (big) await page.addStyleTag({ content: "html { font-size: 32px; }" });
-    for (const tab of ["monitor", "settings"]) {
+    for (const tab of ["monitor", "sounding", "settings"]) {
       await page.click(`#tab-btn-${tab}`);
       await page.waitForTimeout(200);
       const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);

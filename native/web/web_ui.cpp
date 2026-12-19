@@ -252,6 +252,10 @@ void WebUi::command(Client& c, const QString& message) {
         c.seq.d = 0;  // every dump kept, again
     } else if (cmd == QLatin1String("abort")) {
         station_->abort_session();
+    } else if (cmd == QLatin1String("sounding")) {
+        station_->start_sounding(in.value(QStringLiteral("set")).toString().toStdString());
+    } else if (cmd == QLatin1String("cancel_sounding")) {
+        station_->cancel_sounding();
     } else if (cmd == QLatin1String("monitor")) {
         monitoring_ = in.value(QStringLiteral("on")).toBool();
         store_.setValue(QStringLiteral("web/monitoring"), monitoring_);
@@ -314,6 +318,10 @@ QJsonObject WebUi::status(Seqs& seq, bool hex) const {
                                 {"late", double(c.late)},           {"underruns", double(c.underruns)},
                                 {"decode_dropped", double(c.decode_dropped)}};
     o["monitoring"] = monitoring_;
+    if constexpr (config::PROFILE == "hf") {  // absent: the page has no Sounding tab
+        const auto so = s.sounding();
+        o["sounding"] = QJsonObject{{"sending", so.sending && s.running()}, {"elapsed_s", so.elapsed_s}, {"total_s", so.total_s}, {"refused", qs(so.refused)}};
+    }
 
     const auto same = [](const QJsonObject& x) { return x; };
     o["bursts"] = since(bursts_, seq.b, same);
@@ -391,6 +399,11 @@ WebUi::Reply WebUi::handle(const QByteArray& method, const QByteArray& target, c
         if (!authed) return error(401, QStringLiteral("log in"));
         if (path == "/api/session") return {200, "application/json", json({{"ok", true}})};
         if (path == "/api/settings") return {200, "application/json", json(settings())};
+        if (path == "/api/sounding" && config::PROFILE == "hf") {
+            QJsonObject o;
+            for (const char* set : {"narrow", "wide", "all"}) o[QLatin1String(set)] = station_->sounding_seconds(set);
+            return {200, "application/json", json(o)};
+        }
         if (path == "/api/cm108") return {200, "application/json", json({{"cm108", cm108_list()}})};  // the Refresh button
         return error(404, QStringLiteral("no such page"));
     }

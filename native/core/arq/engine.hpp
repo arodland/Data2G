@@ -322,6 +322,12 @@ public:
     void send_cq(const std::string& call, int cap);  // throws std::runtime_error, std::invalid_argument (call)
     // FM: a ping to `to` (arq/ping), cap 1 NARROW or 2 WIDE; PINGACK / PINGVERDICT events. Throws as send_cq.
     void send_ping(const std::string& to, int cap = 1);
+    // The live sounding (arq/sounding.hpp, docs/sounding.md; HF, native only): `call`'s, on the bands of `set`, on
+    // one PTT from the next block. The operator's, so never queued: throws std::runtime_error when it can't go now
+    // (a session, a transmission, BUSY), std::invalid_argument for another `set`. A no-op while one is on air.
+    void send_sounding(const std::string& call, std::string_view set);
+    void cancel_sounding();  // off the air at once; nothing else is touched
+    bool sounding() const;
     // A control-only burst anyone can read (frame type SESSION, mask 0), in the cap's connect mode.
     TxBurstPtr open_frame(int cap, int ext, const Bytes& body) const;
     double id_interval_s = ID_INTERVAL_S;

@@ -1,6 +1,6 @@
 // data2g-web's server: the station of data2g-host, and in a browser what
-// data2g-gui's windows show (gui/main_window.hpp), on two tabs: Monitor
-// (waterfall, constellation, link, lamps, burst log, packet dumps) and
+// data2g-gui's windows show (gui/main_window.hpp), on three tabs: Monitor
+// (waterfall, constellation, link, lamps, burst log, packet dumps), Sounding (HF) and
 // Settings (the settings dialog's fields, app/settings.hpp's map).
 //
 // A plain HTTP/1.1 server on QTcpServer, one request per connection, for the
@@ -10,6 +10,7 @@
 //   GET  /              the page
 //   GET  /api/settings  the saved settings, their choices, devices, rig models
 //   POST /api/settings  {key: value, ...} over the running settings; saved, applied live (app::LIVE_SETTINGS) or by a restart
+//   GET  /api/sounding  HF: how long each sounding is on the air, {"narrow": seconds, "wide", "all"}
 //   GET  /ws            WebSocket. Every 100 ms the server sends the state, and the
 //                       bursts, dumps, constellation and waterfall rows that client
 //                       has not had yet (each kept here with a sequence number, so
@@ -18,7 +19,8 @@
 //                       {"cmd": "fmt", "fmt"} (every dump kept, again, in that format),
 //                       {"cmd": "fps", "fps": 1|2|5|10} (the waterfall's speed, as the GUI's
 //                       right-click menu: below 10, the newest row once a period, the rest skipped),
-//                       {"cmd": "abort"}, {"cmd": "monitor", "on": bool}.
+//                       {"cmd": "abort"}, {"cmd": "monitor", "on": bool},
+//                       {"cmd": "sounding", "set": "narrow"|"wide"|"all"}, {"cmd": "cancel_sounding"} (HF).
 //
 // One password (app/web_password.hpp), no user name. With none set, every
 // page is setup.html (how to set one) and every API call a 503; once one is,

@@ -33,9 +33,34 @@ it needs no sidecar, but these must be what `make` was given (`--call` only
 labels the report; the IDs are not decoded). Any WAV works: any sample rate,
 mono or stereo (the first channel is used), 8/16/24/32-bit integer or float.
 
-## On air
+## On air, from the GUI or the web UI
 
-The operator transmits; the tool never keys anything.
+On HF, `data2g-gui` (File, Sounding…) and `data2g-web` (the Sounding tab) send
+the sequence live, through the running station's radio, PTT, transmit level and
+callsign (`native/core/arq/sounding.hpp`). It is what `make` writes with the
+default seed and rounds, sample for sample. To decode a recording, give
+`--bands` as chosen:
+
+| Choice | Length (W1AW's) | `decode` |
+|---|---|---|
+| Narrow | 5:47 | `--bands n4 n10 c8r50 c16r25 c8w50` |
+| Wide | 4:10 | `--bands w w48 c32r62` |
+| All | 9:46 | (no `--bands`) |
+
+- The radio stays keyed for the whole sequence, gaps included. Check its
+  time-out timer first.
+- It goes at once or not at all: BUSY, a session or another transmission
+  refuses it, and nothing is queued. A call or a broadcast an application asks
+  for meanwhile waits for its end.
+- Cancel unkeys at once, without the closing CW ID. With **CW ID** on in the
+  settings, the station's usual ID follows later; with it off, identify
+  yourself if your rules ask for it.
+- A station set to constant-envelope TX only refuses it: every choice includes
+  OFDM modes.
+
+## On air, from a WAV
+
+The operator transmits; the script never keys anything.
 
 1. Make the WAV at the sound card's rate (`--rate 48000` for most cards).
 2. Set the TX audio level as for Data2G itself: the file's bursts peak at
@@ -77,7 +102,7 @@ look guilty.
 
 ## The sequence
 
-Defaults: 50 modes x 2 rounds = 100 bursts, 7.7 minutes.
+Defaults: 53 modes x 2 rounds = 106 bursts, 9.8 minutes.
 
 - Modes: every OFDM submode in `config.SUBMODES` (n4, n10, w, w48,
   including the ack and polar control modes) and every CPM mode in
