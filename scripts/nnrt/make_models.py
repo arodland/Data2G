@@ -12,30 +12,33 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-T, K, N_IN, N_OUT = 499, 48, 12, 3  # a 12 s w48 burst
+T, K, N_IN, N_OUT = 499, 48, 16, 3  # a 12 s w48 burst
 NETS = {"f64x10": (64, 10, 0), "f32x10": (32, 10, 0), "f32x6": (32, 6, 0), "f24x6": (24, 6, 0), "f16x6": (16, 6, 0),
-        "s32x6": (32, 6, 5), "s24x4": (24, 4, 5)}  # channels, blocks, separable kernel (0: full 3x3)
+        "s32x6": (32, 6, 5), "s24x4": (24, 4, 5), "f16x6d": (16, 6, 0, True), "f24x6d": (24, 6, 0, True),
+        "s32x6d": (32, 6, 5, True)}  # channels, blocks, separable kernel (0: full 3x3), dilated (nn_rx_train.Student.DIL)
+DIL = ((1, 1), (1, 4), (2, 8), (1, 2), (4, 4), (1, 1))
 
 
-def conv(c, sep):
-    if not sep:
-        return nn.Conv2d(c, c, 3, padding=1)
-    return nn.Sequential(nn.Conv2d(c, c, sep, padding=sep // 2, groups=c), nn.Conv2d(c, c, 1))
+def conv(c, sep, d=(1, 1)):
+    k = sep or 3
+    m = nn.Conv2d(c, c, k, padding=(k // 2 * d[0], k // 2 * d[1]), dilation=d, groups=c if sep else 1)
+    return nn.Sequential(m, nn.Conv2d(c, c, 1)) if sep else m
 
 
 class Block(nn.Module):
-    def __init__(self, c, sep):
+    def __init__(self, c, sep, d):
         super().__init__()
-        self.a, self.b = conv(c, sep), conv(c, sep)
+        self.a, self.b = conv(c, sep, d), conv(c, sep)
 
     def forward(self, x):
         return x + self.b(torch.relu(self.a(torch.relu(x))))
 
 
 class Net(nn.Module):
-    def __init__(self, c, n, sep):
+    def __init__(self, c, n, sep, dil=False):
         super().__init__()
-        self.i, self.m, self.o = nn.Conv2d(N_IN, c, 3, padding=1), nn.Sequential(*[Block(c, sep) for _ in range(n)]), \
+        self.i, self.m, self.o = nn.Conv2d(N_IN, c, 3, padding=1), nn.Sequential(
+            *[Block(c, sep, DIL[i] if dil else (1, 1)) for i in range(n)]), \
             nn.Conv2d(c, N_OUT, 1)
         for p in self.parameters():
             if p.dim() == 4:
@@ -61,8 +64,9 @@ def main():
         def get_next(self):
             return next(self.it, None)
 
-    for name, (c, n, sep) in NETS.items():
-        net = Net(c, n, sep).eval()
+    for name in sys.argv[2:] or NETS:
+        c, n, sep, *dil = NETS[name]
+        net = Net(c, n, sep, *dil).eval()
         with torch.no_grad():
             np.save(out / f"{name}.y.npy", net(x).numpy())
         torch.onnx.export(net, (x,), out / f"{name}.onnx", input_names=["x"], output_names=["y"], dynamo=False)
@@ -81,12 +85,12 @@ def main():
             q.quantize(cal).export_model(str(out / f"{name}.i8.tflite"))
         except Exception as e:
             print(name, "int8 tflite failed:", repr(e)[:300])
-        with open(out / f"{name}.bin", "wb") as f:  # per conv: groups, out, in/groups, k, weights OIHW, bias
+        with open(out / f"{name}.bin", "wb") as f:  # per conv: groups, out, in/groups, k + 256 d0 + 65536 d1, weights OIHW, bias
             cs = [m for m in net.modules() if isinstance(m, nn.Conv2d)]
             f.write(struct.pack("<4i", c, n, sep, len(cs)))
             for m in cs:
                 w = m.weight.detach().numpy().astype("<f4")
-                f.write(struct.pack("<4i", m.groups, *w.shape[:3]) + w.tobytes() + m.bias.detach().numpy().astype("<f4").tobytes())
+                f.write(struct.pack("<4i", m.groups, *w.shape[:2], w.shape[2] + 256 * m.dilation[0] + 65536 * m.dilation[1]) + w.tobytes() + m.bias.detach().numpy().astype("<f4").tobytes())
         print(name, sum(p.numel() for p in net.parameters()), flush=True)
 
 

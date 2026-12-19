@@ -14,10 +14,10 @@
 #ifdef __aarch64__
 #include <arm_neon.h>
 #endif
-constexpr int T = 499, K = 48, NI = 12, NO = 3;
+constexpr int T = 499, K = 48, NI = 16, NO = 3;
 using V = std::vector<float>;
 struct Conv {
-    int groups, co, ci, k;
+    int groups, co, ci, k, d0, d1;
     V w, b;  // w packed: full [panel of 8][tap][ci][8]; depthwise [tap][c]
     void pack(const V& o, const V& bias) {
         b.assign((co + 7) / 8 * 8, 0.f);
@@ -41,7 +41,7 @@ struct Conv {
             for (int p = 0; p < K; p += 4) {
                 const int np = std::min(4, K - p);
                 for (int q = 0; q < 4; ++q) for (int a = 0; a < k; ++a) for (int c = 0; c < k; ++c) {
-                    const int tt = t + a - r, kk = p + std::min(q, np - 1) + c - r;
+                    const int tt = t + (a - r) * d0, kk = p + std::min(q, np - 1) + (c - r) * d1;
                     in[(a * k + c) * 4 + q] = tt < 0 || tt >= T || kk < 0 || kk >= K ? zero : x + (size_t(tt) * K + kk) * ci * groups;
                 }
                 float* o = y + (size_t(t) * K + p) * co;
@@ -111,8 +111,8 @@ int main(int argc, char** argv) {
     for (int a = 4; a < argc; ++a) {
         const std::string n = argv[a]; std::ifstream f(dir + "/" + n + ".bin", std::ios::binary);
         int h[4]; f.read(reinterpret_cast<char*>(h), 16); std::vector<Conv> cs(h[3]);
-        for (auto& c : cs) { int g[4]; f.read(reinterpret_cast<char*>(g), 16); c.groups = g[0]; c.co = g[1]; c.ci = g[2]; c.k = g[3];
-            V o(size_t(g[1]) * g[2] * g[3] * g[3]), b(g[1]); f.read(reinterpret_cast<char*>(o.data()), std::streamsize(4 * o.size()));
+        for (auto& c : cs) { int g[4]; f.read(reinterpret_cast<char*>(g), 16); c.groups = g[0]; c.co = g[1]; c.ci = g[2]; c.k = g[3] & 255; c.d0 = g[3] >> 8 & 255; c.d1 = g[3] >> 16;
+            V o(size_t(g[1]) * g[2] * c.k * c.k), b(g[1]); f.read(reinterpret_cast<char*>(o.data()), std::streamsize(4 * o.size()));
             f.read(reinterpret_cast<char*>(b.data()), 4 * g[1]); c.pack(o, b); }
         const size_t C = size_t(h[0]), px = size_t(T) * K; V z(px * C), r(px * C), u(px * C), v(px * C), y(px * NO); const int per = h[2] ? 2 : 1;
         const auto relu = [&](const V& p, V& q) {

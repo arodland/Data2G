@@ -71,9 +71,9 @@ def main():
     data = T.load(a.data, genie=False)
     val = {v.rstrip("/").split("/")[-1]: T.load([v], genie=False) for v in a.val}
     rng = np.random.default_rng(1)
-    steps = a.epochs * len(T.batches(data, a.bs, rng, crop=a.crop))
-    if a.steps:
-        a.epochs, steps = 1, a.steps
+    per_epoch = len(T.batches(data, a.bs, rng, crop=a.crop))
+    steps = a.steps or a.epochs * per_epoch
+    a.epochs, done = -(-steps // per_epoch), 0
     st = {}
     for size in a.sizes:
         for kind in a.kinds:
@@ -126,12 +126,12 @@ def main():
                 x[1].step()
                 x[2].step()
                 x[3] += hard.detach()
-            n += 1
-            if n % 1000 == 0:
-                print(f"   step {n} {time.time() - t0:.0f}s", flush=True)
-            if a.steps and n >= a.steps:
+            n, done = n + 1, done + 1
+            if done % 1000 == 0:
+                print(f"   step {done} {time.time() - t0:.0f}s", flush=True)
+            if done >= steps:
                 break
-        print(f"ep {ep} {time.time() - t0:.0f}s  bits loss: " + " ".join(f"{k} {float(x[3]) / n:.4f}" for k, x in st.items()), flush=True)
+        print(f"ep {ep} step {done} {time.time() - t0:.0f}s  bits loss: " + " ".join(f"{k} {float(x[3]) / n:.4f}" for k, x in st.items()), flush=True)
         for name, x in st.items():
             torch.save(dict(state=x[0].state_dict(), student=x[0].shape), f"{a.out}_{name}.pt")
         r = score()
