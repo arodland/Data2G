@@ -18,7 +18,11 @@ SIZES = {"f32x10": (32, 10, 0), "f32x6": (32, 6, 0), "f24x6": (24, 6, 0), "f16x6
          "s24x4": (24, 4, 5), **{f"f24x6-{c}": (24, 6, 0, c) for c in ("gn", "pool", "win")},
          "f24x6-gn-d": (24, 6, 0, "gn", True), "f24x6-win-d": (24, 6, 0, "win", True),
          "s32x6-win-d": (32, 6, 5, "win", True), "s48x6-win-d": (48, 6, 5, "win", True),
-         "f64x10-gn": (64, 10, 0, "gn")}  # (the last: the teacher's own shape, to judge the schedule by)
+         "f64x10-gn": (64, 10, 0, "gn"),
+         **{f"{n}-s": (*v, True) for n, v in {
+             "f16x6-win-d": (16, 6, 0, "win", True), "f24x6-win-d": (24, 6, 0, "win", True),
+             "f24x6-gn-d": (24, 6, 0, "gn", True), "s32x6-win-d": (32, 6, 5, "win", True),
+             "f64x10-gn": (64, 10, 0, "gn", False)}.items()}}  # (the last: the teacher's own shape, to judge the schedule by)
 W_SOFT = 0.5  # the teacher's bits' share of the bit loss
 # The weight of matching the teacher's h and variance, by kind of student ("scratch": no teacher at all)
 W_EST = {"distil": 0.05, "est": 1.0, "est10": 10.0}
@@ -99,6 +103,7 @@ def main():
             r0 = int(rng.integers(max(1, key[1] - a.crop + 1))) if a.crop else 0
             t = T.to_dev(data[key], idx, slice(r0, r0 + a.crop) if a.crop else slice(None))
             f, s = T.features(t, pos=False, robust=True)
+            soft = torch.cat([f, T.soft_features(t, s, key[0])], 1) if any(x[0].soft for x in st.values()) else None
             with torch.no_grad():
                 ft = f if teacher.robust and not teacher.pos else T.features(t, teacher.pilot_only, teacher.pos, teacher.robust)[0]
                 st_ = s if teacher.robust else T.features(t, teacher.pilot_only, teacher.pos, teacher.robust)[1]
@@ -110,7 +115,7 @@ def main():
                 ys, bits = at(t["y"] * s), t["bits"].reshape(-1, t["bits"].shape[-1])[cells]
                 want = torch.sigmoid(-T.llr_exact(ys, at(ht), at(vt), key[0]))
             for name, x in st.items():
-                h, v = estimate(x[0], t, f, s)
+                h, v = estimate(x[0], t, soft if x[0].soft else f, s)
                 llr = T.llr_exact(ys, at(h), at(v), key[0])
                 loss = hard = soft_bce(llr, bits)
                 if (w := W_EST.get(name.rsplit("-", 1)[1])) is not None:

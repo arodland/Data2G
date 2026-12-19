@@ -105,6 +105,24 @@ def features(t, pilot_only=False, pos=True, robust=False):
     return torch.stack(feats, 1).float(), s
 
 
+@torch.no_grad()
+def soft_features(t, s, mode):
+    """(B, 4, T, nc): what each cell says about the channel given today's estimate, so a small net needn't learn the
+    constellation. With m = E[x | y, h_l] and e = E|x|^2 (a pilot's are known): m* y - e h_l, the pull on h (a
+    decision-directed step before its smoothing), e, its weight, and |m|^2 / e, how sure the symbol is."""
+    y, h = t["y"], t["h_l"]
+    pts, _ = points(mode)
+    m, e = torch.zeros_like(y), torch.zeros_like(y.real)
+    dat, known = t["kind"] == 0, t["kind"] == 1
+    yd, hd, v = y[dat], h[dat], (t["var_l"] + t["mse_l"])[dat].clamp_min(1e-9)
+    p = torch.softmax(-(yd[:, None] - hd[:, None] * pts).abs() ** 2 / v[:, None], -1)
+    m[dat], e[dat] = (p * pts).sum(-1), (p * pts.abs() ** 2).sum(-1)
+    m[known], e[known] = t["x"][known].to(m.dtype), t["x"][known].abs().float() ** 2
+    g = (m.conj() * y - e * h) * s
+    g = g * (4.0 / g.abs().clamp_min(4.0))  # (limited as features' robust inputs)
+    return torch.stack([g.real, g.imag, e, m.abs() ** 2 / e.clamp_min(1e-6)], 1).float()
+
+
 class Block(nn.Module):
     def __init__(self, c, dil):
         super().__init__()
@@ -160,10 +178,11 @@ class Student(nn.Module):
     WIN = 24  # rows: 4 frames
     DIL = ((1, 1), (1, 4), (2, 8), (1, 2), (4, 4), (1, 1))  # (rows, carriers), cycled over the blocks
 
-    def __init__(self, c, blocks, sep=0, ctx="", dil=False):
+    def __init__(self, c, blocks, sep=0, ctx="", dil=False, soft=False):
         super().__init__()
         self.head, self.pilot_only, self.pos, self.robust = "ce", False, False, True
-        self.shape, self.ctx = (c, blocks, sep, ctx, dil), ctx
+        self.shape, self.ctx = (c, blocks, sep, ctx, dil, soft), ctx
+        self.soft = soft  # takes soft_features too
         self.n = nn.ModuleList(nn.GroupNorm(8, c) for _ in range(2 * blocks)) if ctx == "gn" else None
         self.p = nn.ModuleDict({str(i): nn.Sequential(nn.Conv2d(c, c, 1), nn.ReLU(), nn.Conv2d(c, c, 1))
                                 for i in sorted({0, blocks // 2})}) if ctx in ("pool", "win") else {}
@@ -172,7 +191,7 @@ class Student(nn.Module):
             k = sep or 3
             m = Conv(c, c, k, padding=(k // 2 * d[0], k // 2 * d[1]), dilation=d, groups=c if sep else 1)
             return nn.Sequential(m, nn.Conv2d(c, c, 1)) if sep else m
-        self.inp = nn.Conv2d(N_IN - 2, c, 3, padding=1)
+        self.inp = nn.Conv2d(N_IN - 2 + 4 * soft, c, 3, padding=1)
         self.a = nn.ModuleList(conv(self.DIL[i % len(self.DIL)] if dil else (1, 1)) for i in range(blocks))
         self.b = nn.ModuleList(conv() for _ in range(blocks))
         self.out = nn.Conv2d(c, 3, 1)
@@ -217,6 +236,12 @@ def llr_exact(y, h, var, mode):
                         for i in range(lab.shape[1])], -1)
 
 
+def inputs(net, t, mode):
+    """(what `net` takes for batch t of one mode, the scale s)."""
+    f, s = features(t, net.pilot_only, net.pos, net.robust)
+    return (torch.cat([f, soft_features(t, s, mode)], 1) if getattr(net, "soft", False) else f), s
+
+
 def run(net, t, mode, arm):
     """(B, T, nc, m) LLRs on every cell (only data cells mean anything)."""
     if arm == "lmmse":
@@ -224,7 +249,7 @@ def run(net, t, mode, arm):
     if arm == "genie":
         h = t["h"]
         return llr_exact(t["y"], h, t["n0"][:, None, None] + t["clip"][:, None, None] * h.abs() ** 2, mode)
-    f, s = features(t, net.pilot_only, net.pos, net.robust)
+    f, s = inputs(net, t, mode)
     o = net(f)
     if net.head == "ce":
         hs = t["h_l"] * s + torch.complex(o[:, 0], o[:, 1])

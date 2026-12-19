@@ -103,7 +103,7 @@ def apply(r, y):
     t["kind"] = t["kind"].long()
     net = _net()
     with torch.no_grad():
-        f, s = T.features(t, net.pilot_only, net.pos, net.robust)
+        f, s = T.inputs(net, t, r["spec"].name)
         o = net(f)
         h = ((t["h_l"] * s + torch.complex(o[:, 0], o[:, 1])) / s)[0].numpy()
         var = ((t["var_l"] + t["mse_l"]) * torch.exp(o[:, 2]))[0].numpy()

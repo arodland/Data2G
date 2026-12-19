@@ -36,7 +36,7 @@ def infer(a):
                 t = T.to_dev(b, idx)
                 seeds = [b["seed"][i] for i in idx]
                 for name, net in nets:
-                    f, s = T.features(t, net.pilot_only, net.pos, net.robust)
+                    f, s = T.inputs(net, t, mode)
                     o = net(f)
                     if net.head == "ce":
                         h = (t["h_l"] * s + torch.complex(o[:, 0], o[:, 1])) / s
