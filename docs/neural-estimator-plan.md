@@ -156,6 +156,27 @@ median of 7 runs, the better of two rounds, 1 thread / 2 threads. Random weights
 
 ### Ranking and gate
 
+**Fallback, decided 2026-12-18.** If no student that fits the Pi keeps 80% of the teacher's gain, two nets go
+forward: the best student that does fit, and the teacher or any variant that keeps 90% or more. The receiver chooses
+between them by machine.
+
+**So far, 2026-12-18.** Share of the teacher's gain kept, after 12,000 steps:
+
+| student | mean log session gain, 2400 Hz | the same, 500 Hz cap | burst BMI, mpd / hilat-m / n10 hilat-m | CM4, 2 threads |
+|---|---|---|---|---|
+| the teacher's shape | 75% | 73% | 83 / 70 / 63% | ~2 s |
+| 24 ch x 6 | 45% | 31% | 56 / 37 / 21% | 229 ms |
+| 48 ch x 6 on 2 x 2 cells | not run | not run | 64 / 41 / 20% | 200 ms |
+| 48 ch x 10 on 2 x 2 cells | not run | not run | 66 / 47 / 25% | 319 ms |
+
+- The soft-decision inputs (the likely symbol, and its pull on the channel) mattered most. Without them a 24 ch x 6
+  student was worse than LMMSE on most sets after 2,000 steps.
+- Burst BMI share tracks session share, so short runs can rank students.
+- The local average does as well as burst-wide normalization, and works on a part of a burst.
+- The hand-written kernel runs either at full speed or about 1.5x slower for a whole launch on the CM4. Cause not
+  found.
+
+
 Rank by the share of the teacher's gain kept, first on decode sets, then in sessions for the best three.
 
 **Gate, choosing what ships:**
