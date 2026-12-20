@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inside the neural equalizers</title>
+<meta name="claude:search" content="An explainer with data on what two small neural channel estimators learned in an HF radio modem. Pick a channel and see each filter's delay and Doppler response as heatmaps, error maps over a burst, bar comparisons with classical filters, and results on recorded signals.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,600&family=Inter:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1217);--ink:light-dark(#10131a,#eef1f6);--mute:light-dark(#566070,#a3adbb);--line:light-dark(#d9dee6,#2b323d);--band:light-dark(#eaf1fa,#151c27);--blue:light-dark(#0b4f8a,#6db1f2);--red:light-dark(#c1121f,#ff7a80);--soft:light-dark(#b9c6d6,#46536a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+section{padding:clamp(26px,4vw,56px) max(5vw,16px)}section>*{max-width:1180px;margin-inline:auto}
+.tint{background:var(--band)}
+h1,h2{font-family:Literata,Georgia,serif;font-weight:600;line-height:1.08;margin-top:0;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,52px);margin-bottom:14px}h2{font-size:clamp(24px,3vw,34px);margin-bottom:12px}
+h3{font-size:16px;margin:0 0 2px}p{margin-top:0}section>p{max-width:1180px}p>span{display:block;max-width:70ch}
+small,.s{font-size:14px;color:var(--mute);line-height:1.45}
+#pick{display:flex;flex-wrap:wrap;gap:8px;margin-block:18px}
+button{font:inherit;min-height:44px;padding:6px 14px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+@media(max-width:760px){.three,.four{grid-template-columns:minmax(0,1fr)}}
+.plot{position:relative;margin:6px 0 4px 50px}.plot canvas{display:block;width:100%;height:clamp(190px,24vw,290px);image-rendering:auto}
+.four .plot canvas{height:clamp(170px,18vw,220px);image-rendering:pixelated}
+.y,.x{position:absolute;font-size:13px;color:var(--mute);white-space:nowrap}.y{right:calc(100% + 6px);transform:translateY(-50%)}.x{top:calc(100% + 3px);transform:translateX(-50%)}
+.path{position:absolute;top:-7px;width:0;border:6px solid transparent;border-top:8px solid var(--red);transform:translateX(-50%)}
+.cap{margin:26px 0 0 50px}
+.key{display:flex;align-items:center;gap:8px;margin-top:14px}.key i{display:block;width:140px;height:10px}
+.row{display:grid;grid-template-columns:minmax(120px,250px) minmax(0,1fr) 118px;gap:12px;align-items:center;padding:5px 0}
+.bar{height:16px;background:var(--soft);border-radius:0 4px 4px 0}.net .bar{background:var(--blue)}.new .bar{background:var(--red)}.row b{font-weight:600}
+.row>span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+@media(max-width:560px){.row{grid-template-columns:minmax(0,1fr) 104px;gap:2px 10px}.row>div{grid-row:2;grid-column:1/3}}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap;font-size:14px}th:first-child,td:first-child{text-align:left}th{font-weight:600}td.b{font-weight:600;color:var(--red)}
+svg{display:block;width:100%;height:300px}svg text{font:13px Inter,system-ui,sans-serif;fill:var(--mute)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px}@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:4px 8px;border-radius:4px;font-size:13px;display:none;z-index:9}
+li{margin-bottom:8px;max-width:75ch}
+</style></head><body>
+<section>
+<h1>The nets learned to find the echoes</h1>
+<p><span>The receiver's own filter (LMMSE) lets through every delay between the first echo and the last, noise included. Both nets open a slot only where an echo really is. No one told them where: they work it out from each burst. That is most of what they gain.</span></p>
+<div id="pick" role="group" aria-label="Channel"></div>
+<p class="s" id="what"></p>
+<div class="three" id="resp"></div>
+<div class="key s"><span>blocked</span><i id="rampA"></i><span>passed in full</span><span id="marks"></span></div>
+<p class="s" style="margin-top:12px"><span>How to read it: send one echo with this delay (across) and this Doppler shift (up) through the filter. The colour is how much of it reaches the channel estimate. Average of 24 cells in one burst, the one with the channel's median gain. Faint copies 20 Hz apart and past 6 ms are repeats caused by the pilot spacing.</span></p>
+</section>
+<section class="tint">
+<h2 id="h-bars">Knowing the echoes is worth far more than better settings</h2>
+<p><span>Channel estimate error, as a share of the signal. The grey filters are classical: they show which piece of knowledge buys what. Choose a channel above.</span></p>
+<div id="bars"></div>
+<p class="s" id="barnote" style="margin-top:12px"></p>
+</section>
+<section>
+<h2>One burst, cell by cell</h2>
+<p><span>Time runs across, carriers up. The first map is the channel's strength. The rest are the error each estimate leaves: darker is worse. White cells are pilots or the header, which carry no data.</span></p>
+<div class="four" id="maps"></div>
+</section>
+<section class="tint">
+<h2>On air, a wider delay window recovers the same bursts</h2>
+<div class="two"><div>
+<h3>A real 160 m burst has weak late echoes</h3><p class="s">Received power by delay, dB from the strongest. The shaded strip is all the LMMSE's filter was allowed to use.</p>
+<svg id="pdp" role="img" aria-label="Power by delay of a recorded burst, with the receiver's narrow delay window shaded"></svg>
+<p class="s">The receiver only counts echoes within 15 dB of the strongest. These sit about 26 dB down and run to 4 ms, adding up to an error that 64-QAM can't absorb. The LMMSE read 2 of 7 codewords, each net 7, and the LMMSE with a wide window 7.</p>
+</div><div>
+<h3>Codewords read, eight recordings</h3><p class="s">Only change in red: the LMMSE's window opened to the 4 ms guard interval.</p>
+<div id="airsum"></div>
+<div class="scroll" style="margin-top:14px"><table id="air"><thead><tr><th>Recording<th>Sent<th>LMMSE<th>Wide window<th>lite<th>full</thead><tbody></tbody></table></div>
+<p class="s" style="margin-top:10px">16 of the 21 codewords gained come from three 64-QAM bursts in the strongest recording, the ones where the late echoes were first noticed. The weak 40 m recording lost 3. The test needs repeating on new recordings. No decision-directed pass in any column.</p>
+</div></div>
+</section>
+<section>
+<h2>All channels</h2>
+<p><span>Codewords read, percent, without the decision-directed pass that normally follows. 84 to 100 simulated bursts a row, SNR as average power in 2500 Hz.</span></p>
+<div class="scroll"><table id="all"><thead></thead><tbody></tbody></table></div>
+</section>
+<section class="tint">
+<h2>What this says, and what it doesn't</h2>
+<ul>
+<li><b>Fast fading:</b> on hilat-m, full already matches the best any pilots-only filter could do. A bigger net would have to get more from the data cells.</li>
+<li><b>Slow fading:</b> there is still room. On mpp and mpd full leaves 2.6 to 3.1 times the error of the filter that knows the echoes. It's worth little there: 2 to 3 more codewords in 100.</li>
+<li><b>Confidence matters too:</b> on hilat-m, full's channel estimate with the LMMSE's confidence reads 88% of codewords. With its own confidence it reads 99%. The confidence alone, on the LMMSE's estimate, adds no soft-bit information.</li>
+<li><b>Data cells:</b> they carry 13 to 39% of the nets' filter weight on the simulated channels.</li>
+<li><b>The simple echo finder is a sketch.</b> It has no defence against carriers, where it's worse than the LMMSE, and reads too little at 500 Hz. Its speed on a Pi is unmeasured.</li>
+<li><b>These channels are the nets' home ground.</b> They have two sharp echoes, like much of the training data. A path with a smear of delays would favour the nets less.</li>
+</ul>
+</section>
+<div id="tip"></div>
+<script>{
+const D=/*DATA*/null,$=i=>document.getElementById(i),css=n=>getComputedStyle(document.body).getPropertyValue(n);
+const LABEL={off:"LMMSE (today)",lite:"lite net",full:"full net",exact:"Knows the echoes"};
+const ARM=[["off","LMMSE (today)","g"],["settings","+ true fading rate and delay range","g"],["box","+ true noise, no approximations","g"],["profile","Simple echo finder, pilots only","new"],["lite","lite net","net"],["full","full net","net"],["exact","Knows the echoes exactly","g"],["known","Knows the symbols too","g"]];
+let cur=0;
+const dark=()=>{const c=document.createElement("canvas").getContext("2d");c.fillStyle=getComputedStyle(document.body).backgroundColor;c.fillRect(0,0,1,1);return c.getImageData(0,0,1,1).data[0]<99};
+const R={blue:[[[255,255,255],[104,160,214],[8,48,92]],[[18,24,33],[52,120,190],[214,235,255]]],red:[[[253,240,238],[224,108,100],[92,6,16]],[[28,20,26],[170,60,70],[255,214,208]]]};
+const ramp=(h,v)=>{const a=R[h][dark()?1:0],i=v<.5?0:1,f=v*2-i;return a[i].map((x,j)=>x+(a[i+1][j]-x)*f)};
+function paint(c,m,h){const s=atob(m.d),o=c.getContext("2d");c.width=m.w;c.height=m.h;const I=o.createImageData(m.w,m.h);
+ for(let i=0;i<s.length;i++){const v=s.charCodeAt(i),p=v===255?[0,0,0,0]:[...ramp(h,v/254),255];I.data.set(p,i*4)}o.putImageData(I,0,0)}
+const fig=(id,t,cap,ys,xs,extra="")=>`<figure style="margin:0"><h3>${t}</h3><div class="plot"><canvas id="${id}" role="img" aria-label="${t}"></canvas>${ys.map(([v,p])=>`<span class="y" style="top:${p}%">${v}</span>`).join("")}${xs.map(([v,p])=>`<span class="x" style="left:${p}%">${v}</span>`).join("")}${extra}</div><p class="s cap">${cap}</p></figure>`;
+const X=ms=>(ms*8+24.5)/97*100;
+function draw(){
+ const c=D.cases[cur],air=c.name==="on air",t=D.table.find(r=>r.name===c.name);
+ $("pick").innerHTML=D.cases.map((q,i)=>`<button id="c${i}" aria-pressed="${i===cur}">${q.name}</button>`).join("");
+ D.cases.forEach((q,i)=>$("c"+i).onclick=()=>{cur=i;draw();$("c"+i).focus()});
+ $("what").textContent=air?`A recorded 160 m burst, ${c.mode}, ${c.snr} dB average-power SNR. True echoes unknown.`:c.name==="awgn"?`Simulated: no fading, one path, ${c.snr} dB, ${c.mode}.`:`Simulated: two equal echoes ${c.delay} ms apart, ${c.doppler} Hz Doppler spread, ${c.snr} dB, ${c.mode}${c.name.includes("carrier")?", with a steady interfering carrier":""}.`;
+ const marks=air?[]:c.name==="awgn"?[0]:[0,c.delay];
+ $("resp").innerHTML=["off","lite","full"].map(k=>fig("r_"+k,LABEL[k],k==="off"?`${c.burst[k][0].toFixed(1)}% error, ${c.burst[k][1]} of ${c.burst[k][2]} codewords`:`${c.burst[k][0].toFixed(1)}% error, ${c.burst[k][1]} of ${c.burst[k][2]} codewords. ${c.data[k]}% of its weight is on data cells`,[["+20",8.2],["0",50],["−20 Hz",91.8]],[["0",X(0)],["2",X(2)],["4",X(4)],["6",X(6)],["8 ms",X(8)]],marks.map(m=>`<i class="path" style="left:${X(m)}%"></i>`).join(""))).join("");
+ $("marks").textContent=marks.length?"▼ where the echoes really are":"";
+ ["off","lite","full"].forEach(k=>paint($("r_"+k),c.resp[k],"blue"));
+ $("rampA").style.background=`linear-gradient(90deg,${[0,.25,.5,.75,1].map(v=>`rgb(${ramp("blue",v)})`)})`;
+ const T=t||D.table[0],mx=T.m.off[0];
+ $("bars").innerHTML=(air?`<p class="s">No mean for a recording, so this shows ${T.name}.</p>`:"")+ARM.map(([k,n,cl])=>`<div class="row ${cl}"><span>${cl==="g"?n:`<b>${n}</b>`}</span><div><div class="bar" style="width:${Math.max(T.m[k][0]/Math.max(mx,...ARM.map(a=>T.m[a[0]][0]))*100,.4)}%"></div></div><span>${T.m[k][0]<1?T.m[k][0].toFixed(2):T.m[k][0].toFixed(1)}%</span></div>`).join("");
+ $("barnote").textContent=`${T.name}, mean of ${T.n} bursts.`+(T.delay>4?" Its second echo comes later than the 4 ms guard interval, so some of the signal leaks between symbols whatever the filter.":"");
+ const ms=k=>Math.round(c.truth.w*24);
+ $("maps").innerHTML=[["truth",air?"Channel (all symbols known)":"True channel","Strength, −20 to +8 dB"],...["off","lite","full"].map(k=>[k,LABEL[k]+" error","−30 to +3 dB"])].map(([k,n,s])=>fig("m_"+k,n,s,[["48",2],["1",98]],[["0",0],[(ms()/1000).toFixed(1)+" s",94]])).join("");
+ paint($("m_truth"),c.truth,"blue");["off","lite","full"].forEach(k=>paint($("m_"+k),c.err[k],"red"));
+}
+function pdp(){const c=D.cases.find(q=>q.pdp),s=$("pdp"),W=s.clientWidth,H=300,l=40,b=34,x=v=>l+(v+3)/11*(W-l-10),y=v=>10+v/-40*(H-b-10);
+ s.setAttribute("viewBox",`0 0 ${W} ${H}`);
+ s.innerHTML=`<rect x="${x(c.window[0])}" y="10" width="${x(c.window[1])-x(c.window[0])}" height="${H-b-10}" fill="var(--soft)" opacity=".5"/>`+[0,-10,-20,-30,-40].map(v=>`<line x1="${l}" x2="${W-10}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${l-6}" y="${y(v)+4}" text-anchor="end">${v}</text>`).join("")+[-2,0,2,4,6].map(v=>`<text x="${x(v)}" y="${H-12}" text-anchor="middle">${v}${v===6?" ms":""}</text>`).join("")+`<polyline fill="none" stroke="var(--red)" stroke-width="2" points="${c.pdp.filter(p=>p[0]<=8).map(p=>x(p[0])+","+y(Math.max(p[1],-40))).join(" ")}"/><text x="${x(2.4)}" y="${y(-19)}" style="fill:var(--ink)">late echoes, ignored</text>`;
+ s.onmousemove=e=>{const r=s.getBoundingClientRect(),v=(e.clientX-r.left-l)/(W-l-10)*11-3,p=c.pdp.reduce((a,q)=>Math.abs(q[0]-v)<Math.abs(a[0]-v)?q:a);tip(e,`${p[0].toFixed(1)} ms: ${p[1]<=-40?"under −40":p[1]} dB`)};s.onmouseleave=()=>$("tip").style.display="none"}
+function tip(e,t){const q=$("tip");q.textContent=t;q.style.display="block";q.style.left=Math.min(e.clientX+12,innerWidth-170)+"px";q.style.top=e.clientY+14+"px"}
+$("resp").onmousemove=e=>{if(e.target.tagName!=="CANVAS")return $("tip").style.display="none";const r=e.target.getBoundingClientRect(),m=D.cases[cur].resp[e.target.id.slice(2)],i=Math.min(m.w-1,(e.clientX-r.left)/r.width*m.w|0),j=Math.min(m.h-1,(e.clientY-r.top)/r.height*m.h|0);tip(e,`${((i-24)/8).toFixed(1)} ms, ${24-j} Hz: ${Math.round(atob(m.d).charCodeAt(j*m.w+i)/2.54)}%`)};$("resp").onmouseleave=()=>$("tip").style.display="none";
+const sum=i=>D.air.reduce((a,r)=>a+r[i],0);
+$("airsum").innerHTML=[["LMMSE (today)",2,"g"],["LMMSE, wide window",3,"new"],["lite net",4,"net"],["full net",5,"net"]].map(([n,i,c])=>`<div class="row ${c}"><span>${c==="g"?n:`<b>${n}</b>`}</span><div><div class="bar" style="width:${sum(i)/400*100}%"></div></div><span>${sum(i)}</span></div>`).join("");
+$("air").tBodies[0].innerHTML=D.air.map(r=>`<tr>${r.map((v,i)=>`<td${i>1&&v===Math.max(...r.slice(2))&&v>Math.min(...r.slice(2))?' class="b"':""}>${v}</td>`).join("")}</tr>`).join("");
+$("all").tHead.innerHTML="<tr><th>Channel<th>Doppler<th>Echo<th>SNR"+["LMMSE","True settings","True noise","Echo finder","lite","full","Knows echoes","Knows symbols"].map(v=>`<th>${v}`).join("");
+$("all").tBodies[0].innerHTML=D.table.map(r=>`<tr><td>${r.name}<br><small>${r.mode}</small></td><td>${r.doppler} Hz</td><td>${r.delay} ms</td><td>${r.snr} dB</td>${ARM.map(a=>`<td>${Math.round(r.m[a[0]][2])}</td>`).join("")}</tr>`).join("");
+draw();pdp();const ro=new ResizeObserver(pdp);ro.observe($("pdp"));
+const mo=new MutationObserver(draw);mo.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});matchMedia("(prefers-color-scheme:dark)").addEventListener("change",draw);
+}</script></body></html>

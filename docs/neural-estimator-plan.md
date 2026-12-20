@@ -359,6 +359,26 @@ On a CM4 it would save lite 0.1-0.25 s of a cycle of about 13 s, so at most 2%. 
 would be the lever. Under the 500 Hz cap the gate gained at awgn 10 dB (lite +9.3 +- 1.4%): there lite without it is
 3.9 +- 2.0% under `off`, choosing 16QAM r3/4 where `off` chooses 64QAM r3/4. Open.
 
+## What the nets learned (study, 2026-12-20)
+
+`scripts/nn_interpret*.py`, 84-100 simulated bursts a cell (seeds 31000000 on), no DD. Channel error over the signal, dB:
+
+| cell | off | true spread and delay range | echo profile from the pilots | lite | full | echoes known |
+|---|---|---|---|---|---|---|
+| hilat-m 10 dB | -6.9 | -7.0 | -9.8 | -11.0 | -11.2 | -10.9 |
+| lowlat-d 15 dB | -4.1 | -5.2 | -7.3 | -8.2 | -9.4 | -10.7 |
+| mpd 10 dB | -12.4 | -13.0 | -17.2 | -16.7 | -17.0 | -21.3 |
+| mpp 10 dB | -16.8 | -16.7 | -19.1 | -18.6 | -19.2 | -24.1 |
+
+- The nets place each echo. The LMMSE's prior is flat from the first to the last, so it passes the noise between them.
+- "Echoes known" is the best a pilots-only estimator can do. full is there at 10 Hz Doppler; there is room on mpp, mpd.
+- The profile column is a sketch (no defence against carriers, weak on n10). `SC_PDP` (branch `sc-pdp`) was the same
+  idea in the receiver's filters: good decodes, mixed sessions, perhaps the gear shifter's model.
+- On air, `equalizer.delay_support` drops echoes 15 dB under the strongest, at any SNR. With the filters' window opened
+  to the guard interval, eight soundings read 391 codewords (off 370, lite 395, full 390). 16 of the 21 gained are three
+  64-QAM bursts in the strongest recording, where the effect was found; the weak 7 MHz one lost 3. Needs new recordings
+  and an SNR rule.
+
 ## Phase 5: on air, then on by default
 
 - Replay recordings through both receivers: the OE1EKG soundings and the volunteer stations' corpus. Use them to find
