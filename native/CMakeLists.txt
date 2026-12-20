@@ -152,6 +152,7 @@ set_source_files_properties(
   core/front/front.cpp
   core/modem/modem.cpp
   core/modem/scattered.cpp
+  core/neural/neural.cpp
   core/equalizer/equalizer.cpp
   core/waveform/sync.cpp
   core/waveform/ofdm.cpp

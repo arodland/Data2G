@@ -52,7 +52,7 @@ def substitutions(native):
 
         def __new__(cls, call, policy=None, ptt_delay_s=0.1, record_dir=None, seed=None, min_header_score=0.0,
                     kiss=None, stats_interval_s=60.0):
-            if (kiss is not None and not isinstance(kiss, KL)) or neural.DEFAULT != "off":  # (C++ has no nets yet)
+            if kiss is not None and not isinstance(kiss, KL):
                 return PyEngine(call, policy, ptt_delay_s, record_dir, seed, min_header_score, kiss, stats_interval_s)
             return super().__new__(cls)
 
@@ -61,6 +61,7 @@ def substitutions(native):
             self._n = N.Engine(call, policy or E.GearShifter, ptt_delay_s, record_dir, None, min_header_score, kiss,
                                stats_interval_s, rng=random.Random(seed), tx_audio=lambda b: PHY.tx_audio(b),
                                dd=bool(PHY.DD))
+            self._n.channel_estimator = neural.DEFAULT
             self.accept = E.receive_accept(min_header_score)
             self._kiss_rx, self._kiss_rx_modes = [], []
 
@@ -90,15 +91,7 @@ def substitutions(native):
         cw_id = property(lambda s: s._n.cw_id, lambda s, v: setattr(s._n, "cw_id", v))
         pending = property(lambda s: s._n.pending, lambda s, v: setattr(s._n, "pending", v))
         hand_round = property(lambda s: s._n.hand_round, lambda s, v: setattr(s._n, "hand_round", v))
-
-        @property
-        def channel_estimator(self):
-            return "off"
-
-        @channel_estimator.setter
-        def channel_estimator(self, v):
-            if v != "off":
-                raise ValueError(f"channel_estimator {v!r}: the C++ engine has no nets yet")
+        channel_estimator = property(lambda s: s._n.channel_estimator, lambda s, v: setattr(s._n, "channel_estimator", v))
 
         cw_wpm = property(lambda s: s._n.cw_wpm, lambda s, v: setattr(s._n, "cw_wpm", v))
         sense = property(lambda s: s._n.sense, lambda s, v: setattr(s._n, "sense", bool(v)))

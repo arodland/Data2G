@@ -66,12 +66,14 @@ def test_fast_fading_reads_more(setting):
     assert with_ >= without + 4, (without, with_)
 
 
-def test_what_the_net_spoils_is_read_without_it():
+def test_what_the_net_spoils_is_read_without_it(monkeypatch):
+    monkeypatch.setattr(PHY, "DD", False)  # (DD would mend it by itself, from the pilots)
     pl, y, r = heard("w48-qpsk-r1/2", 3, None, 10, 2)
     bad = neural.refine(r, y, "lite")
     bad["_soft"] = np.random.default_rng(0).normal(size=bad["_soft"].shape)  # a net gone wrong
     rx = PHY.burst_rx(bad, {})
     assert reads(rx, pl) == [True] * 3
+    assert reads(PHY.ModemRx({k: v for k, v in bad.items() if k != "lmmse"}, {}), pl) == [False] * 3
     assert rx.decode(0, (KEY + 1, 0, 0), 0, None) is None  # still under its own mask alone
 
 
@@ -94,7 +96,6 @@ def test_a_codeword_that_fails_both_ways_combines_with_its_resend():
     pytest.fail("no first try failed")
 
 
-@pytest.mark.python_only("the neural channel estimator")
 def test_a_session_with_the_net_at_both_ends(monkeypatch):
     used = []
     real = neural.estimate
@@ -113,4 +114,5 @@ def test_a_session_with_the_net_at_both_ends(monkeypatch):
         return len(got) >= len(up)
 
     assert link(a, b, 14, 120, done, seed=1) and bytes(got) == up
-    assert "full" in used
+    if type(b).__module__ == "data2g.arq.engine":  # (the C++ engine calls its own)
+        assert "full" in used

@@ -81,7 +81,7 @@ equalizer                                channel estimation
 ldpc, polar                              codes, knowing nothing of submodes
 codes                                    framing, interleaving, HARQ, decode, keyed by spec
 modem, cpm                               burst modems
-neural                                   the neural channel estimator (HF OFDM; not in native yet)
+neural                                   the neural channel estimator (HF OFDM)
 audio, receiver                          the sound card side, the streaming receiver
 arq/ (frames, burst, link, session, modes, predictor, policy, phy, engine)
 kisslink, tnc                            broadcast, the KISS byte codec, PTT

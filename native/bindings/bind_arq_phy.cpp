@@ -57,6 +57,7 @@ Heard heard_of(const py::dict& r) {
         h.cpm = std::move(c);
         return h;
     }
+    if (r.contains("lmmse")) h.lmmse = heard_of(r["lmmse"].cast<py::dict>()).ofdm;  // neural.refine's
     auto o = std::make_shared<modem::Received>();
     o->spec = &spec(name_of(r["spec"]));
     o->n_cw = r["n_cw"].cast<int>();
