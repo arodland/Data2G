@@ -343,6 +343,22 @@ CM4, 12 s w48 bursts, 2 threads, ms from burst end to payloads (`data2g-bench-rx
 - The 1.5x slower launches were the CPU governor (`schedutil`) holding the clock at 700 or 1000 of 1500 MHz. At
   700 MHz lite's net takes 520 ms.
 
+**Tried and dropped, 2026-12-20: no net on a burst whose codewords all converge without it.** It skipped 55% of bursts,
+but the gear shifter reads the net's estimate, and the outcome model was trained on those readings. Paired sessions
+(seeds 23000-23011 and 24000-24011), gated against not, lite / full:
+
+| cell | change |
+|---|---|
+| lowlat-d 10 dB | -7.3 +- 3.7% / -6.1 +- 4.5% |
+| lowlat-d 20 dB | -7.3 +- 3.7% / -3.5 +- 3.1% |
+| awgn 20 dB | -2.4 +- 0.3% / -1.9 +- 0.2% |
+| awgn 20 dB, carriers | -4.9 +- 0.8% / -5.0 +- 0.7% |
+| mean of 36 clean cells | -0.3% / -0.7% |
+
+On a CM4 it would save lite 0.1-0.25 s of a cycle of about 13 s, so at most 2%. Retraining the model on gated stations
+would be the lever. Under the 500 Hz cap the gate gained at awgn 10 dB (lite +9.3 +- 1.4%): there lite without it is
+3.9 +- 2.0% under `off`, choosing 16QAM r3/4 where `off` chooses 64QAM r3/4. Open.
+
 ## Phase 5: on air, then on by default
 
 - Replay recordings through both receivers: the OE1EKG soundings and the volunteer stations' corpus. Use them to find
