@@ -67,12 +67,19 @@ def taps(cell, seed, n) -> list:
     """Each path's (delay samples, complex gain per sample), power included, deterministic in seed."""
     rng = np.random.default_rng([seed, 11])
     out = []
-    p = CELLS[cell][0]
+    p = paths_of(cell)
     total = sum(10 ** (q[1] / 10) for q in p)
     for d_ms, p_db, sp, sh in p:
         g = hfchannel._gaussian_taps(n, sp, rng) if sp else np.ones(n, complex)
         out.append((int(round(d_ms * 1e-3 * FS)), g * np.exp(2j * np.pi * sh * np.arange(n) / FS) * np.sqrt(10 ** (p_db / 10) / total)))
     return out
+
+
+def paths_of(name):
+    """CELLS' paths for a cell's name, or a draw's own: "P:" and JSON [[delay ms, power dB, spread Hz, shift Hz], ...]."""
+    import json
+
+    return [tuple(q) for q in json.loads(name[2:])] if name.startswith("P:") else CELLS[name][0]
 
 
 def channel(x, d, seed, noise):
@@ -287,7 +294,7 @@ def arms(cell, seed, floors=(), only=None, noises=(), wides=()):
     nv = miss.sum(0) / (g["kind"] != 2).sum(0)
     raw = o_val * gain
     noise = nv[o_k] * np.where(o_kind > 0, gain**2, 1) / np.where(o_kind == 2, modem.REF_REPEATS, 1)
-    p = CELLS[cell][0]
+    p = paths_of(cell)
     j = np.flatnonzero((o_kind == 1) & (o_sym >= 0) & (o_sym == np.round(o_sym)) & (o_sym < len(g["y"])))
     j = j[(g["kind"][o_sym[j].astype(int)] == 1).all(1)]
     at = o_sym[j].astype(int), o_k[j]
