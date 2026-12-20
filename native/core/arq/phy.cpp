@@ -612,7 +612,7 @@ ModemRx::ModemRx(Heard r, SoftStore* store, std::optional<double> dd_budget, std
 }
 
 ModemRx* ModemRx::without() {
-    if (!r_.lmmse) return nullptr;
+    if (!r_.lmmse || late()) return nullptr;
     if (!without_) {
         Heard h;
         h.ofdm = r_.lmmse;

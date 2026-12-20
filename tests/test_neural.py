@@ -73,6 +73,7 @@ def test_what_the_net_spoils_is_read_without_it(monkeypatch):
     bad["_soft"] = np.random.default_rng(0).normal(size=bad["_soft"].shape)  # a net gone wrong
     rx = PHY.burst_rx(bad, {})
     assert reads(rx, pl) == [True] * 3
+    assert reads(PHY.burst_rx(dict(bad), {}, 0.0), pl) == [False] * 3  # DD's time is up: no second try
     assert reads(PHY.ModemRx({k: v for k, v in bad.items() if k != "lmmse"}, {}), pl) == [False] * 3
     assert rx.decode(0, (KEY + 1, 0, 0), 0, None) is None  # still under its own mask alone
 

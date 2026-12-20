@@ -253,15 +253,18 @@ Run run(const Burst& b, std::optional<double> dd_budget) {
             return out;
         }
         out.receive = now() - t;
-        t = now();
-        h = arq::refined(std::move(h), b.audio, estimator);
-        out.neural = now() - t;
     }
     if (n_cw != static_cast<int>(b.payloads.size())) {  // a wrong header: the burst sent is lost
         out.lost = true;
         return out;
     }
     double t;
+    if (estimator != "off" && h.ofdm) {
+        t = now();
+        h = arq::refined(std::move(h), b.audio, estimator);
+        out.neural = now() - t;
+        if (!h.lmmse) std::fprintf(stderr, "%s: the nets don't cover this burst\n", b.name.c_str()), std::exit(1);
+    }
     t = now();
     auto soft = arq::soft_bits(h);
     out.soft = now() - t;

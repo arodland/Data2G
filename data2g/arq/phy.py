@@ -919,7 +919,8 @@ _ModemRx = ModemRx  # (--native substitutes ModemRx: NeuralRx is this one either
 class NeuralRx(_ModemRx):
     """A burst with a neural estimate (neural.refine), each codeword its soft bits don't decode tried again as
     ModemRx reads the burst without it (r["lmmse"]), DD included: the CRC decides, so the net can't lose a codeword,
-    only the time of a second try. Whole bursts only (no advance()).
+    only the time of a second try. No second try once DD's time is up (dd_budget): a slow machine's reply would be
+    late, and the peer poll again. Whole bursts only (no advance()).
 
     A codeword that fails both ways keeps the net's soft bits for its resend: on weak fading bursts sent twice (800
     codewords) that read as many as keeping each estimate's."""
@@ -929,7 +930,9 @@ class NeuralRx(_ModemRx):
         self._lmmse = None  # made at the first failure
         self._learned = []  # _learn's calls until then
 
-    def _without(self) -> _ModemRx:
+    def _without(self) -> _ModemRx | None:
+        if self._late():
+            return None
         if self._lmmse is None:
             left = None if self.dd_until is None else max(0.0, self.dd_until - time.monotonic())
             self._lmmse = _ModemRx(self.r["lmmse"], {}, left)
@@ -948,7 +951,8 @@ class NeuralRx(_ModemRx):
         got = super().decode(slot, mask_id, rv, key)
         if got is not None or slot >= self.n_cw:
             return got
-        other = self._without()
+        if (other := self._without()) is None:
+            return None
         other.store = {} if before is None else {key: before}
         got = other.decode(slot, mask_id, rv, key)
         if got is not None:
@@ -956,20 +960,20 @@ class NeuralRx(_ModemRx):
         return got
 
     def raw(self, slot: int) -> list[bytes]:
-        return super().raw(slot) or self._without().raw(slot)
+        return super().raw(slot) or ((o := self._without()) and o.raw(slot)) or []
 
     def converged(self, slot: int, pair: bool = False) -> bool:
-        return super().converged(slot, pair) or self._without().converged(slot, pair)
+        return super().converged(slot, pair) or bool((o := self._without()) and o.converged(slot, pair))
 
     def raw_pair(self, slot: int) -> list[bytes]:
-        return super().raw_pair(slot) or self._without().raw_pair(slot)
+        return super().raw_pair(slot) or ((o := self._without()) and o.raw_pair(slot)) or []
 
     def decode_pair(self, slot: int, mask_id: tuple) -> bytes | None:
-        return super().decode_pair(slot, mask_id) or self._without().decode_pair(slot, mask_id)
+        return super().decode_pair(slot, mask_id) or ((o := self._without()) and o.decode_pair(slot, mask_id))
 
     def decode_known(self, slot: int, mask_id: tuple, template: bytes, tmask: bytes, pair: bool = False) -> bytes | None:
         return (super().decode_known(slot, mask_id, template, tmask, pair)
-                or self._without().decode_known(slot, mask_id, template, tmask, pair))
+                or ((o := self._without()) and o.decode_known(slot, mask_id, template, tmask, pair)))
 
 
 def burst_rx(r: dict, store: dict, dd_budget: float | None = None):

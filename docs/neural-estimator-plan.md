@@ -224,8 +224,8 @@ flagged (`NNRX_MEASURE=gnet`), 48 ch x 10 goes from 66 to 70% at 2400 Hz (68 to 
 - int8 weights cost nothing. int8 activations cost 1-6% of the BMI gain, and about 20% of the small one on mpp
   (simulated, `scripts/nn_rx_int8.py`). 48 ch x 10 on 2 x 2 cells takes 210 ms in int8 on the CM4 (LiteRT).
 - The local average does as well as burst-wide normalization, and works on a part of a burst.
-- The hand-written kernel runs either at full speed or about 1.5x slower for a whole launch on the CM4. Cause not
-  found.
+- The hand-written kernel runs either at full speed or about 1.5x slower for a whole launch on the CM4: the CPU
+  governor's clock (phase 4).
 
 
 Rank by the share of the teacher's gain kept, first on decode sets, then in sessions for the best three.
@@ -326,6 +326,22 @@ h and variance, plus equal decodes away from threshold.
 
 **Gate:** CM4 bench, burst end to payload, passing and failing bursts, against today's receiver. Streamed runs through
 `receiver.Receiver`. Android and armhf builds.
+
+**Done, 2026-12-20.** `native/core/neural`, hand-written, both nets. Differences from Python: h 1e-5, variance 1e-3.
+
+CM4, 12 s w48 bursts, 2 threads, ms from burst end to payloads (`data2g-bench-rx --t-turn 1.0 --channel-estimator`):
+
+| burst | off | lite | full |
+|---|---|---|---|
+| QPSK r1/2, mpp 15 dB: all read | 64 | 318 | 4298 |
+| QPSK r1/2, hilat-m 8 dB: all read, `off` after 6 DD passes | 805 | 346 | 4328 |
+| 16QAM r1/2, mpd 12 dB: `off` 0, lite 17, full 19 of 20 | 870 | 870 | 4532 |
+| 16QAM r2/3, hilat-m 12 dB: none read | 864 | 863 | 4642 |
+
+- lite's net takes 250 ms of that, within the 0.3 s target. full is too slow for a Pi 4 to reply in time.
+- The second try without the net stops with DD's time. Before, a burst that failed altogether took 1.40 s.
+- The 1.5x slower launches were the CPU governor (`schedutil`) holding the clock at 700 or 1000 of 1500 MHz. At
+  700 MHz lite's net takes 520 ms.
 
 ## Phase 5: on air, then on by default
 

@@ -884,8 +884,9 @@ def main():
                          " of a 40-channel round for 0.2-0.4 dB (docs/hand-burst.md)")
     ap.add_argument("--channel-estimator", choices=neural.SETTINGS, default="off",
                     help="HF OFDM bursts: correct the channel estimate with a neural net, mostly for fast fading"
-                         " (polar and near-vertical paths). lite: the small net, the one for a Raspberry Pi;"
-                         " full: the large one, for a desktop (default: off)")
+                         " (polar and near-vertical paths). lite: the small net, the one for a Raspberry Pi 4"
+                         " or better; full: the large one, for a desktop (seconds a burst on a Pi, too slow to reply in"
+                         " time) (default: off)")
     ap.add_argument("--busy-sense", action=argparse.BooleanOptionalAction, default=BUSY_SENSE_DEFAULT,
                     help="detect ongoing Data2G transmissions whose start was missed: light BUSY and hold KISS"
                          " broadcasts (default: on; off on FM, its thresholds unmeasured there)")
