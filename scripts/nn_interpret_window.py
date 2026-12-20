@@ -51,7 +51,7 @@ def one(job):
             continue
         from scripts import nn_ladder as L
         _, base = L.receive(ev["audio"], r)
-        arms = {"off": r, "window": opened(ev["audio"], r), "echo": L.echo(r, base), "lite": neural.refine(r, ev["audio"], "lite"),
+        arms = {"off": r, "window": opened(ev["audio"], r), "wide10": L.wide(r, ev["audio"], 10.0), "wide15": L.wide(r, ev["audio"], 15.0), "wide20": L.wide(r, ev["audio"], 20.0), "lite": neural.refine(r, ev["audio"], "lite"),
                 "full": neural.refine(r, ev["audio"], "full")}
         row = dict(n=e["n"], mode=r["spec"].name, support=r["support"], snr=float(modem.snr_db(r["est"], r["band"])), sent=r["n_cw"])
         for k, a in arms.items():
@@ -64,7 +64,7 @@ def one(job):
 
 if __name__ == "__main__":
     with Pool(min(12, len(sys.argv) - 1)) as p:
-        tot = {k: [0, 0.0] for k in ("off", "window", "echo", "lite", "full")}
+        tot = {k: [0, 0.0] for k in ("off", "window", "wide10", "wide15", "wide20", "lite", "full")}
         n = 0
         for wav, rows in p.imap(one, [a.split(":", 1) for a in sys.argv[1:]], chunksize=1):
             print(wav.split("/")[-1][:60], len(rows), "bursts of", sum(r["sent"] for r in rows), "codewords;", " ".join(

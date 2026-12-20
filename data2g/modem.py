@@ -2375,6 +2375,8 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
     kind[0] = 2
     o_kind = np.concatenate([np.zeros(n_f * nc, dtype=int), np.repeat(kind, nc)])
     o_val = np.concatenate([(ls / g).ravel(), full.ravel()])
+    if SC_WIDE_DB is not None and nc >= 24 and p_y > n0_y * 10 ** (SC_WIDE_DB / 10):
+        support = (support[0], min(max(support[1], support[0] + NCP), support[0] + max_comb_d))
     if SC_ECHO and nc >= 24:  # the echo profile as the prior, over a window from the first path to the guard's end
         lo, measured = support[0] - SC_ECHO_PRE, support
         support = (lo, min(max(support[1], support[0] + NCP), lo + max_comb_d))
@@ -2532,6 +2534,9 @@ def _sc_pdp_weights(rows: np.ndarray, bb: np.ndarray, n0: float) -> np.ndarray |
 # scattered pilot (_sc_echo_weights) over a window opened to the guard interval: the delay support's -15 dB floor
 # drops weak late echoes that cost 64-QAM on strong paths (scripts/nn_interpret.py, nn_ladder.py, 2026-12-20).
 SC_ECHO = os.environ.get("DATA2G_SC_ECHO", "0") == "1"
+# DATA2G_SC_WIDE_DB=X (study switch, unset: off; Python only): with the scattered pilots this many dB over their noise,
+# the estimators' delay window runs at least to the guard interval's end, past echoes under the support's -15 dB floor
+SC_WIDE_DB = float(os.environ["DATA2G_SC_WIDE_DB"]) if os.environ.get("DATA2G_SC_WIDE_DB") else None
 SC_ECHO_PRE = 4  # samples ahead of the first path the window starts
 SC_ECHO_HOT = 3.0  # a carrier at this many times the median's pilot power holds interference: weighted down by it
 SC_ECHO_FLOOR = 0.01  # this share of the profile's power spread evenly over the window (tuned: nn_ladder --floors)

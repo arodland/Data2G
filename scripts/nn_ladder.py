@@ -254,7 +254,7 @@ def classical(r, audio, floor=None) -> dict:
     return out
 
 
-def arms(cell, seed, floors=(), only=None, noises=()):
+def arms(cell, seed, floors=(), only=None, noises=(), wides=()):
     d = draw(cell)
     g = D.one((d, seed))
     if g["sync_fail"]:
@@ -264,6 +264,8 @@ def arms(cell, seed, floors=(), only=None, noises=()):
     g.update(r=r, sent=sent, shift=d.cfo - r["cfo"], audio=audio)
     g["h"], G, a, g["fit"] = truth(g, cell, seed, len(audio), r["p0"])
     out = {"off": r, "lite": neural.refine(r, audio, "lite"), "full": neural.refine(r, audio, "full")}
+    for db in wides:
+        out[f"wide{db:g}"] = wide(r, audio, db)
     for nz in noises:
         out[f"ported{nz:g}"] = ported(r, audio, nz)
     if only:
@@ -319,9 +321,9 @@ def scores(g, out) -> dict:
 
 
 def job(a):
-    cell, seed, floors, only, noises = a
+    cell, seed, floors, only, noises, wides = a
     t = time.time()
-    got = arms(cell, seed, floors, only, noises)
+    got = arms(cell, seed, floors, only, noises, wides)
     return cell, seed, None if got is None else scores(*got), time.time() - t
 
 
@@ -348,21 +350,31 @@ def main():
     ap.add_argument("--cells", nargs="+", default=list(CELLS))
     ap.add_argument("--floors", nargs="*", type=float, default=[], help="extra echo arms at these floors")
     ap.add_argument("--noises", nargs="*", type=float, default=[], help="ported arms at these SC_ECHO_NOISE")
+    ap.add_argument("--wides", nargs="*", type=float, default=[], help="arms with SC_WIDE_DB at these")
     ap.add_argument("--only", action="store_true", help="off, the nets and the ported arms only")
     a = ap.parse_args()
     assert "nn-interpret" in modem.__file__, modem.__file__
-    jobs = [(c, a.seed0 + s, tuple(a.floors), a.only, tuple(a.noises)) for s in range(a.seeds) for c in a.cells]
+    jobs = [(c, a.seed0 + s, tuple(a.floors), a.only, tuple(a.noises), tuple(a.wides)) for s in range(a.seeds) for c in a.cells]
     with Pool(a.workers) as pool:
         res = list(pool.imap_unordered(job, jobs))
     with open(a.out, "wb") as f:
         pickle.dump(res, f)
     table(res, (["off", "lite", "full"] if a.only else KEYS) + [f"echo{fl:g}" for fl in a.floors]
-          + [f"ported{nz:g}" for nz in a.noises])
+          + [f"ported{nz:g}" for nz in a.noises] + [f"wide{db:g}" for db in a.wides])
     for c in CELLS:
         v = [10 * np.log10(r["fit"]) for q, _, r, _ in res if q == c and r]
         n = [10 * np.log10(r["noise_ratio"]) for q, _, r, _ in res if q == c and r]
         if v and not any("ported" in k for k in res[0][2] or {}):
             print(f"{c:19s} truth fit residual {np.median(v):.1f} dB; receiver's noise over the true {np.median(n):+.1f} dB")
+
+
+def wide(r, audio, db):
+    """modem's DATA2G_SC_WIDE_DB at `db` (switched on for this call)."""
+    modem.SC_WIDE_DB = db
+    try:
+        return modem.receive(audio, bands=[r["spec"].sync_band])
+    finally:
+        modem.SC_WIDE_DB = None
 
 
 def ported(r, audio, noise=None):
