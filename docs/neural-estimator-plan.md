@@ -294,6 +294,11 @@ The on-air presets, the same seeds and settings (lite / full): mpa 0, 10, 20 dB 
 **Gate:** paired study on fresh seeds over today's 17 cells plus on-air presets: no cell worse by 2 SE, and the 10 Hz
 gains hold.
 
+**The retrain, 2026-12-19:** done, and the tone guard is gone. `nn1s_lcb05` (`docs/outcome-training-data.md`) was
+trained on sessions with off, lite and full stations and the nets' own readings. Unguarded under it, cells with two
+strong carriers deliver 5.7% (lite) and 6.4% (full) more than under the old model with the guard, clean cells 0.6% more.
+It needs no input for the setting.
+
 ## Phase 4: into the receiver
 
 **Python, 2026-12-19:** `data2g/neural.py`, `phy.NeuralRx`, `Engine.channel_estimator`, `data2g-host

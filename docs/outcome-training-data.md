@@ -402,6 +402,6 @@ sent at the same moment; one row per candidate.
   +25 dB carriers), mean of the clean / carrier cells: off 0.0% / +3.8%, lite +0.6% / +5.7%, full +0.6% / +6.4%, the
   nets unguarded. With the guard lite +0.6% / +4.7%, full +0.5% / +6.5%, so the guard was removed; r4s_lcb05 without it
   lost 13-24% on awgn 10 and 20 dB with carriers. The readings alone serve off, lite and full: the model has no input
-  for the setting. Same sign on both seed sets: awgn 0 and 10 dB with carriers up 10-22% at every setting (+13.3 / +9.5%
+  for the setting. Same sign on both seed sets: awgn 0 and 10 dB with carriers up 9-22% at every setting (+13.3 / +9.5%
   at off). Down: full `hilat-m` 20 -5.9% (SE 2.2), off `lowlat-d` 20 -6.3% (2.5), off awgn 20 with carriers -3.5% (0.8),
   awgn 0 -1.8 to -2.1% (0.3-0.5; off and full). The FM profile's predictor holds the same weights and was not judged.

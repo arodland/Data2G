@@ -94,17 +94,6 @@ def test_a_codeword_that_fails_both_ways_combines_with_its_resend():
     pytest.fail("no first try failed")
 
 
-def test_the_shifter_reads_a_carrier_as_without_the_net():
-    """guarded: today's cells where a carrier is flagged, no other cell's error over today's; a clean burst's as is."""
-    h, mse = np.ones((2, 5, 4), complex), np.full((2, 5, 4), 0.3)
-    est = dict(h=2 * h, mse=np.full(h.shape, 0.1), n0=1.0, n0_k=np.ones(h.shape))
-    got = neural.guarded(est, h, mse)
-    assert got[0] is h and got[1] is mse
-    est["n0_k"][..., 1] = 50.0
-    gh, gm = neural.guarded(est, h, mse)
-    assert (gh[..., 1] == 2).all() and (gh[..., [0, 2, 3]] == 1).all() and (gm == 0.1).all()
-
-
 @pytest.mark.python_only("the neural channel estimator")
 def test_a_session_with_the_net_at_both_ends(monkeypatch):
     used = []
