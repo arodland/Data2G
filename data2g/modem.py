@@ -2355,6 +2355,11 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
     else:
         spread = None
     full, t_full = _sc_full(z, hd, raw, hp, kc, shift, db)
+    global _SC_PDP_W
+    # only where the support fits one comb's alias-free window (max_comb_d): wider, a sparse prior on two
+    # clusters ~one alias apart (nvis-d's 56 samples vs fk3d2's 53.3) reads them as each other, symbol by
+    # symbol (nvis-d qpsk 841 -> 314 codewords decoded ungated)
+    _SC_PDP_W = _sc_pdp_weights(full, b.bb, n0) if SC_PDP and support[1] - support[0] <= max_comb_d else None
     # observations: (symbol from the first frame's start, carrier, kind 0 scattered | 1 whole | 2 the preamble's mean)
     sc_syms = np.empty((n_f, nc), dtype=float)
     sc_ks = np.empty((n_f, nc), dtype=int)
@@ -2370,6 +2375,13 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
     kind[0] = 2
     o_kind = np.concatenate([np.zeros(n_f * nc, dtype=int), np.repeat(kind, nc)])
     o_val = np.concatenate([(ls / g).ravel(), full.ravel()])
+    if SC_ECHO and nc >= 24:  # the echo profile as the prior, over a window from the first path to the guard's end
+        lo, measured = support[0] - SC_ECHO_PRE, support
+        support = (lo, min(max(support[1], support[0] + NCP), lo + max_comb_d))
+        sc = o_kind == 0
+        w_k = 1 / np.where(pk > SC_ECHO_HOT * med_pk, pk / med_pk, 1.0)
+        floor = SC_ECHO_FLOOR + SC_ECHO_NOISE * n0_y / max(p_y, 1e-12)  # noisy pilots: toward the flat prior
+        _SC_PDP_W = _sc_echo_weights(o_sym[sc], o_k[sc], o_val[sc], w_k, b.bb, support, floor, measured)
     # the padded order through the support, which every estimator pads by its own SUPPORT_SLACK
     sup = (support[0] - pad + slack, support[1] + pad - slack) if pad > slack else support
     slep = nc >= 24
@@ -2495,6 +2507,95 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
     return rv, est, info
 
 
+# DATA2G_SC_PDP=1 (study switch, default off; Python only): the scattered-pilot estimators' frequency prior
+# weighted by the burst's measured power delay profile (_sc_pdp_weights) instead of flat over the support. A
+# two-path channel puts its power at two delays; a flat prior over 0-7 ms spends its degrees of freedom on the
+# empty middle (nn_rx study 2026-12-18: a pilot-only neural estimator beat this LMMSE by learning that).
+SC_PDP = os.environ.get("DATA2G_SC_PDP", "0") == "1"
+SC_PDP_FLOOR_DB = -20.0  # weight floor under the profile's peak: a misread profile degrades toward flat
+_SC_PDP_W = None  # ponytail: per-burst state, set by _sc_estimate and read only by its estimators below
+
+
+def _sc_pdp_weights(rows: np.ndarray, bb: np.ndarray, n0: float) -> np.ndarray | None:
+    """Weights over equalizer._DELAYS from whole pilot rows: the tapered delay profile less its noise floor,
+    floored at SC_PDP_FLOOR_DB under its peak, in 1.5 dB steps (the estimators' caches key on them)."""
+    p = equalizer.delay_profile(rows, bb)
+    taper = np.hanning(len(bb) + 2)[1:-1]
+    p = np.maximum(p - n0 * float(np.sum(taper**2)), 0.0)
+    if p.max() <= 0:
+        return None
+    p = np.maximum(p / p.max(), 10 ** (SC_PDP_FLOOR_DB / 10))
+    return 2.0 ** (np.round(np.log2(p) * 2) / 2)
+
+
+# DATA2G_SC_ECHO=1 (study switch, default off; Python only): SC_PDP's weighted prior, with the profile from every
+# scattered pilot (_sc_echo_weights) over a window opened to the guard interval: the delay support's -15 dB floor
+# drops weak late echoes that cost 64-QAM on strong paths (scripts/nn_interpret.py, nn_ladder.py, 2026-12-20).
+SC_ECHO = os.environ.get("DATA2G_SC_ECHO", "0") == "1"
+SC_ECHO_PRE = 4  # samples ahead of the first path the window starts
+SC_ECHO_HOT = 3.0  # a carrier at this many times the median's pilot power holds interference: weighted down by it
+SC_ECHO_FLOOR = 0.01  # this share of the profile's power spread evenly over the window (tuned: nn_ladder --floors)
+SC_ECHO_NOISE = 1.0  # ... plus this times the pilots' noise over their power (tuned: nn_ladder --noise)
+SC_ECHO_LAG = 1  # pilot pairs up to this many symbols apart make the profile
+
+
+def _sc_echo_weights(o_sym, o_k, o_val, w_k, bb, support, floor=SC_ECHO_FLOOR, measured=None) -> np.ndarray:
+    """Weights over equalizer._DELAYS: the scattered pilots' products by carrier distance (pairs up to SC_ECHO_LAG
+    symbols apart, weighted by w_k), fitted by non-negative powers at each delay of `support` (padded by
+    SUPPORT_SLACK), plus `floor` times their sum spread evenly over the `measured` support (today's prior: what the
+    weights fall back to as the pilots' noise grows); normalized to 1 at the peak, in 1.5 dB steps (the caches key on them)."""
+    from scipy.optimize import nnls
+
+    nc = len(bb)
+    v = o_val * w_k[o_k]
+    syms = np.unique(o_sym)
+    at = {s_: np.flatnonzero(o_sym == s_) for s_ in syms}
+    num, den = np.zeros(2 * nc - 1, complex), np.zeros(2 * nc - 1)
+    for s_ in syms:
+        i = at[s_]
+        for lag in range(SC_ECHO_LAG + 1):
+            j = at.get(s_ + lag)
+            if j is None:
+                continue
+            dk = (o_k[i][:, None] - o_k[j][None, :]).ravel() + nc - 1
+            pr = (v[i][:, None] * v[j][None, :].conj()).ravel()
+            ww = (w_k[o_k[i]][:, None] * w_k[o_k[j]][None, :]).ravel()
+            if lag == 0:
+                keep = (o_k[i][:, None] != o_k[j][None, :]).ravel()  # a pilot's own product holds its noise
+                dk, pr, ww = dk[keep], pr[keep], ww[keep]
+            np.add.at(num, dk, pr)
+            np.add.at(den, dk, ww**2)
+    lags = np.arange(-(nc - 1), nc)
+    c, wt = num / np.maximum(den, 1e-12), np.sqrt(den)
+    d = np.arange(support[0] - equalizer.SUPPORT_SLACK, support[1] + equalizer.SUPPORT_SLACK + 1)
+    E = np.exp(-2j * np.pi * np.outer(lags * (bb[1] - bb[0]), d) / FS) * wt[:, None]
+    q, _ = nnls(np.concatenate([E.real, E.imag]), np.concatenate([(c * wt).real, (c * wt).imag]))
+    m0, m1 = measured if measured is not None else support
+    flat = (d >= m0 - equalizer.SUPPORT_SLACK) & (d <= m1 + equalizer.SUPPORT_SLACK)
+    q = q + floor * max(q.sum(), 1e-12) * flat / max(flat.sum(), 1) + 1e-3 * floor * max(q.sum(), 1e-12) / len(d)
+    w = np.full(len(equalizer._DELAYS), q.min() / max(q.max(), 1e-30))
+    w[np.clip(d - equalizer._DELAYS[0], 0, len(w) - 1)] = q / max(q.max(), 1e-30)
+    return 2.0 ** (np.round(np.log2(w) * 2) / 2)
+
+
+def _rf_w(d: np.ndarray) -> np.ndarray:
+    if _SC_PDP_W is None:
+        return np.ones(len(d))
+    i = np.clip(d - equalizer._DELAYS[0], 0, len(_SC_PDP_W) - 1)
+    return _SC_PDP_W[i]
+
+
+def _sc_rf(bb: np.ndarray, d: np.ndarray) -> np.ndarray:
+    """The carriers' frequency correlation over delays d: flat, or weighted by _SC_PDP_W."""
+    Bd = np.exp(-2j * np.pi * np.outer(bb, d) / FS)
+    w = _rf_w(d)
+    return (Bd * w) @ Bd.conj().T / w.sum()
+
+
+def _pdp_key():
+    return None if _SC_PDP_W is None else _SC_PDP_W.tobytes()
+
+
 SC_SPREADS = (2.0, 3.0, 4.5, 7.0, 10.0, 15.0)  # Hz: the fast spread's candidates where no comb measures it (gold)
 SC_SLOW_RHO = 0.35  # frame-apart pilot correlation over this: the spread from it (under ~3.2 Hz)
 SC_WIDEN = 1.25  # that spread, widened: too narrow a filter costs more than too wide (equalizer.filter_spread)
@@ -2577,8 +2678,7 @@ def _sc_separable(o_sym, o_k, o_kind, o_val, frames, band: str, support, spread:
     reach = SYMS_PER_FRAME * float(np.clip(np.ceil(0.7 / spread / equalizer.FRAME_S), 1, SC_FRAMES)) + 3
     slack = _sc_slack(nc)
     d = np.arange(support[0] - slack, support[1] + slack + 1)
-    Bd = np.exp(-2j * np.pi * np.outer(b.bb, d) / FS)
-    Rf = Bd @ Bd.conj().T / len(d)
+    Rf = _sc_rf(b.bb, d)
     tsym = NSYM / FS
     S = SYMS_PER_FRAME
     F = len(frames)
@@ -2644,7 +2744,7 @@ def _sc_separable(o_sym, o_k, o_kind, o_val, frames, band: str, support, spread:
 
 
 @lru_cache(maxsize=512)
-def _slepian_basis(bb_bytes: bytes, d0: int, d1: int, slack: int) -> tuple:
+def _slepian_basis(bb_bytes: bytes, d0: int, d1: int, slack: int, w_bytes: bytes | None = None) -> tuple:
     """Orthonormal DPSS/Slepian basis Uf (nc, r) and eigenvalues lam (r,) of the delay-support covariance Rf.
     For uniform carrier grids uses Grunbaum's (1981) commuting symmetric tridiagonal matrix whose eigenvalues
     are strictly simple (avoiding arbitrary rotations inside Rf's near-degenerate top eigenspace)."""
@@ -2654,9 +2754,12 @@ def _slepian_basis(bb_bytes: bytes, d0: int, d1: int, slack: int) -> tuple:
     W = len(d)
     Bd = np.exp(-2j * np.pi * np.outer(bb, d) / FS)
     Rf = Bd @ Bd.conj().T / W
+    if w_bytes is not None:  # SC_PDP: weighted by the delay profile (not Slepian's flat band: plain eigh below)
+        wp = np.frombuffer(w_bytes)[np.clip(d - equalizer._DELAYS[0], 0, len(np.frombuffer(w_bytes)) - 1)]
+        Rf = (Bd * wp) @ Bd.conj().T / wp.sum()
     df = float(bb[1] - bb[0]) if nc > 1 else float(RS)
     M_eff = FS / df if df > 0 else 0.0
-    if nc > 1 and W < M_eff and np.allclose(np.diff(bb), df, rtol=0.0, atol=1e-6):
+    if w_bytes is None and nc > 1 and W < M_eff and np.allclose(np.diff(bb), df, rtol=0.0, atol=1e-6):
         k = np.arange(nc, dtype=np.float64)
         diag = -np.cos(np.pi * W / M_eff) * np.cos(np.pi * (2.0 * k - (nc - 1)) / M_eff)
         off = np.sin(np.pi * (k[:-1] + 1.0) / M_eff) * np.sin(np.pi * (nc - 1.0 - k[:-1]) / M_eff)
@@ -2698,7 +2801,7 @@ def _sc_slepian_prep(o_sym, o_k, o_kind, o_val, band: str, support, nr_sc: float
         d0, d1 = mid - max_d // 2, mid - max_d // 2 + max_d
     slack = _sc_slack(nc, (d0, d1))
     Rf, Uf, lam, Uf_abs2, rem_diag = _slepian_basis(
-        np.asarray(b.bb, dtype=np.float64).tobytes(), d0, d1, int(slack))
+        np.asarray(b.bb, dtype=np.float64).tobytes(), d0, d1, int(slack), _pdp_key())
     r = len(lam)
     order = np.argsort(o_sym, kind="stable")
     os_s, ok_s, okd_s, ov_s = o_sym[order], o_k[order], o_kind[order], o_val[order]
@@ -2817,14 +2920,13 @@ def _sc_joint(o_sym, o_k, o_kind, o_val, frames, band: str, support, spread: flo
         lo, hi = np.searchsorted(o_sym, [f * SYMS_PER_FRAME + 2.5 - reach, f * SYMS_PER_FRAME + 2.5 + reach])
         rel, k, kd = o_sym[lo:hi] - f * SYMS_PER_FRAME, o_k[lo:hi], o_kind[lo:hi]
         key = (band, int(support[0]), int(support[1]), slack, qs, q1, q2, rel.tobytes(), k.tobytes(), kd.tobytes(),
-               None if kq is None else kq.tobytes())
+               None if kq is None else kq.tobytes(), _pdp_key())
         got = _SC_WEIGHTS.get(key)
         if got is not None:
             _SC_WEIGHTS.move_to_end(key)
         else:
             if Rf is None:
-                Bd = np.exp(-2j * np.pi * np.outer(b.bb, d) / FS)
-                Rf = Bd @ Bd.conj().T / len(d)
+                Rf = _sc_rf(b.bb, d)
             A = equalizer._doppler_corr((rel[:, None] - rel[None, :]) * tsym, spread) * Rf[k[:, None], k[None, :]]
             A[np.diag_indices_from(A)] += nr[kd] * nk[k]
             Bm = equalizer._doppler_corr((cs[:, None] - rel[None, :]) * tsym, spread) * Rf[ck[:, None], k[None, :]]

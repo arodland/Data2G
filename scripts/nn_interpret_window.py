@@ -49,7 +49,10 @@ def one(job):
         bits = np.stack([codes.encode(r["spec"], s.payload, 0, phy.mask_value(s.mask_id), index=i) for i, s in enumerate(tx.slots)])
         if len(tx.slots) != r["n_cw"]:
             continue
-        arms = {"off": r, "window": opened(ev["audio"], r), "lite": neural.refine(r, ev["audio"], "lite"), "full": neural.refine(r, ev["audio"], "full")}
+        from scripts import nn_ladder as L
+        _, base = L.receive(ev["audio"], r)
+        arms = {"off": r, "window": opened(ev["audio"], r), "echo": L.echo(r, base), "lite": neural.refine(r, ev["audio"], "lite"),
+                "full": neural.refine(r, ev["audio"], "full")}
         row = dict(n=e["n"], mode=r["spec"].name, support=r["support"], snr=float(modem.snr_db(r["est"], r["band"])), sent=r["n_cw"])
         for k, a in arms.items():
             soft = modem.burst_soft(a)
@@ -61,7 +64,7 @@ def one(job):
 
 if __name__ == "__main__":
     with Pool(min(12, len(sys.argv) - 1)) as p:
-        tot = {k: [0, 0.0] for k in ("off", "window", "lite", "full")}
+        tot = {k: [0, 0.0] for k in ("off", "window", "echo", "lite", "full")}
         n = 0
         for wav, rows in p.imap(one, [a.split(":", 1) for a in sys.argv[1:]], chunksize=1):
             print(wav.split("/")[-1][:60], len(rows), "bursts of", sum(r["sent"] for r in rows), "codewords;", " ".join(
