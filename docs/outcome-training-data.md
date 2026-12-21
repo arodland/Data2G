@@ -199,6 +199,17 @@ each; column `estimator`), `DATA2G_NEURAL_GUARD=0` (the nets' readings with no t
 | `session_data_nn1.csv` | regular (1200, 28200000) | 54,551 |
 | `session_data_nn1_sev.csv` | `--severe` (600, 28300000) | 22,313 |
 
+**Fine-tuned lite round (#543, `runs/nnr2/round.sh`).** As the round above, with the fine-tuned lite installed and no
+tone guard to switch off, steered by nn1s_lcb05 as installed, commit 89216ba of `nn-lite2` (on #551). Training also used
+the four `session_data_nn1` sets without their lite stations' rows (old lite readings).
+
+| file | options (sessions, `--first`) | rows |
+|---|---|---|
+| `session_data_nn2_fast.csv` | as `session_data_nn1_fast.csv` (1600, 28400000) | 137,703 |
+| `session_data_nn2_tone.csv` | as `session_data_nn1_tone.csv` (800, 28500000) | 73,801 |
+| `session_data_nn2.csv` | regular (1200, 28600000) | 54,480 |
+| `session_data_nn2_sev.csv` | `--severe` (600, 28700000) | 22,244 |
+
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
 
@@ -394,7 +405,7 @@ sent at the same moment; one row per candidate.
   (21000+); against #533 with r2s_lcb05: -0.0% (22000+, `confirm.sh`). Same sign on all three sets, all small:
   `mpd` 20 -13..-57 bps of ~3000, `lowlat-d` 20 -2..-15 of ~520, `mpg` 10 +9..+22 of ~1700. The FM profile's
   predictor holds the same weights and was not judged.
-- **nn1le12 / nn1s_lcb05 (installed; CNP, no fast region):** stations with the neural channel estimator (#543) beside
+- **nn1le12 / nn1s_lcb05 (installed until nn2s_lcb05; CNP, no fast region):** stations with the neural channel estimator (#543) beside
   those without, and the header fix (#539). `nn1le12`: r4le12's members continued (`--labels --init`, lr 2e-4, 15
   epochs; validation 1.27 to 1.22) on r4's mix plus the four `session_data_nn1` sets. `nn1s_lcb05`: a student from
   r4s_lcb05's weights at LCB 0.5 (20 epochs, lr 2e-4; mean |dP| 0.0028). Against r4s_lcb05 with the tone guard the
@@ -405,3 +416,14 @@ sent at the same moment; one row per candidate.
   for the setting. Same sign on both seed sets: awgn 0 and 10 dB with carriers up 9-22% at every setting (+13.3 / +9.5%
   at off). Down: full `hilat-m` 20 -5.9% (SE 2.2), off `lowlat-d` 20 -6.3% (2.5), off awgn 20 with carriers -3.5% (0.8),
   awgn 0 -1.8 to -2.1% (0.3-0.5; off and full). The FM profile's predictor holds the same weights and was not judged.
+- **nn2le12 / nn2s_lcb05 (installed; CNP, no fast region):** the fine-tuned lite (#543). `nn2le12`: nn1le12's members
+  continued (`--labels --init`, lr 2e-4, 15 epochs; validation 1.281 to 1.276) on nn1's mix, with the four
+  `session_data_nn2` sets added and the `session_data_nn1` sets' lite stations dropped. `nn2s_lcb05`: a student from
+  nn1s_lcb05's weights at LCB 0.5 (20 epochs, lr 2e-4; mean |dP| 0.0028). Judged as shipped (`runs/nnr2/judge.sh`,
+  native): this branch against #551 (old lite, nn1s_lcb05), untouched seeds 27000+ and 27100+, 12 x 600 s each, PEP 5,
+  36 clean cells, 8 with carriers and 10 under the 500 Hz cap. Mean of clean / carriers / 500 Hz: lite +0.05% / +1.8% /
+  +7.7%, off +0.15% / +1.2% / -0.6%, full +0.20% / -0.2% / +4.8%. Up: lite at 500 Hz hilat-m 10 +40.7 +- 7.6%, 20
+  +15.5 +- 4.2%, awgn 10 +11.3 +- 1.3%; awgn 4 +4.5..+6.6% at every setting. Down by 2 SE: off hilat-m 10 -3.6 +- 1.8%,
+  off mpp 10 with carriers -1.2 +- 0.4%, lite awgn 0 -0.7 +- 0.3%, lite mpg 10 at 500 Hz -0.5 +- 0.2%. New lite against
+  #551's off: clean +7.7%, carriers +7.4%, 500 Hz +40%, none down. The FM profile's predictor holds the same weights
+  and was not judged.

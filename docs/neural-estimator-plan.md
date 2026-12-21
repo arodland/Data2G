@@ -364,7 +364,9 @@ k16's lite continued on the true bits alone, on every earlier training set plus 
 fast-fading bursts. Weights `lite2_p22-f48x6-scratch.pt` (SHA-256 `1f693a05c868362b`), installed as
 `neural_lite.npz`. Against the old lite under nn1s_lcb05 (seeds 23000+, 24000+, 12 x 600 s, PEP 5): 500 Hz cap
 hilat-m 10 +21.0 +- 6.8%, 20 +18.7 +- 4.6%, awgn 10 +4.6 +- 1.5%; full width level (48 seeds), lowlat-d 20 -2.5 +- 1.9%.
-The outcome model is retrained for its readings (`runs/nnr2/round.sh`) and judged on untouched seeds.
+The outcome model is retrained for its readings (nn2s_lcb05, `runs/nnr2/round.sh`). Judged as shipped against #551
+(untouched seeds 27000+, 27100+): lite clean +0.05%, carriers +1.8%, 500 Hz +7.7% (hilat-m 10 +40.7 +- 7.6%); off and
+full level at full width; worst cell off hilat-m 10 -3.6 +- 1.8% (docs/outcome-training-data.md).
 
 ## Phase 5: on air, then on by default
 
