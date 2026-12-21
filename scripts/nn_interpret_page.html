@@ -93,8 +93,8 @@ let cur=0;
 const dark=()=>{const c=document.createElement("canvas").getContext("2d");c.fillStyle=getComputedStyle(document.body).backgroundColor;c.fillRect(0,0,1,1);return c.getImageData(0,0,1,1).data[0]<99};
 const R={blue:[[[255,255,255],[104,160,214],[8,48,92]],[[18,24,33],[52,120,190],[214,235,255]]],red:[[[253,240,238],[224,108,100],[92,6,16]],[[28,20,26],[170,60,70],[255,214,208]]]};
 const ramp=(h,v)=>{const a=R[h][dark()?1:0],i=v<.5?0:1,f=v*2-i;return a[i].map((x,j)=>x+(a[i+1][j]-x)*f)};
-function paint(c,m,h){const s=atob(m.d),o=c.getContext("2d");c.width=m.w;c.height=m.h;const I=o.createImageData(m.w,m.h);
- for(let i=0;i<s.length;i++){const v=s.charCodeAt(i),p=v===255?[0,0,0,0]:[...ramp(h,v/254),255];I.data.set(p,i*4)}o.putImageData(I,0,0)}
+function paint(c,m,h){const s=m.b||(m.b=Uint8Array.from(atob(m.d),x=>x.charCodeAt(0))),o=c.getContext("2d");c.width=m.w;c.height=m.h;const I=o.createImageData(m.w,m.h),d=I.data,L=new Uint8Array(1024);for(let v=0;v<255;v++){const p=ramp(h,v/254);L[v*4]=p[0];L[v*4+1]=p[1];L[v*4+2]=p[2];L[v*4+3]=255}
+ for(let i=0;i<s.length;i++){const v=s[i]*4,j=i*4;d[j]=L[v];d[j+1]=L[v+1];d[j+2]=L[v+2];d[j+3]=L[v+3]}o.putImageData(I,0,0)}
 const fig=(id,t,cap,ys,xs,extra="")=>`<figure style="margin:0"><h3>${t}</h3><div class="plot"><canvas id="${id}" role="img" aria-label="${t}"></canvas>${ys.map(([v,p])=>`<span class="y" style="top:${p}%">${v}</span>`).join("")}${xs.map(([v,p])=>`<span class="x" style="left:${p}%">${v}</span>`).join("")}${extra}</div><p class="s cap">${cap}</p></figure>`;
 const X=ms=>(ms*8+24.5)/97*100;
 function draw(){
