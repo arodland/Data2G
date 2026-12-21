@@ -407,6 +407,10 @@ installed nets, seeds 23000-23011 and 24000-24011, 600 s, PEP 5, nets in Python,
 The new full is level, and not worth installing. The new lite wins at 500 Hz, the old lite's weakest place (it also
 closes its -3.9% against off at awgn 10 under the cap), with a dip at full width that is under 2 SE in each cell.
 
+Fresh seeds 25000-25011 and 26000-26011, full width, lite: the dip does not hold up. Pooled over 48 seeds: hilat-m 10
++0.3 +- 0.7%, nvis-d 10 -0.6 +- 0.9%, mpd +0.2 +- 0.3%, mpp +0.7 +- 0.8%; lowlat-d 20 -2.5 +- 1.9% stays open (1.3 SE).
+On 24: hilat-m 20 -1.1 +- 0.8%, lowlat-d 10 -1.3 +- 3.3%, nvis4 -0.2 +- 2.4%. No third round, as decided.
+
 ## Phase 5: on air, then on by default
 
 - Replay recordings through both receivers: the OE1EKG soundings and the volunteer stations' corpus. Use them to find

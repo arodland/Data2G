@@ -3,6 +3,7 @@ nn_rx_data's format: python -m scripts.nn_mix_data --family late --out runs/mix/
 
 - late: a main path and 1-4 weak echoes (12-30 dB down, 0.3-4.5 ms after it, each its own spread and a small shift),
   on strong signals (12-35 dB) and every w/w48 LDPC mode: the on-air 160 m paths (nn_interpret_maps' delay profiles).
+- widefast: w/w48 modes, 2-3 paths, 3-15 Hz (round 3: the wideband fast fading round 2 gave a little back on).
 - narrow: n10 and n4 modes on two-path Watterson channels with fast fading (2-15 Hz, 0-6 ms), SNR 0-25 dB.
 """
 
@@ -44,9 +45,22 @@ def draw_narrow(rng, ms) -> D.Draw:
                   cfo=float(rng.uniform(-60, 60)), ppm=0.0, taps="gaussian", paths=9, rays="P:" + json.dumps(paths))
 
 
+def draw_widefast(rng, ms) -> D.Draw:
+    """w/w48 modes on 2-3 path channels with fast fading (3-15 Hz), delays to 7.5 ms: the cells the round-2 fine-tune
+    gave a little back on (lowlat-d, nvis-d, hilat-m)."""
+    sp = float(np.exp(rng.uniform(np.log(3.0), np.log(15.0))))
+    n = int(rng.integers(2, 4))
+    dl = sorted(float(v) for v in rng.uniform(0.3, 7.5, n - 1))
+    paths = [[0.0, 0.0, sp, 0.0]] + [[d, float(rng.uniform(-8, 0)), sp * float(np.exp(rng.uniform(-0.4, 0.4))),
+                                      float(rng.uniform(-1, 1))] for d in dl]
+    mode = str(rng.choice(ms))
+    return D.Draw(mode=mode, n_cw=D.n_cw_draw(rng, mode), snr=float(rng.uniform(0, 25)), doppler=sp, delay=dl[-1],
+                  cfo=float(rng.uniform(-60, 60)), ppm=0.0, taps="gaussian", paths=9, rays="P:" + json.dumps(paths))
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--family", choices=("late", "narrow", "cell"), required=True)
+    ap.add_argument("--family", choices=("late", "narrow", "widefast", "cell"), required=True)
     ap.add_argument("--cell", help="--family cell: nn_ladder's cell of this name, seeds varying (judging sets)")
     ap.add_argument("--genie", action="store_true", help="keep the true channel (nn_rx_train's validation needs it)")
     ap.add_argument("--out", required=True)
@@ -56,8 +70,8 @@ def main():
     ap.add_argument("--max-secs", type=float, default=12.0, help="as nn_rx_data --max-secs (the long-burst sets used 12)")
     a = ap.parse_args()
     D.MAX_SECS = a.max_secs
-    ms = modes(("w", "w48") if a.family == "late" else ("n10", "n4"))
-    fn = {"late": draw_late, "narrow": draw_narrow, "cell": lambda rng, ms: L.draw(a.cell, int(rng.integers(1, 5)))}[a.family]
+    ms = modes(("n10", "n4") if a.family == "narrow" else ("w", "w48"))
+    fn = {"late": draw_late, "narrow": draw_narrow, "widefast": draw_widefast, "cell": lambda rng, ms: L.draw(a.cell, int(rng.integers(1, 5)))}[a.family]
     jobs = [(fn(np.random.default_rng([a.seed0 + i, 7]), ms), (a.seed0 + i) * 2) for i in range(a.bursts)]
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
