@@ -22,6 +22,7 @@ button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var
 .plot{position:relative;margin:6px 0 4px 50px}.plot canvas{display:block;width:100%;height:clamp(190px,24vw,290px);image-rendering:auto}
 .four .plot canvas{height:clamp(170px,18vw,220px);image-rendering:pixelated}
 .y,.x{position:absolute;font-size:13px;color:var(--mute);white-space:nowrap}.y{right:calc(100% + 6px);transform:translateY(-50%)}.x{top:calc(100% + 3px);transform:translateX(-50%)}
+.alias{position:absolute;left:0;right:0;border-top:1px dashed var(--ink);opacity:.45;pointer-events:none}
 .path{position:absolute;top:-7px;width:0;border:6px solid transparent;border-top:8px solid var(--red);transform:translateX(-50%)}
 .cap{margin:26px 0 0 50px}
 .key{display:flex;align-items:center;gap:8px;margin-top:14px}.key i{display:block;width:140px;height:10px}
@@ -42,7 +43,7 @@ li{margin-bottom:8px;max-width:75ch}
 <p class="s" id="what"></p>
 <div class="three" id="resp"></div>
 <div class="key s"><span>blocked</span><i id="rampA"></i><span>passed in full</span><span id="marks"></span></div>
-<p class="s" style="margin-top:12px"><span>How to read it: send one echo with this delay (across) and this Doppler shift (up) through the filter. The colour is how much of it reaches the channel estimate. Average of 24 cells in one burst, the one with the channel's median gain. Faint copies 20 Hz apart and past 6 ms are repeats caused by the pilot spacing.</span></p>
+<p class="s" style="margin-top:12px"><span>How to read it: send one echo with this delay (across) and this Doppler shift (up) through the filter. The colour is how much of it reaches the channel estimate. Average of 24 cells in one burst, the one with the channel's median gain. <span id="aliasnote"></span></span></p>
 </section>
 <section class="tint">
 <h2 id="h-bars">Knowing the echoes is worth far more than better settings</h2>
@@ -103,7 +104,8 @@ function draw(){
  D.cases.forEach((q,i)=>$("c"+i).onclick=()=>{cur=i;draw();$("c"+i).focus()});
  $("what").textContent=air?`A recorded 160 m burst, ${c.mode}, ${c.snr} dB average-power SNR. True echoes unknown.`:c.name==="awgn"?`Simulated: no fading, one path, ${c.snr} dB, ${c.mode}.`:`Simulated: two equal echoes ${c.delay} ms apart, ${c.doppler} Hz Doppler spread, ${c.snr} dB, ${c.mode}${c.name.includes("carrier")?", with a steady interfering carrier":""}.`;
  const marks=air?[]:c.name==="awgn"?[0]:[0,c.delay];
- $("resp").innerHTML=["off","lite","full"].map(k=>fig("r_"+k,LABEL[k],k==="off"?`${c.burst[k][0].toFixed(1)}% error, ${c.burst[k][1]} of ${c.burst[k][2]} codewords`:`${c.burst[k][0].toFixed(1)}% error, ${c.burst[k][1]} of ${c.burst[k][2]} codewords. ${c.data[k]}% of its weight is on data cells`,[["+20",8.2],["0",50],["−20 Hz",91.8]],[["0",X(0)],["2",X(2)],["4",X(4)],["6",X(6)],["8 ms",X(8)]],marks.map(m=>`<i class="path" style="left:${X(m)}%"></i>`).join(""))).join("");
+ $("resp").innerHTML=["off","lite","full"].map(k=>fig("r_"+k,LABEL[k],k==="off"?`${c.burst[k][0].toFixed(1)}% error, ${c.burst[k][1]} of ${c.burst[k][2]} codewords`:`${c.burst[k][0].toFixed(1)}% error, ${c.burst[k][1]} of ${c.burst[k][2]} codewords. ${c.data[k]}% of its weight is on data cells`,[["+20",8.2],["0",50],["−20 Hz",91.8]],[["0",X(0)],["2",X(2)],["4",X(4)],["6",X(6)],["8 ms",X(8)]],marks.map(m=>`<i class="path" style="left:${X(m)}%"></i>`).join("")+[-3,-2,-1,1,2,3].map(n=>n*c.alias).filter(v=>Math.abs(v)<=24).map(v=>`<i class="alias" style="top:${(24.5-v)/49*100}%"></i>`).join(""))).join("");
+ $("aliasnote").textContent=c.alias<10?`Dashed lines: every ${c.alias} Hz this band's pilots can't tell a Doppler shift from none, since each carrier gets a pilot only every 6 symbols. Only data cells can break that; the LMMSE uses none. Faint copies past 6 ms repeat in delay.`:`Dashed lines: at ±${c.alias} Hz this band's pilots can't tell a Doppler shift from none. The copies there, and past 6 ms in delay, come from the pilot spacing; the nets weaken them by using data cells.`;
  $("marks").textContent=marks.length?"▼ where the echoes really are":"";
  ["off","lite","full"].forEach(k=>paint($("r_"+k),c.resp[k],"blue"));
  $("rampA").style.background=`linear-gradient(90deg,${[0,.25,.5,.75,1].map(v=>`rgb(${ramp("blue",v)})`)})`;
@@ -111,7 +113,7 @@ function draw(){
  $("bars").innerHTML=(air?`<p class="s">No mean for a recording, so this shows ${T.name}.</p>`:"")+ARM.map(([k,n,cl])=>`<div class="row ${cl}"><span>${cl==="g"?n:`<b>${n}</b>`}</span><div><div class="bar" style="width:${Math.max(T.m[k][0]/Math.max(mx,...ARM.map(a=>T.m[a[0]][0]))*100,.4)}%"></div></div><span>${T.m[k][0]<1?T.m[k][0].toFixed(2):T.m[k][0].toFixed(1)}%</span></div>`).join("");
  $("barnote").textContent=`${T.name}, mean of ${T.n} bursts.`+(T.delay>4?" Its second echo comes later than the 4 ms guard interval, so some of the signal leaks between symbols whatever the filter.":"");
  const ms=k=>Math.round(c.truth.w*24);
- $("maps").innerHTML=[["truth",air?"Channel (all symbols known)":"True channel","Strength, −20 to +8 dB"],...["off","lite","full"].map(k=>[k,LABEL[k]+" error","−30 to +3 dB"])].map(([k,n,s])=>fig("m_"+k,n,s,[["48",2],["1",98]],[["0",0],[(ms()/1000).toFixed(1)+" s",94]])).join("");
+ $("maps").innerHTML=[["truth",air?"Channel (all symbols known)":"True channel","Strength, −20 to +8 dB"],...["off","lite","full"].map(k=>[k,LABEL[k]+" error","−30 to +3 dB"])].map(([k,n,s])=>fig("m_"+k,n,s,[[String(c.truth.h),2],["1",98]],[["0",0],[(ms()/1000).toFixed(1)+" s",94]])).join("");
  paint($("m_truth"),c.truth,"blue");["off","lite","full"].forEach(k=>paint($("m_"+k),c.err[k],"red"));
 }
 function pdp(){const c=D.cases.find(q=>q.pdp),s=$("pdp"),W=s.clientWidth,H=300,l=40,b=34,x=v=>l+(v+3)/11*(W-l-10),y=v=>10+v/-40*(H-b-10);

@@ -9,6 +9,7 @@ its weights, and the burst's scale and error figures, held still. Needs torch (C
 """
 
 import argparse
+import os
 import pickle
 
 from scripts import nn_interpret as I  # (caps the threads: first)
@@ -272,11 +273,12 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--stats", default="runs/interp.pkl", help="nn_interpret's: each case's burst is the one whose gain is the median")
     ap.add_argument("--sounding", nargs=3, default=None, metavar=("WAV", "CALL", "BURSTS"))
+    ap.add_argument("--cases", nargs="+", default=CASES, help="cells to (re)compute; with an existing --out, its other entries are kept")
     a = ap.parse_args()
     torch.set_num_threads(4)
     stats = pickle.load(open(a.stats, "rb"))
-    out = []
-    for c in CASES:
+    out = [q for q in pickle.load(open(a.out, "rb")) if q["name"] not in a.cases] if a.cases != CASES and os.path.exists(a.out) else []
+    for c in a.cases:
         rs = sorted(((10 * np.log10(r["off"]["err"] / r["full"]["err"]), s) for q, s, r, _ in stats if q == c and r))
         out.append(simulated(c, rs[len(rs) // 2][1]))
         q = out[-1]
