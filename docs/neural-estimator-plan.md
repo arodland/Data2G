@@ -379,6 +379,34 @@ would be the lever. Under the 500 Hz cap the gate gained at awgn 10 dB (lite +9.
   64-QAM bursts in the strongest recording, where the effect was found; the weak 7 MHz one lost 3. Needs new recordings
   and an SNR rule.
 
+## Classical fixes and a training-mix fine-tune (study, 2026-12-20)
+
+Branch `nn-interpret`. Classical, `scripts/nn_ladder.py` (40 seeds a cell, unseen channel families included):
+
+- An echo-profile LMMSE (full joint solve) matches lite on most wideband cells and beats both nets on weak late echoes,
+  but not lowlat-d or 500 Hz. In the receiver's own cheap filter it loses its gain (`SC_ECHO`, parked): that filter
+  treats the delay components as independent within a sparse pilot comb, which a sharp prior breaks.
+- `SC_WIDE_DB` (delay window to the guard interval on strong pilots): neutral in simulation but for late echoes; on
+  eight soundings 386 codewords at 10 dB against 370 (always wide 391), nearly all from one recording.
+- The receiver's noise estimate is high at 10 Hz (+1.7 dB wideband, +3 dB at 500 Hz), not low; correcting it alone
+  gains nothing.
+- A per-burst profile net (`scripts/nn_profile_net.py`) feeding the full LMMSE matches the true profile on 10 Hz cells,
+  trails elsewhere (AWGN under off). Needs a cheap filter that takes a sharp prior before it could ship.
+
+Fine-tunes (`scripts/nn_rx_distill.py`, `nn_rx_train.py`; data `scripts/nn_mix_data.py`: 30k late-echo bursts, 30k
+n10/n4 fast fading, every original set): lite on the true bits from k16, full from t2. Paired sessions against the
+installed nets, seeds 23000-23011 and 24000-24011, 600 s, PEP 5, nets in Python, outcome model nn1s_lcb05:
+
+| cell | lite | full |
+|---|---|---|
+| 500 Hz cap, hilat-m 10 / 20 dB | +21.0 +- 6.8% / +18.7 +- 4.6% | -1.8 +- 3.1% / -0.1 +- 3.2% |
+| 500 Hz cap, awgn 10 / 4 dB | +4.6 +- 1.5% / +1.4 +- 0.5% | +0.9 +- 0.9% / +0.1 +- 0.5% |
+| full width, lowlat-d 20, nvis-d 10, hilat-m 10 | -3.2 +- 2.7%, -1.7 +- 1.1%, -1.2 +- 1.0% | +0.4, -0.3, 0.0% |
+| full width, others (mpd, mpp, mpg, awgn, carriers) | within 1.3% | within 0.9% |
+
+The new full is level, and not worth installing. The new lite wins at 500 Hz, the old lite's weakest place (it also
+closes its -3.9% against off at awgn 10 under the cap), with a dip at full width that is under 2 SE in each cell.
+
 ## Phase 5: on air, then on by default
 
 - Replay recordings through both receivers: the OE1EKG soundings and the volunteer stations' corpus. Use them to find
