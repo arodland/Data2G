@@ -53,6 +53,27 @@ def test_awgn_round_trip(snr):
         assert PROFILE != "hf" or front.ENABLED or rep["path"]["channel"] == "awgn"
 
 
+def test_an_id_at_least_every_ten_minutes(monkeypatch):
+    """Between rounds, only where needed; the bursts' times allow for it."""
+    ident = cwid.audio(cwid.id_text("W1AW"))
+    few = MODES[:2]
+    two, _ = S.sequence("W1AW", reps=2, modes=few)
+    plain, _ = S.sequence("W1AW", reps=5, modes=few)
+    monkeypatch.setattr(S, "ID_EVERY_S", len(two) / FS)
+    assert len(S.sequence("W1AW", reps=2, modes=few)[0]) == len(two)
+    x, bursts = S.sequence("W1AW", reps=5, modes=few)
+    n = len(ident) + int(S.GAP_S * FS)
+    assert len(x) > len(plain) and (len(x) - len(plain)) % n == 0
+    at = [0]
+    for a, b in zip(bursts, bursts[1:]):
+        i = round((a["end_s"] + S.GAP_S) * FS)
+        if round(b["start_s"] * FS) - i > n:
+            np.testing.assert_array_equal(x[i:i + len(ident)], ident)
+            at.append(i)
+    at.append(len(x))
+    assert len(at) == 2 + (len(x) - len(plain)) // n
+    assert max(np.diff(at)) <= S.ID_EVERY_S * FS
+
 @pytest.mark.parametrize("hz", [0.5, 0.8, 1.0, 2.0, 5.0])
 def test_doppler_from_short_bursts(hz):
     """60 bursts of 2-5 s over hfchannel's own fading: the spread it was made with. The fit this replaces read

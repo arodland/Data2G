@@ -55,7 +55,7 @@ it doesn't, or where the platforms disagree and one answer serves all three.
 
 ### Desktop (data2g-gui)
 
-- A menu bar with **File** (Settings…, Exit or Quit) and **Help** (About
+- A menu bar with **File** (Settings…, Sounding… on HF, Exit or Quit) and **Help** (About
   Data2G). Keep the menus short. Commands in a menu also have a button only if
   they are used during operation.
 - Standard shortcuts from `QKeySequence` (Preferences, Quit), never literal key
@@ -215,6 +215,7 @@ release notes.
 | **nod** | The short tone reply on the slowest modes. | blip, short ACK |
 | **acknowledgment** (ACK in tight space) | A receiver's report of which codewords arrived. | ack (lower case) in prose, receipt |
 | **resend** | A codeword sent again. | retransmit, retry, repeat |
+| **sounding** | Every mode of the chosen bands sent one after another, for another station to record and analyze (`docs/sounding.md`). | test transmission, sweep, probe |
 | **ID** | Automatic identification: an **ID frame** (Data2G) or a **CW ID** (Morse). | beacon, ident |
 | **front** | The tone sequence ahead of a burst. Needs a glossary entry before more settings use it. | preamble (that's part of the front), sync |
 | **gear shifter** | What chooses the mode for each burst. | rate adaptation, the model, the AI |

@@ -2,7 +2,8 @@
 offline report of what a recording of it heard (docs/sounding.md).
 
 make: a CW ID, then numbered bursts of every OFDM submode (config.SUBMODES)
-and CPM mode (cpm.SPECS), R rounds, then the ID again with SK. Each slot's
+and CPM mode (cpm.SPECS), R rounds (an ID between two where 10 minutes
+would pass without one), then the ID again with SK. Each slot's
 payload is known from (seed, burst number, slot) and carries the burst
 number; every codeword's CRC is masked with SOUND_KEY, so a listening
 station's mask-0 CQ/ID check fails and it ignores them.
@@ -42,6 +43,7 @@ from data2g.receiver import Receiver
 SOUND_KEY = 0x50DA  # every slot's CRC mask key: no live session (key 0 for CQ/ID) accepts these
 MAGIC = 0xD2  # a payload's first byte; then the burst number (2 bytes) and the slot
 GAP_S = 1.0  # silence between bursts (a receiver hands one burst over before the next starts)
+ID_EVERY_S = 600.0  # a CW ID at least this often (FCC 97.119), between rounds
 PTT_S = 0.1  # engine.Engine's default ptt_delay_s, ahead of each burst
 DATA_S = 2.0  # data airtime per burst, about: whole codewords, at least one
 CHANNELS = MODE_CHANNELS  # mode_thresholds.json's columns (HF awgn/mpg/mpp/mpd; FM static/flutter/mobile/worst)
@@ -110,11 +112,20 @@ def sequence(call: str, seed: int = 0, reps: int = 2, modes=None) -> tuple[np.nd
     """-> (audio at FS, peak 1.0; one dict per burst with its TxBurst and
     unit-RMS audio). Burst audio is scaled to envelope peak 1.0 as
     engine.Engine._start_tx does."""
-    parts = [cwid.audio(cwid.id_text(call)), np.zeros(int(GAP_S * FS))]
-    t = sum(len(p) for p in parts)
+    ident = [cwid.audio(cwid.id_text(call)), np.zeros(int(GAP_S * FS))]
+    closing = cwid.audio(cwid.id_text(call) + " SK")
+    parts = list(ident)
+    first = t = sum(len(p) for p in parts)
+    id_t = round_n = 0  # the last ID's start; a round's length, once one is built
     bursts = []
     rnd = order(modes)
     for r in range(reps):
+        if r == 1:
+            round_n = t - first
+        if r and t + round_n + len(closing) > id_t + ID_EVERY_S * FS:  # the next chance to ID is too late
+            id_t = t
+            parts += ident
+            t += first
         for name in rnd:
             n = len(bursts)
             b = tx_burst(seed, n, name)
@@ -131,7 +142,7 @@ def sequence(call: str, seed: int = 0, reps: int = 2, modes=None) -> tuple[np.nd
                                tx=b, audio=x))
             parts += [np.zeros(lead), PHY.full_scale(x), np.zeros(int(GAP_S * FS))]  # at its own peak (the engine: up to ~0.6 dB under, #412)
             t += lead + len(x) + int(GAP_S * FS)
-    parts.append(cwid.audio(cwid.id_text(call) + " SK"))
+    parts.append(closing)
     return np.concatenate(parts), bursts
 
 

@@ -6,7 +6,10 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFontDatabase>
+#include <QFormLayout>
 #include <QGridLayout>
 #include <QHeaderView>
 #include <QKeySequence>
@@ -18,6 +21,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStatusBar>
 #include <QTableWidget>
 #include <QTextCharFormat>
@@ -26,10 +30,14 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <functional>
+#include <initializer_list>
+#include <utility>
 
 #include "arq/modes.hpp"
 #include "generated/config.hpp"
 #include "arq/session.hpp"
+#include "arq/sounding.hpp"
 #include "monitor/monitor.hpp"
 #ifdef DATA2G_HAVE_RIG
 #include "rig/hamlib/hamlib.hpp"  // hamlib_version
@@ -145,6 +153,85 @@ private:
     std::deque<monitor::Dump> dumps_;
 };
 
+// Sends an over-the-air sounding (docs/sounding.md) on the running station. Modeless, so the waterfall and TX lamp
+// stay in view; closing it leaves a sounding on the air, and it says so when opened again.
+class SoundingDialog : public QDialog {
+public:
+    using Station = std::function<app::Station&()>;
+
+    SoundingDialog(Station station, QWidget* parent) : QDialog(parent), station_(std::move(station)) {
+        setWindowTitle(tr("Sounding"));
+        setObjectName(QStringLiteral("sounding"));
+        auto* top = new QVBoxLayout(this);
+        auto* about = new QLabel(tr("Sends every mode of the chosen bands, with a CW ID before and after, for another station to "
+                                    "record and analyze. Choose a clear frequency."));
+        about->setWordWrap(true);
+        top->addWidget(about);
+        auto* form = new QFormLayout;
+        bands_ = new QComboBox;
+        bands_->setObjectName(QStringLiteral("sounding_bands"));
+        bands_->addItem(tr("Narrow (n4, n10, c8r50, c16r25, c8w50)"), QStringLiteral("narrow"));
+        bands_->addItem(tr("Wide (w, w48, c32r62)"), QStringLiteral("wide"));
+        bands_->addItem(tr("All"), QStringLiteral("all"));
+        form->addRow(tr("&Bands"), bands_);
+        repeats_ = new QSpinBox;
+        repeats_->setObjectName(QStringLiteral("sounding_repeats"));
+        repeats_->setRange(1, arq::sounding::MAX_ROUNDS);
+        repeats_->setValue(arq::sounding::ROUNDS);
+        form->addRow(tr("&Repeats"), repeats_);
+        unkey_ = new QCheckBox(tr("&Unkey between bursts"));
+        unkey_->setObjectName(QStringLiteral("sounding_unkey"));
+        form->addRow(unkey_);
+        auto* hint = new QLabel(tr("For a radio that can't stay keyed for the whole sounding."));
+        hint->setWordWrap(true);
+        form->addRow(hint);
+        duration_ = new QLabel;
+        duration_->setObjectName(QStringLiteral("sounding_duration"));
+        form->addRow(tr("Duration"), duration_);
+        top->addLayout(form);
+        state_ = new QLabel;
+        state_->setObjectName(QStringLiteral("sounding_state"));
+        state_->setWordWrap(true);
+        top->addWidget(state_);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        send_ = buttons->addButton(tr("&Send"), QDialogButtonBox::ActionRole);
+        send_->setObjectName(QStringLiteral("sounding_send"));
+        top->addWidget(buttons);
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        connect(bands_, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
+        connect(repeats_, &QSpinBox::valueChanged, this, [this] { refresh(); });
+        connect(send_, &QPushButton::clicked, this, [this] {
+            if (sending_) station_().cancel_sounding();
+            else station_().start_sounding(bands_->currentData().toString().toStdString(), repeats_->value(), unkey_->isChecked());
+        });
+    }
+
+    void refresh() {
+        const auto s = station_().sounding();
+        sending_ = s.sending && station_().running();
+        send_->setText(sending_ ? tr("Ca&ncel") : tr("&Send"));
+        for (QWidget* w : std::initializer_list<QWidget*>{bands_, repeats_, unkey_}) w->setEnabled(!sending_);
+        const int n = qRound(station_().sounding_seconds(bands_->currentData().toString().toStdString(), repeats_->value()));
+        duration_->setText(tr("%1 min %2 s").arg(n / 60).arg(n % 60));
+        state_->setText(sending_              ? tr("Sending: %1 of %2").arg(clock(s.elapsed_s), clock(s.total_s))
+                        : s.refused.empty() ? tr("Not sending")
+                                            : tr("Not sent: %1.").arg(qs(s.refused)));
+    }
+
+private:
+    static QString clock(double s) {
+        const int n = qRound(s);
+        return QStringLiteral("%1:%2").arg(n / 60).arg(n % 60, 2, 10, QLatin1Char('0'));
+    }
+    Station station_;
+    QComboBox* bands_;
+    QSpinBox* repeats_;
+    QCheckBox* unkey_;
+    QLabel *duration_, *state_;
+    QPushButton* send_;
+    bool sending_ = false;
+};
+
 MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent)
     : QMainWindow(parent), store_(store), announce_level_(announce_from(store.value(QStringLiteral("gui/announce")).toString())) {
     setWindowTitle(config::PROFILE == "hf" ? tr("Data2G") : tr("Data2G FM"));
@@ -223,6 +310,7 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent)
     connect(monitor, &QPushButton::clicked, this, &MainWindow::open_monitor);
     lamps->addWidget(monitor);
     monitor_ = new MonitorWindow(this);
+    sounding_ = new SoundingDialog([this]() -> app::Station& { return *station_; }, this);
     auto* settings = new QPushButton(tr("&Settings\xE2\x80\xA6"));
     connect(settings, &QPushButton::clicked, this, &MainWindow::open_settings);
     lamps->addWidget(settings);
@@ -319,6 +407,11 @@ void MainWindow::build_menu() {
     settings->setMenuRole(QAction::NoRole);
     settings->setShortcut(QKeySequence::Preferences);
     connect(settings, &QAction::triggered, this, &MainWindow::open_settings);
+    if constexpr (config::PROFILE == "hf") {
+        QAction* sounding = file->addAction(tr("S&ounding\xE2\x80\xA6"));
+        sounding->setMenuRole(QAction::NoRole);
+        connect(sounding, &QAction::triggered, this, &MainWindow::open_sounding);
+    }
     file->addSeparator();
 #ifdef Q_OS_WIN
     QAction* exit = file->addAction(tr("E&xit"));  // each platform's own word
@@ -478,6 +571,7 @@ void MainWindow::poll() {
     if (auto c = s.take_constellation()) constellation_->set(std::move(*c));
     append_bursts(s.take_bursts());
 
+    if (sounding_->isVisible()) sounding_->refresh();
     s.set_monitor(monitoring_->isChecked());  // a restarted station's too
     monitor_->add(s.take_dumps());
 }
@@ -515,6 +609,13 @@ void MainWindow::append_bursts(const std::vector<app::BurstLogEntry>& bursts) {
                               : static_cast<int>(bursts.size());
         bar->setValue(std::min(old_value + delta, bar->maximum()));
     }
+}
+
+void MainWindow::open_sounding() {
+    sounding_->refresh();
+    sounding_->show();
+    sounding_->raise();
+    sounding_->activateWindow();
 }
 
 void MainWindow::open_monitor() {

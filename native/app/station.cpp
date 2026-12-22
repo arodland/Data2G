@@ -14,6 +14,7 @@
 #include <variant>
 
 #include "arq/engine.hpp"
+#include "arq/sounding.hpp"
 #include "modem/modem.hpp"
 #ifdef __linux__
 #include <pthread.h>
@@ -226,6 +227,11 @@ void Station::note_link() {
     l.mode = mode_;
     std::lock_guard lock(status_mu_);
     link_status_ = std::move(l);
+    sounding_.sending = engine_->sounding();
+    if (sounding_.sending) {
+        sounding_.elapsed_s = static_cast<double>(engine_->tx()->pos) / config::FS;
+        sounding_.total_s = static_cast<double>(engine_->tx()->audio->size()) / config::FS;
+    }
 }
 
 void Station::deliver(const Outbox& o) {
@@ -345,6 +351,45 @@ void Station::abort_session() {
     engine_->post([this] {
         if (host_->abort_session()) flush();
     });
+}
+
+void Station::start_sounding(const std::string& set, int rounds, bool unkey) {
+    const auto refuse = [this](const std::string& why) {
+        log_line(WARNING, "sounding not sent: " + why);
+        std::lock_guard lock(status_mu_);
+        sounding_.refused = why;
+    };
+    if (config::PROFILE != "hf") return refuse("HF only");
+    if (!running_) return refuse("the modem is stopped");
+    const std::string call = a_.mycall.value_or("");
+    if (call.empty() || call == "NOCALL") return refuse("no callsign is set");
+    if (a_.tx_const_env) return refuse("it includes OFDM modes, and this station is set to constant-envelope TX only");
+    // a block (0.1 s): what the engine's clock rounds a key-up down by
+    const double held = (a_.ptt_on_delay_ms + a_.ptt_off_delay_ms + a_.tx_lead_ms) / 1000.0 + 0.1;
+    if (unkey && arq::sounding::GAP_S + arq::sounding::PTT_S - held < MIN_UNKEYED_S)
+        return refuse("the PTT delays are too long to unkey between bursts");
+    engine_->post([this, refuse, call, set, rounds, unkey] {
+        try {
+            engine_->send_sounding(call, set, rounds, unkey);
+            std::lock_guard lock(status_mu_);
+            sounding_.refused.clear();
+        } catch (const std::exception& e) {
+            refuse(e.what());
+        }
+    });
+}
+
+void Station::cancel_sounding() {
+    if (running_) engine_->post([this] { engine_->cancel_sounding(); });
+}
+
+SoundingStatus Station::sounding() const {
+    std::lock_guard lock(status_mu_);
+    return sounding_;
+}
+
+double Station::sounding_seconds(const std::string& set, int rounds) const {
+    return static_cast<double>(arq::sounding::samples(a_.mycall.value_or("NOCALL"), set, rounds)) / config::FS;
 }
 
 bool Station::update(const Args& b) {
@@ -502,7 +547,7 @@ void Station::engine_loop() {
             }
             if (out.tx_abort) tx_->abort();
             // the burst's first sample is this block's first: the block, and what was captured since, behind real time
-            if (out.tx_burst) tx_->submit(std::move(out.tx_burst), cap_->backlog_s() + static_cast<double>(block) / config::FS);
+            if (out.tx_burst) tx_->submit(std::move(out.tx_burst), cap_->backlog_s() + static_cast<double>(block) / config::FS, out.tx_from, out.tx_to);
             watch_counters();
             if (a_.rx_stall_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(a_.rx_stall_ms));
         }
