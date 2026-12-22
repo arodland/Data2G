@@ -685,8 +685,8 @@ void Monitor::deliver(Side& s, int key, int dir, std::int64_t seq, Bytes p, bool
 
 void Monitor::skip(Side& s, int key, int dir, std::int64_t to, Dump& d) {
     RxSide& r = s.rx;
-    d.head += "  " + who(key, dir) + " stream: seq " + std::to_string(r.cum % SEQ_MOD) + "-" +
-              std::to_string((to - 1) % SEQ_MOD) + " not all heard; bytes copied from it show as <?" "?>\n";
+    d.head += "  " + who(key, dir) + " stream: seq " + std::to_string(pmod(r.cum, SEQ_MOD)) + "-" +
+              std::to_string(pmod(to - 1, SEQ_MOD)) + " not all heard; bytes copied from it show as <?" "?>\n";
     forget(s);
     // step over what was never heard, delivering what is held
     while (r.cum < to) {
@@ -709,7 +709,7 @@ void Monitor::skip(Side& s, int key, int dir, std::int64_t to, Dump& d) {
 }
 
 void Monitor::rewind(Side& s, int key, int dir, std::int64_t to, Dump& d) {
-    d.head += "  " + who(key, dir) + " stream: re-sliced from seq " + std::to_string(to % SEQ_MOD) + ", ";
+    d.head += "  " + who(key, dir) + " stream: re-sliced from seq " + std::to_string(pmod(to, SEQ_MOD)) + ", ";
     if (const auto it = s.before.find(to); it != s.before.end()) {
         static_cast<Stream&>(s) = it->second;
         s.before.erase(it, s.before.end());
