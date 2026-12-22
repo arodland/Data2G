@@ -112,7 +112,7 @@ struct Station::MonitorThread {
     struct NodHeard {
         arq::TxBurstPtr standing;  // the control-only burst a nod heard stands for (Engine::set_on_nod)
     };
-    using Burst = std::variant<Heard, arq::TxBurstPtr, NodHeard>;
+    using Burst = std::variant<Heard, arq::TxBurstPtr, NodHeard, arq::CallHeard, arq::HandRound>;
     monitor::Monitor m;
     std::mutex mu;
     std::condition_variable cv;
@@ -151,6 +151,8 @@ struct Station::MonitorThread {
             monitor::Dump d;
             if (auto* t = std::get_if<arq::TxBurstPtr>(&b)) d = m.sent(**t, when);
             else if (auto* nh = std::get_if<NodHeard>(&b)) d = m.nod_heard(*nh->standing, when);
+            else if (auto* c = std::get_if<arq::CallHeard>(&b)) d = m.call_heard(*c, when);
+            else if (auto* r = std::get_if<arq::HandRound>(&b)) d = m.hands(*r, when);
             else {
                 auto& [h, rx] = std::get<Heard>(b);
                 d = m.burst(h, rx.get(), when);
@@ -625,6 +627,12 @@ void Station::start() {
         });
         engine_->set_on_nod([this](const arq::TxBurstPtr& b) {
             if (monitor_on_) monitor_->push(MonitorThread::NodHeard{b});
+        });
+        engine_->set_on_call([this](const arq::CallHeard& c) {
+            if (monitor_on_) monitor_->push(c);
+        });
+        engine_->set_on_hands([this](arq::HandRound r) {
+            if (monitor_on_) monitor_->push(std::move(r));
         });
         engine_->set_on_decoded([this](int decoded, int failed) {
             reading_.decoded = decoded;

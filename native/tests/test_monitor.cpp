@@ -1,7 +1,8 @@
 // monitor::Monitor: the dump formats, then a third station hearing two
 // engines: a session (CONNECT, both streams, compressed text included,
 // DISC, the trailing ID) and a KISS broadcast frame. Then one of the two
-// monitoring itself: the other heard, its own bursts shown as sent.
+// monitoring itself: the other heard, its own bursts shown as sent. Then a
+// show of hands, seen by the caller, an answerer, a bystander and a receiver.
 
 #include <algorithm>
 #include <cstdlib>
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <functional>
 #include <iterator>
+#include <mutex>
 #include <random>
 
 #include "arq/frames.hpp"
@@ -432,11 +434,69 @@ void compressed_gap() {
     g_snr_db = 12.0;
 }
 
+// A Hand call and its answer: every station's own monitor, and a receive-only one, shows both. The bystander
+// asked for nothing; a client's HAND OVERHEAR of the same window adds no second entry.
+void show_of_hands(bool wide, bool overhear) {
+    check::current_step = wide ? "show of hands, WIDE" : "show of hands";
+    EngineConfig cfg;
+    cfg.seed = 91;
+    Engine a("W1AW", cfg), b("K2XYZ", cfg), c("N3ABC", cfg);
+    Engine* e[] = {&a, &b, &c};
+    monitor::Monitor m[4];
+    std::vector<Dump> dumps[4];
+    std::mutex mu;  // a's round comes from its decoder thread
+    for (int i = 0; i < 3; ++i) {
+        const auto put = [&, i](Dump d) {
+            std::lock_guard lock(mu);
+            dumps[i].push_back(std::move(d));
+        };
+        e[i]->set_on_send([&m, i, put](const TxBurstPtr& t) { put(m[i].sent(*t, "tx")); });
+        e[i]->set_on_call([&m, i, put](const CallHeard& h) { put(m[i].call_heard(h, "rx")); });
+        e[i]->set_on_read([&m, i, put](const BurstHeard& h, std::shared_ptr<ModemRx> rx) { put(m[i].burst(h, rx.get(), "rx")); });
+        e[i]->set_on_hands([&m, i, put](HandRound r) { put(m[i].hands(r, "rx")); });
+    }
+    a.hand_call(3.0, 37, 4, 7, "FAST", 0, wide);
+    std::mt19937 rng(92);
+    std::normal_distribution<double> noise(0.0, 0.3);
+    std::vector<double> out[3], x(BLOCK);
+    for (auto& o : out) o.assign(BLOCK, 0.0);
+    bool answered = false;
+    for (int i = 0; i < 300; ++i) {
+        for (int j = 0; j < BLOCK; ++j) x[j] = LINK_G * (out[0][j] + out[1][j] + out[2][j]) + noise(rng);
+        for (int k = 0; k < 3; ++k) out[k] = e[k]->step(x).audio;
+        for (auto& d : m[3].feed(x, [](double) { return std::string("rx"); })) dumps[3].push_back(std::move(d));
+        if (!answered && !b.hand_refs().empty() && !c.hand_refs().empty()) {
+            b.hand_send(std::get<0>(b.hand_refs().back()), 37, 3.0, 2, 0x123456789ABCDEFULL, wide);
+            if (overhear) c.hand_overhear(std::get<0>(c.hand_refs().back()), 3.0, {2}, wide);
+            answered = true;
+        }
+    }
+    for (auto* x : e) x->stop();  // joins the round's decoder
+    const std::string call = std::string("HAND CALL W1AW tag 37: 4") + (wide ? " WIDE" : "") + " channel(s) in 3.0 s, client 7\n";
+    const std::string reply = "HAND channel 2 tag 37: 0123456789abcdef";
+    for (int i = 0; i < 4; ++i) {
+        // a Hand's steady tones can lock the receiver as a burst's header (docs/arq.md, false locks): an entry
+        // with nothing in it, the receiver's business and not this test's
+        const auto n = std::erase_if(dumps[i], [](const Dump& d) { return d.head.find("header only") != std::string::npos; });
+        if (std::getenv("SHOW")) std::fprintf(stderr, "monitor %d: %d false lock(s)\n", i, static_cast<int>(n));
+        const std::string who = "monitor " + std::to_string(i) + ": " + all(dumps[i]);
+        check::equal(static_cast<int>(dumps[i].size()), 2, who);
+        if (dumps[i].size() != 2) continue;
+        check::is_true(dumps[i][0].head.find(call) != std::string::npos && dumps[i][0].tx == (i == 0), "call, " + who);
+        check::is_true(dumps[i][1].head.find(reply) != std::string::npos && dumps[i][1].tx == (i == 1), "reply, " + who);
+    }
+    if (std::getenv("SHOW")) std::fputs((all(dumps[0]) + all(dumps[1])).c_str(), stderr);
+}
+
 int main() {
     check::report_crashes_instead_of_prompting();
     check::Watchdog dog(900, "test_monitor");
     units();
     nods();
+    if (config::PROFILE == "hf") {  // FM has no Hand calls
+        show_of_hands(false, false);
+        show_of_hands(true, true);
+    }
     session();
     broadcast();
     later_format();
