@@ -2464,9 +2464,19 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
         n0, n0_y = n0 + excess * g**2, n0_y + excess * g**2
         extra = np.maximum(extra - excess, 0.0)
         h6, mse6, _, _ = joint(None if kw is None else 1 + extra / (n0_y / g**2))
-    est.update(n0=n0, n0_snr=n0, n0_k=np.full(nc, n0))
+    # the mirror of `excess`: pilots' leave-one-out error well under what the estimate predicted (fast fading: 1.3-1.9 dB
+    # at 10 Hz) means the soft bits' variance is too high. Scaled down by that ratio; the filter itself unchanged.
+    var_scale = 1.0
+    if SC_VAR_SCALE and nc >= 24:  # (narrow bands' joint estimate: the ratio misfired there, 500 Hz hilat-m 20 -7.4%)
+        n_cool = int(np.sum(n_p_norm[cool]))
+        ratio = float(np.sum(loo_k[cool])) / max(float(np.sum(model_k[cool])), 1e-30)
+        if n_cool and ratio < 1 - SC_VAR_SIGMAS / np.sqrt(n_cool):
+            var_scale = max(ratio, SC_VAR_FLOOR)
+            est["clip_ratio"] = c.ratio * var_scale
+            extra = extra * var_scale
+    est.update(n0=n0 * var_scale, n0_snr=n0, n0_k=np.full(nc, n0 * var_scale))  # (snr_est's noise unscaled: readings as before)
     if hot.any():  # per data cell, as h: a frame's cells (n_f, 5, nc) are in sending order, not by carrier
-        nk_base = n0 + extra * g**2
+        nk_base = n0 * var_scale + extra * g**2
         nk_arr = np.empty((n_f, DATA_SYMS_PER_FRAME, nc))
         for f_ in range(per):
             idx = np.flatnonzero(norm % per == f_)
@@ -2491,10 +2501,16 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
     w6 = np.zeros(z6.shape)
     t_rows = (np.arange(n_air)[:, None] * SYMS_PER_FRAME + np.arange(SYMS_PER_FRAME)) * NSYM / FS
     info = dict(z=z6, w=w6, t_rows=t_rows, norm=norm, h=hj, mse=mj, full=full, ls=ls, n0_y=n0_y)
-    est["h"], est["mse"] = g * hj, g**2 * mj
+    est["h"], est["mse"] = g * hj, g**2 * mj * var_scale
     return rv, est, info
 
 
+# DATA2G_SC_VAR_SCALE=1 (study switch, Python only): _sc_estimate scales the soft bits' variance down when the pilots'
+# leave-one-out error is under its prediction by more than SC_VAR_SIGMAS / sqrt(pilots), by at most SC_VAR_FLOOR. Wide
+# bands (24+ carriers) only.
+SC_VAR_SCALE = os.environ.get("DATA2G_SC_VAR_SCALE", "0") == "1"
+SC_VAR_SIGMAS = 2.0
+SC_VAR_FLOOR = 0.25
 SC_SPREADS = (2.0, 3.0, 4.5, 7.0, 10.0, 15.0)  # Hz: the fast spread's candidates where no comb measures it (gold)
 SC_SLOW_RHO = 0.35  # frame-apart pilot correlation over this: the spread from it (under ~3.2 Hz)
 SC_WIDEN = 1.25  # that spread, widened: too narrow a filter costs more than too wide (equalizer.filter_spread)
