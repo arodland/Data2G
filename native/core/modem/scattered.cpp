@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +17,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 #include "config/config.hpp"
@@ -26,6 +28,19 @@
 #include "waveform/dsp.hpp"
 
 namespace data2g::modem {
+
+namespace {
+std::atomic<bool>& sc_var_scale_flag() {
+    static std::atomic<bool> on = [] {
+        const char* v = std::getenv("DATA2G_SC_VAR_SCALE");
+        return v != nullptr ? std::string_view(v) == "1" : config::PROFILE == "hf";
+    }();
+    return on;
+}
+}  // namespace
+
+bool sc_var_scale() { return sc_var_scale_flag().load(std::memory_order_relaxed); }
+void set_sc_var_scale(bool on) { sc_var_scale_flag().store(on, std::memory_order_relaxed); }
 
 using namespace config;
 using std::int64_t;
@@ -46,6 +61,8 @@ constexpr double SC_SLOW_RHO = 0.35;
 constexpr double SC_WIDEN = 1.25;
 constexpr int SC_FRAMES = 4;
 constexpr int SC_HOT_PASSES = 1;
+constexpr double SC_VAR_SIGMAS = 2.0;  // modem.SC_VAR_SIGMAS
+constexpr double SC_VAR_FLOOR = 0.25;  // modem.SC_VAR_FLOOR
 constexpr size_t SC_SOLVE_LANES = 2;  // joint()'s weight solves at once (its reason there)
 constexpr double SC_SEP_HZ = 1.5;  // modem.SC_SEP_HZ
 constexpr double SC_SEP_REPORT_HZ = 1.0;  // modem.SC_SEP_REPORT_HZ
@@ -1934,6 +1951,18 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
             if (n_p_norm[k] > 0) d += J.loo[k] - J.model[k], n_rest += static_cast<size_t>(n_p_norm[k]);
     }
     const double excess = std::max(d, 0.0) / static_cast<double>(std::max<size_t>(n_rest, 1));
+    // modem._sc_estimate's var_scale, from the leave-one-out error before excess re-estimates (the same carriers)
+    double var_scale = 1.0;
+    if (sc_var_scale() && nc >= 24) {
+        double lo = 0.0, mo = 0.0;
+        size_t n_cool = 0;
+        bool none = true;
+        for (size_t k = 0; k < nc; ++k) none = none && !(!hot[k] && n_p_norm[k] > 0);
+        for (size_t k = 0; k < nc; ++k)
+            if (n_p_norm[k] > 0 && (none || !hot[k])) lo += J.loo[k], mo += J.model[k], n_cool += static_cast<size_t>(n_p_norm[k]);
+        const double ratio = lo / std::max(mo, 1e-30);
+        if (n_cool && ratio < 1 - SC_VAR_SIGMAS / std::sqrt(static_cast<double>(n_cool))) var_scale = std::max(ratio, SC_VAR_FLOOR);
+    }
     if (excess > 0.25 * n0_y / (g * g)) {
         n0 += excess * g * g;
         n0_y += excess * g * g;
@@ -1943,14 +1972,19 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
         if (!kw.empty()) weigh();
         J = est_fn(kw);
     }
-    est.n0 = est.n0_snr = n0;
-    est.n0_k.assign(nc, n0);
+    if (var_scale < 1.0) {
+        est.clip_ratio *= var_scale;
+        for (double& e : extra) e *= var_scale;
+    }
+    est.n0 = n0 * var_scale;
+    est.n0_snr = n0;  // (the readings unscaled)
+    est.n0_k.assign(nc, n0 * var_scale);
     if (any_hot) {
         est.n0_k.resize(uf * DATA_SYMS_PER_FRAME * nc);
         for (size_t f = 0; f < uf; ++f) {
             const auto& cells = sc_frame_cells(nci, norm[f]);
             for (size_t j = 0; j < DATA_SYMS_PER_FRAME * nc; ++j)
-                est.n0_k[f * DATA_SYMS_PER_FRAME * nc + j] = n0 + extra[static_cast<size_t>(cells.Dc[j]) % nc] * g * g;
+                est.n0_k[f * DATA_SYMS_PER_FRAME * nc + j] = n0 * var_scale + extra[static_cast<size_t>(cells.Dc[j]) % nc] * g * g;
         }
     }
     est.p_sig = p_sig;
@@ -1978,7 +2012,7 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
             info->h.data[q] = J.h[f * SYMS_PER_FRAME + c / nc][c % nc];
             info->mse.data[q] = J.mse[f * SYMS_PER_FRAME + c / nc][c % nc];
             est.h.data[q] = g * info->h.data[q];
-            est.mse.data[q] = g * g * info->mse.data[q];
+            est.mse.data[q] = g * g * info->mse.data[q] * var_scale;
             out.raw[f * SYMS_PER_FRAME + 1 + j / nc][j % nc] = cell(f, cells.Dc[j]);
         }
     }

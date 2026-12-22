@@ -2505,10 +2505,11 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
     return rv, est, info
 
 
-# DATA2G_SC_VAR_SCALE=1 (study switch, Python only): _sc_estimate scales the soft bits' variance down when the pilots'
-# leave-one-out error is under its prediction by more than SC_VAR_SIGMAS / sqrt(pilots), by at most SC_VAR_FLOOR. Wide
-# bands (24+ carriers) only.
-SC_VAR_SCALE = os.environ.get("DATA2G_SC_VAR_SCALE", "0") == "1"
+# _sc_estimate scales the soft bits' variance down when the pilots' leave-one-out error is under its prediction by more
+# than SC_VAR_SIGMAS / sqrt(pilots), by at most SC_VAR_FLOOR; wide bands (24+ carriers) only. Paired sessions,
+# estimator off: hilat-m 10 +10.0%, 20 +4.1%, 10 with carriers +15.0%, nothing down by 2 SE. On for HF; FM not studied.
+# DATA2G_SC_VAR_SCALE=0/1 overrides (native reads it too).
+SC_VAR_SCALE = os.environ.get("DATA2G_SC_VAR_SCALE", "1" if config.PROFILE == "hf" else "0") == "1"
 SC_VAR_SIGMAS = 2.0
 SC_VAR_FLOOR = 0.25
 SC_SPREADS = (2.0, 3.0, 4.5, 7.0, 10.0, 15.0)  # Hz: the fast spread's candidates where no comb measures it (gold)

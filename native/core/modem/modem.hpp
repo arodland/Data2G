@@ -213,6 +213,11 @@ struct HeaderRead {
 // and the header's pilots (modem._header_wiener).
 bool header_wiener();
 void set_header_wiener(bool on);
+// modem.SC_VAR_SCALE: on by default on HF, off on FM; DATA2G_SC_VAR_SCALE=0/1 overrides, read once; set_sc_var_scale is
+// for tests. A wide band's soft-bit variance scaled down by the pilots' leave-one-out error over its prediction, where
+// that is under 1 by more than SC_VAR_SIGMAS / sqrt(pilots) (modem._sc_estimate).
+bool sc_var_scale();
+void set_sc_var_scale(bool on);
 HeaderRead read_header(std::span<const cd> z, std::int64_t start, std::string_view band = "w",
                        const Accept* accept = nullptr);
 // nullopt: the copy frame is not yet in z.
