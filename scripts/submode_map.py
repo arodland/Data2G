@@ -41,7 +41,7 @@ from data2g.arq.modes import MODES
 CH = L.CH
 BANDS = (200, 500, 1200, 2400)
 # lane order inside a band, top to bottom
-MODS = ("Specialty", "16-FSK", "8-FSK", "8-FSK wide", "32-FSK", "QPSK", "QAM16", "QAM64", "QAM256")
+MODS = ("Specialty", "8-FSK wide", "16-FSK", "8-FSK", "32-FSK", "QPSK", "QAM16", "QAM64", "QAM256")
 MOD_VAR = {"QPSK": "qpsk", "QAM16": "q16", "QAM64": "q64", "QAM256": "q256",
            "8-FSK": "f8", "8-FSK wide": "f8", "16-FSK": "f16", "32-FSK": "f32", "Specialty": "spec"}
 MOD_NOTE = {"QAM64": "learned", "QAM256": "learned", "Specialty": "polar acks, short blocks"}
