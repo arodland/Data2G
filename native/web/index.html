@@ -11,7 +11,7 @@
 /* The semantic colours of docs/ui-guidelines.md section 5 (busy, ptt = tx,
    bad = error, ok = good), contrast-checked: --bad and --busy-text reach 4.5:1
    as text, --on-bad is the text on a --bad badge. Our own transmissions in the
-   monitor stay #f0a040 on its black, in both schemes. */
+   monitor stay #f0a040 on its black, data sent again #8c8c8c, in both schemes. */
 :root {
   --bg: #16181c; --panel: #1f2228; --line: #343841; --text: #e4e6ea; --dim: #9aa0aa;
   --accent: #4a9eff; --busy: #e6a01e; --busy-text: #e6a01e; --ptt: #f03c3c; --bad: #ff7a7a; --on-bad: #000; --ok: #3cb44b;
@@ -67,6 +67,7 @@ h2 { font-size: 0.8125rem; text-transform: uppercase; letter-spacing: .05em; col
 h2 .spacer { flex: 1; }
 #dumps { background: #000; color: #d8d8d8; font: 0.75rem/1.35 ui-monospace, monospace; height: 420px; overflow: auto; margin: 0; padding: 6px 8px; border-radius: 4px; white-space: pre; }
 #dumps .tx { color: #f0a040; }
+#dumps .resent { color: #8c8c8c; }
 /* settings */
 .groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; align-items: start; }
 fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); margin: 0; padding: 8px 12px 12px; }
@@ -579,7 +580,13 @@ function addDumps(list) {
   for (const d of list) {
     const span = document.createElement("span");
     if (d.tx) span.className = "tx";
-    span.textContent = (pre.childNodes.length ? "\n" : "") + d.text.replace(/\n$/, "");
+    if (pre.childNodes.length) span.append("\n");
+    d.parts.forEach((p, i) => {
+      const part = document.createElement("span");
+      if (p.resent) part.className = "resent";
+      part.textContent = i === d.parts.length - 1 ? p.text.replace(/\n$/, "") : p.text;
+      span.append(part);
+    });
     pre.appendChild(span);
   }
   while (pre.childNodes.length > 1000) pre.removeChild(pre.firstChild);

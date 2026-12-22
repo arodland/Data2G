@@ -122,7 +122,8 @@ mouse. A modem that only sighted mouse users can run keeps them off the air.
 
 - **Never colour alone.** Every coloured state also has text or a shape:
   the BUSY and TX lamps carry their words, CLIP is a word, burst results are
-  words, our own transmissions in the monitor are orange *and* marked `TX`, and
+  words, our own transmissions in the monitor are orange *and* marked `TX`,
+  data sent again there is grey *and* labelled `resent`, and
   the red Audio counters also have numbers. A new indicator follows the same
   pattern.
 - **Contrast**: 4.5:1 for text (3:1 for text 18 pt or 14 pt bold and larger),
@@ -291,10 +292,11 @@ use the same values in all three.
 | busy text | Amber as text or an outline ("Incomplete data", an unsaved setting) | `#e6a01e` | `#8f5f00` |
 | tx | The TX lamp, CLIP | `#f03c3c` | `#f03c3c` |
 | own | Our own transmissions in the monitor | `#f0a040` | `#9a5200` |
+| resent | Session data sent again, in the monitor (always black) | `#8c8c8c` | - |
 | error | Errors, Audio counters above zero | `#ff7a7a` | `#c03030` |
 | good | Level in range | `#3cb44b` | `#2e7d32` |
 
-Own and error are text colours: they reach 4.5:1 on their own side. The
+Own, resent and error are text colours: they reach 4.5:1 on their own side. The
 BUSY amber is too faint as text on a light background (2.2:1), hence busy
 text. Text on an error-coloured badge is black on dark and white on light.
 

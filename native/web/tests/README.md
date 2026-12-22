@@ -9,6 +9,7 @@ through [Playwright](https://playwright.dev). It holds the page to
 - reflow at 320 px and at 200% text
 - no unsaved settings lost without a question
 - the login page's wrong-password handling
+- the monitor's label and colour for data sent again
 - the constellation plot's dimmed and amber dots
 
 Each run starts its own data2g-web, with a temporary config, free ports and

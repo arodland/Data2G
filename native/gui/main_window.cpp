@@ -80,7 +80,8 @@ QStringList names(const std::vector<audio::DeviceInfo>& devs) {
 
 // Every burst heard, and every one we send (in colors::own), as a packet dump,
 // in a terminal-style scrolling view. It stays dark in a light theme, as the
-// waterfall does, on purpose: grey on black is 14.7:1, our orange 9.8:1. Made with the main window and fed
+// waterfall does, on purpose: grey on black is 14.7:1, our orange 9.8:1. Data sent
+// again (ours or theirs) is a darker grey, 6.2:1, and labelled resent. Made with the main window and fed
 // while monitoring is on, shown or not: opened, its scrollback is complete.
 class MonitorWindow : public QWidget {
 public:
@@ -131,9 +132,6 @@ public:
     }
 
 private:
-    QString text(const monitor::Dump& d) const {
-        return qs(monitor::render(d, format_->currentIndex() == 1 ? monitor::Format::HEX : monitor::Format::TEXT));
-    }
     // As appendPlainText: a block of its own after the last, the view
     // following the end while it is scrolled there.
     void append(const monitor::Dump& d) {
@@ -142,9 +140,13 @@ private:
         QTextCursor c(view_->document());
         c.movePosition(QTextCursor::End);
         if (!view_->document()->isEmpty()) c.insertBlock();
-        QTextCharFormat f;
-        if (d.tx) f.setForeground(colors::own(true));  // on the view's black
-        c.insertText(text(d), f);
+        const auto fmt = format_->currentIndex() == 1 ? monitor::Format::HEX : monitor::Format::TEXT;
+        for (const auto& p : monitor::render_parts(d, fmt)) {
+            QTextCharFormat f;
+            if (p.resent) f.setForeground(colors::resent());
+            else if (d.tx) f.setForeground(colors::own(true));  // on the view's black
+            c.insertText(qs(p.text), f);
+        }
         if (at_end) bar->setValue(bar->maximum());
     }
 

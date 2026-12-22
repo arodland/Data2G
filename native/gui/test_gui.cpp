@@ -207,6 +207,7 @@ void test_colors() {
         check::is_true(contrast(gui::colors::lamp_off(), w) >= 3.0, "an unlit lamp" + on);
     }
     check::is_true(contrast(gui::colors::own(true), Qt::black) >= 4.5, "own text on the monitor's black");
+    check::is_true(contrast(gui::colors::resent(), Qt::black) >= 4.5, "resent text on the monitor's black");
     check::is_true(contrast(Qt::black, gui::colors::busy()) >= 4.5 && contrast(Qt::black, gui::colors::tx()) >= 4.5,
                    "black text on a lit lamp");
 }

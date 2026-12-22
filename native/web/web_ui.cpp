@@ -331,7 +331,9 @@ QJsonObject WebUi::status(Seqs& seq, bool hex) const {
     // every dump kept (a new client, a format change, a restart of ours): the client starts its view over
     if (seq.d == 0 || seq.d > dumps_.last) o["reset_dumps"] = true;
     o["dumps"] = since(dumps_, seq.d, [&](const monitor::Dump& d) {
-        return QJsonObject{{"tx", d.tx}, {"text", qs(monitor::render(d, fmt))}};
+        QJsonArray parts;
+        for (const auto& p : monitor::render_parts(d, fmt)) parts.append(QJsonObject{{"text", qs(p.text)}, {"resent", p.resent}});
+        return QJsonObject{{"tx", d.tx}, {"parts", parts}};
     });
     if (!constellation_.items.empty() && seq.c != constellation_.last) o["constellation"] = constellation_.items.back().second;
     QJsonArray rows = since(rows_, seq.w, same);
