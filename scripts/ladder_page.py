@@ -62,7 +62,7 @@ def rate(s) -> tuple[str, float]:
 def bps(s) -> float:
     if is_cpm(s):
         g = cpm.GRIDS[s.grid]
-        return codes.payload_bytes(s) * 8 / (cpm.DATA_N / g.bits / g.rate)
+        return codes.payload_bytes(s) * 8 / (cpm.DATA_N / g.bits / g.baud)
     return codes.payload_bytes(s) * 8 / (s.frames_per_cw * FRAME_SAMPLES / FS)
 
 
