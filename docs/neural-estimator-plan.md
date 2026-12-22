@@ -368,6 +368,17 @@ The outcome model is retrained for its readings (nn2s_lcb05, `runs/nnr2/round.sh
 (untouched seeds 27000+, 27100+): lite clean +0.05%, carriers +1.8%, 500 Hz +7.7% (hilat-m 10 +40.7 +- 7.6%); off and
 full level at full width; worst cell off hilat-m 10 -3.6 +- 1.8% (docs/outcome-training-data.md).
 
+**full retrained with lite's inputs, 2026-12-22** (k18, `runs/k18.sh` on `nn-rx-study`'s ignored runs): full's layout
+with lite's 16 inputs and ReLU (`nn_rx_distill` size `f64x10-gn-s`, kind `fade`), from random weights, 300,000 steps on
+the original training sets plus nn-interpret's late-echo and narrowband fast-fading sets. Weights
+`k18_f64x10-gn-s-fade.pt` (SHA-256 `bab55c647dab7812`), installed as `neural_full.npz`. Share of the old full's BMI gain
+on the validation sets: 105-126%. The variant with local averages and dilation instead of the group norms reached
+88-126%. In sessions, both on nn2s_lcb05 (seeds 27600+, 27700+, 12 x 600 s, PEP 5): against the old full, clean +0.5%,
+carriers +0.1%, 500 Hz +1.6% (hilat-m 10 / 20 +8.7 / +9.8%), down only nvis-d 20 -2.4 +- 1.2%. Against lite, clean +2.0%,
+carriers +1.0%, 500 Hz +12.8%, ahead by 2 SE in 18 of 54 cells and behind in none. On a CM4 5-8% faster than the old full
+(3.9-4.0 s for a 12 s burst). An outcome model retrained for it was mixed (docs/outcome-training-data.md, nn3s_lcb05),
+so nn2s_lcb05 stays.
+
 ## Phase 5: on air, then on by default
 
 - Replay recordings through both receivers: the OE1EKG soundings and the volunteer stations' corpus. Use them to find

@@ -210,6 +210,18 @@ the four `session_data_nn1` sets without their lite stations' rows (old lite rea
 | `session_data_nn2.csv` | regular (1200, 28600000) | 54,480 |
 | `session_data_nn2_sev.csv` | `--severe` (600, 28700000) | 22,244 |
 
+**Retrained full round (#543, `runs/nnr3/round.sh`).** As the round above, with full retrained from scratch with lite's
+inputs (k18), steered by nn2s_lcb05, commit 1068dd9 of `nn-full2` (on #552). Training also used the `session_data_nn2`
+sets without their full stations and the `session_data_nn1` sets' off stations. The model trained on them (nn3s_lcb05)
+was not installed: see nn2s_lcb05 below.
+
+| file | options (sessions, `--first`) | rows |
+|---|---|---|
+| `session_data_nn3_fast.csv` | as `session_data_nn1_fast.csv` (1600, 28800000) | 137,516 |
+| `session_data_nn3_tone.csv` | as `session_data_nn1_tone.csv` (800, 28900000) | 74,093 |
+| `session_data_nn3.csv` | regular (1200, 29000000) | 54,378 |
+| `session_data_nn3_sev.csv` | `--severe` (600, 29100000) | 22,183 |
+
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
 
@@ -427,3 +439,10 @@ sent at the same moment; one row per candidate.
   off mpp 10 with carriers -1.2 +- 0.4%, lite awgn 0 -0.7 +- 0.3%, lite mpg 10 at 500 Hz -0.5 +- 0.2%. New lite against
   #551's off: clean +7.7%, carriers +7.4%, 500 Hz +40%, none down. The FM profile's predictor holds the same weights
   and was not judged.
+- **nn3le12 / nn3s_lcb05 (not installed):** for full retrained with lite's inputs (#543). nn2le12's members continued on
+  nn2's mix plus the four `session_data_nn3` sets (nn2's full stations and nn1's lite and full stations dropped); a
+  student from nn2s_lcb05 at LCB 0.5 (validation 1.2857, held-out 1.2941, mean |dP| 0.0027). Against nn2s_lcb05 with the
+  new full installed in both (`runs/nnr3/judge.sh`; seeds 27600+ and 27700+, 12 x 600 s each, PEP 5), mean of clean /
+  carriers / 500 Hz: full +0.4 / +1.4 / +1.8%, lite +0.1 / +1.1 / -1.3%, off +0.7 / +1.1 / +0.3%. Down by 2 SE: awgn
+  -18 -3.9% at every setting, lite at 500 Hz nvis-d 10 -3.2% and awgn 4 -2.2%, full at 500 Hz awgn 4 / 10 -1.2 / -1.3%.
+  Mixed, so nn2s_lcb05 stays.
