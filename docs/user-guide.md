@@ -673,6 +673,9 @@ The first line of each entry is the time, the submode, the number of codewords, 
 | `DISC`, `DISC_ACK` | The session is closing. |
 | `ID call` | A station identifying. |
 | `CQ call` | A station calling CQ. |
+| `HAND CALL call` | A station opening a show of hands (a net check-in): the round's tag, how many channels to answer on, and how soon. |
+| `HAND channel n` | One station's reply in a show of hands. The 16 hex digits are its contents, whose meaning belongs to the net application. |
+| `no Hands heard` | A show of hands got no reply that could be read here. |
 | `BCAST "group"` | Broadcast packets, with the group they were sent to and how many arrived. |
 | `BCAST "group": a newer format, not read` | Broadcast packets for that group from a newer version of Data2G than this one. This version can tell who they are for, but not read them. |
 | `unidentified` | Nothing in the burst could be checked. Either none of it decoded, or it belongs to a session whose start the monitor didn't hear. |
@@ -689,6 +692,8 @@ An `ARQ` line carries the bookkeeping of the link. The parts worth knowing:
 A `data:` line lists the data codewords in the burst by number, each followed by what became of it: `ok`, `ok(z)` for compressed data, `lost`, or `had` for a resend of something already received. In the example, K2XYZ's first burst arrived with three of its four data codewords lost. They were resent in the following bursts.
 
 Lines ending in `stream, 76 B:` show the session's data, reassembled in order, followed by the data itself. In text view, bytes that aren't printable are shown in angle brackets, such as `<0D><0A>` for the end of a line.
+
+After a `HAND CALL`, the monitor reads the replies too, about 11 seconds of them, and shows them as one `hand` entry. A station that sends its own reply can't hear the others, so it shows only its own. If a net's application opens the round with an ordinary data burst instead of a `HAND CALL`, only stations whose application is listening for the replies show them.
 
 The monitor learns who is in a session by hearing its CONNECT or an ID. If you tune in halfway through, callsigns show as `?` until one of the stations identifies, and data you didn't hear the start of may not be readable.
 

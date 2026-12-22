@@ -10,7 +10,7 @@ from scipy.io import wavfile
 
 from data2g import config, cwid, hfchannel
 from data2g.arq import phy as PHY
-from data2g.config import FS, PROFILE
+from data2g.config import FS, NSYM, PROFILE
 from data2g.waveform import dsp
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "scripts"))  # as the other tests reach scripts/
@@ -73,6 +73,20 @@ def test_an_id_at_least_every_ten_minutes(monkeypatch):
     at.append(len(x))
     assert len(at) == 2 + (len(x) - len(plain)) // n
     assert max(np.diff(at)) <= S.ID_EVERY_S * FS
+
+@pytest.mark.parametrize("hz", [0.5, 0.8, 1.0, 2.0, 5.0])
+def test_doppler_from_short_bursts(hz):
+    """60 bursts of 2-5 s over hfchannel's own fading: the spread it was made with. The fit this replaces read
+    these 0.5 Hz bursts as 0.14 Hz, and simulated soundings of 0.5-1 Hz as 0.13-0.32."""
+    rng = np.random.default_rng(int(hz * 10))
+    bursts = []
+    for _ in range(60):
+        n = int(rng.integers(80, 200))
+        h = hfchannel._gaussian_taps(n * NSYM, hz, rng)[::NSYM]
+        bursts.append((n, {lag: abs(np.mean(h[lag:] * h[:-lag].conj())) / np.mean(np.abs(h) ** 2)
+                           for lag in S.LAGS if n - lag >= S.MIN_PAIRS}))
+    assert abs(S.doppler(bursts) / hz - 1) < 0.25, S.doppler(bursts)
+    assert S.doppler([]) is None
 
 
 @pytest.mark.hf_only("HF fading path estimate from the w48 bursts FM does not send")
