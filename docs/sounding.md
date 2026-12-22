@@ -138,11 +138,14 @@ receiver's own demodulation), H = Y / X on every pilot and data cell.
   (arccos(rho) / (2 pi 50 Hz)). Simulated mpg/mpp/mpd/mps (0.25/1/2/1 ms)
   read about 0.35/0.9/1.6/1.0 ms. It cannot tell a spread over 5 ms.
 - Doppler spread: the magnitude of H's correlation in time at lags of
-  1-192 symbols, fitted as a Gaussian Doppler spectrum (hfchannel's) up to
-  where it first falls under 0.5, reported as 2 sigma (hfchannel's
-  `doppler_hz`). Per burst it scatters by 2x (a 2-3 s burst sees one or two
-  fades); the path figure pools every OFDM burst (each lag's median), which
-  read 0.08/0.98/1.94/0.15 Hz for simulated mpg/mpp/mpd/mps (0.1/1/2/0.15).
+  1-192 symbols, reported as 2 sigma of a Gaussian Doppler spectrum
+  (hfchannel's `doppler_hz`): the spread at which simulated bursts of the
+  same lengths read the same. A 2-3 s burst sees one or two fades, so its
+  correlation levels off near 0.5 instead of falling to 0, and one burst's
+  figure scatters by 2x. The path figure pools every OFDM burst (each lag's
+  median). Simulated 0.1/0.3/0.7/1.4/4 Hz read 0.12/0.28/0.70/1.21/3.51 Hz at
+  8 dB PEP and 0.10/0.21/0.68/1.16/3.26 at 0 dB. Reports from before
+  2026-12-19 read 0.5-1 Hz as 0.13-0.32.
 - Per carrier and per frame SNR: the band's edges and the burst's head and
   tail.
 
