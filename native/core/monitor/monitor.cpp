@@ -1,11 +1,14 @@
 #include "monitor/monitor.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <numeric>
 #include <stdexcept>
 
 #include "arq/modes.hpp"
 #include "arq/nod.hpp"
+#include "front/front.hpp"
 #include "kisslink/kisslink.hpp"
 #include "tables/zdict.hpp"
 
@@ -200,9 +203,70 @@ std::string nod_note(const TxBurst& b) {
 }
 }  // namespace
 
+namespace {
+std::string call_line(const handcall::Call& c) {
+    char t[120];
+    std::snprintf(t, sizeof t, " tag %d: %d%s channel(s) in %.1f s, client %d\n", c.tag, c.channels, c.wide ? " WIDE" : "",
+                  c.delay_s, c.client);
+    return "  HAND CALL " + c.call + t;
+}
+
+std::string hand_line(int channel, int tag, std::uint64_t payload) {
+    char t[80];
+    std::snprintf(t, sizeof t, "  HAND channel %d tag %d: %016llx", channel, tag, static_cast<unsigned long long>(payload));
+    return t;
+}
+}  // namespace
+
+Dump Monitor::call_heard(const CallHeard& c, const std::string& when) {
+    Dump d;
+    d.head = when + "  " + std::string(handcall::NAME);
+    if (std::isfinite(c.snr_db)) {
+        char t[32];
+        std::snprintf(t, sizeof t, "  SNR %.1f dB", c.snr_db);
+        d.head += t;
+    }
+    d.head += "\n" + (c.call ? call_line(*c.call) : "  header only: burst lost\n");
+    return d;
+}
+
+Dump Monitor::hands(const HandRound& r, const std::string& when) {
+    std::vector<hand::Decoded> read;
+    if (!r.audio.empty()) {
+        std::vector<int> channels(static_cast<std::size_t>(r.channels));
+        std::iota(channels.begin(), channels.end(), 0);
+        try {
+            read = hand::decode_window(r.audio, r.tag, channels, r.nominal, r.grid, hand::form_for(r.wide));
+        } catch (const std::exception& e) {  // costs the round, not the monitor (as Engine::hand_close)
+            return {when + "  hand\n  decode failed: " + e.what() + "\n", {}};
+        }
+    }
+    const auto& hands = r.audio.empty() ? r.hands : read;
+    Dump d;
+    d.head = when + "  hand x" + std::to_string(hands.size()) + (r.wide ? " WIDE" : "") +
+             (r.tag < 0 ? "  (any tag: some may be false)" : "") + "\n";
+    if (hands.empty()) d.head += "  no Hands heard\n";
+    for (const auto& h : hands) {
+        char t[64];
+        std::snprintf(t, sizeof t, "  SNR %.1f dB  dt %.0f ms\n", h.snr, h.dt_ms);
+        d.head += hand_line(h.c, h.tag, h.payload) + t;
+    }
+    return d;
+}
+
 Dump Monitor::sent(const TxBurst& b, const std::string& when) {
     Dump d;
     d.tx = true;
+    if (b.submode == handcall::NAME) {
+        const auto c = handcall::unpack(b.call_payload);
+        d.head = when + "  TX " + b.submode + "\n" + (c ? call_line(*c) : "");
+        return d;
+    }
+    if (b.hand) {
+        d.head = when + "  TX " + b.submode + (b.hand->wide ? " WIDE" : "") + "\n" +
+                 hand_line(b.hand->channel, b.hand->tag, b.hand->payload) + "\n";
+        return d;
+    }
     d.head = when + "  TX " + b.submode + " x" + std::to_string(b.slots.size()) + nod_note(b) + "\n";
     // our own session's key, from what we send: known even if its CONNECT
     // was never read here (monitoring turned on mid-session, or a CONNECT
@@ -646,11 +710,20 @@ std::vector<Dump> Monitor::feed(std::span<const double> x, const std::function<s
         receiver_ = std::make_unique<receiver::Receiver>(receive_accept(), all_grids());
         // the sessions it reads may drop their OFDM fronts (CAP_NOFRONT): their peers band-search, and so does it
         receiver_->band_search = true;
+        receiver_->calls = front::enabled();  // Hand calls (FM has none)
     }
+    fed_ += static_cast<std::int64_t>(x.size());
+    tail_.insert(tail_.end(), x.begin(), x.end());
     std::vector<Dump> out;
     for (auto& ev : receiver_->feed(x)) {
         auto* b = std::get_if<receiver::BurstEvent>(&ev);
         if (!b) continue;
+        if (b->header.call()) {
+            const auto c = b->call ? handcall::unpack(b->call->payload) : std::nullopt;
+            out.push_back(call_heard({c, b->call ? b->call->snr_est : NAN}, when(static_cast<double>(b->header.start()) / config::FS)));
+            if (c) window_.emplace(*c, b->header.end());
+            continue;
+        }
         BurstHeard h;
         h.t = static_cast<double>(b->header.start()) / config::FS;
         h.submode = spec_name(b->header);
@@ -663,6 +736,17 @@ std::vector<Dump> Monitor::feed(std::span<const double> x, const std::function<s
         }
         out.push_back(burst(h, when(h.t)));
     }
+    const std::int64_t at = fed_ - static_cast<std::int64_t>(tail_.size());  // tail_[0]'s sample
+    if (window_ && fed_ >= window_->hi) {
+        if (window_->lo >= at) {
+            const auto from = tail_.begin() + (window_->lo - at);
+            out.push_back(hands(window_->round({from, from + (window_->hi - window_->lo)}),
+                                when(static_cast<double>(window_->lo + hand::SEARCH_SAMPLES) / config::FS)));
+        }
+        window_.reset();
+    }
+    if (const auto keep = static_cast<std::size_t>(HAND_HISTORY_S * config::FS); tail_.size() > 2 * keep)
+        tail_.erase(tail_.begin(), tail_.end() - static_cast<std::ptrdiff_t>(keep));
     return out;
 }
 

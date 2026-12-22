@@ -11,6 +11,10 @@
 // direction's codewords reassembled in seq order and inflated, so the dump
 // shows the host bytes. A burst no mask fits is dumped raw, unverified.
 //
+// A Hand call (docs/arq.md §9) is shown with what it asks for, and the window
+// it opens is read for its Hands. A round opened by a client's own frame can't
+// be told from outside: its Hands are shown by the station that listens.
+//
 // A station that monitors while it works also shows the monitor its own
 // bursts as it sends them (sent()), read from their payloads rather than
 // heard: our side of a session is followed like any other.
@@ -20,6 +24,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -69,6 +74,10 @@ public:
     Dump sent(const arq::TxBurst& b, const std::string& when);
     // A nod heard (Engine::set_on_nod): the control-only burst it stands for, marked as a nod.
     Dump nod_heard(const arq::TxBurst& b, const std::string& when);
+
+    // A Hand call heard (Engine::set_on_call), and a Hand window's round (Engine::set_on_hands), read here if it wasn't.
+    Dump call_heard(const arq::CallHeard& c, const std::string& when);
+    Dump hands(const arq::HandRound& r, const std::string& when);
 
     // Its own receiver, for the CLI: audio at FS -> the bursts it completes,
     // as (engine time s, dump). when(t) stamps each.
@@ -124,6 +133,9 @@ private:
     std::map<std::pair<int, int>, Side> sides_;           // (key, direction)
     std::uint64_t seen_ = 0;
     std::unique_ptr<receiver::Receiver> receiver_;        // feed()'s, made on first use
+    std::vector<double> tail_;                            // feed()'s last audio, ending at sample fed_
+    std::int64_t fed_ = 0;
+    std::optional<arq::CallWindow> window_;               // feed()'s last heard call's
 };
 
 }  // namespace data2g::monitor
