@@ -24,9 +24,6 @@ from .waveform import dsp, ofdm
 
 SETTINGS = ("off", "lite", "full")
 DEFAULT = os.environ.get("DATA2G_CHANNEL_ESTIMATOR", "off")  # studies; a station's is its Engine's
-# The gear shifter's reading on a burst with a steady carrier on it (guarded()): provisional, until the outcome model
-# has been trained on the net's own readings. 0: those, as they are.
-GUARD = os.environ.get("DATA2G_NEURAL_GUARD", "1") == "1"
 MODES = {n for n, s in SUBMODES.items() if getattr(s, "band", None) in SC_BANDS and s.code == "ldpc"}
 
 # lite's shape (scripts/nn_rx_train.py Student, on the nn-rx-study branch)
@@ -185,17 +182,6 @@ def estimate(r: modem.Received, audio: np.ndarray, setting: str) -> tuple[np.nda
     return h, np.maximum(_sending_order(var, r) - modem.noise_var(h, est), 0.0).astype(np.float64)
 
 
-def guarded(est: dict, h: np.ndarray, mse: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """(h, mse) for the gear shifter. It is calibrated to readings that leave a single carrier's interference out
-    (phy.measure: est["n0"] for every cell); the net puts it in its error, 8x the noise against the LMMSE's 0.02x. So
-    on a burst with such a carrier (est["n0_k"]): the LMMSE's on its cells, and no other cell's error over the LMMSE's.
-    Without: two +25 dB carriers on awgn 10 and 20 dB delivered 12-24% less, every codeword decoded."""
-    hot = np.broadcast_to(est["n0_k"], h.shape) > 1.0001 * est["n0"]
-    if not hot.any():
-        return h, mse
-    return np.where(hot, est["h"], h), np.where(hot, est["mse"], np.minimum(mse, est["mse"]))
-
-
 def refine(r: modem.Received | None, audio: np.ndarray, setting: str) -> modem.Received | None:
     """A whole burst with the net's estimate, for phy.measure and phy.burst_rx: its soft bits in "_soft", the burst as
     it was in "lmmse" (a codeword the net's soft bits don't decode is tried on those). `audio`: what receive() was
@@ -209,7 +195,4 @@ def refine(r: modem.Received | None, audio: np.ndarray, setting: str) -> modem.R
     h, mse = estimate(r, audio, setting)
     out = dict(r, est=dict(r["est"], h=h, mse=mse), lmmse={k: v for k, v in r.items() if k != "_soft"})
     out["_soft"] = modem.burst_soft(out)
-    if GUARD:
-        h, mse = guarded(r["est"], h, mse)
-        out["est"] = dict(r["est"], h=h, mse=mse)
     return out

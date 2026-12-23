@@ -187,6 +187,18 @@ cell under 3.1% before), but the student r4s_lcb05 against master: +0.5% / -0.6%
 cell 1.5% or more the same way on both sets. The table alone (#533, installed model) against master: +0.1% /
 +0.1% and -0.1% / -0.1% on all four sets. r4s_lcb05 installed later as a flat baseline (the models list).
 
+**Neural estimator round (#543, `runs/nnr1/round.sh`).** `--agc --estimators` (each station off, lite or full, a third
+each; column `estimator`), `DATA2G_NEURAL_GUARD=0` (the nets' readings with no tone guard), `DATA2G_SPREAD_CARRY=1`,
+`tools/with_native.py`, steered by r4s_lcb05 as installed, commit 16c471f of `nn-retrain` (#548 on #539, with #533 and
+#535 merged). The last sixth of each set's seeds was held out.
+
+| file | options (sessions, `--first`) | rows |
+|---|---|---|
+| `session_data_nn1_fast.csv` | `--cells` lowlat-d, hilat-m, nvis-d 0/10/20, hilat-d 10, mpd, mpp 0/10/20 (1600, 28000000) | 135,416 |
+| `session_data_nn1_tone.csv` | `--cells` with `:carriers`: awgn, mpp 0/10/20, mpd 10, hilat-m 10 (800, 28100000) | 73,515 |
+| `session_data_nn1.csv` | regular (1200, 28200000) | 54,551 |
+| `session_data_nn1_sev.csv` | `--severe` (600, 28300000) | 22,313 |
+
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
 
@@ -373,7 +385,7 @@ sent at the same moment; one row per candidate.
   and -0.8% on 17000+. Largest losses on 17000+: `hilat-m` 10 -3.9% (SE 3.6), `mpg` -8 -2.9% (SE 3.3), `mpd` 0
   -1.9%. The installed arm's delivered rates equal the same model's through `DATA2G_OUTCOME_MODEL` (Python
   shifter) on 15000+ and 16000+. The FM profile's predictor holds the same weights and was not judged.
-- **r4le12 / r4s_lcb05 (installed; CNP, no fast region):** the r4 round under Session sets (#533 rounds;
+- **r4le12 / r4s_lcb05 (installed until nn1s_lcb05; CNP, no fast region):** the r4 round under Session sets (#533 rounds;
   `runs/retrain533/r4.sh`): r2le12's members continued (`--labels --init`, lr 2e-4, 15 epochs) on round 2's mix plus
   `session_data_r4` (current receiver, CPM floor cells and hilat-m 0/10), with descriptors from #533's re-swept
   `mode_thresholds.json`; a student from r2s_lcb05's weights at LCB 0.5 (20 epochs, lr 2e-4). Installed although
@@ -382,3 +394,14 @@ sent at the same moment; one row per candidate.
   (21000+); against #533 with r2s_lcb05: -0.0% (22000+, `confirm.sh`). Same sign on all three sets, all small:
   `mpd` 20 -13..-57 bps of ~3000, `lowlat-d` 20 -2..-15 of ~520, `mpg` 10 +9..+22 of ~1700. The FM profile's
   predictor holds the same weights and was not judged.
+- **nn1le12 / nn1s_lcb05 (installed; CNP, no fast region):** stations with the neural channel estimator (#543) beside
+  those without, and the header fix (#539). `nn1le12`: r4le12's members continued (`--labels --init`, lr 2e-4, 15
+  epochs; validation 1.27 to 1.22) on r4's mix plus the four `session_data_nn1` sets. `nn1s_lcb05`: a student from
+  r4s_lcb05's weights at LCB 0.5 (20 epochs, lr 2e-4; mean |dP| 0.0028). Against r4s_lcb05 with the tone guard the
+  nets then had (`runs/nnr1/judge.sh`; seeds 23000+ and 24000+, 12 x 600 s each, PEP 5, 36 clean cells and 8 with two
+  +25 dB carriers), mean of the clean / carrier cells: off 0.0% / +3.8%, lite +0.6% / +5.7%, full +0.6% / +6.4%, the
+  nets unguarded. With the guard lite +0.6% / +4.7%, full +0.5% / +6.5%, so the guard was removed; r4s_lcb05 without it
+  lost 13-24% on awgn 10 and 20 dB with carriers. The readings alone serve off, lite and full: the model has no input
+  for the setting. Same sign on both seed sets: awgn 0 and 10 dB with carriers up 9-22% at every setting (+13.3 / +9.5%
+  at off). Down: full `hilat-m` 20 -5.9% (SE 2.2), off `lowlat-d` 20 -6.3% (2.5), off awgn 20 with carriers -3.5% (0.8),
+  awgn 0 -1.8 to -2.1% (0.3-0.5; off and full). The FM profile's predictor holds the same weights and was not judged.
