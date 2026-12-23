@@ -66,6 +66,50 @@ ITU_PRESETS = {
 }
 
 
+@dataclass(frozen=True)
+class RayPreset:
+    """Independent Rayleigh rays, each (delay ms, power dB, Gaussian Doppler spread Hz, Doppler shift Hz),
+    total power normalized to 1."""
+    name: str
+    rays: tuple
+
+
+def _four_ray(name: str, spread: float, mode_ms: float, ox_ms: float, shift: float) -> RayPreset:
+    """Four-ray Watterson: two modes `mode_ms` apart, each an O ray and an X ray `ox_ms` later, 3 dB weaker
+    and Doppler-shifted the other way (O +shift, X -shift). The O/X split is an assumption within what is
+    reported (up to ~0.8 ms O-X group delay; Doppler split unquantified there): see RAY_PRESETS."""
+    return RayPreset(name, tuple((m + x, p, spread, sh) for m in (0.0, mode_ms)
+                                 for x, p, sh in ((0.0, 0.0, shift), (ox_ms, -3.0, -shift))))
+
+
+# Four-ray (two path lengths, each with O and X magneto-ionic components) versions of mpa/mpp/mpd/nvis-d. The
+# O/X parameters are assumptions, not measurements: O-X differential delay up to ~0.8 ms (ISIS II, Saskatchewan
+# thesis; highly variable, NJIT transionospheric), here 0.25 ms on the mpa/mpp-like paths, 0.5 ms on mpd and
+# 0.8 ms on NVIS; X 3 dB below O; opposite Doppler shifts of 0.05-0.25 Hz. Rays are delayed by whole samples
+# (0.25 ms = 2). Kept apart from FADING_PRESETS, as ITU_PRESETS are.
+RAY_PRESETS = {
+    "mpa4": _four_ray("mpa4", 0.25, 2.0, 0.25, 0.05),
+    "mpp4": _four_ray("mpp4", 1.0, 2.0, 0.25, 0.1),
+    "mpd4": _four_ray("mpd4", 2.0, 4.0, 0.5, 0.25),
+    "nvis4": _four_ray("nvis4", 1.0, 7.0, 0.8, 0.25),
+}
+
+
+def rays_fading(x: np.ndarray, preset: RayPreset, seed: int = 0, taps: str = "gaussian") -> np.ndarray:
+    """fading() for a RayPreset: each ray its own tap, in the preset's order."""
+    rng = np.random.default_rng(seed)
+    z = _analytic(x)
+    out = np.zeros_like(z)
+    t = np.arange(len(z)) / FS
+    tot = 0.0
+    for d_ms, p_db, spread, shift in preset.rays:
+        n = int(round(d_ms * 1e-3 * FS))
+        g = _TAPS[taps](len(z), spread, rng) * np.exp(2j * np.pi * shift * t) * 10 ** (p_db / 20)
+        out += np.concatenate([np.zeros(n, dtype=complex), z[: len(z) - n]]) * g
+        tot += 10 ** (p_db / 10)
+    return np.real(out / np.sqrt(tot))
+
+
 def _analytic(x: np.ndarray) -> np.ndarray:
     return signal.hilbert(x)
 
@@ -146,6 +190,12 @@ def fading(
     seeded study was not paired across a change of burst length (n10 MPG 10%
     points moved 2.75 dB, scripts/ladder_study.py). It also keeps a short
     burst's fade from being periodic over the burst (the shaping is circular)."""
+    if isinstance(preset, str) and preset in RAY_PRESETS:
+        preset = RAY_PRESETS[preset]
+    if isinstance(preset, RayPreset):
+        if window_s:
+            raise ValueError("window_s: not for ray presets")
+        return rays_fading(x, preset, seed, taps)
     p = FADING_PRESETS[preset] if isinstance(preset, str) else preset
     rng = np.random.default_rng(seed)
     z = _analytic(x)
@@ -203,7 +253,7 @@ def apply_channel(
     snr_db: float | None = None,
     freq_offset_hz: float = 0.0,
     ppm: float = 0.0,
-    fading_preset: str | None = None,
+    fading_preset: "str | FadingPreset | RayPreset | None" = None,
     spans: list[tuple[float, float]] | None = None,
     seed: int = 0,
     taps: str = "gaussian",
