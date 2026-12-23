@@ -337,6 +337,9 @@ def test_two_hosts_over_named_pipes(tmp_path, request, worker):
 # --rig-device (empty for model 2: rigctld on localhost:4532) or --no-rig.
 DROPPED_HOST_PY_FLAGS = {"--host", "--kiss-address", "--rigctld-host", "--rigctld-port"}
 
+# host.py's flags data2g-host does not have yet
+PYTHON_ONLY_FLAGS = {"--channel-estimator"}  # the nets' native port (#543)
+
 
 def test_cli_has_every_host_py_flag(request):
     """data2g-host takes host.py's command line: every flag in its --help, but the ones it replaces."""
@@ -349,7 +352,7 @@ def test_cli_has_every_host_py_flag(request):
     flags = re.compile(r"--[a-z][a-z0-9-]*")
     py = subprocess.run([sys.executable, "-m", "data2g.host", "--help"], capture_output=True, text=True, check=True).stdout
     cpp = subprocess.run([str(BINARY), "--help"], capture_output=True, text=True, check=True).stdout
-    assert set(flags.findall(py)) - set(flags.findall(cpp)) == DROPPED_HOST_PY_FLAGS
+    assert set(flags.findall(py)) - set(flags.findall(cpp)) == DROPPED_HOST_PY_FLAGS | PYTHON_ONLY_FLAGS
     bad = subprocess.run([str(BINARY), "--kiss-bw", "600"], capture_output=True, text=True)
     assert bad.returncode == 2 and "invalid choice" in bad.stderr
     out = subprocess.run([str(BINARY), "--list-modes", "--kiss-bw", "500"], capture_output=True, text=True, check=True).stdout

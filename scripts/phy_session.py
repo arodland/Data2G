@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from data2g import agc as AGC
-from data2g import hfchannel, modem
+from data2g import hfchannel, modem, neural
 from data2g import interference as INTF
 from data2g.arq import phy as PHY
 from data2g.config import BANDS, FS, LEADIN_SAMPLES, SNR_REF_BW_HZ, SUBMODES
@@ -332,6 +332,7 @@ class RealPhy:
         self.sessions = {}
         self.tx_end = {}
         self.slots = {0: ReplySlot(), 1: ReplySlot()}
+        self.estimators = (neural.DEFAULT, neural.DEFAULT)  # each station's neural.SETTINGS
 
     def listen(self, burst, t0: float, end: float) -> int:
         """-> the station that hears `burst` (direction 0 is station 0's: 1
@@ -360,6 +361,7 @@ class RealPhy:
             s = self.sessions.get(rx) if rx is not None and front.ENABLED else None
             kw = dict(band_search=s.band_search()) if s is not None else {}
             r = receive_any(y, lead=int(PAD_S * FS) + FS // 2, **kw)
+            r = neural.refine(r, y, self.estimators[rx or 0])
         except modem.SyncError:  # ponytail: an OFDM header read past the audio
             r = None
         if r is None and rx is not None:
@@ -477,7 +479,7 @@ class RealPhy:
 
         def make_rx(store, stats, rng):
             t1 = time.perf_counter()
-            rx = PHY.ModemRx(soft_r, store)
+            rx = PHY.burst_rx(soft_r, store)
             self.decode_s.append(time.perf_counter() - t1)
             return rx
 

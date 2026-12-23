@@ -94,7 +94,7 @@ from pathlib import Path  # noqa: E402
 
 import numpy as np  # noqa: E402
 
-from . import audio, cwid, hand, modem  # noqa: E402
+from . import audio, cwid, hand, modem, neural  # noqa: E402
 from .arq import modes  # noqa: E402
 from .arq import session as S  # noqa: E402
 from .arq.engine import Engine  # noqa: E402
@@ -725,6 +725,7 @@ def serve(a, pa, stop: threading.Event | None = None):
     engine.cw_id, engine.cw_wpm = getattr(a, "cw_id", "off"), getattr(a, "cw_wpm", cwid.WPM)  # (a test's args may lack them)
     modem.TX_PATH = getattr(a, "tx_path", modem.TX_PATH)  # the station's radio path (FM's transmit)
     engine.hand_round = getattr(a, "hand_decoder", "full")
+    engine.channel_estimator = getattr(a, "channel_estimator", "off")
     engine.pending = getattr(a, "pending", "all")
     engine.sense = getattr(a, "busy_sense", BUSY_SENSE_DEFAULT)
     engine.set_tx_const_env(getattr(a, "tx_const_env", False))
@@ -891,6 +892,10 @@ def main():
     ap.add_argument("--hand-decoder", choices=("full", "cheap"), default="full",
                     help="net control's Hand round: cheap, one fewer candidate and coarser grids, half the CPU"
                          " of a 40-channel round for 0.2-0.4 dB (docs/hand-burst.md)")
+    ap.add_argument("--channel-estimator", choices=neural.SETTINGS, default="off",
+                    help="HF OFDM bursts: correct the channel estimate with a neural net, mostly for fast fading"
+                         " (polar and near-vertical paths). lite: the small net, the one for a Raspberry Pi;"
+                         " full: the large one, for a desktop (default: off)")
     ap.add_argument("--busy-sense", action=argparse.BooleanOptionalAction, default=BUSY_SENSE_DEFAULT,
                     help="detect ongoing Data2G transmissions whose start was missed: light BUSY and hold KISS"
                          " broadcasts (default: on; off on FM, its thresholds unmeasured there)")
