@@ -12,7 +12,7 @@ from data2g import host
 from data2g.arq import engine as E
 from data2g.arq import session as S
 from data2g.config import FS
-from test_engine import BLOCK, link
+from test_engine import BLOCK, link, peer_disc_transcript
 
 
 @pytest.fixture
@@ -153,6 +153,13 @@ def test_cpp_cleantxbuffer_matches_python(classes, data2g, snr):
     for i, (x, y) in enumerate(zip(py, cpp)):
         assert x == y, (i, x, y)
     assert len(py) == len(cpp)
+
+
+@pytest.mark.parametrize("data2g", [False, True])
+def test_cpp_unacked_bytes_at_close_match_python(classes, data2g):
+    """#492: the held BUFFER after the peer's DISC, line for line."""
+    Engine, hosts = classes
+    assert peer_disc_transcript(Engine, hosts["python"], data2g) == peer_disc_transcript(Engine, hosts["cpp"], data2g)
 
 
 def test_constants(native):

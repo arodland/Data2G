@@ -469,7 +469,7 @@ Some licensing authorities require an identification that can be read without sp
 
 ## 7. A tour of the screen
 
-The GUI and the web UI show the same information, laid out a little differently. In the web UI everything below is on the **Modem** tab.
+The GUI and the web UI show the same information, laid out a little differently. In the web UI everything below is on the **Modem** tab, except soundings, which have their own.
 
 ![The main window, with W1AW receiving a file from K2XYZ](user-guide-img/gui-main.png)
 
@@ -488,7 +488,7 @@ The waterfall shows received audio from 0 to 4 kHz, left to right, with time run
 
 ### Constellation
 
-The square plot beside the waterfall shows the last burst as the demodulator saw it. Each dot is one received symbol. On a clean signal the dots gather into tight clusters: 4 for QPSK, 16 for 16-QAM, and so on. As the signal gets worse the clusters smear and run together. It is a quick visual check on signal quality and on whether a signal is overdriven or distorted.
+The square plot beside the waterfall shows the last burst as the demodulator saw it. Each dot is one received symbol. On a clean signal the dots gather into tight clusters: 4 for QPSK, 16 for 16-QAM, and so on. As the signal gets worse the clusters smear and run together. On OFDM modes, once the burst is in, dim dots are symbols received on faded or noisy carriers: they scatter widely, but the decoder gives them little weight. Scattered bright dots point to something other than fading, such as distortion or a bad channel estimate. When only some of the codewords decoded ("Incomplete data" in the burst log), the symbols of the ones that failed are amber, and the caption counts those that decoded. It is a quick visual check on signal quality and on whether a signal is overdriven or distorted.
 
 ### Status lines
 
@@ -673,6 +673,9 @@ The first line of each entry is the time, the submode, the number of codewords, 
 | `DISC`, `DISC_ACK` | The session is closing. |
 | `ID call` | A station identifying. |
 | `CQ call` | A station calling CQ. |
+| `HAND CALL call` | A station opening a show of hands (a net check-in): the round's tag, how many channels to answer on, and how soon. |
+| `HAND channel n` | One station's reply in a show of hands. The 16 hex digits are its contents, whose meaning belongs to the net application. |
+| `no Hands heard` | A show of hands got no reply that could be read here. |
 | `BCAST "group"` | Broadcast packets, with the group they were sent to and how many arrived. |
 | `BCAST "group": a newer format, not read` | Broadcast packets for that group from a newer version of Data2G than this one. This version can tell who they are for, but not read them. |
 | `unidentified` | Nothing in the burst could be checked. Either none of it decoded, or it belongs to a session whose start the monitor didn't hear. |
@@ -690,6 +693,12 @@ A `data:` line lists the data codewords in the burst by number, each followed by
 
 Lines ending in `stream, 76 B:` show the session's data, reassembled in order, followed by the data itself. In text view, bytes that aren't printable are shown in angle brackets, such as `<0D><0A>` for the end of a line.
 
+A station that changes mode before its last data was acknowledged sends that data again, cut to fit the new mode. The monitor says `re-sliced from seq 5` and labels the repeated part `stream, resent`. The GUI and the web UI also show it in a darker grey, so the new data stands out. A receiver that missed the first copy needs the repeat. Applications never see the data twice.
+
+`framing lost` means the monitor missed part of the stream, or joined late. The data after that includes the bytes that mark where each piece starts, until the monitor finds its place again.
+
+After a `HAND CALL`, the monitor reads the replies too, about 11 seconds of them, and shows them as one `hand` entry. A station that sends its own reply can't hear the others, so it shows only its own. If a net's application opens the round with an ordinary data burst instead of a `HAND CALL`, only stations whose application is listening for the replies show them.
+
 The monitor learns who is in a session by hearing its CONNECT or an ID. If you tune in halfway through, callsigns show as `?` until one of the stations identifies, and data you didn't hear the start of may not be readable.
 
 ### Checking the sound path
@@ -701,6 +710,21 @@ data2g-audio-check --loop --in USB --out USB
 ```
 
 This needs the output wired back to the input, for example with a loopback cable. It reports how cleanly the tone came back and whether any audio was lost on the way. Use it when you suspect the sound device of causing the audio counters to climb.
+
+### Sending a sounding
+
+A sounding sends every mode of the bands you choose, usually twice each, with your callsign in CW at each end. Another station, or a web receiver, records it. The recording then shows which modes got through on that path, and how well. HF only for now.
+
+1. Arrange for someone to record your signal, or start a recording on a web receiver such as a KiwiSDR.
+2. Open **Sounding…** in the GUI's **File** menu, or the **Sounding** tab of the web UI.
+3. Choose the bands. **Narrow** is the modes up to 500 Hz wide, about 6 minutes. **Wide** is the wider ones, about 4 minutes. **All** is both, about 10 minutes. Change **Repeats** to send each mode more or fewer times than 2. The exact duration is shown below.
+4. Find a clear frequency and click **Send**. The button becomes **Cancel**, which stops the transmission at once.
+
+The radio stays keyed the whole time, unless you turn on **Unkey between bursts**, which lets it drop to receive for a moment after each one. Use that if the radio has a time-out timer or won't stay keyed for long. It adds no time. It does need short PTT delays: Data2G says so if yours are too long. Either way the radio works hard, so check its duty cycle rating and reduce power if in doubt. Closing the dialog or the browser doesn't stop a sounding.
+
+Data2G won't start a sounding while BUSY is lit, during a session, or without a callsign. It says why, and doesn't try again by itself. Applications have to wait until a sounding is over.
+
+Analyzing the recording takes a script from the Data2G source code. [docs/sounding.md](https://github.com/arodland/Data2G/blob/master/docs/sounding.md) explains how.
 
 ## 10. Raspberry Pi
 
@@ -880,6 +904,7 @@ A good report includes:
 | rigctld | Hamlib's network daemon. It lets several programs share control of one radio. |
 | Session | One connected-mode contact, from connect to disconnect. |
 | SNR | Signal-to-noise ratio, in decibels. Data2G reports peak signal power against the noise in 2500 Hz. |
+| Sounding | A long sequence of bursts in many modes, recorded by another station to see which get through. |
 | Submode | One of Data2G's 50 combinations of width, modulation and code rate. Usually just "mode". |
 | TCI | A network protocol offered by some SDR software that carries audio, PTT and frequency over one connection. |
 | TNC | Terminal node controller. The traditional name for a packet radio modem. |

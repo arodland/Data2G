@@ -11,6 +11,10 @@
 // direction's codewords reassembled in seq order and inflated, so the dump
 // shows the host bytes. A burst no mask fits is dumped raw, unverified.
 //
+// A Hand call (docs/arq.md §9) is shown with what it asks for, and the window
+// it opens is read for its Hands. A round opened by a client's own frame can't
+// be told from outside: its Hands are shown by the station that listens.
+//
 // A station that monitors while it works also shows the monitor its own
 // bursts as it sends them (sent()), read from their payloads rather than
 // heard: our side of a session is followed like any other.
@@ -20,6 +24,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <span>
 #include <string>
@@ -39,6 +44,7 @@ struct Payload {
     std::string label;
     Bytes bytes;
     std::vector<bool> unknown;  // per byte: not known (copied from history never heard); empty: all known
+    bool resent = false;  // session data shown before, sent again after an abandon (its label says so too)
 };
 
 // One burst: its description, then its payloads.
@@ -55,6 +61,12 @@ std::string text_dump(ByteView b, const std::vector<bool>& unknown = {});
 std::string hex_dump(ByteView b, const std::vector<bool>& unknown = {});
 // The dump, each payload line indented.
 std::string render(const Dump& d, Format f);
+// render()'s text in order, split where data sent again starts and ends: a view shows it in a colour of its own.
+struct Part {
+    std::string text;
+    bool resent = false;
+};
+std::vector<Part> render_parts(const Dump& d, Format f);
 
 class Monitor {
 public:
@@ -70,6 +82,10 @@ public:
     // A nod heard (Engine::set_on_nod): the control-only burst it stands for, marked as a nod.
     Dump nod_heard(const arq::TxBurst& b, const std::string& when);
 
+    // A Hand call heard (Engine::set_on_call), and a Hand window's round (Engine::set_on_hands), read here if it wasn't.
+    Dump call_heard(const arq::CallHeard& c, const std::string& when);
+    Dump hands(const arq::HandRound& r, const std::string& when);
+
     // Its own receiver, for the CLI: audio at FS -> the bursts it completes,
     // as (engine time s, dump). when(t) stamps each.
     std::vector<Dump> feed(std::span<const double> x, const std::function<std::string(double t)>& when);
@@ -80,16 +96,9 @@ private:
         std::string id;              // heard in an ID frame for this key, side unknown
         std::uint64_t seen = 0;      // when last heard (seen_)
     };
-    // One direction of a session: what its station has said it holds, and
-    // the stream it sends, as reassembled here.
-    struct Side {
-        std::map<int, std::pair<int, std::set<int>>> snaps;  // its burst seq -> (cum, received above it), 7-bit
-        arq::RxSide rx;  // cum, the codewords held above it, comp_seqs, plain (bytes delivered)
-        bool started = false;
-        bool fresh = false;  // its CONNECT was heard: the stream starts empty, history and framing known
-        int epoch = 0;
-        bool epoch_known = false;
-        std::map<std::int64_t, arq::SoftEntry> soft;  // resends' soft bits, combined (IR) until one decodes
+    // Where a direction's stream stands between two codewords. An abandon
+    // goes back to it (Side::before).
+    struct Stream {
         // The deflate history as the sender has it (at most HIST), and which
         // of its bytes were never heard. After a gap it is HIST long, and
         // zdict_sure says whether the sender's is too (else ZDICT's place in
@@ -97,12 +106,30 @@ private:
         Bytes hist;
         std::vector<bool> unk;
         bool zdict_sure = true;
+        std::int64_t plain = 0;  // bytes delivered, padding included
         // Record framing: framed, with `left` bytes of the current record to
         // come; unframed after a gap, until zero padding ends a codeword.
         bool framed = true;
         int left = 0;
-        Payload out;  // delivered, not yet in a dump
-        bool raw = false;  // out holds bytes shown unframed
+        std::int64_t pos = 0;  // bytes shown since the last gap
+    };
+    // One direction of a session: what its station has said it holds, and
+    // the stream it sends, as reassembled here.
+    struct Side : Stream {
+        std::map<int, std::pair<int, std::set<int>>> snaps;  // its burst seq -> (cum, received above it), 7-bit
+        arq::RxSide rx;  // cum, the codewords held above it, comp_seqs
+        bool started = false;
+        bool fresh = false;  // its CONNECT was heard: the stream starts empty, history and framing known
+        int epoch = 0;
+        bool epoch_known = false;
+        std::map<std::int64_t, arq::SoftEntry> soft;  // resends' soft bits, combined (IR) until one decodes
+        std::map<std::int64_t, Stream> before;  // seq -> the stream before it: the last WINDOW delivered since a gap
+        std::int64_t high = 0;  // the furthest pos shown: what is shown below it was sent again
+        struct Shown {
+            Payload p;
+            bool raw = false;  // holds bytes shown unframed
+        };
+        std::vector<Shown> out;  // delivered, not yet in a dump: new and resent data apart
     };
 
     std::string who(int key, int direction) const;
@@ -117,13 +144,17 @@ private:
     void take(Side& s, const Bytes& plain, const std::vector<bool>& unknown);  // a codeword's stream bytes, in order
     void deliver(Side& s, int key, int direction, std::int64_t seq, Bytes p, bool comp, Dump& d);
     void skip(Side& s, int key, int direction, std::int64_t to, Dump& d);  // jump the stream to `to` over what wasn't heard
-    void flush(Side& s, int key, int direction, Dump& d);                  // its delivered bytes -> a payload
+    void rewind(Side& s, int key, int direction, std::int64_t to, Dump& d);  // re-sliced from `to`, below what was shown
+    void flush(Side& s, int key, int direction, Dump& d);                  // its delivered bytes -> payloads
 
     std::map<int, Pair> keys_;                            // session key -> its stations
     std::map<int, std::pair<std::string, std::string>> connects_;  // CONNECT nonce -> (caller, callee)
     std::map<std::pair<int, int>, Side> sides_;           // (key, direction)
     std::uint64_t seen_ = 0;
     std::unique_ptr<receiver::Receiver> receiver_;        // feed()'s, made on first use
+    std::vector<double> tail_;                            // feed()'s last audio, ending at sample fed_
+    std::int64_t fed_ = 0;
+    std::optional<arq::CallWindow> window_;               // feed()'s last heard call's
 };
 
 }  // namespace data2g::monitor
