@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "arq/engine.hpp"
+#include "arq/sounding.hpp"
 #include "constellation/constellation.hpp"
 #include "cpm/cpm.hpp"
 #include "front/front.hpp"
@@ -815,6 +816,94 @@ void worker_stated_hold() {
     check::is_true(first >= static_cast<std::int64_t>(end), "the KISS burst goes, and not under it");
 }
 
+// The live sounding: the whole sequence on one PTT, turned down rather than queued, cancelled without
+// touching the session.
+void sounding_tx() {
+    check::current_step = "sounding";
+    const std::vector<double> silence(BLOCK, 0.0);
+    const auto refusal = [](Engine& e) -> std::string {
+        try {
+            e.send_sounding("W1AW", "wide", 2, false);
+        } catch (const std::runtime_error& ex) {
+            return ex.what();
+        }
+        return "";
+    };
+    {
+        Engine e("W1AW");
+        e.cw_id = "add";
+        e.listen();
+        e.step(silence);
+        check::equal(refusal(e), std::string(), "an idle station sends");
+        check::equal(refusal(e), std::string(), "asked again while on air: nothing");
+        auto o = e.step(silence);
+        check::is_true(o.ptt && o.tx_burst && e.sounding(), "keyed on the next block");
+        const std::size_t total = sounding::samples("W1AW", "wide") + static_cast<std::size_t>(e.ptt_delay());
+        check::is_true(o.tx_burst && o.tx_burst->size() == total, "the whole sequence, after the PTT delay");
+        int steps = 1;
+        bool restarted = false;
+        while (o.ptt && steps < 10000) {
+            o = e.step(silence);
+            restarted |= o.tx_burst != nullptr;
+            ++steps;
+        }
+        check::is_true(!restarted && steps == static_cast<int>((total + BLOCK - 1) / BLOCK), "one PTT, start to end");
+        check::is_true(!e.sounding() && e.session().state == SessionState::LISTEN, "then listening as before");
+    }
+    {
+        Engine e("W1AW");
+        e.listen();
+        e.step(silence);
+        e.send_sounding("W1AW", "narrow", 2, true);
+        for (int i = 0; i < 5; ++i) e.step(silence);
+        e.connect("W2AW", 2);  // an application calls meanwhile
+        e.cancel_sounding();
+        auto o = e.step(silence);
+        check::is_true(o.tx_abort && !e.sounding(), "cancel: off the air at once");
+        check::is_true(e.session().state == SessionState::CONNECTING, "the call goes on");
+        for (int i = 0; i < 50 && !o.ptt; ++i) o = e.step(silence);
+        check::is_true(o.ptt, "and gets its turn");
+        check::equal(refusal(e), std::string("the modem is transmitting"), "no sounding over a burst of ours");
+        e.cancel_sounding();
+        check::is_true(e.step(silence).ptt, "cancel leaves other bursts alone");
+        while (o.ptt) o = e.step(silence);
+        check::equal(refusal(e), std::string("a session is under way"), "nor in a session");
+    }
+    {  // unkeyed between bursts: each ID and burst handed over whole, on the sequence's own times
+        Engine e("W1AW");
+        e.step(silence);
+        e.send_sounding("W1AW", "wide", 1, true);
+        const auto sounds = sounding::sounds("W1AW", "wide", 1);
+        const auto delay = static_cast<std::size_t>(e.ptt_delay());
+        std::size_t pos = 0, seen = 0, last = 0;
+        bool timed = true, apart = true;
+        for (auto o = e.step(silence); o.ptt; o = e.step(silence), pos += BLOCK) {
+            if (!o.tx_burst) continue;
+            timed &= seen < sounds.size() && o.tx_from == pos && o.tx_from <= sounds[seen].first &&
+                     sounds[seen].first < pos + BLOCK && o.tx_to == sounds[seen].second + delay;
+            apart &= !seen || static_cast<double>(o.tx_from - last) > 0.8 * config::FS;
+            last = o.tx_to;
+            ++seen;
+        }
+        check::equal(seen, sounds.size(), "a key-up for every ID and burst");
+        check::is_true(timed, "each from the block its PTT delay starts in, to its end");
+        check::is_true(apart, "most of a second unkeyed between them");
+    }
+    {
+        Engine e("W1AW"), far("W2AW");
+        far.send_cq("W2AW", 2);
+        std::mt19937 rng(1);
+        std::normal_distribution<double> noise(0.0, 0.01);
+        for (int i = 0; i < 100 && !e.channel_busy(); ++i) {
+            auto x = far.step(silence).audio;
+            for (double& v : x) v += noise(rng);
+            e.step(x);
+        }
+        check::equal(refusal(e), std::string("the frequency is in use"), "nor over a burst heard");
+        check::is_true(!e.step(silence).ptt, "nothing is queued for later");
+    }
+}
+
 int main() {
     check::report_crashes_instead_of_prompting();
     check::Watchdog dog(TSAN ? 1800 : 600, "test_engine");
@@ -823,6 +912,7 @@ int main() {
     recorder_async(dir / "rec");
     tx_burst_and_abort();
     streamed_tx();
+    if constexpr (config::PROFILE == "hf") sounding_tx();
     noise_rule_config();
     nods_setting();
     nofront_setting();

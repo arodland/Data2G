@@ -183,6 +183,7 @@ public:
     // Slots decoded so far (under any mask), and slots tried that never did, for a burst log.
     int n_decoded() const { return static_cast<int>(ok_.size()); }
     int n_failed() const { return static_cast<int>(tried_.size() - ok_.size()); }
+    bool failed(int slot) const { return tried_.count(slot) && !ok_.count(slot); }  // one of n_failed()'s
 
     // decode() without a store: `stored` is what the key holds (nullopt:
     // nothing); a failed decode replaces it, a miss before decoding (slot
