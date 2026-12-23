@@ -55,7 +55,7 @@ it doesn't, or where the platforms disagree and one answer serves all three.
 
 ### Desktop (data2g-gui)
 
-- A menu bar with **File** (Settings…, Exit or Quit) and **Help** (About
+- A menu bar with **File** (Settings…, Sounding… on HF, Exit or Quit) and **Help** (About
   Data2G). Keep the menus short. Commands in a menu also have a button only if
   they are used during operation.
 - Standard shortcuts from `QKeySequence` (Preferences, Quit), never literal key
@@ -122,7 +122,8 @@ mouse. A modem that only sighted mouse users can run keeps them off the air.
 
 - **Never colour alone.** Every coloured state also has text or a shape:
   the BUSY and TX lamps carry their words, CLIP is a word, burst results are
-  words, our own transmissions in the monitor are orange *and* marked `TX`, and
+  words, our own transmissions in the monitor are orange *and* marked `TX`,
+  data sent again there is grey *and* labelled `resent`, and
   the red Audio counters also have numbers. A new indicator follows the same
   pattern.
 - **Contrast**: 4.5:1 for text (3:1 for text 18 pt or 14 pt bold and larger),
@@ -215,6 +216,7 @@ release notes.
 | **nod** | The short tone reply on the slowest modes. | blip, short ACK |
 | **acknowledgment** (ACK in tight space) | A receiver's report of which codewords arrived. | ack (lower case) in prose, receipt |
 | **resend** | A codeword sent again. | retransmit, retry, repeat |
+| **sounding** | Every mode of the chosen bands sent one after another, for another station to record and analyze (`docs/sounding.md`). | test transmission, sweep, probe |
 | **ID** | Automatic identification: an **ID frame** (Data2G) or a **CW ID** (Morse). | beacon, ident |
 | **front** | The tone sequence ahead of a burst. Needs a glossary entry before more settings use it. | preamble (that's part of the front), sync |
 | **gear shifter** | What chooses the mode for each burst. | rate adaptation, the model, the AI |
@@ -286,14 +288,15 @@ use the same values in all three.
 
 | Name | Meaning | On dark | On light |
 |---|---|---|---|
-| busy | The BUSY lamp, levels near the top | `#e6a01e` | `#e6a01e` |
+| busy | The BUSY lamp, levels near the top, a failed codeword's symbols on the constellation | `#e6a01e` | `#e6a01e` |
 | busy text | Amber as text or an outline ("Incomplete data", an unsaved setting) | `#e6a01e` | `#8f5f00` |
 | tx | The TX lamp, CLIP | `#f03c3c` | `#f03c3c` |
 | own | Our own transmissions in the monitor | `#f0a040` | `#9a5200` |
+| resent | Session data sent again, in the monitor (always black) | `#8c8c8c` | - |
 | error | Errors, Audio counters above zero | `#ff7a7a` | `#c03030` |
 | good | Level in range | `#3cb44b` | `#2e7d32` |
 
-Own and error are text colours: they reach 4.5:1 on their own side. The
+Own, resent and error are text colours: they reach 4.5:1 on their own side. The
 BUSY amber is too faint as text on a light background (2.2:1), hence busy
 text. Text on an error-coloured badge is black on dark and white on light.
 
