@@ -271,8 +271,8 @@ input[type=range] { flex: 1; min-width: 120px; }
       <div class="hint" id="decoder_effort-hint">How hard the decoder works on each burst. Lower it on a slow computer.</div>
       <div class="row"><label for="channel_estimator">Channel estimator</label>
         <select id="channel_estimator" aria-describedby="channel_estimator-hint" data-kind="str" title="A small neural network corrects the receiver's estimate of the path, burst by burst, so more of a burst decodes in fast fading, such as polar and near-vertical paths. On a Raspberry Pi 4, Lite adds about 0.25 s to a long burst's decode; Full takes seconds, too long to reply in time. HF only.">
-          <option value="off">Off (default)</option><option value="lite">Lite</option><option value="full">Full</option></select></div>
-      <div class="hint" id="channel_estimator-hint">Reads fast-fading HF signals better. Lite runs on a Raspberry Pi 4 or better; Full does a little more and needs a desktop computer.</div>
+          <option value="off">Off (default)</option><option value="lite">Lite (Raspberry Pi 4 or better)</option><option value="full">Full (desktop computers)</option></select></div>
+      <div class="hint" id="channel_estimator-hint">Helps when HF signals fade fast.</div>
     </fieldset>
 
     <fieldset><legend>Main window</legend>
