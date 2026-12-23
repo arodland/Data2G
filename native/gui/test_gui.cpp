@@ -207,6 +207,7 @@ void test_colors() {
         check::is_true(contrast(gui::colors::lamp_off(), w) >= 3.0, "an unlit lamp" + on);
     }
     check::is_true(contrast(gui::colors::own(true), Qt::black) >= 4.5, "own text on the monitor's black");
+    check::is_true(contrast(gui::colors::resent(), Qt::black) >= 4.5, "resent text on the monitor's black");
     check::is_true(contrast(Qt::black, gui::colors::busy()) >= 4.5 && contrast(Qt::black, gui::colors::tx()) >= 4.5,
                    "black text on a lit lamp");
 }
@@ -697,7 +698,7 @@ void test_window(const QTemporaryDir& dir) {
         const std::string exit = "&Quit";
 #endif
         check::equal(seen.join(QLatin1Char(' ')).toStdString(),
-                     "&File>&Settings\xE2\x80\xA6 &File>" + exit + " &Help>&About Data2G", "File and Help menus");
+                     std::string("&File>&Settings\xE2\x80\xA6 ") + (config::PROFILE == "hf" ? "&File>S&ounding\xE2\x80\xA6 " : "") + "&File>" + exit + " &Help>&About Data2G", "File and Help menus");
         QString menus;
         for (const QAction* m : w.menuBar()->actions()) menus += mnemonic(m->text());
         check_mnemonics(&w, menus, "main window");
@@ -895,6 +896,62 @@ void test_window(const QTemporaryDir& dir) {
     check::current_step = "window: close";
 }
 
+// The Sounding dialog: the note follows the choice, the button starts it and cancels it, a refusal is said.
+void test_sounding(const QTemporaryDir& dir) {
+    check::current_step = "sounding dialog";
+    if constexpr (config::PROFILE != "hf") return;
+    const std::string in = dir.filePath(QStringLiteral("sounding.f32")).toStdString();
+    std::ofstream(in, std::ios::binary).close();  // silence
+    app::Args a;
+    a.audio_io = "pipe:" + in + "," + dir.filePath(QStringLiteral("sounding-out.f32")).toStdString();
+    a.rig = false;
+    a.command_port = free_port_triple();
+    a.kiss_port = a.command_port + 2;
+    QSettings store(dir.filePath(QStringLiteral("sounding.ini")), QSettings::IniFormat);
+    gui::MainWindow w(a, store);
+    w.open_sounding();
+    auto* dialog = w.findChild<QDialog*>(QStringLiteral("sounding"));
+    auto* bands = w.findChild<QComboBox*>(QStringLiteral("sounding_bands"));
+    auto* duration = w.findChild<QLabel*>(QStringLiteral("sounding_duration"));
+    auto* state = w.findChild<QLabel*>(QStringLiteral("sounding_state"));
+    auto* send = w.findChild<QPushButton*>(QStringLiteral("sounding_send"));
+    check::is_true(dialog && bands && duration && state && send, "the dialog's widgets");
+    if (!(dialog && bands && duration && state && send)) return;
+    check::is_true(dialog->isVisible() && bands->count() == 3, "open, with three choices");
+    check_mnemonics(dialog, QString(), "sounding dialog");
+
+    send->click();
+    check::is_true(wait_for([&] { return state->text().contains(QStringLiteral("no callsign")); }, 5000), "no callsign: refused, and said so");
+    check::is_true(!w.station().ptt(), "nothing sent");
+    app::Args b = w.station().args();
+    b.mycall = "N0GUI";
+    w.apply_settings(b);
+
+    QStringList notes;
+    for (int i = 0; i < 3; ++i) {
+        bands->setCurrentIndex(i);
+        notes << duration->text();
+    }
+    auto* repeats = w.findChild<QSpinBox*>(QStringLiteral("sounding_repeats"));
+    auto* unkey = w.findChild<QCheckBox*>(QStringLiteral("sounding_unkey"));
+    check::is_true(repeats && unkey && repeats->value() == 2 && !unkey->isChecked(), "2 repeats on one PTT by default");
+    if (!(repeats && unkey)) return;
+    repeats->setValue(3);
+    check::is_true(duration->text() != notes[2], "the duration follows the repeats");
+    unkey->setChecked(true);
+    std::printf("  soundings: %s\n", notes.join(QStringLiteral(", ")).toStdString().c_str());
+    check::is_true(notes[0] != notes[1] && notes[1] != notes[2] && !notes[0].startsWith(QStringLiteral("0 min")), "each choice's duration");
+
+    send->click();
+    check::is_true(wait_for([&] { return w.station().ptt() && state->text().startsWith(QStringLiteral("Sending")); }, 10000), "sending");
+    check_mnemonics(dialog, QString(), "sounding dialog, sending");
+    check::is_true(send->text().remove(QLatin1Char('&')) == QStringLiteral("Cancel") && !bands->isEnabled() && !repeats->isEnabled() && !unkey->isEnabled(), "the button cancels now");
+    const QString shot = qEnvironmentVariable("DATA2G_GUI_SOUNDING_SHOT");
+    if (!shot.isEmpty()) dialog->grab().save(shot);
+    send->click();
+    check::is_true(wait_for([&] { return !w.station().ptt() && state->text() == QStringLiteral("Not sending"); }, 5000), "cancelled");
+}
+
 // TX audio goes on the waterfall in its own colours and stays off the meter:
 // full-scale noise as TX, then as RX.
 void test_waterfall_tx() {
@@ -978,6 +1035,38 @@ void test_constellation_plot() {
     c->set(rc);
     check::is_true(c->accessibleDescription().contains(QStringLiteral("qpsk-r1/2 burst, still arriving")),
                    "its description names the mode, and that it is live");
+    // a faded symbol's dot is dimmer than a strong one's, and still there
+    rc.live = false;
+    rc.points = {{1, 1}};  // sets the scale; the dots sit clear of its cross
+    rc.symbols = {{-0.5f, -0.5f}, {0.5f, -0.5f}};
+    rc.weights = {1.0f, 0.0f};
+    c->set(rc);
+    const QImage shot = c->grab().toImage();
+    int left = 0, right = 0;  // the greenest pixel in each lower quadrant, off the axes
+    for (int y = shot.width() / 2 + 3; y < shot.width(); ++y)
+        for (int x = 0; x < shot.width(); ++x) {
+            if (std::abs(x - shot.width() / 2) < 3) continue;
+            int& g = x < shot.width() / 2 ? left : right;
+            g = std::max(g, shot.pixelColor(x, y).green());
+        }
+    check::is_true(right > 10 && left > 2 * right, "the faded dot dimmer, but visible");
+    // a failed codeword's symbol is amber (more red than green), one that decoded isn't; the count is in words too
+    rc.weights = {1.0f, 1.0f};
+    rc.failed = {1, 0};
+    rc.n_failed = 2;
+    rc.n_cw = 6;
+    c->set(rc);
+    const QImage marked = c->grab().toImage();
+    int red[2] = {0, 0};  // the most red over green in each lower quadrant, off the axes and the crosses
+    for (int y = marked.width() / 2 + 3; y < marked.width(); ++y)
+        for (int x = 0; x < marked.width(); ++x)
+            if (std::abs(x - marked.width() / 2) >= 3) {
+                const QColor q = marked.pixelColor(x, y);
+                int& r = red[x > marked.width() / 2];
+                r = std::max(r, q.red() - q.green());
+            }
+    check::is_true(red[0] > 30 && red[1] <= 0, "the failed codeword's dot amber, the other green");
+    check::is_true(c->accessibleDescription().contains(QStringLiteral("4 of 6 codewords decoded")), "its description counts them");
 }
 
 // The burst log stays pinned to the top (newest) by default even when a
@@ -1085,6 +1174,7 @@ int main(int argc, char** argv) {
     test_settings_fit_small_screen();
     test_restart_warning();
     test_waterfall_tx();
+    test_sounding(dir);
     test_constellation_plot();
     test_burst_log_scroll(dir);
     test_window(dir);

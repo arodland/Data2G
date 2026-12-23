@@ -113,6 +113,13 @@ struct BurstLogEntry {
     int decoded = 0, failed = 0;  // slots (Engine::set_on_decoded)
 };
 
+// The live sounding (Station::start_sounding), for its dialog or tab.
+struct SoundingStatus {
+    bool sending = false;
+    double elapsed_s = 0.0, total_s = 0.0;  // while sending
+    std::string refused;                    // why the last start was turned down; empty: it wasn't
+};
+
 struct AudioCounters {
     std::uint64_t overflows = 0, underruns = 0, late = 0, dropped = 0;
     double backlog_s = 0.0;
@@ -173,6 +180,14 @@ public:
     // The operator's Abort: any session under way is dropped at once and the
     // command clients told DISCONNECTED (host::Host::abort_session).
     void abort_session();
+    // Over-the-air sounding (arq/sounding.hpp, docs/sounding.md), HF only: the sequence for `set` ("narrow", "wide",
+    // "all"), `rounds` times over, with the configured callsign, now or not at all (SoundingStatus::refused).
+    // `unkey`: PTT drops between its bursts, at least MIN_UNKEYED_S of each 1.1 s gap.
+    static constexpr double MIN_UNKEYED_S = 0.3;
+    void start_sounding(const std::string& set, int rounds, bool unkey);
+    void cancel_sounding();
+    SoundingStatus sounding() const;
+    double sounding_seconds(const std::string& set, int rounds) const;  // on the air, the PTT delay apart
     std::vector<monitor::Dump> take_dumps();  // since the last call (the newest 256 kept)
     // New settings without a restart, sessions and clients kept: true when
     // running and only LIVE_SETTINGS differ (app/settings.hpp); false: the
@@ -232,6 +247,7 @@ private:
     std::string mode_;  // session stage
     mutable std::mutex status_mu_;
     LinkStatus link_status_;
+    SoundingStatus sounding_;
     std::deque<BurstLogEntry> bursts_;
     BurstLogEntry reading_;  // heard, awaiting on_decoded; engine's thread
     std::optional<RxConstellation> constellation_;
