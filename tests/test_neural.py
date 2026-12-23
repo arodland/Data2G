@@ -60,7 +60,7 @@ def test_fast_fading_reads_more(setting):
     """10 Hz Doppler (ITU high latitude): codewords the LMMSE's estimate loses."""
     without = with_ = 0
     for seed in range(4):
-        pl, y, r = heard("w48-16qam-r1/3", 8, "hilat-m", 13, seed)
+        pl, y, r = heard("w48-16qam-r1/3", 8, "hilat-m", 10, seed)
         without += sum(reads(PHY.ModemRx(dict(r), {}), pl))
         with_ += sum(reads(PHY.burst_rx(neural.refine(r, y, setting), {}), pl))
     assert with_ >= without + 4, (without, with_)
