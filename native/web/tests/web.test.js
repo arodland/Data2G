@@ -281,6 +281,25 @@ test("unsaved settings survive a tab change, and aren't lost without a question"
   await page.close();
 });
 
+test("monitor: data sent again is labelled, and in a colour of its own", async () => {
+  const page = await open();
+  const got = await page.evaluate(() => {
+    const pre = document.getElementById("dumps");
+    pre.textContent = "";
+    addDumps([{ tx: true, parts: [{ text: "head\n", resent: false }, { text: "  s, resent, 1 B:\n    a\n", resent: true }, { text: "  s, 1 B:\n    b\n", resent: false }] },
+              { tx: false, parts: [{ text: "next\n", resent: false }] }]);
+    const colour = s => getComputedStyle([...pre.querySelectorAll("span span")].find(x => x.textContent.includes(s))).color;
+    return { text: pre.textContent, own: colour("head"), resent: colour("resent"), fresh: colour("s, 1 B"), heard: colour("next") };
+  });
+  assert.equal(got.text, "head\n  s, resent, 1 B:\n    a\n  s, 1 B:\n    b\nnext");
+  assert.equal(got.own, "rgb(240, 160, 64)");
+  assert.equal(got.fresh, got.own);
+  assert.equal(got.resent, "rgb(140, 140, 140)");
+  assert.notEqual(got.heard, got.resent);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
 test("constellation: a faded symbol's dot is dimmer than a strong one's, and still shows", async () => {
   const page = await open();
   const [strong, faded] = await page.evaluate(() => {

@@ -135,9 +135,11 @@ std::string hex_dump(ByteView b, const std::vector<bool>& unknown) {
     return out;
 }
 
-std::string render(const Dump& d, Format f) {
-    std::string out = d.head;
-    for (const auto& [label, bytes, unknown] : d.payloads) {
+std::vector<Part> render_parts(const Dump& d, Format f) {
+    std::vector<Part> parts{{d.head}};
+    for (const auto& [label, bytes, unknown, resent] : d.payloads) {
+        if (parts.back().resent != resent) parts.push_back({{}, resent});
+        std::string& out = parts.back().text;
         const auto n_unk = std::count(unknown.begin(), unknown.end(), true);
         out += "  " + label + ", " + std::to_string(bytes.size()) + " B" +
                (n_unk ? " (" + std::to_string(n_unk) + " unknown)" : "") + ":\n";
@@ -148,6 +150,12 @@ std::string render(const Dump& d, Format f) {
             i = nl + 1;
         }
     }
+    return parts;
+}
+
+std::string render(const Dump& d, Format f) {
+    std::string out;
+    for (const auto& p : render_parts(d, f)) out += p.text;
     return out;
 }
 
@@ -477,7 +485,8 @@ void Monitor::arq_burst(PlainRx& rx, const Control& ctl, int key, int dir, int d
                 // below cum: we heard codewords its receiver missed, and they come again re-sliced
                 s.rx.abandon(a);
                 s.soft.clear();
-                if (a != s.rx.cum) skip(s, key, dir, a, d);
+                if (a < s.rx.cum) rewind(s, key, dir, a, d);
+                else if (a > s.rx.cum) skip(s, key, dir, a, d);
             }
         }
     }
@@ -596,10 +605,12 @@ void Monitor::forget(Side& s) {
     s.zdict_sure = false;
     s.framed = false;
     s.left = 0;
+    s.before.clear();  // how much was missed is unknown: nothing from here is known to be sent again
+    s.pos = s.high = 0;
 }
 
 void Monitor::take(Side& s, const Bytes& plain, const std::vector<bool>& unknown) {
-    s.rx.plain += static_cast<std::int64_t>(plain.size());
+    s.plain += static_cast<std::int64_t>(plain.size());
     s.hist.insert(s.hist.end(), plain.begin(), plain.end());
     s.unk.insert(s.unk.end(), unknown.begin(), unknown.end());
     if (s.hist.size() > HIST) {
@@ -608,9 +619,13 @@ void Monitor::take(Side& s, const Bytes& plain, const std::vector<bool>& unknown
     }
     // records: [length 1-255][bytes], a zero byte is padding (docs/arq.md §9a)
     auto show = [&](std::size_t i) {
-        s.out.bytes.push_back(plain[i]);
-        s.out.unknown.push_back(unknown[i]);
-        s.raw |= !s.framed;
+        const bool resent = s.pos < s.high;
+        if (s.out.empty() || s.out.back().p.resent != resent) s.out.push_back({{{}, {}, {}, resent}});
+        auto& [p, raw] = s.out.back();
+        p.bytes.push_back(plain[i]);
+        p.unknown.push_back(unknown[i]);
+        raw |= !s.framed;
+        s.high = std::max(s.high, ++s.pos);
     };
     for (std::size_t i = 0; i < plain.size(); ++i) {
         if (!s.framed) {
@@ -638,6 +653,8 @@ void Monitor::deliver(Side& s, int key, int dir, std::int64_t seq, Bytes p, bool
         auto [q, z] = std::move(it->second);
         r.buf.erase(it);
         r.comp_seqs.erase(r.cum);
+        s.before[r.cum] = s;  // its Stream
+        s.before.erase(s.before.begin(), s.before.lower_bound(r.cum - WINDOW + 1));
         ++r.cum;
         if (!z) {
             take(s, q, std::vector<bool>(q.size(), false));
@@ -647,7 +664,7 @@ void Monitor::deliver(Side& s, int key, int dir, std::int64_t seq, Bytes p, bool
         // output byte copied from one differs, every other is exact. With
         // the sender's history length unknown (fewer than HIST bytes
         // delivered in all), ZDICT's place is too: a prefix stands in for it.
-        const bool sure = s.zdict_sure || r.plain >= HIST;
+        const bool sure = s.zdict_sure || s.plain >= HIST;
         auto filled = [&](std::uint8_t f) {
             Bytes h(sure ? 0 : tables::ZDICT.size(), f);
             for (std::size_t i = 0; i < s.hist.size(); ++i) h.push_back(s.unk[i] ? f : s.hist[i]);
@@ -668,15 +685,9 @@ void Monitor::deliver(Side& s, int key, int dir, std::int64_t seq, Bytes p, bool
 
 void Monitor::skip(Side& s, int key, int dir, std::int64_t to, Dump& d) {
     RxSide& r = s.rx;
-    d.head += "  " + who(key, dir) + " stream: " +
-              (to > r.cum ? "seq " + std::to_string(r.cum % SEQ_MOD) + "-" + std::to_string((to - 1) % SEQ_MOD) + " not all heard"
-                          : "re-sliced below what was shown (seq " + std::to_string(to % SEQ_MOD) + ")") +
-              "; bytes copied from it show as <?" "?>\n";
+    d.head += "  " + who(key, dir) + " stream: seq " + std::to_string(pmod(r.cum, SEQ_MOD)) + "-" +
+              std::to_string(pmod(to - 1, SEQ_MOD)) + " not all heard; bytes copied from it show as <?" "?>\n";
     forget(s);
-    if (to < r.cum) {
-        r.cum = to;
-        r.buf.clear();
-    }
     // step over what was never heard, delivering what is held
     while (r.cum < to) {
         const auto it = r.buf.lower_bound(r.cum);
@@ -697,12 +708,26 @@ void Monitor::skip(Side& s, int key, int dir, std::int64_t to, Dump& d) {
     for (auto it = s.soft.begin(); it != s.soft.end();) it = it->first < r.cum ? s.soft.erase(it) : std::next(it);
 }
 
+void Monitor::rewind(Side& s, int key, int dir, std::int64_t to, Dump& d) {
+    d.head += "  " + who(key, dir) + " stream: re-sliced from seq " + std::to_string(pmod(to, SEQ_MOD)) + ", ";
+    if (const auto it = s.before.find(to); it != s.before.end()) {
+        static_cast<Stream&>(s) = it->second;
+        s.before.erase(it, s.before.end());
+        d.head += std::to_string(s.high - s.pos) + " B shown before are sent again\n";
+    } else {  // before a gap, or before we joined
+        forget(s);
+        d.head += "before the last gap; bytes copied from it show as <?" "?>\n";
+    }
+    s.rx.cum = to;
+    s.rx.buf.clear();
+}
+
 void Monitor::flush(Side& s, int key, int dir, Dump& d) {
-    if (s.out.bytes.empty()) return;
-    s.out.label = who(key, dir) + " stream" + (s.raw ? ", framing lost (record lengths inline)" : "");
-    d.payloads.push_back(std::move(s.out));
-    s.out = {};
-    s.raw = false;
+    for (auto& [p, raw] : s.out) {
+        p.label = who(key, dir) + " stream" + (p.resent ? ", resent" : "") + (raw ? ", framing lost (record lengths inline)" : "");
+        d.payloads.push_back(std::move(p));
+    }
+    s.out.clear();
 }
 
 std::vector<Dump> Monitor::feed(std::span<const double> x, const std::function<std::string(double t)>& when) {

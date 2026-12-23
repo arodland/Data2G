@@ -693,6 +693,10 @@ A `data:` line lists the data codewords in the burst by number, each followed by
 
 Lines ending in `stream, 76 B:` show the session's data, reassembled in order, followed by the data itself. In text view, bytes that aren't printable are shown in angle brackets, such as `<0D><0A>` for the end of a line.
 
+A station that changes mode before its last data was acknowledged sends that data again, cut to fit the new mode. The monitor says `re-sliced from seq 5` and labels the repeated part `stream, resent`. The GUI and the web UI also show it in a darker grey, so the new data stands out. A receiver that missed the first copy needs the repeat. Applications never see the data twice.
+
+`framing lost` means the monitor missed part of the stream, or joined late. The data after that includes the bytes that mark where each piece starts, until the monitor finds its place again.
+
 After a `HAND CALL`, the monitor reads the replies too, about 11 seconds of them, and shows them as one `hand` entry. A station that sends its own reply can't hear the others, so it shows only its own. If a net's application opens the round with an ordinary data burst instead of a `HAND CALL`, only stations whose application is listening for the replies show them.
 
 The monitor learns who is in a session by hearing its CONNECT or an ID. If you tune in halfway through, callsigns show as `?` until one of the stations identifies, and data you didn't hear the start of may not be readable.

@@ -45,6 +45,13 @@ void units() {
                  "render: unknown bytes");
     check::equal(monitor::hex_dump(text("ab"), {true, false}), std::string("00000000: ??62                                     ?b\n"),
                  "hex_dump: unknown bytes");
+    // data sent again is a part of its own, the text the same
+    const Dump r{"head\n", {{"p, resent", text("a"), {}, true}, {"p", text("b"), {}}}, true};
+    const auto parts = monitor::render_parts(r, monitor::Format::TEXT);
+    check::is_true(parts.size() == 3 && !parts[0].resent && parts[1].resent && !parts[2].resent, "render_parts: resent apart");
+    check::equal(parts[1].text, std::string("  p, resent, 1 B:\n    a\n"), "render_parts: the resent part");
+    check::equal(monitor::render(r, monitor::Format::TEXT), std::string("head\n  p, resent, 1 B:\n    a\n  p, 1 B:\n    b\n"),
+                 "render: resent");
 }
 
 // A nod (docs/arq.md §3b), sent or heard: shown as the control-only burst it stands for, marked as a nod.
@@ -103,12 +110,12 @@ bool run(Engine& a, Engine& b, monitor::Monitor& m, std::vector<Dump>& dumps, do
     return false;
 }
 
-// Every payload whose label starts with `label`, concatenated (bytes, unknown).
+// Every payload whose label starts with `label`, concatenated (bytes, unknown). Data sent again is left out.
 std::pair<Bytes, std::vector<bool>> stream_unk(const std::vector<Dump>& dumps, const std::string& label) {
     std::pair<Bytes, std::vector<bool>> out;
     for (const auto& d : dumps)
         for (const auto& p : d.payloads)
-            if (p.label.rfind(label, 0) == 0) {
+            if (!p.resent && p.label.rfind(label, 0) == 0) {
                 out.first.insert(out.first.end(), p.bytes.begin(), p.bytes.end());
                 for (std::size_t i = 0; i < p.bytes.size(); ++i) out.second.push_back(i < p.unknown.size() && p.unknown[i]);
             }
@@ -273,6 +280,52 @@ void own_side() {
     if (check::failures || std::getenv("SHOW")) std::fputs(out.c_str(), stderr);
 }
 
+// Our own stream on a link that fades: codewords the peer missed are abandoned
+// and sent again, cut for another mode. The monitor was given every byte, so
+// it never loses the framing or the history, and what it shows as new is the
+// stream as sent. Text, so compressed codewords are among them.
+void own_resliced() {
+    check::current_step = "own side, re-sliced";
+    g_feed = false;
+    int resliced = 0, resent = 0;
+    for (const unsigned seed : {101u, 102u, 103u}) {
+        g_snr_db = 12.0;
+        EngineConfig ca, cb;
+        ca.seed = seed;
+        cb.seed = seed + 50;
+        Engine a("W1AW", ca), b("K2XYZ", cb);
+        monitor::Monitor m;
+        std::vector<Dump> dumps;
+        a.set_on_send([&](const TxBurstPtr& t) { dumps.push_back(m.sent(*t, "tx")); });
+        b.listen();
+        a.connect("K2XYZ", 2);
+        check::is_true(run(a, b, m, dumps, 60, [&] { return a.session().state == SessionState::CONNECTED; }, seed), "connected");
+        std::string up;
+        for (int n = 0; up.size() < 12000; ++n) up += "Line " + std::to_string(n * 7919) + " of a text the peer partly misses.\n";
+        a.session().write(text(up));
+        std::size_t got = 0;
+        bool done = false;
+        for (int i = 0; i < 60 && !done; ++i) {  // fades: 5 s good, 10 s bad
+            g_snr_db = i % 2 ? -6.0 : 12.0;
+            done = run(a, b, m, dumps, i % 2 ? 10 : 5, [&] { return (got += b.session().read().size()) >= up.size(); }, seed + 200 + i);
+        }
+        check::is_true(done, "delivered");
+        const std::string out = all(dumps);
+        for (std::size_t i = 0; (i = out.find("re-sliced from seq", i)) != std::string::npos; ++i) ++resliced;
+        for (const auto& d : dumps)
+            for (const auto& p : d.payloads) resent += p.resent;
+        check::is_true(out.find("framing lost") == std::string::npos, "framing kept");
+        check::is_true(out.find("<?" "?>") == std::string::npos, "history kept");
+        check::is_true(out.find("ok(z)") != std::string::npos, "compressed codewords read");
+        check::is_true(stream(dumps, "W1AW>K2XYZ stream") == text(up), "the new data is our stream as sent");
+        if (check::failures || std::getenv("SHOW")) std::fputs(out.c_str(), stderr);
+    }
+    std::fprintf(stderr, "own side: %d re-slices, %d resent payloads\n", resliced, resent);
+    check::is_true(resliced > 0 && resent > 0, "the link made the sender re-slice");
+    g_feed = true;
+    g_snr_db = 12.0;
+}
+
 // Monitoring turned on mid-session, as the station's Monitor window does:
 // the CONNECT was never read here, so the session's key comes from our own
 // bursts as sent. Both streams are shown, joined late (framing lost: the
@@ -343,9 +396,8 @@ void lossy(double snr_db, unsigned seed) {
     run(a, b, m, dumps, 3, [] { return false; }, seed + 3);  // the monitor is a block behind
     const std::string out = all(dumps);
     const Bytes seen = stream(dumps, "W1AW>K2XYZ stream");
-    // what the monitor shows stops being the stream as sent where it says so: a codeword it never
-    // heard, or an abandon re-slicing bytes it had already shown
-    const bool gap = out.find("not all heard") != std::string::npos || out.find("re-sliced below what was shown") != std::string::npos;
+    // what the monitor shows as new stops being the stream as sent where it says so: a codeword it never heard
+    const bool gap = out.find("not all heard") != std::string::npos;
     std::fprintf(stderr, "lossy %.0f dB: %zu bursts, resends %s, gap %d, %zu of %zu B shown\n", snr_db, dumps.size(),
                  out.find("r ok") != std::string::npos ? "read" : "none read", gap, seen.size(), up.size());
     check::is_true(gap || seen == up, "no gap: the stream as sent");
@@ -501,6 +553,7 @@ int main() {
     broadcast();
     later_format();
     own_side();
+    own_resliced();
     late_start();
     compressed_gap();
     for (double snr : {2.0, 0.0, -2.0}) lossy(snr, static_cast<unsigned>(50 + snr));
