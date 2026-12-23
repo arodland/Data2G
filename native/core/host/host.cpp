@@ -417,10 +417,18 @@ std::string Host::clean(std::optional<std::int64_t> upto) {
 }
 
 void Host::session_over() {
-    auto& st = engine.session().station;
-    if (!st) return;
-    if (const auto r = st->tx.end_limbo(); r && data2g)
-        out_cmd.push_back(settled(*r) + " UNKNOWN");
+    // bytes the peer never acked go as a last BUFFER line, held there: the
+    // next, empty session would report 0, as if they had gone (#492)
+    const std::int64_t left = queued(!data2g).unacked;
+    if (auto& st = engine.session().station; st)
+        if (const auto r = st->tx.end_limbo(); r && data2g)
+            out_cmd.push_back(settled(*r) + " UNKNOWN");
+    held_ = left > 0;
+    if (left && left != buffer_) {
+        buffer_ = left;
+        buffer_t_ = engine.now();
+        out_cmd.push_back("BUFFER " + std::to_string(left));
+    }
 }
 
 void Host::client_gone() {
@@ -460,6 +468,7 @@ void Host::data_in(arq::ByteView data) {
         arq::log_write(LOG, INFO, "DATA2G: " + std::to_string(data.size()) + " B before CONNECTED dropped");
     else
         engine.session().write(data);
+    held_ = false;
     // always answer data with a BUFFER line, changed or not: Pat counts what
     // it wrote until one arrives, and blocks once that count passes 7x its
     // next write (it waited forever on a 6-byte B2F line)
@@ -509,6 +518,7 @@ void Host::after_step(bool ptt) {
             const bool master = e.session().master();
             out_cmd.push_back("CONNECTED " + (master ? me : peer) + " " + (master ? peer : me) + " " + bw_name(e.session().cap));
             up_ = true;
+            held_ = false;
         } else if (ev == "PENDING" || ev == "CANCELPENDING") {
             out_cmd.push_back(ev);
         } else if (ev.starts_with("PING ") || ev.starts_with("PINGACK ") || ev.starts_with("PINGVERDICT ")) {
@@ -566,7 +576,8 @@ void Host::after_step(bool ptt) {
         }
     }
     // Pat's write and Flush give up after a minute without a BUFFER line
-    if (buffered != buffer_ || (buffered && e.now() - buffer_t_ >= BUFFER_REPEAT_S)) {
+    // (not while held_: the closed session's last count stands, unrepeated)
+    if (!held_ && (buffered != buffer_ || (buffered && e.now() - buffer_t_ >= BUFFER_REPEAT_S))) {
         buffer_ = buffered;
         buffer_t_ = e.now();
         out_cmd.push_back("BUFFER " + std::to_string(buffered));

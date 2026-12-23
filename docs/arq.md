@@ -1331,7 +1331,9 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
         records acked whole. From it: on air unacked, the peer may have it.
 - **Replies and events:** OK, WRONG, CONNECTED from to bw, DISCONNECTED [reason],
   BUFFER n (host bytes the peer has not acked, as VARA counts them; less the
-  next-burst credit for VARA clients), PTT ON/OFF, BUSY ON/OFF, PENDING /
+  next-burst credit for VARA clients; when a session ends with bytes unacked,
+  the plain count goes once before its DISCONNECTED and stands, unrepeated,
+  until the next write or CONNECTED), PTT ON/OFF, BUSY ON/OFF, PENDING /
   CANCELPENDING, and a Data2G-specific `MODE name`; to VARA clients also
   `SN snr` and `BITRATE (level) bps TX|RX`, unasked (above).
 - **PENDING:** while listening, a CONNECT header (`docs/pending-header.md`,

@@ -624,7 +624,8 @@ def test_an_aborted_session_still_answers_its_peers_disc():
 
 def test_cleantxbuffer_then_abort():
     """DATA2G ON: a session aborted with the limbo unsettled reports it
-    first, its fate unknown (nothing acked yet)."""
+    first, its fate unknown (nothing acked yet), then BUFFER the bytes
+    never acked, the limbo's among them."""
     from data2g.host import Host
 
     a, b = Host(Engine("NOCALL", seed=4)), Host(Engine("NOCALL", seed=5))
@@ -645,9 +646,11 @@ def test_cleantxbuffer_then_abort():
     lf, lt = map(int, a.out_cmd[-1].split()[4:])
     assert lf < lt
     a.command("ABORT")
-    assert a.out_cmd[1:] == [f"CLEANTXBUFFER SETTLED {lf} {lf} {lt} UNKNOWN", "DISCONNECTED ABORT", "OK"]
+    left = int(a.out_cmd[2].split()[1])  # #492: what never got acked, not 0
+    assert a.out_cmd[1:] == [f"CLEANTXBUFFER SETTLED {lf} {lf} {lt} UNKNOWN", f"BUFFER {left}", "DISCONNECTED ABORT", "OK"]
+    assert left >= lt - lf
     a.after_step(False)
-    assert not any("SETTLED" in x for x in a.out_cmd[4:])
+    assert not any("SETTLED" in x or "BUFFER" in x for x in a.out_cmd[5:])
 
 
 @pytest.mark.parametrize("data2g", [False, True])
@@ -1567,3 +1570,50 @@ def test_heard_span_covers_a_cpm_burst(dup):
     h = {"head": 0, "stream_end": len(x), "n_cw": len(coded), "dup": dup}
     start, secs = _heard_span(h, len(x) / FS, MODES[spec.name])
     assert abs(start) < 1e-9 and abs(secs - len(x) / FS) <= 2 * cpm.RAMP_S + 1e-9
+
+
+def peer_disc_transcript(Engine, Host, data2g):
+    """The peer DISCONNECTs while a still has most of 20 kB queued (#492):
+    a's command lines, per step, until it has closed, then one more write."""
+    a, b = Host(Engine("NOCALL", seed=4)), Host(Engine("NOCALL", seed=5))
+    for line in ("MYCALL K2XYZ", "LISTEN ON"):
+        b.command(line)
+    for line in ("LISTEN ON", "DATA2G " + ("ON" if data2g else "OFF"), "CONNECT W1AW K2XYZ"):
+        a.command(line)  # listening: the engine replaces the closed session with an empty one
+    out = []
+
+    def pump():
+        a.after_step(bool(a.engine.tx))
+        b.after_step(bool(b.engine.tx))
+        out.append(list(a.out_cmd))
+        a.out_cmd.clear()
+    assert link(a.engine, b.engine, 12, 60, lambda: pump() or a.engine.session.state == S.CONNECTED, seed=1)
+    a.data_in(np.random.default_rng(2).bytes(20000))
+    b.command("DISCONNECT")
+    assert link(a.engine, b.engine, 12, 120, lambda: pump() or any(x.startswith("DISCONNECTED") for x in out[-1]),
+                seed=2)
+    from data2g.host import BUFFER_REPEAT_S
+
+    for _ in range(int(1.2 * BUFFER_REPEAT_S * FS / BLOCK)):  # no repeat, no BUFFER 0
+        a.engine.step(np.zeros(BLOCK))
+        pump()
+    a.data_in(b"F> BC\r")  # a write releases the hold: answered from the new session
+    pump()
+    return out
+
+
+@pytest.mark.parametrize("data2g", [False, True])
+def test_unacked_bytes_at_close_are_the_last_buffer(data2g):
+    """#492: the session closes with bytes the peer never acked. The last
+    BUFFER line counts them (VARA's plain figure, credit or not), not the
+    next, empty session's 0, and it stays until the client writes again."""
+    from data2g.host import Host
+
+    out = peer_disc_transcript(Engine, Host, data2g)
+    flat = [x for lines in out[:-1] for x in lines]
+    end = max(i for i, x in enumerate(flat) if x.startswith("DISCONNECTED"))
+    bufs = [int(x.split()[1]) for x in flat[:end] if x.startswith("BUFFER ")]
+    assert 0 < bufs[-1] <= 20000
+    assert not any(x.startswith("BUFFER ") for x in flat[end:])
+    # DATA2G ON drops a write before CONNECTED
+    assert [x for x in out[-1] if x.startswith("BUFFER ")] == ["BUFFER 0" if data2g else "BUFFER 6"]
