@@ -15,7 +15,10 @@ release.
    description).
 4. Draft the GitHub release with its notes and run the Release workflow
    (steps in the header of `.github/workflows/release.yml`). The workflow
-   bumps the four version files, not the guide.
+   bumps the four version files, not the guide. To check the result before
+   it goes public, tick `draft` (`-f draft=true`): everything runs, the
+   Google Play upload included, but the GitHub release stays a draft. Publish
+   it from its page, not by running the workflow again.
 
 A pre-release is tagged `vX.Y.Z-alphaN`, `-betaN` or `-rcN` (N 1..29;
 `tools/version_code.sh`). `pyproject.toml` and `uv.lock` hold its PEP 440
