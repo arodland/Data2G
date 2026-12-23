@@ -1,5 +1,7 @@
 #include "constellation.hpp"
 
+#include "colors.hpp"
+
 #include <QPainter>
 #include <QResizeEvent>
 #include <QShowEvent>
@@ -21,6 +23,7 @@ void ConstellationPlot::set(app::RxConstellation c) {
     const QString mode = QString::fromStdString(c_.mode);
     setAccessibleDescription(c_.live   ? tr("The received symbols of a %1 burst, still arriving.").arg(mode)
                              : c_.lost ? tr("The received symbols of a %1 burst that was lost.").arg(mode)
+                             : c_.n_failed ? tr("The received symbols of the last burst, %1. %2 of %3 codewords decoded.").arg(mode).arg(c_.n_cw - c_.n_failed).arg(c_.n_cw)
                                        : tr("The received symbols of the last burst, %1.").arg(mode));
     update();
 }
@@ -65,11 +68,13 @@ void ConstellationPlot::paintEvent(QPaintEvent*) {
     p.drawLine(QPointF(0, mid.y()), QPointF(side, mid.y()));
     if (c_.tones) p.drawEllipse(mid, scale, scale);  // a tone's share, all of it
 
-    // tones: early blue to late green, so drift and fades show by when
+    // tones: early blue to late green, so drift and fades show by when; OFDM: faded symbols dim, a failed codeword's amber
     const std::size_t n = c_.symbols.size();
     for (std::size_t i = 0; i < n; ++i) {
         const double t = c_.tones && n > 1 ? double(i) / double(n - 1) : 1.0;
-        p.setPen(QColor(0, static_cast<int>(120 + 135 * t), static_cast<int>(255 - 135 * t), 140));
+        QColor dot = i < c_.failed.size() && c_.failed[i] ? colors::busy() : QColor(0, static_cast<int>(120 + 135 * t), static_cast<int>(255 - 135 * t));
+        dot.setAlpha(static_cast<int>(255 * c_.dot_alpha(i)));
+        p.setPen(dot);
         p.drawPoint(at(c_.symbols[i]));
     }
 
@@ -85,7 +90,7 @@ void ConstellationPlot::paintEvent(QPaintEvent*) {
     }
 
     p.setPen(Qt::gray);
-    p.drawText(square.adjusted(4, 2, -4, -2), Qt::AlignTop | Qt::AlignLeft, QString::fromStdString(c_.mode) + (c_.live ? tr(" (live)") : c_.lost ? tr(" (lost)") : QString()));
+    p.drawText(square.adjusted(4, 2, -4, -2), Qt::AlignTop | Qt::AlignLeft, QString::fromStdString(c_.mode) + (c_.live ? tr(" (live)") : c_.lost ? tr(" (lost)") : c_.n_failed ? tr(" (%1/%2 decoded)").arg(c_.n_cw - c_.n_failed).arg(c_.n_cw) : QString()));
 }
 
 }  // namespace data2g::gui

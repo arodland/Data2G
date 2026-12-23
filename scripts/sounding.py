@@ -2,7 +2,8 @@
 offline report of what a recording of it heard (docs/sounding.md).
 
 make: a CW ID, then numbered bursts of every OFDM submode (config.SUBMODES)
-and CPM mode (cpm.SPECS), R rounds, then the ID again with SK. Each slot's
+and CPM mode (cpm.SPECS), R rounds (an ID between two where 10 minutes
+would pass without one), then the ID again with SK. Each slot's
 payload is known from (seed, burst number, slot) and carries the burst
 number; every codeword's CRC is masked with SOUND_KEY, so a listening
 station's mask-0 CQ/ID check fails and it ignores them.
@@ -23,6 +24,7 @@ import argparse
 import json
 import math
 from fractions import Fraction
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -41,6 +43,7 @@ from data2g.receiver import Receiver
 SOUND_KEY = 0x50DA  # every slot's CRC mask key: no live session (key 0 for CQ/ID) accepts these
 MAGIC = 0xD2  # a payload's first byte; then the burst number (2 bytes) and the slot
 GAP_S = 1.0  # silence between bursts (a receiver hands one burst over before the next starts)
+ID_EVERY_S = 600.0  # a CW ID at least this often (FCC 97.119), between rounds
 PTT_S = 0.1  # engine.Engine's default ptt_delay_s, ahead of each burst
 DATA_S = 2.0  # data airtime per burst, about: whole codewords, at least one
 CHANNELS = MODE_CHANNELS  # mode_thresholds.json's columns (HF awgn/mpg/mpp/mpd; FM static/flutter/mobile/worst)
@@ -109,11 +112,20 @@ def sequence(call: str, seed: int = 0, reps: int = 2, modes=None) -> tuple[np.nd
     """-> (audio at FS, peak 1.0; one dict per burst with its TxBurst and
     unit-RMS audio). Burst audio is scaled to envelope peak 1.0 as
     engine.Engine._start_tx does."""
-    parts = [cwid.audio(cwid.id_text(call)), np.zeros(int(GAP_S * FS))]
-    t = sum(len(p) for p in parts)
+    ident = [cwid.audio(cwid.id_text(call)), np.zeros(int(GAP_S * FS))]
+    closing = cwid.audio(cwid.id_text(call) + " SK")
+    parts = list(ident)
+    first = t = sum(len(p) for p in parts)
+    id_t = round_n = 0  # the last ID's start; a round's length, once one is built
     bursts = []
     rnd = order(modes)
     for r in range(reps):
+        if r == 1:
+            round_n = t - first
+        if r and t + round_n + len(closing) > id_t + ID_EVERY_S * FS:  # the next chance to ID is too late
+            id_t = t
+            parts += ident
+            t += first
         for name in rnd:
             n = len(bursts)
             b = tx_burst(seed, n, name)
@@ -130,7 +142,7 @@ def sequence(call: str, seed: int = 0, reps: int = 2, modes=None) -> tuple[np.nd
                                tx=b, audio=x))
             parts += [np.zeros(lead), PHY.full_scale(x), np.zeros(int(GAP_S * FS))]  # at its own peak (the engine: up to ~0.6 dB under, #412)
             t += lead + len(x) + int(GAP_S * FS)
-    parts.append(cwid.audio(cwid.id_text(call) + " SK"))
+    parts.append(closing)
     return np.concatenate(parts), bursts
 
 
@@ -237,26 +249,57 @@ def _db(v):
 
 
 LAGS = (1, 3, 6, 12, 24, 48, 96, 192)  # symbols, for the time correlation
+MIN_PAIRS = 20  # symbol pairs a lag needs
+STEADY = 0.95  # correlation at every lag: as good as no fading (noise takes 1-4% off a 60-symbol burst's at 3-12 dB)
 
 
-def doppler(rho_t: dict) -> float | None:
-    """Two-sided Doppler spread (2 sigma, hfchannel's doppler_hz) of a
-    Gaussian Doppler spectrum, whose |correlation| at lag dt is
-    exp(-2 pi^2 sigma^2 dt^2): least squares through the origin over the
-    lags up to its first fall under 0.5, those under 0.95 (else the
-    longest of them, or the shortest lag). Past that fall a 2-3 s burst's
-    |mean| floors out and wanders back up: it read 2 Hz as 0.3."""
-    pts = []
-    for lag, r in sorted(rho_t.items()):
-        if r < 0.5 and pts:
-            break
-        pts.append((lag * NSYM / FS, r))
-    use = [(dt, r) for dt, r in pts if r <= 0.95] or pts[-1:]
-    if not use:
+DOPPLER_HZ = np.r_[0.0, np.geomspace(0.05, 16, 26)]  # doppler()'s trial spreads
+DOPPLER_BURSTS = 200  # simulated bursts per trial and length (1000 move the answer by 2% at most, 0.5-2 Hz)
+
+
+@lru_cache(None)
+def _fades(doppler_hz: float) -> np.ndarray:
+    """(8, 65536) unit-power Rayleigh taps at the symbol rate, a Gaussian Doppler spectrum of 2 sigma = doppler_hz."""
+    n, rng = 1 << 16, np.random.default_rng(7)
+    f = np.fft.fftfreq(n, NSYM / FS)
+    h = np.fft.ifft((rng.normal(size=(8, n)) + 1j * rng.normal(size=(8, n))) * np.exp(-(f / doppler_hz) ** 2), axis=1)
+    return h / np.sqrt(np.mean(np.abs(h) ** 2))
+
+
+@lru_cache(None)
+def _burst_rho(doppler_hz: float, n_sym: int) -> dict[int, np.ndarray]:
+    """{lag: |time correlation|} as genie_ofdm measures it, for DOPPLER_BURSTS noiseless bursts of n_sym symbols."""
+    lags = [lag for lag in LAGS if n_sym - lag >= MIN_PAIRS]
+    if not doppler_hz:
+        return {lag: np.ones(DOPPLER_BURSTS) for lag in lags}
+    h = _fades(doppler_hz)
+    h = h[:, :h.shape[1] // n_sym * n_sym].reshape(-1, n_sym)
+    h = h[:: max(1, len(h) // DOPPLER_BURSTS)][:DOPPLER_BURSTS]
+    h = h / np.sqrt(np.mean(np.abs(h) ** 2, axis=1, keepdims=True))
+    return {lag: np.abs(np.mean(h[:, lag:] * h[:, :-lag].conj(), axis=1)) for lag in lags}
+
+
+def doppler(bursts: list[tuple[int, dict]]) -> float | None:
+    """Two-sided Doppler spread (2 sigma, hfchannel's doppler_hz) of a path from its bursts' (length in symbols, rho_t):
+    the spread at which simulated bursts of the same lengths have the same median correlation at each lag.
+
+    Not a fit of the ideal curve exp(-2 pi^2 sigma^2 dt^2): a 2-3 s burst sees a fade or two, so its own |correlation|
+    levels off near 0.5 however long the lag. Fitted as the curve's tail, that read 0.5-1 Hz as 0.13-0.32 Hz at any SNR.
+    Under about 0.2 Hz the bursts are too short to say more than "slow"."""
+    need = min(3, len(bursts))
+    lags = [lag for lag in LAGS if need and sum(lag in r for _, r in bursts) >= need]
+    if not lags:
         return None
-    a = np.array([2 * math.pi ** 2 * dt ** 2 for dt, _ in use])
-    v = np.array([-math.log(min(max(r, 1e-3), 1.0)) for _, r in use])
-    return round(2 * math.sqrt(max(0.0, float(a @ v / (a @ a)))), 3)
+    got = np.array([np.median([r[lag] for _, r in bursts if lag in r]) for lag in lags])
+    got /= max(got[0], 1.0)  # noise lifts every lag alike at low SNR
+    if got.min() > STEADY:
+        return 0.0
+    sim = np.array([[np.median(np.concatenate([_burst_rho(d, n)[lag] for n, r in bursts if lag in r])) for lag in lags]
+                    for d in DOPPLER_HZ])
+    at = np.linspace(0, len(sim) - 1, 20 * (len(sim) - 1) + 1)  # between the trials too
+    curves = np.array([np.interp(at, np.arange(len(sim)), c) for c in sim.T]).T
+    best = at[np.argmin(np.sum((curves - got) ** 2, axis=1))]
+    return round(float(np.interp(best, np.arange(len(sim)), DOPPLER_HZ)), 3)
 
 
 def genie_ofdm(r: dict, b: dict) -> dict:
@@ -271,7 +314,7 @@ def genie_ofdm(r: dict, b: dict) -> dict:
       carrier normalized to unit power, as two equal paths' RMS spread
       (arccos(rho) / (2 pi 50 Hz): 1 ms on mpp, 2 ms on mpd);
     - Doppler spread: |correlation| of H in time per lag (rho_t, each
-      carrier normalized), fitted as a Gaussian Doppler spectrum (doppler());
+      carrier normalized), against simulated bursts of its length (doppler());
     - per carrier and per frame SNR (band edges; the burst's head and tail)."""
     spec = r["spec"]
     clean = b["audio"] + np.random.default_rng(0).normal(0, 1e-4, len(b["audio"]))
@@ -322,11 +365,12 @@ def genie_ofdm(r: dict, b: dict) -> dict:
         out["rho_t"] = {}
         for lag in LAGS:
             pairs = [(pos[t], pos[t + lag]) for t in ti if t + lag in pos]
-            if len(pairs) < 20:
+            if len(pairs) < MIN_PAIRS:
                 break
             i, j = np.array(pairs).T
             out["rho_t"][lag] = round(float(np.mean(np.abs(np.mean(Hn[j] * np.conj(Hn[i]), axis=0)))), 4)
-        out["doppler_hz"] = doppler(out["rho_t"])
+        out["n_sym"] = int(ti[-1]) + 1
+        out["doppler_hz"] = doppler([(out["n_sym"], out["rho_t"])])
     return out
 
 
@@ -438,9 +482,7 @@ def analyse(x0: np.ndarray, fs0: int, call: str, seed: int, reps: int, modes=Non
                     snr_pep_max_db=round(float(pep.max()), 2), snr_pep_std_db=round(float(pep.std()), 2),
                     faded_frac=round(float(np.mean(pep < med - FADE_DB)), 3), fade_db=FADE_DB,
                     # pooled: each lag's median over the OFDM bursts (one 2-3 s burst sees a fade or two)
-                    doppler_hz=doppler({lag: float(np.median(v)) for lag in LAGS
-                                        if len(v := [r_["genie"]["rho_t"][lag] for r_ in g
-                                                     if lag in r_["genie"].get("rho_t", {})]) >= 3}),
+                    doppler_hz=doppler([(r_["genie"]["n_sym"], r_["genie"]["rho_t"]) for r_ in g if r_["genie"].get("rho_t")]),
                     delay_ms=_stat([r_["genie"].get("delay_ms") for r_ in g if r_["family"] in ("w", "w48")]),
                     cfo_hz=_stat([r_.get("cfo_hz") for r_ in rows]))
         path["channel"] = channel_class(path["doppler_hz"], path["delay_ms"])

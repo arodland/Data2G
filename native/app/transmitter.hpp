@@ -47,7 +47,9 @@ public:
     // Queued behind what is playing. `behind_s`: how far the engine's clock (its burst's first sample) is
     // behind real time now.
     // `burst` may still be building (streaming TX, #412): fed as its samples come ready.
-    void submit(std::shared_ptr<const arq::TxBuffer> burst, double behind_s = 0.0);
+    // Only its samples [from, to), if given (Engine::Out::tx_from).
+    void submit(std::shared_ptr<const arq::TxBuffer> burst, double behind_s = 0.0, std::size_t from = 0,
+                std::size_t to = static_cast<std::size_t>(-1));
     // ABORT, or the engine dying: what is playing stops (the FIFO is flushed, PTT drops) and what is queued is dropped.
     // (A card that stops pulling mid-burst, PlaybackFifo::STALL_S, ends that burst with no abort().)
     void abort();
@@ -71,6 +73,7 @@ private:
         std::shared_ptr<const arq::TxBuffer> audio;
         unsigned generation;  // an abort moves the generation on: older jobs are dropped, a playing one stops
         std::chrono::steady_clock::time_point engine_t;  // real time of the burst's first sample by the engine's clock
+        std::size_t from, to;  // the part to play
     };
 
     audio::PlaybackFifo& play_;
