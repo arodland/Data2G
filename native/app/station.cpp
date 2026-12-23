@@ -410,6 +410,7 @@ bool Station::update(const Args& b) {
         e.set_ptt_delay(b.ptt_on_delay_ms / 1000.0);
         e.set_tx_prebuffer(b.tx_prebuffer_ms / 1000.0);
         e.set_noise_rule(b.noise_rule);
+        e.channel_estimator = b.channel_estimator;
         e.cw_id = b.cw_id;
         e.cw_wpm = b.cw_wpm;
         modem::set_tx_path(b.tx_path);  // process-wide, read at each burst's modulation

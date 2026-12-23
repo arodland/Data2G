@@ -220,6 +220,7 @@ release notes.
 | **ID** | Automatic identification: an **ID frame** (Data2G) or a **CW ID** (Morse). | beacon, ident |
 | **front** | The tone sequence ahead of a burst. Needs a glossary entry before more settings use it. | preamble (that's part of the front), sync |
 | **gear shifter** | What chooses the mode for each burst. | rate adaptation, the model, the AI |
+| **channel estimator** | What works out how the path changed each carrier of a burst. Its choices are **Off**, **Lite** and **Full**. | equalizer, neural mode, the AI |
 
 ### The station and its parts
 

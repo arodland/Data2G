@@ -113,6 +113,7 @@ private:
     QCheckBox* tx_const_env_;
     QSlider* noise_rule_;  // the noise rule's weight x 100 (NOISE_RULE_STEPS)
     QSlider* effort_;      // decoder effort, the LDPC iteration cap / 5 (EFFORT_MIN-EFFORT_MAX steps)
+    QComboBox* estimator_;  // the channel estimator: off, lite, full (its item data)
     QComboBox* cw_id_;     // off, add, only (its item data)
     QSpinBox* cw_wpm_;
     QComboBox* tx_path_;  // mic, flat (its item data): modem::set_tx_path

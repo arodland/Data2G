@@ -246,6 +246,14 @@ void test_nods() {
                    "default on, --no-nods, the last wins");
 }
 
+void test_channel_estimator() {
+    check::current_step = "channel estimator";
+    check::equal(parse({}).channel_estimator, std::string("off"), "off by default");
+    for (const char* v : {"off", "lite", "full"})
+        check::is_true(!app::check(parse({"--channel-estimator", v})) && parse({"--channel-estimator", v}).channel_estimator == v, v);
+    check::is_true(app::check(parse({"--channel-estimator", "on"})).has_value(), "anything else is refused");
+}
+
 void test_drop_fronts() {
     check::current_step = "drop fronts";
     check::is_true(parse({}).drop_fronts && !parse({"--no-drop-fronts"}).drop_fronts &&
@@ -290,6 +298,7 @@ int main() {
     test_dd_budget();
     test_cw_id();
     test_nods();
+    test_channel_estimator();
     test_drop_fronts();
     test_tx_const_env();
     test_busy_sense();

@@ -226,6 +226,19 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     effort_row->addWidget(effort_label);
     decoding->addRow(tr("Decoder effort"), effort_row);
     decoding->addRow(QString(), hint("decoder_effort_hint", tr("How hard the decoder works on each burst. Lower it on a slow computer.")));
+    estimator_ = new QComboBox;
+    estimator_->setObjectName(QStringLiteral("channel_estimator"));
+    estimator_->addItem(tr("Off (default)"), QStringLiteral("off"));
+    estimator_->addItem(tr("Lite"), QStringLiteral("lite"));
+    estimator_->addItem(tr("Full"), QStringLiteral("full"));
+    estimator_->setCurrentIndex(std::max(0, estimator_->findData(qs(a.channel_estimator))));
+    estimator_->setToolTip(tr("A small neural network corrects the receiver's estimate of the path, burst by burst, so more of"
+                              " a burst decodes in fast fading, such as polar and near-vertical paths. On a Raspberry Pi 4, "
+                              "Lite adds about 0.25 s to a long burst's decode; Full takes seconds, too long to reply in time."
+                              " HF only."));
+    decoding->addRow(tr("Channel estimator"), estimator_);
+    decoding->addRow(QString(), hint("channel_estimator_hint", tr("Reads fast-fading HF signals better. Lite runs on a Raspberry Pi 4 or better; Full does a "
+                                                                  "little more and needs a desktop computer.")));
     cw_id_ = new QComboBox;
     cw_id_->setObjectName(QStringLiteral("cw_id"));
     cw_id_->addItem(tr("Off (ID frames only)"), QStringLiteral("off"));
@@ -850,6 +863,7 @@ void SettingsDialog::apply_to(app::Args& a) const {
     // left where it opened: the cap it came with (a command line's need not be on a step)
     const int effort_shown = std::clamp(static_cast<int>(std::lround(base_.decoder_effort / 5.0)), EFFORT_MIN / 5, EFFORT_MAX / 5);
     a.decoder_effort = effort_->value() == effort_shown ? base_.decoder_effort : 5 * effort_->value();
+    a.channel_estimator = estimator_->currentData().toString().toStdString();
     a.cw_id = cw_id_->currentData().toString().toStdString();
     a.tx_path = tx_path_->currentData().toString().toStdString();
     if (cw_wpm_->value() != static_cast<int>(std::lround(base_.cw_wpm))) a.cw_wpm = cw_wpm_->value();
