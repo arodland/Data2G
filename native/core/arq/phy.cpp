@@ -21,6 +21,7 @@
 #include "arq/probe.hpp"
 #include "equalizer/equalizer.hpp"
 #include "front/front.hpp"
+#include "neural/neural.hpp"
 
 namespace data2g::arq {
 
@@ -298,6 +299,15 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
 const Mode& Heard::mode() const { return mode_at(ofdm ? ofdm->spec->name : cpm->spec->name); }
 int Heard::n_cw() const { return ofdm ? ofdm->n_cw : static_cast<int>(cpm->soft.size()); }
 
+Heard refined(Heard h, std::span<const double> audio, std::string_view setting) {
+    if (!h.ofdm) return h;
+    if (auto r = neural::refine(*h.ofdm, audio, setting)) {
+        h.lmmse = std::move(h.ofdm);
+        h.ofdm = std::move(r);
+    }
+    return h;
+}
+
 std::shared_ptr<const SlotSoft> soft_bits(const Heard& r) {
     if (r.cpm) return std::make_shared<const SlotSoft>(r.cpm->soft);
     const auto soft = modem::burst_soft(*r.ofdm);
@@ -559,20 +569,32 @@ void ModemRx::for_reader() {
 std::optional<Bytes> ModemRx::decode_plain(int slot, const MaskId& mask) {
     if (auto r = reused(slot, mask_value(mask))) return *r;
     ++reads_run_;
-    return note(slot, mask_value(mask), plain_read(slot, mask));
+    auto got = plain_read(slot, mask);
+    if (!got)
+        if (auto* o = slot < n_cw_ ? without() : nullptr)
+            if ((got = o->plain_read(slot, mask))) rescued(slot, *got, 0, mask);
+    return note(slot, mask_value(mask), std::move(got));
 }
 
 std::optional<Bytes> ModemRx::decode_stored(int slot, const MaskId& mask, int rv, std::optional<SoftEntry>& stored) {
     if (auto r = reused(slot, mask_value(mask))) return *r;
     ++reads_run_;
-    return note(slot, mask_value(mask), stored_read(slot, mask, rv, stored));
+    auto before = r_.lmmse ? stored : std::nullopt;
+    auto got = stored_read(slot, mask, rv, stored);
+    if (!got)
+        if (auto* o = slot < n_cw_ ? without() : nullptr)
+            if ((got = o->stored_read(slot, mask, rv, before))) rescued(slot, *got, rv, mask);
+    return note(slot, mask_value(mask), std::move(got));
 }
 
 std::optional<Bytes> ModemRx::decode_known(int slot, const MaskId& mask, ByteView tmpl, ByteView tmask, bool pair) {
     const int at = pair ? slot + 1 : slot;  // a pair's codeword, where a blind pair read (RV 1's slot) finds it
     if (auto r = reused(at, mask_value(mask))) return *r;
     ++reads_run_;
-    return note(at, mask_value(mask), known_read(slot, mask, tmpl, tmask, pair));
+    auto got = known_read(slot, mask, tmpl, tmask, pair);
+    if (!got)
+        if (auto* o = without()) got = o->known_read(slot, mask, tmpl, tmask, pair);
+    return note(at, mask_value(mask), std::move(got));
 }
 
 ModemRx::ModemRx(Heard r, SoftStore* store, std::optional<double> dd_budget, std::shared_ptr<const SlotSoft> soft,
@@ -587,6 +609,27 @@ ModemRx::ModemRx(Heard r, SoftStore* store, std::optional<double> dd_budget, std
     n_ctl_slots_ = r_.cpm ? 1 + r_.cpm->dup : 0;
     data_spec_ = &data_code(md);
     ctl_spec_ = &ctl_code(md);
+}
+
+ModemRx* ModemRx::without() {
+    if (!r_.lmmse || late()) return nullptr;
+    if (!without_) {
+        Heard h;
+        h.ofdm = r_.lmmse;
+        std::optional<double> left;
+        if (dd_until_) left = std::max(0.0, *dd_until_ - clock_());
+        without_ = std::make_unique<ModemRx>(std::move(h), nullptr, left, nullptr, dd_, clock_);
+        for (const auto& l : learned_) without_->learn(l.slot, spec(l.slot), l.payload, l.rv, l.m);
+        learned_.clear();
+    }
+    return without_.get();
+}
+
+// A codeword read without the net: what DD and measure_data learn from it here too.
+void ModemRx::rescued(int slot, const Bytes& payload, int rv, const MaskId& mask) {
+    learn(slot, spec(slot), payload, rv, mask_value(mask));
+    tried_.insert(slot);
+    ok_.insert(slot);
 }
 
 const codes::Spec& ModemRx::spec(int slot) const { return slot < n_ctl_slots_ ? *ctl_spec_ : *data_spec_; }
@@ -741,6 +784,8 @@ std::vector<Bytes> ModemRx::raw(int slot) {
     // empty). A broadcast control is one codeword per slot (CPM: one, twice at most).
     if (out.empty() || s.polar)
         for (int off : offsets(s, n_ctl_slots_ ? 0 : slot)) add_payloads(s, pinned(slot, s, off), out);
+    if (out.empty())
+        if (auto* o = without()) return o->raw(slot);
     return unique(std::move(out));
 }
 
@@ -768,7 +813,9 @@ bool ModemRx::converged(int slot, bool pair) {
     const auto& s = spec(slot);
     if (s.polar) return false;
     const Raw& d = pair ? paired(slot, s, -1) : decoded(slot, s);
-    return std::any_of(d.usable.begin(), d.usable.end(), [](auto u) { return u != 0; });
+    if (std::any_of(d.usable.begin(), d.usable.end(), [](auto u) { return u != 0; })) return true;
+    auto* o = without();
+    return o && o->converged(slot, pair);
 }
 
 std::vector<Bytes> ModemRx::raw_pair(int slot) {
@@ -778,6 +825,8 @@ std::vector<Bytes> ModemRx::raw_pair(int slot) {
     add_payloads(s, paired(slot, s, -1), out);
     if (out.empty() || s.polar)
         for (int off : offsets(s, slot / 2)) add_payloads(s, paired(slot, s, off), out);
+    if (out.empty())
+        if (auto* o = without()) return o->raw_pair(slot);
     return unique(std::move(out));
 }
 
@@ -795,7 +844,8 @@ std::optional<Bytes> ModemRx::decode_pair(int slot, const MaskId& mask) {
             return got;
         }
     }
-    return std::nullopt;
+    auto* o = without();
+    return o ? o->decode_pair(slot, mask) : std::nullopt;
 }
 
 std::optional<Bytes> ModemRx::known_read(int slot, const MaskId& mask, ByteView tmpl, ByteView tmask, bool pair) {
@@ -1094,6 +1144,10 @@ void ModemRx::prepare(std::span<const DecodeRequest> reqs) {
 }
 
 void ModemRx::learn(int slot, const codes::Spec& s, const Bytes& payload, int rv, std::uint32_t m) {
+    if (without_)
+        without_->learn(slot, s, payload, rv, m);
+    else if (r_.lmmse)
+        learned_.push_back({slot, payload, rv, m});
     const bool is_ofdm = !n_ctl_slots_ && r_.ofdm;
     if (is_ofdm || dd(s)) {
         auto coded = codes::encode(s, payload, rv, m, slot);

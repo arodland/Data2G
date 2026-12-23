@@ -59,6 +59,7 @@ Binding: `bindings/bind_<x>.cpp`, registering `data2g_native.<x>`. Parity:
 | `waveform/{dsp,ofdm,sync}.py` | `waveform/` | `bind_waveform` (`waveform`) | `test_native_waveform` | `waveform` |
 | (numpy, scipy) | `dsp/` | `bind_dsp` (`dsp`) | `test_native_waveform` | |
 | `equalizer.py` | `equalizer/` | `bind_equalizer` | `test_native_equalizer` | `equalizer` |
+| `neural.py` | `neural/` | `bind_neural` | `test_native_neural` | none (the Python parity tests) |
 | `ldpc.py` | `ldpc/` | `bind_ldpc` | `test_native_ldpc` | `ldpc` |
 | `polar.py` | `polar/` | `bind_polar` | `test_native_polar` | `polar` |
 | `gfldpc.py` | `gfldpc/` | (through `bind_codes`) | `test_native_codes` | `gfldpc` |

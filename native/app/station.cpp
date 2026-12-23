@@ -600,6 +600,7 @@ void Station::start() {
         engine_->cw_id = a_.cw_id;
         engine_->cw_wpm = a_.cw_wpm;
         modem::set_tx_path(a_.tx_path);  // process-wide: every burst this station modulates
+        engine_->channel_estimator = a_.channel_estimator;
         engine_->hand_round = a_.hand_decoder;
         engine_->pending = a_.pending;
         engine_->set_nods(a_.nods);

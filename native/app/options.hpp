@@ -56,6 +56,7 @@ struct Args {
     std::string cw_id = "off";  // arq::Engine::cw_id: off, add, only
     std::string tx_path = "mic";  // modem::set_tx_path: the radio's TX audio path on FM (mic, flat)
     double cw_wpm = 20.0;
+    std::string channel_estimator = "off";  // arq::Engine::channel_estimator: off, lite, full
     std::string hand_decoder = "full";  // "full" or "cheap": net control's Hand round grids
     std::string pending = "all";  // arq::Engine::pending: off, fsk, ofdm, all
     bool nods = true;             // arq::Engine::set_nods: short keyed CPM replies (docs/arq.md §3b)

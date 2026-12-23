@@ -5,6 +5,8 @@
 //                   (--cold: scattered pilots' joint-estimate weights cleared before every run, after one warm-up run
 //                    that measures the submode's pilot calibration: a session's burst, whose noise ratio rarely
 //                    repeats the last one's)
+//   data2g-bench-rx --channel-estimator lite BURST.d2gb ...  (the neural estimate as a session runs it; its time in
+//                                                    "neural": #543)
 //   data2g-bench-rx --listen SECONDS [--cpm-only]   (the streaming Receiver on noise, per 20 ms feed)
 //   data2g-bench-rx --listen S --engine             (... listening as the ARQ engine does: its accept list and
 //                                                    CPM grids; FM's, its own bands and no CPM)
@@ -139,16 +141,17 @@ Burst load(const char* path) {
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 struct Run {
-    double receive = 0, soft = 0, prepare = 0, decode = 0, mer = 0;
+    double receive = 0, neural = 0, soft = 0, prepare = 0, decode = 0, mer = 0;
     double acq = 0, refine = 0;  // CPM: the lock search on the head (live, during the burst), refine (in receive)
     double plock = 0, primed = 0;  // --primed: prime_lock on the window, PRIME_TRIES decode_known
     bool genie = false, plocked = false, pok = false;
     bool lost = false;  // no burst received (its header not read, or read as another length): 0 decoded
     int ok = 0, refines = 0;
-    double total() const { return receive + soft + prepare + decode + mer; }
+    double total() const { return receive + neural + soft + prepare + decode + mer; }
 };
 
 bool primed_on = false;
+std::string estimator = "off";  // --channel-estimator (arq::refined)
 // --t-turn S: DD's budget as in a session (arq::Engine::dd_budget): no further than S past the burst's end, less
 // the default PTT delay (EngineConfig::ptt_delay_s), Receiver::MARGIN (the decode starts that far past the end)
 // and the receive and soft bits already spent
@@ -256,6 +259,12 @@ Run run(const Burst& b, std::optional<double> dd_budget) {
         return out;
     }
     double t;
+    if (estimator != "off" && h.ofdm) {
+        t = now();
+        h = arq::refined(std::move(h), b.audio, estimator);
+        out.neural = now() - t;
+        if (!h.lmmse) std::fprintf(stderr, "%s: the nets don't cover this burst\n", b.name.c_str()), std::exit(1);
+    }
     t = now();
     auto soft = arq::soft_bits(h);
     out.soft = now() - t;
@@ -263,7 +272,7 @@ Run run(const Burst& b, std::optional<double> dd_budget) {
     if (t_turn_s && dd_budget)
         dd_budget = std::max(0.0, std::min(*dd_budget, *t_turn_s - arq::EngineConfig{}.ptt_delay_s -
                                                            static_cast<double>(receiver::Receiver::MARGIN) / config::FS -
-                                                           out.receive - out.soft));
+                                                           out.receive - out.neural - out.soft));
     arq::ModemRx rx(h, &store, dd_budget, soft);
     std::vector<arq::DecodeRequest> reqs;
     const bool dup = h.cpm && b.n_ctl == 2;
@@ -458,6 +467,7 @@ StreamRun run_stream(const Burst& b, bool early, std::optional<double> dd_budget
                  "  --threads     the decode pool's size (default 4)\n"
                  "  --reps        runs per burst, the fastest reported (default 3)\n"
                  "  --dd-budget   seconds of DD per burst (default 1; 0: none; inf: no limit)\n"
+                 "  --channel-estimator {off,lite,full}  the neural estimate, timed first on each line\n"
                  "  --cold        scattered pilots' weights cleared before every run (one warm-up run first)\n");
     std::exit(code);
 }
@@ -731,6 +741,7 @@ int main(int argc, char** argv) {
         else if (a == "--bands" && more) listen_bands = argv[++i];
         else if (a == "--expect" && more) expect = std::atoi(argv[++i]);
         else if (a == "--primed") primed_on = true;
+        else if (a == "--channel-estimator" && more) estimator = argv[++i];
         else if (a == "--cwid") cw = true;
         else if (a == "--stream") stream = true;
         else if (a == "--t-turn" && more) t_turn_s = std::atof(argv[++i]);
@@ -806,6 +817,7 @@ int main(int argc, char** argv) {
             const Run r = run(b, dd_budget);
             if (k == 0 || r.total() < best.total()) best = r;
         }
+        if (estimator != "off") std::printf("%s %.1f ms, ", estimator.c_str(), 1e3 * best.neural);
         std::printf("%-44s %2d/%-2zu %7.1f %7.1f %8.1f %6.1f %8.1f %8.1f %6.2f %8.1f %4d %7.1f %7.1f%s%s%s%s\n",
                     b.name.c_str(), best.ok, b.payloads.size(), 1e3 * best.acq, 1e3 * best.refine,
                     1e3 * best.receive, 1e3 * best.soft, 1e3 * best.prepare, 1e3 * best.decode, 1e3 * best.mer,

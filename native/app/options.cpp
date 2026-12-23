@@ -23,6 +23,7 @@
 #include "arq/modes.hpp"
 #include "host/host.hpp"
 #include "kisslink/kisslink.hpp"
+#include "neural/neural.hpp"
 #include "util/pool.hpp"
 
 namespace data2g::app {
@@ -47,7 +48,8 @@ const char* USAGE =
     "                   [--nods | --no-nods] [--drop-fronts | --no-drop-fronts]\n"
     "                   [--tx-const-env | --no-tx-const-env]\n"
     "                   [--dd-budget S] [--decoder-effort N] [--cw-id {off,add,only}] [--cw-wpm WPM]\n"
-    "                   [--hand-decoder {full,cheap}] [--tx-path {mic,flat}]\n"
+    "                   [--channel-estimator {off,lite,full}] [--hand-decoder {full,cheap}]\n"
+    "                   [--tx-path {mic,flat}]\n"
     "                   [--rig | --no-rig] [--list-rigs] [--rig-model N] [--rig-device DEVICE] [--rig-baud BAUD]\n"
     "                   [--rig-data-bits {default,7,8}] [--rig-stop-bits {default,1,2}]\n"
     "                   [--rig-parity {default,none,odd,even}] [--rig-handshake {default,none,xonxoff,hardware}]\n"
@@ -151,6 +153,11 @@ const char* HELP =
     "  --decoder-effort N    the LDPC decoder's iteration cap (data2g-gui offers 15-40). More decodes a little\n"
     "                        further into a fade (about 0.1 dB from 20 to 25) and spends longer on a burst\n"
     "                        that fails. Lower it on a slow machine (default 25)\n"
+    "  --channel-estimator {off,lite,full}\n"
+    "                        HF OFDM bursts: correct the channel estimate with a neural net, mostly for fast\n"
+    "                        fading (polar and near-vertical paths). lite: the small net, the one for a\n"
+    "                        Raspberry Pi 4 or better; full: the large one, for a desktop (seconds a burst\n"
+    "                        on a Pi, too slow to reply in time) (default off)\n"
     "  --hand-decoder {full,cheap}\n"
     "                        net control's Hand round. cheap: one fewer candidate, a T/4 search step and no\n"
     "                        CFO refinement: under half the CPU of a 40-channel round (0.37 s to 0.16 s on a\n"
@@ -291,6 +298,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--cw-id", [&](auto&, auto& v) { a.cw_id = v; }},
         {"--tx-path", [&](auto&, auto& v) { a.tx_path = v; }},
         {"--cw-wpm", [&](auto& o, auto& v) { a.cw_wpm = d_(o, v); }},
+        {"--channel-estimator", [&](auto&, auto& v) { a.channel_estimator = v; }},
         {"--hand-decoder", [&](auto&, auto& v) { a.hand_decoder = v; }},
         // "robust" names what "fsk" always meant: the robust connect mode (n10 OFDM on FM)
         {"--pending", [&](auto&, auto& v) { a.pending = v == "robust" ? std::string("fsk") : v; }},
@@ -498,6 +506,8 @@ std::optional<std::string> check(const Args& a) {
         return "--cw-id: invalid choice: '" + a.cw_id + "' (choose from off, add, only)";
     if (a.pending != "off" && a.pending != "fsk" && a.pending != "ofdm" && a.pending != "all")
         return "--pending: invalid choice: '" + a.pending + "' (choose from off, fsk, robust, ofdm, all)";
+    if (!neural::valid(a.channel_estimator))
+        return "--channel-estimator: invalid choice: '" + a.channel_estimator + "' (choose from off, lite, full)";
     if (a.hand_decoder != "full" && a.hand_decoder != "cheap")
         return "--hand-decoder: invalid choice: '" + a.hand_decoder + "' (choose from full, cheap)";
     if (!(a.cw_wpm >= 15 && a.cw_wpm <= 40)) return "--cw-wpm: 15-40";

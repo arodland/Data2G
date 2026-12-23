@@ -97,9 +97,14 @@ std::vector<double> tone_scale(std::vector<double> x);
 struct Heard {
     std::shared_ptr<const modem::Received> ofdm;
     std::shared_ptr<const cpm::Received> cpm;  // reads spec, dup, soft, E
+    std::shared_ptr<const modem::Received> lmmse{};  // `ofdm` with a neural estimate (refined()): the burst without it
     const Mode& mode() const;
     int n_cw() const;
 };
+
+// A whole burst with the neural channel estimate (neural.refine), `audio` what its receive() was given; `h` itself if
+// setting is "off" or the nets don't cover it.
+Heard refined(Heard h, std::span<const double> audio, std::string_view setting);
 
 // Per-slot soft bits in mapping order (phy.soft_bits): computed once per
 // burst, shared by everyone who decodes it (KISS, then ARQ).
@@ -158,6 +163,10 @@ struct DecodePass {
     std::vector<double> post;  // DD: the coded bits' a-posteriori LLRs, mapping order
 };
 
+//
+// After refined() (Heard::lmmse) it is phy.NeuralRx: a codeword the net's soft bits don't decode is tried again as the
+// burst reads without the net, DD included. The CRC decides, so the net can't lose a codeword, only the time of a
+// second try; none once DD's time is up (dd_budget). A codeword that fails both ways keeps the net's soft bits for its resend.
 class ModemRx : public RxBurst, public PlainRx {
 public:
     // store: this station's soft bits across bursts (nullptr: decode() with
@@ -178,7 +187,7 @@ public:
 
     // How the decodes so far went, for the log: channel re-estimates made (DD passes) and whether the DD
     // budget ran out.
-    int dd_refines() const { return refines_; }
+    int dd_refines() const { return refines_ + (without_ ? without_->refines_ : 0); }
     bool dd_spent() const { return late(); }
     // Slots decoded so far (under any mask), and slots tried that never did, for a burst log.
     int n_decoded() const { return static_cast<int>(ok_.size()); }
@@ -245,6 +254,17 @@ private:
         std::shared_ptr<const cpm::Posts> posts;
         bool refined() const { return est || posts; }
     };
+
+    std::unique_ptr<ModemRx> without_;  // the burst without the net, made at the first failure
+    struct Learned {
+        int slot;
+        Bytes payload;
+        int rv;
+        std::uint32_t m;
+    };
+    std::vector<Learned> learned_;  // learn()'s calls until then
+    ModemRx* without();  // nullptr: no neural estimate, or no time left
+    void rescued(int slot, const Bytes& payload, int rv, const MaskId& mask);
 
     std::optional<Bytes> plain_read(int slot, const MaskId& mask);
     // A slot advance() decoded, read keyed at RV 0: that decode under mask m, CRC-checked (nullopt: decode it).

@@ -35,10 +35,12 @@ def substitutions(native):
         is the C++ object's."""
         __doc__ = py_rx.__doc__
 
+        python = py_rx
+
         def __new__(cls, r, store, dd_budget=None):
             if (not own(r["spec"]) or not all(substituted(getattr(codes, f)) for f in watched)
                     or ("sc" in r and not sc_same())):
-                return py_rx(r, store, dd_budget)
+                return cls.python(r, store, dd_budget)
             return super().__new__(cls)
 
         def __init__(self, r, store, dd_budget=None):
@@ -79,6 +81,10 @@ def substitutions(native):
         def measure_data(self, measured):
             return self._n.measure_data(measured)
 
+    class NeuralRx(ModemRx):  # C++'s ModemRx does both: r's "lmmse" says which
+        __doc__ = PHY.NeuralRx.__doc__
+        python = PHY.NeuralRx
+
     def tx_audio(burst, tx_path=None, level=None):
         # tx_path None: Python's station setting (modem.TX_PATH), as the modulate substitution reads it
         return (P.tx_audio(burst, tx_path or modem.TX_PATH, level) if burst.submode in modes.MODES
@@ -111,6 +117,7 @@ def substitutions(native):
         (PHY, "measure"): measure,
         (PHY, "data_mer"): lambda r, coded_bits, measured: P.data_mer(r, coded_bits, measured) if own(r["spec"]) else py_data_mer(r, coded_bits, measured),
         (PHY, "ModemRx"): ModemRx,
+        (PHY, "NeuralRx"): NeuralRx,
         (kisslink, "parse_ax25"): parse_ax25,
         (kisslink, "station_hash"): K.station_hash,
         (kisslink, "cobs"): lambda frame: K.cobs(bytes(frame)),

@@ -485,6 +485,31 @@ def predictor_cpp() -> str:
 FILES["predictor.cpp"] = predictor_cpp
 
 
+def neural_cpp() -> str:
+    """The neural channel estimator's weights (codes_data/neural_{lite,full}.npz), half floats as stored."""
+    out = [HEADER.format(src="data2g/codes_data/neural_{lite,full}.npz"),
+           '#include "tables/neural.hpp"\n\n', "namespace data2g::tables {\nnamespace {\n\n"]
+    for net in ("lite", "full"):
+        with np.load(config.data_path(f"neural_{net}.npz")) as d:
+            ws = {k: d[k] for k in sorted(d.files)}
+        at, rows = 0, []
+        for k, v in ws.items():
+            assert v.dtype == np.float16 and v.ndim in (1, 4), k
+            rows.append(f"    {{{cxx(k)}, {{{', '.join(map(str, (1,) * (4 - v.ndim) + v.shape))}}}, {at}}}")
+            at += v.size
+        flat = np.concatenate([v.ravel() for v in ws.values()] + [np.zeros(-at % 4, np.float16)]).astype("<f2")
+        words = flat.view("<u8")
+        out.append(f"constexpr NeuralTensor {net}_tensors[] = {{\n" + ",\n".join(rows) + "};\n"
+                   f"constexpr std::uint64_t {net}_halves[] = {{\n"
+                   + ",\n".join(", ".join(f"0x{w:x}u" for w in words[i:i + 6]) for i in range(0, len(words), 6)) + "};\n\n")
+    out.append("}  // namespace\n\nconst NeuralNet NEURAL_LITE = {lite_tensors, lite_halves};\n"
+               "const NeuralNet NEURAL_FULL = {full_tensors, full_halves};\n\n}  // namespace data2g::tables\n")
+    return "".join(out)
+
+
+FILES["neural.cpp"] = neural_cpp
+
+
 def mode_peaks_cpp() -> str:
     """Each mode's burst peak-to-average by bandwidth cap (arq.phy.peak_db),
     apart from predictor.cpp because it depends on the sample rate (a profile

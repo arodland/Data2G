@@ -372,6 +372,7 @@ public:
     double id_interval_s = ID_INTERVAL_S;
     std::string cw_id = "off";  // "off", "add", "only" (CW_PLAN_S)
     double cw_wpm = cwid::WPM;
+    std::string channel_estimator = "off";  // neural::SETTINGS: "lite" or "full", a net corrects HF OFDM bursts' estimate
     std::string hand_round = "full";  // "cheap": --hand-decoder cheap's grids (hand::ROUND_CHEAP)
     std::string pending = "all";  // "off", "fsk", "ofdm", "all" (PENDING_SLACK_S)
     // Nods (docs/arq.md §3b) from the next session (one in progress keeps what it told its peer).

@@ -1696,7 +1696,8 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
         inc = std::move(inc_->rx);
     inc_.reset();
     if (ev.rx) {
-        r = heard_of(std::move(*ev.rx));
+        r = refined(heard_of(std::move(*ev.rx)), ev.audio, channel_estimator);
+        if (r->lmmse) timing.mark("neural estimate");
         meas = measure(*r);
         if (!inc) soft = soft_bits(*r);  // advance() makes the slots' still undecoded as asked
     }

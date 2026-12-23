@@ -35,6 +35,7 @@ void bind_kisslink(py::module_&);
 void bind_engine(py::module_&);
 void bind_host(py::module_&);
 void bind_hand(py::module_&);
+void bind_neural(py::module_&);
 void bind_sounding(py::module_&);
 void bind_front(py::module_&);
 }
@@ -43,7 +44,7 @@ PYBIND11_MODULE(data2g_native, m) {
     // Bumped when the module's Python-facing signatures change, so
     // tests/native_subs (its ABI) refuses a stale build instead of failing
     // confusingly.
-    m.attr("__abi__") = 17;
+    m.attr("__abi__") = 18;
     // The radio service it was built for (cmake -DDATA2G_PROFILE): tests/native_subs
     // refuses a build of another profile than DATA2G_PROFILE.
     m.attr("__profile__") = std::string(data2g::config::PROFILE);
@@ -69,6 +70,7 @@ PYBIND11_MODULE(data2g_native, m) {
     data2g::bind::bind_engine(m);
     data2g::bind::bind_host(m);
     data2g::bind::bind_hand(m);
+    data2g::bind::bind_neural(m);
     data2g::bind::bind_sounding(m);
     data2g::bind::bind_front(m);
     m.def("set_threads", &data2g::pool::set_threads, pybind11::arg("n"), "Shared pool size, caller included; < 1: default.");
