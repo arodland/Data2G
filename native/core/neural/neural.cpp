@@ -201,7 +201,6 @@ Grid& map(Grid& x, const F& f) {
     return x;
 }
 Grid relu(Grid x) { return std::move(map(x, [](float v) { return v > 0.0f ? v : 0.0f; })); }
-Grid gelu(Grid x) { return std::move(map(x, [](float v) { return 0.5f * v * (1.0f + std::erf(v * 0.70710678118654752f)); })); }
 
 void add(Grid& x, const Grid& y) {
     for (size_t i = 0; i < x.v.size(); ++i) x.v[i] += y.v[i];
@@ -232,10 +231,10 @@ Grid norm(Grid x, const Layer& l) {  // neural._norm
 Grid net_full(const Grid& f, const Net& w) {
     Grid x = conv(f, at(w, "inp"));
     for (int i = 0;; ++i) {
-        const std::string b = "blocks." + std::to_string(i) + ".";
-        if (!w.contains(b + "c1")) break;
-        Grid y = conv(gelu(norm(x, at(w, b + "n1"))), at(w, b + "c1"));
-        add(x, conv(gelu(norm(std::move(y), at(w, b + "n2"))), at(w, b + "c2")));
+        const std::string n = std::to_string(i);
+        if (!w.contains("a." + n)) break;
+        Grid y = conv(relu(norm(x, at(w, "n." + std::to_string(2 * i)))), at(w, "a." + n));
+        add(x, conv(relu(norm(std::move(y), at(w, "n." + std::to_string(2 * i + 1)))), at(w, "b." + n)));
     }
     return conv(x, at(w, "out"));
 }
@@ -405,7 +404,7 @@ std::pair<Mat<cd>, Mat<double>> estimate(const modem::Received& r, std::span<con
     const bool lite = setting == "lite";
     if (!lite && setting != "full") throw std::invalid_argument("channel estimator '" + std::string(setting) + "'");
     const Cells g = grids(r, audio);
-    const auto [f, s] = features(g, r.est.n0, lite ? constellation::find(r.spec->constellation) : nullptr);
+    const auto [f, s] = features(g, r.est.n0, constellation::find(r.spec->constellation));
     const Grid o = lite ? net_lite(f, net_of(setting)) : net_full(f, net_of(setting));
     Mat<cd> h(r.est.h.rows, r.est.h.cols);
     Mat<double> mse(h.rows, h.cols);

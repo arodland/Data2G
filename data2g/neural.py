@@ -4,10 +4,11 @@ demapper and the gear shifter stay as they are: refine() replaces est["h"] and e
 
     off   the LMMSE's estimate alone
     lite  48 channels x 6 blocks on 2 x 2 cells, 287k weights: 0.2 s for a 12 s burst on a CM4 (native kernel, 2 threads)
-    full  64 channels x 10 blocks, 748k weights: for desktops (2 s there)
+    full  64 channels x 10 blocks with group norms over the burst, 748k weights: for desktops (4 s on a CM4)
 
-Both were trained on simulated bursts (Watterson 0-12 Hz, two to four paths, interference, AGC, receiver filters) with
-the true bits as the target, lite with full's estimate as well. docs/neural-estimator-plan.md has the measurements.
+Both take the soft-decision inputs too (soft_features) and were trained on simulated bursts (Watterson 0-12 Hz, two to
+four paths, late echoes, interference, AGC, receiver filters) with the true bits as the target, guided at first by an
+earlier full net's estimate. docs/neural-estimator-plan.md has the measurements.
 
 Grids are natural order: (symbols on air, carriers), the burst's closing pilot last. Layers are (rows, carriers,
 channels), weights (rows, carriers, in, out).
@@ -127,21 +128,14 @@ def _norm(x: np.ndarray, w: dict, name: str) -> np.ndarray:
     return z.reshape(x.shape) * w[name + ".weight"] + w[name + ".bias"]
 
 
-def _gelu(x: np.ndarray) -> np.ndarray:
-    from scipy.special import erf
-
-    return 0.5 * x * (1 + erf(x / np.float32(np.sqrt(2))))
-
-
 def _relu(x: np.ndarray) -> np.ndarray:
     return np.maximum(x, 0)
 
 
 def net_full(f: np.ndarray, w: dict) -> np.ndarray:
     x = _conv(f, w, "inp")
-    for i in range(sum(k.endswith("c1.bias") for k in w)):
-        b = f"blocks.{i}."
-        x = x + _conv(_gelu(_norm(_conv(_gelu(_norm(x, w, b + "n1")), w, b + "c1"), w, b + "n2")), w, b + "c2")
+    for i in range(sum(k.startswith("a.") and k.endswith(".bias") for k in w)):
+        x = x + _conv(_relu(_norm(_conv(_relu(_norm(x, w, f"n.{2 * i}")), w, f"a.{i}"), w, f"n.{2 * i + 1}")), w, f"b.{i}")
     return _conv(x, w, "out")
 
 
@@ -174,8 +168,7 @@ def estimate(r: modem.Received, audio: np.ndarray, setting: str) -> tuple[np.nda
     """The net's (h, mse) for a burst, as est["h"] and est["mse"]."""
     est, g = r["est"], grids(r, audio)
     f, s = features(g, float(est["n0"]))
-    if setting == "lite":
-        f = np.concatenate([f, soft_features(g, s, constellation.load(r["spec"].constellation))], -1)
+    f = np.concatenate([f, soft_features(g, s, constellation.load(r["spec"].constellation))], -1)
     o = (net_lite if setting == "lite" else net_full)(f, weights(setting))
     h = _sending_order(g["h"] + (o[..., 0] + 1j * o[..., 1]) / s, r).astype(np.complex128)
     var = np.maximum((g["var"] + g["mse"]) * np.exp(np.clip(o[..., 2], -LOG_VAR, LOG_VAR)), 1e-9 / s**2)
