@@ -9,6 +9,8 @@
 //   data2g-bench-rx --listen S --engine             (... listening as the ARQ engine does: its accept list and
 //                                                    CPM grids; FM's, its own bands and no CPM)
 //   data2g-bench-rx --shifter N                     (GearShifter::recommend on random observations)
+//   data2g-bench-rx --listen S --band-search        (... the OFDM bands searched without a front too: a session with a
+//                                                    CAP_NOFRONT peer)
 //   data2g-bench-rx --listen S --qrm DB             (... with a 1500 Hz carrier at DB in 2500 Hz, 10 s on and 10 s off:
 //                                                    another station's signal holding --sense's gate open)
 //   data2g-bench-rx --listen S --expect             (... an expected slot 1 s ahead every 8 s, all CPM grids: #135)
@@ -18,7 +20,8 @@
 //   data2g-bench-rx --nod N                         (nod::detect over a reply slot, N runs per case: the CPU a
 //                                                    station spends listening for a nod after each of its bursts)
 //   data2g-bench-rx --headers N                     (the floor head's and the 200 Hz head's reads, N runs each:
-//                                                    what a front hit costs, #508)
+//                                                    what a front hit costs, #508; and modem::read_header per sync
+//                                                    band, DATA2G_HEADER_WIENER's cost)
 //   data2g-bench-rx --stream [--no-early] BURST.d2gb ...  (OFDM: the streaming Receiver in 20 ms feeds, decoded as
 //                                                    arq::Engine does, decoding while the burst arrives unless
 //                                                    --no-early: the end-of-burst latency)
@@ -58,6 +61,7 @@
 #include "arq/nod.hpp"
 #include "receiver/receiver.hpp"
 #include "modem/modem.hpp"
+#include "waveform/dsp.hpp"
 #include "receiver/receiver.hpp"
 #include "util/pool.hpp"
 #include "arq/engine.hpp"
@@ -459,6 +463,7 @@ StreamRun run_stream(const Burst& b, bool early, std::optional<double> dd_budget
 }
 
 // The streaming Receiver on Gaussian noise, 20 ms feeds: CPU per feed (the listening load per audio feed).
+bool band_search = false;  // --band-search: Receiver::band_search, the OFDM bands searched without a front
 bool engine_rx = false;  // --engine: arq::receive_accept() and arq::all_grids(), not every band and grid
 bool sense_on = false;   // --sense: rx.sense = true (data2g_on_air)
 bool cwsense_on = BENCH_CWID;  // --no-cwsense: #134's tree without its detector (#135's listening load alone)
@@ -479,6 +484,7 @@ void listen(double seconds, bool cpm_only, int expect) {
             names.push_back(m.name);
     receiver::Receiver rx(cpm_only ? modem::Accept{} : engine_rx ? arq::receive_accept() : listen_bands.empty() ? modem::Accept::of() : modem::Accept::of(names), grids);
     rx.sense = sense_on;
+    rx.band_search = band_search;
 #if BENCH_CWID
     cwid::CwSense cw;
 #endif
@@ -528,7 +534,7 @@ void listen(double seconds, bool cpm_only, int expect) {
     if (qrm_db) std::printf("  qrm: a 1500 Hz carrier at %+.0f dB, %.0f s on / %.0f s off\n", *qrm_db, QRM_PERIOD_S, QRM_PERIOD_S);
     std::printf("listen %s%s%s%d: %.0f us per 20 ms feed (%.2f%% of a core), p50 %.0f p99 %.0f p99.9 %.0f max %.0f us over "
                 "%zu feeds, %d windows\n",
-                cpm_only ? "cpm only" : engine_rx ? "engine bands" : listen_bands.empty() ? "all bands" : listen_bands.c_str(), cwsense_on ? " +cwsense" : "", expect ? " +expect " : "", expect,
+                cpm_only ? "cpm only" : engine_rx ? "engine bands" : listen_bands.empty() ? "all bands" : listen_bands.c_str(), cwsense_on ? " +cwsense" : band_search ? " +band search" : "", expect ? " +expect " : "", expect,
                 1e6 * sum / ts.size(), 100 * sum / (ts.size() * 0.02), q(0.5), q(0.99), q(0.999), 1e6 * ts.back(),
                 ts.size(), windows);
 }
@@ -679,6 +685,22 @@ void header_bench(int n) {
     };
     run("floor", [&] { return front::read_floor_head(x, 0, std::nullopt, 0.0); });
     run("200 Hz", [&] { return front::read_narrow_head(x, 0, 0.0); });
+    // an OFDM header's read (and its copies' places) at a given start, off noise; the baseband made outside the clock
+    x.resize(static_cast<std::size_t>(3 * config::FS));
+    for (const auto band : modem::SYNC_BANDS) {
+        for (auto& v : x) v = noise(rng);
+        const auto z = waveform::to_baseband(x);
+        std::vector<double> ms;
+        for (int k = 0; k < n; ++k) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto hd = modem::read_header(z, 1000 + 7 * (k % 200), band);
+            ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            if (hd.p0 < 0) std::printf("?");  // (read kept)
+        }
+        std::sort(ms.begin(), ms.end());
+        std::printf("ofdm header %-4s p50 %.3f ms max %.3f ms over %d reads (wiener %s)\n", std::string(band).c_str(),
+                    ms[ms.size() / 2], ms.back(), n, modem::header_wiener() ? "on" : "off");
+    }
 }
 
 int main(int argc, char** argv) {
@@ -702,6 +724,7 @@ int main(int argc, char** argv) {
         else if (a == "--reps" && more) reps = std::max(1, std::atoi(argv[++i]));
         else if (a == "--listen" && more) listen_s = std::atof(argv[++i]);
         else if (a == "--engine") engine_rx = true;
+        else if (a == "--band-search") band_search = true;
         else if (a == "--sense") sense_on = true;
         else if (a == "--qrm" && more) qrm_db = std::atof(argv[++i]);
         else if (a == "--cpm-only") cpm_only = true;

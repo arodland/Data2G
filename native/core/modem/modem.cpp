@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 
 #include <limits>
 #include <memory>
@@ -19,6 +21,7 @@
 #include "dsp/dsp.hpp"
 #include "front/front.hpp"
 #include "modem/scattered.hpp"
+#include "util/linalg.hpp"
 #include "util/simd.hpp"
 #include "waveform/dsp.hpp"
 #include "waveform/ofdm.hpp"
@@ -993,6 +996,70 @@ std::optional<std::vector<double>> copy_llr(std::span<const cd> z, int64_t p, st
     return out;
 }
 
+namespace {
+
+std::atomic<bool>& header_wiener_flag() {
+    static std::atomic<bool> on = [] {
+        const char* v = std::getenv("DATA2G_HEADER_WIENER");
+        return v != nullptr ? std::string_view(v) == "1" : PROFILE == "hf";
+    }();
+    return on;
+}
+
+// modem._header_wiener: the channel at sample times t_out from pilot observations `obs` (rows at t_obs).
+Mat<cd> header_wiener_channel(std::span<const double> t_obs, const Mat<cd>& obs, std::span<const double> t_out,
+                              std::span<const double> bb, double n0_fallback) {
+    const auto sm = equalizer::freq_smooth(obs, {HB, HB + NCP}, bb);
+    const size_t n = obs.rows, nc = obs.cols;
+    const double n0_s = std::min(sm.n0, n0_fallback) * sm.r / static_cast<double>(nc);
+    double pw = 0.0;
+    for (const cd& v : sm.hs.data) pw += std::norm(v);
+    const double p = std::max(pw / static_cast<double>(n * nc) - n0_s, 1e-12);
+    // K is real: [I | Re hs | Im hs] gives K^-1's diagonal (leave-one-out) and K^-1 hs (the filter) from one solve
+    const size_t w = n + 2 * nc;
+    std::array<std::vector<double>, HEADER_SPREADS.size()> sol;
+    std::array<double, HEADER_SPREADS.size()> err{};
+    std::vector<double> a(n * n);
+    for (size_t i = 0; i < HEADER_SPREADS.size(); ++i) {
+        auto& b = sol[i];
+        b.assign(n * w, 0.0);
+        for (size_t r = 0; r < n; ++r) {
+            for (size_t c = 0; c < n; ++c)
+                a[r * n + c] = p * equalizer::doppler_corr((t_obs[r] - t_obs[c]) / FS, HEADER_SPREADS[i]) + (r == c ? n0_s : 0.0);
+            b[r * w + r] = 1.0;
+            for (size_t k = 0; k < nc; ++k) {
+                b[r * w + n + k] = sm.hs[r][k].real();
+                b[r * w + n + nc + k] = sm.hs[r][k].imag();
+            }
+        }
+        linalg::lu_solve(a.data(), static_cast<int>(n), b.data(), static_cast<int>(w));
+        for (size_t r = 0; r < n; ++r) {
+            double s = 0.0;
+            for (size_t k = n; k < w; ++k) s += b[r * w + k] * b[r * w + k];
+            err[i] += s / (b[r * w + r] * b[r * w + r]);
+        }
+        err[i] /= static_cast<double>(n * nc);
+    }
+    const double emin = *std::min_element(err.begin(), err.end());
+    const double lim = emin + equalizer::LOO_TOL * std::max(emin - n0_s, 0.0);
+    size_t best = 0;
+    for (size_t i = 0; i < err.size(); ++i)
+        if (err[i] <= lim) best = i;  // HEADER_SPREADS ascends: the widest within tolerance
+    const auto& b = sol[best];
+    Mat<cd> out(t_out.size(), nc);
+    for (size_t d = 0; d < t_out.size(); ++d)
+        for (size_t r = 0; r < n; ++r) {
+            const double g = p * equalizer::doppler_corr((t_out[d] - t_obs[r]) / FS, HEADER_SPREADS[best]);
+            for (size_t k = 0; k < nc; ++k) out[d][k] += g * cd(b[r * w + n + k], b[r * w + n + nc + k]);
+        }
+    return out;
+}
+
+}  // namespace
+
+bool header_wiener() { return header_wiener_flag().load(std::memory_order_relaxed); }
+void set_header_wiener(bool on) { header_wiener_flag().store(on, std::memory_order_relaxed); }
+
 HeaderRead read_header(std::span<const cd> z, int64_t start, std::string_view band, const Accept* accept) {
     const auto& b = waveform::band(band);
     const size_t nc = static_cast<size_t>(b.nc());
@@ -1048,6 +1115,21 @@ HeaderRead read_header(std::span<const cd> z, int64_t start, std::string_view ba
         std::copy(out.y_all[data_rows[d]], out.y_all[data_rows[d]] + nc, out.y[d]);
         const auto h = lerp(h_p.row(j), h_p.row(j + 1), a);
         std::copy(h.begin(), h.end(), hs[d]);
+    }
+    if (header_wiener()) {
+        // every repeat, then t_p's pilots past its first (the repeats' mean)
+        std::vector<double> t_obs, t_out;
+        Mat<cd> obs(static_cast<size_t>(R) + t_p.size() - 1, nc);
+        for (int r = 0; r < R; ++r) {
+            t_obs.push_back(static_cast<double>(start + PREAMBLE_CP + static_cast<int64_t>(r) * M) + M / 2.0);
+            std::copy(h_reps[static_cast<size_t>(r)], h_reps[static_cast<size_t>(r)] + nc, obs[static_cast<size_t>(r)]);
+        }
+        for (size_t i = 1; i < t_p.size(); ++i) {
+            std::copy(hp_rows[i].begin(), hp_rows[i].end(), obs[t_obs.size()]);
+            t_obs.push_back(t_p[i]);
+        }
+        for (const size_t i : data_rows) t_out.push_back(t_sym[i]);
+        hs = header_wiener_channel(t_obs, obs, t_out, bb_of(band), equalizer::preamble_noise(h_reps));
     }
     const auto soft = qpsk_llr(out.y, hs);
     const double floor = floor_of(band, accept);
