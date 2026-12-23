@@ -20,6 +20,7 @@
 
 #include "app/station.hpp"
 #include "app/transmitter.hpp"
+#include "arq/sounding.hpp"
 #include "arq/tx_buffer.hpp"
 #include "audio/fifo.hpp"
 #include "check.hpp"
@@ -189,6 +190,68 @@ void volume() {
     check::is_true(std::abs(p2 - p0 + 6) < 0.5, "TXPOWER -6 puts the peak 6 dB down");
 }
 
+// A sounding unkeyed between bursts: PTT really drops in the gaps, and the sound still comes out where the sequence
+// has it.
+void sounding_unkeyed() {
+    if constexpr (config::PROFILE != "hf") return;
+    check::current_step = "a sounding, unkeyed between bursts";
+    QTemporaryDir dir;
+    const std::string in = dir.filePath(QStringLiteral("in.f32")).toStdString();
+    const std::string out = dir.filePath(QStringLiteral("out.f32")).toStdString();
+    std::ofstream(in, std::ios::binary).close();
+    app::Args a{};
+    a.mycall = "N0TX";
+    a.audio_io = "pipe:" + in + "," + out;
+    a.rig = false;
+    a.command_port = free_port_triple();
+    a.kiss_port = a.command_port + 2;
+    app::Station st(a);
+    st.start();
+    app::Args slow = a;
+    slow.ptt_on_delay_ms = 800;
+    check::is_true(st.update(slow), "a PTT delay change is live");
+    st.start_sounding("wide", 1, true);
+    check::is_true(st.sounding().refused.find("too long") != std::string::npos, "refused when the PTT delays fill the gap");
+    st.update(a);
+    st.start_sounding("wide", 1, true);
+    for (int i = 0; i < 4; ++i) {  // the ID and three bursts
+        check::is_true(wait_for([&] { return st.ptt(); }, 20000), "keyed");
+        QElapsedTimer off;
+        check::is_true(wait_for([&] { return !st.ptt(); }, 20000), "unkeyed");
+        off.start();
+        check::is_true(st.sounding().sending, "still the same sounding");
+        if (i < 3) {
+            check::is_true(wait_for([&] { return st.ptt(); }, 20000), "keyed again");
+            check::is_true(off.elapsed() > 250, "after a real pause: " + std::to_string(off.elapsed()) + " ms");
+        }
+    }
+    st.cancel_sounding();
+    check::is_true(wait_for([&] { return !st.sounding().sending; }, 5000), "cancelled in a gap");
+    wait_for([] { return false; }, 1500);
+    check::is_true(!st.ptt(), "and nothing keys after it");
+    st.stop();
+
+    // the sounds' starts in the output against the sequence's: the same spacing, to a few ms of the pipe's own clock
+    const auto x = read_floats(out);
+    std::vector<std::size_t> starts;
+    std::size_t quiet = config::FS;
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        if (std::abs(x[i]) <= 1e-4f) {
+            ++quiet;
+            continue;
+        }
+        if (quiet > 6 * config::FS / 10) starts.push_back(i);  // longer than a CW word gap (0.42 s at 20 wpm)
+        quiet = 0;
+    }
+    const auto want = arq::sounding::sounds("N0TX", "wide", 1);
+    check::is_true(starts.size() >= 4, "the ID and three bursts heard");
+    for (std::size_t i = 1; i < std::min<std::size_t>(starts.size(), 4); ++i) {
+        const double err = (static_cast<double>(starts[i] - starts[0]) - static_cast<double>(want[i].first - want[0].first)) / config::FS;
+        std::printf("  burst %zu: %+.3f s off the sequence\n", i, err);
+        check::is_true(std::abs(err) < 0.3, "in its place");
+    }
+}
+
 // The sound card goes away mid-burst (unplugged, its driver reset) and the engine, clocked by the same card, can't
 // abort: PTT must drop all the same, not stay up for good; and the bursts after it must not wedge either.
 void card_stops() {
@@ -223,6 +286,7 @@ int main(int argc, char** argv) {
     run(false);
     run(true);
     volume();
+    sounding_unkeyed();
     card_stops();
     return check::report("test_station_tx");
 }

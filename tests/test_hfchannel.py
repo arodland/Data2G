@@ -80,3 +80,18 @@ def _derotate(y, cfo):
     """ContinuousChannel's CFO undone."""
     z = signal.hilbert(y) * np.exp(-2j * np.pi * cfo * np.arange(len(y)) / FS)
     return np.real(z)
+
+
+@pytest.mark.parametrize("preset", ["mpg", "mpd"])
+def test_fading_window_makes_the_fade_independent_of_length(preset):
+    """With window_s, a longer signal gets the same taps at the same times, so a
+    seeded study stays paired when a burst grows; without it the fade is redrawn."""
+    x = np.random.default_rng(5).normal(size=3 * FS)  # unit power
+    longer = np.concatenate([x, np.zeros(FS // 3)])
+    mid = slice(FS // 2, -FS // 2)  # the analytic signal (an FFT over the whole input) differs near the ends
+
+    def rms_diff(**k):
+        return np.sqrt(np.mean((fading(longer, preset, seed=7, **k)[: len(x)] - fading(x, preset, seed=7, **k))[mid] ** 2))
+
+    assert rms_diff(window_s=8.0) < 0.01  # measured 0.0015 (mpg)
+    assert rms_diff() > 0.3  # measured 0.60 (mpg): redrawn

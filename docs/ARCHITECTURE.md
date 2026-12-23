@@ -249,7 +249,8 @@ tests are marked `slow` and skipped unless asked for (`-m slow`).
   limit a ham transmitter actually has.
 - **SNR**: always referred to 2500 Hz of noise (`config.SNR_REF_BW_HZ`).
 - **10% point**: the SNR where a mode's smallest ARQ burst fails 10% of the
-  time; what the ladder is ranked by.
+  time; what the ladder is ranked by. The SNR is the payload's: an OFDM
+  burst's universal front is left out, as `snr_est` leaves it out.
 - **ISS / IRS**: information sending / receiving station (VARA's terms).
 - **Gear shifter**: the rate shifter (`arq/policy.py`). Older docstrings
   and scripts label its development steps: phase A, measurement and decode
