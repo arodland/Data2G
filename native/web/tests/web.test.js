@@ -121,13 +121,30 @@ test("settings come in the guidelines' three parts, with visible help", async ()
   assert.deepEqual(parts, ["Station", "Radio", "Computer"]);
   const legends = await page.locator("#part-computer ~ .groups legend").allTextContents();
   assert.deepEqual(legends, ["Decoding", "Main window", "Ports", "Recording"]);
-  for (const id of ["decoder_effort", "tx_path", "noise_rule", "nods", "drop_fronts", "tx_prebuffer_ms", "announce"]) {
+  for (const id of ["decoder_effort", "channel_estimator", "tx_path", "noise_rule", "nods", "drop_fronts", "tx_prebuffer_ms", "announce"]) {
     const hint = await page.getAttribute(`#${id}`, "aria-describedby");
     assert.ok(hint && (await text(page, hint)).length > 10, `${id} has visible help`);
     assert.ok(await page.isVisible(`#${hint}`), `${id}'s help shows`);
   }
   assert.deepEqual(page.errors, []);
   await page.close();
+});
+
+test("the channel estimator saves without a restart", async () => {
+  const page = await open();
+  await page.click("#tab-btn-settings");
+  await page.waitForFunction(() => document.getElementById("mycall").value !== "");  // loaded
+  assert.equal(await page.inputValue("#channel_estimator"), "off");
+  await page.selectOption("#channel_estimator", "lite");
+  assert.equal(await page.textContent("#save"), "Save", "not Save and restart");
+  await page.click("#save");
+  await page.waitForFunction(() => document.getElementById("save").disabled);
+  await page.close();
+  const again = await open();
+  await again.click("#tab-btn-settings");
+  await again.waitForFunction(() => document.getElementById("channel_estimator").value === "lite");
+  assert.deepEqual(again.errors, []);
+  await again.close();
 });
 
 test("the tabs work from the keyboard", async () => {

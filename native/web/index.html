@@ -269,6 +269,10 @@ input[type=range] { flex: 1; min-width: 120px; }
       <div class="check"><input type="checkbox" id="decode_worker" data-kind="bool"><label for="decode_worker" title="Keeps preamble search and BUSY running during a burst's decode">Decode on a worker thread</label></div>
       <div class="row"><label for="decoder_effort">Decoder effort</label><span class="inline"><input type="range" id="decoder_effort" aria-describedby="decoder_effort-hint" data-kind="num" min="15" max="40" step="5" title="The LDPC decoder's iteration cap. More decodes a little further into a fade and spends longer on a burst that fails; lower it on a slow machine."><span id="decoder_effort-v"></span></span></div>
       <div class="hint" id="decoder_effort-hint">How hard the decoder works on each burst. Lower it on a slow computer.</div>
+      <div class="row"><label for="channel_estimator">Channel estimator</label>
+        <select id="channel_estimator" aria-describedby="channel_estimator-hint" data-kind="str" title="A small neural network corrects the receiver's estimate of the path, burst by burst, so more of a burst decodes in fast fading, such as polar and near-vertical paths. On a Raspberry Pi 4, Lite adds about 0.25 s to a long burst's decode; Full takes seconds, too long to reply in time. HF only.">
+          <option value="off">Off (default)</option><option value="lite">Lite (Raspberry Pi 4 or better)</option><option value="full">Full (desktop computers)</option></select></div>
+      <div class="hint" id="channel_estimator-hint">Helps when HF signals fade fast.</div>
     </fieldset>
 
     <fieldset><legend>Main window</legend>

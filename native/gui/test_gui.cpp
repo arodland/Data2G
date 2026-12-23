@@ -150,6 +150,7 @@ app::Args persisted() {
     a.tx_const_env = true;
     a.noise_rule = 0.5;
     a.decoder_effort = 35;
+    a.channel_estimator = "lite";
     return a;
 }
 
@@ -266,7 +267,7 @@ void test_settings_mnemonics() {
     for (int i = 0; i < tabs->count(); ++i) check_mnemonics(tabs->widget(i), tab_keys, "tab " + tabs->tabText(i).toStdString());
 
     // settings a label can't explain carry visible help, not only a tooltip
-    for (const char* name : {"decoder_effort_hint", "tx_path_hint", "noise_rule_hint", "nods_hint", "drop_fronts_hint", "tx_prebuffer_hint"}) {
+    for (const char* name : {"decoder_effort_hint", "channel_estimator_hint", "tx_path_hint", "noise_rule_hint", "nods_hint", "drop_fronts_hint", "tx_prebuffer_hint"}) {
         const auto* h = d.findChild<QLabel*>(QLatin1String(name));
         check::is_true(h && !h->text().isEmpty(), std::string(name) + ": visible help");
     }
@@ -331,6 +332,24 @@ void test_decoder_effort() {
     }
 }
 
+void test_channel_estimator() {
+    check::current_step = "channel estimator";
+    app::Args a, e;
+    {
+        gui::SettingsDialog d(a, {}, {});
+        auto* box = d.findChild<QComboBox*>(QStringLiteral("channel_estimator"));
+        check::is_true(box && box->count() == 3 && box->currentText() == QStringLiteral("Off (default)"), "three choices, off by default");
+        box->setCurrentIndex(box->findData(QStringLiteral("lite")));
+        d.apply_to(e);
+        check::equal(e.channel_estimator, std::string("lite"), "lite applied");
+        check::is_true(!app::check(e), "and a value the modem takes");
+    }
+    a.channel_estimator = "full";
+    gui::SettingsDialog d(a, {}, {});
+    d.apply_to(e);
+    check::equal(e.channel_estimator, std::string("full"), "kept when untouched");
+}
+
 // LIVE_SETTINGS change without a restart; anything else restarts, and the dialog says so while the station runs.
 void test_restart_warning() {
     check::current_step = "restart warning";
@@ -340,6 +359,7 @@ void test_restart_warning() {
     b.output_volume = -3.0;
     b.noise_rule = 0.5;
     b.decoder_effort = 30;
+    b.channel_estimator = "full";
     b.cw_id = "add";
     b.busy_sense = false;
     b.nods = false;
@@ -1171,6 +1191,7 @@ int main(int argc, char** argv) {
     test_announcements();
     test_colors();
     test_decoder_effort();
+    test_channel_estimator();
     test_settings_fit_small_screen();
     test_restart_warning();
     test_waterfall_tx();
