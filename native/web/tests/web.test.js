@@ -133,6 +133,9 @@ test("settings come in the guidelines' three parts, with visible help", async ()
 test("the tabs work from the keyboard", async () => {
   const page = await open();
   await page.focus("#tab-btn-monitor");
+  await page.waitForSelector("#tab-btn-sounding:not([hidden])");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await focused(page), "tab-btn-sounding");
   await page.keyboard.press("ArrowRight");
   assert.equal(await focused(page), "tab-btn-settings");
   assert.equal(await page.isVisible("#tab-settings"), true);
@@ -140,6 +143,33 @@ test("the tabs work from the keyboard", async () => {
   await page.keyboard.press("Home");
   assert.equal(await focused(page), "tab-btn-monitor");
   assert.equal(await page.isVisible("#tab-monitor"), true);
+  await page.close();
+});
+
+test("the Sounding tab says how long, sends and cancels", async () => {
+  const page = await open();
+  await page.click("#tab-btn-sounding");
+  const notes = new Set();
+  for (const set of ["narrow", "wide", "all"]) {
+    await page.selectOption("#sounding-bands", set);
+    await page.waitForFunction(() => /^\d+ min \d+ s$/.test(document.getElementById("sounding-duration").textContent), null, { timeout: 5000 });
+    notes.add(await text(page, "sounding-duration"));
+  }
+  assert.equal(notes.size, 3, "each its own duration");
+  assert.equal(await page.inputValue("#sounding-repeats"), "2");
+  await page.fill("#sounding-repeats", "3");
+  assert.match(await text(page, "sounding-duration"), /^14 min/);
+  await page.check("#sounding-unkey");
+  if (process.env.SOUNDING_SHOT) await page.screenshot({ path: process.env.SOUNDING_SHOT });
+  await page.click("#sounding-send");
+  await page.waitForFunction(() => /^Sending: 0:0\d of 14:/.test(document.getElementById("sounding-state").textContent), null, { timeout: 10000 });
+  assert.equal(await text(page, "sounding-send"), "Cancel");
+  assert.equal(await text(page, "ptt"), "TX: on");
+  await page.click("#sounding-send");
+  await page.waitForFunction(() => document.getElementById("sounding-state").textContent === "Not sending"
+                                   && document.getElementById("ptt").textContent === "TX: off", null, { timeout: 5000 });
+  assert.equal(await text(page, "sounding-send"), "Send");
+  assert.deepEqual(page.errors, []);
   await page.close();
 });
 
@@ -218,7 +248,7 @@ test("the page reflows at 320 px, and at 200% text", async () => {
     const page = await open({ viewport: { width, height: 800 } });
     // 200% text, as the browser's text size setting does to a page sized in rem
     if (big) await page.addStyleTag({ content: "html { font-size: 32px; }" });
-    for (const tab of ["monitor", "settings"]) {
+    for (const tab of ["monitor", "sounding", "settings"]) {
       await page.click(`#tab-btn-${tab}`);
       await page.waitForTimeout(200);
       const [scroll, client] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
@@ -248,5 +278,60 @@ test("unsaved settings survive a tab change, and aren't lost without a question"
   page.once("dialog", d => { leave = d.type(); d.dismiss(); });
   await page.reload({ timeout: 2000 }).catch(() => {});  // dismissed, so it never finishes
   assert.equal(leave, "beforeunload");
+  await page.close();
+});
+
+test("monitor: data sent again is labelled, and in a colour of its own", async () => {
+  const page = await open();
+  const got = await page.evaluate(() => {
+    const pre = document.getElementById("dumps");
+    pre.textContent = "";
+    addDumps([{ tx: true, parts: [{ text: "head\n", resent: false }, { text: "  s, resent, 1 B:\n    a\n", resent: true }, { text: "  s, 1 B:\n    b\n", resent: false }] },
+              { tx: false, parts: [{ text: "next\n", resent: false }] }]);
+    const colour = s => getComputedStyle([...pre.querySelectorAll("span span")].find(x => x.textContent.includes(s))).color;
+    return { text: pre.textContent, own: colour("head"), resent: colour("resent"), fresh: colour("s, 1 B"), heard: colour("next") };
+  });
+  assert.equal(got.text, "head\n  s, resent, 1 B:\n    a\n  s, 1 B:\n    b\nnext");
+  assert.equal(got.own, "rgb(240, 160, 64)");
+  assert.equal(got.fresh, got.own);
+  assert.equal(got.resent, "rgb(140, 140, 140)");
+  assert.notEqual(got.heard, got.resent);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("constellation: a faded symbol's dot is dimmer than a strong one's, and still shows", async () => {
+  const page = await open();
+  const [strong, faded] = await page.evaluate(() => {
+    plot = { mode: "test", tones: false, live: false, lost: false, points: [1, 1], symbols: [-0.5, -0.5, 0.5, -0.5], weights: [1, 0], failed: [], n_failed: 0, n_cw: 0 };
+    drawCons();
+    const w = cons.width, mid = w / 2, data = cx.getImageData(0, 0, w, w).data, max = [0, 0];
+    for (let y = Math.ceil(mid) + 4; y < w; y++)  // the greenest pixel in each lower quadrant, off the axes
+      for (let x = 0; x < w; x++)
+        if (Math.abs(x - mid) > 4) max[+(x > mid)] = Math.max(max[+(x > mid)], data[4 * (y * w + x) + 1]);
+    return max;
+  });
+  assert.ok(faded > 10 && strong > 2 * faded, `strong ${strong}, faded ${faded}`);
+  assert.deepEqual(page.errors, []);
+  await page.close();
+});
+
+test("constellation: a failed codeword's symbols are amber, and counted in words", async () => {
+  const page = await open();
+  const [failed, decoded] = await page.evaluate(() => {
+    plot = { mode: "test", tones: false, live: false, lost: false, points: [1, 1], symbols: [-0.5, -0.5, 0.5, -0.5], weights: [1, 1],
+             failed: [1, 0], n_failed: 2, n_cw: 6 };
+    drawCons();
+    const w = cons.width, mid = w / 2, data = cx.getImageData(0, 0, w, w).data, max = [-255, -255];
+    for (let y = Math.ceil(mid) + 4; y < w; y++)  // the most red over green in each lower quadrant, off the axes
+      for (let x = 0; x < w; x++) {
+        const i = 4 * (y * w + x);
+        if (Math.abs(x - mid) > 4) max[+(x > mid)] = Math.max(max[+(x > mid)], data[i] - data[i + 1]);
+      }
+    return max;
+  });
+  assert.ok(failed > 30 && decoded <= 0, `failed ${failed}, decoded ${decoded}`);
+  assert.match(await text(page, "cons-desc"), /4 of 6 codewords decoded/);
+  assert.deepEqual(page.errors, []);
   await page.close();
 });

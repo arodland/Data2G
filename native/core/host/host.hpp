@@ -120,7 +120,7 @@ private:
     bool accept_connect(const std::string& caller, const std::string& callee);
     std::string clean(std::optional<std::int64_t> upto);  // CLEANTXBUFFER [n] -> the reply
     void bitrate_line(std::string_view mode, const char* way);
-    void session_over();  // the session is ending: an unsettled limbo goes as SETTLED from split to UNKNOWN
+    void session_over();  // the session is ending: an unsettled limbo goes as SETTLED from split to UNKNOWN, unacked bytes as a held BUFFER
 
     bool bcast_ = false;  // the client has sent BCAST: broadcast statuses go to it
     bool hand_ = false;   // ... a HAND command: REF / HAND lines go to it
@@ -129,6 +129,7 @@ private:
     bool ptt_ = false, busy_ = false;
     std::optional<std::int64_t> buffer_ = 0;  // nullopt: answer the next step whatever it is
     double buffer_t_ = 0.0;                   // engine time of the last BUFFER line
+    bool held_ = false;  // a session ended with bytes unacked: BUFFER stays at that count until the next write or CONNECTED (#492)
     std::optional<std::string> mode_;
     double alive_ = 0.0;                      // engine time of the last IAMALIVE
 };

@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "arq/ping.hpp"
+#include "arq/sounding.hpp"
 #include "codes/codes.hpp"
 #include "front/front.hpp"
 #include "hand/hand.hpp"
@@ -521,6 +522,40 @@ void Engine::send_ping(const std::string& to, int cap) {
     extra_.push_back(ping_burst(to, std::nullopt));
 }
 
+bool Engine::sounding() const { return tx_ && tx_->burst->submode == sounding::NAME; }
+
+void Engine::send_sounding(const std::string& call, std::string_view set, int rounds, bool unkey) {
+    if (sounding()) return;
+    if (tx_ || hand_tx_) throw std::runtime_error("the modem is transmitting");
+    if (!idle()) throw std::runtime_error("a session is under way");
+    // what process() holds a CQ or a KISS burst for
+    const double t = now();
+    if (busy_now_ || channel_busy_now_ || id_pending_ || t < std::max({hold_, cw_until_, hand_hold_, call_hold_, peer_id_hold_}))
+        throw std::runtime_error("the frequency is in use");
+    auto audio = sounding::audio(call, set, rounds, static_cast<std::size_t>(ptt_delay_));
+    static const TxBurstPtr marker = std::make_shared<const TxBurst>(TxBurst{.submode = sounding::NAME});
+    const std::size_t len = audio->size();
+    log_write(LOG, INFO, format("TX sounding (%s x%d%s), %.0f s", std::string(set).c_str(), rounds, unkey ? ", unkeying between bursts" : "", static_cast<double>(len) / config::FS));
+    tx_ = Tx{marker, std::move(audio), 0};
+    if (unkey)  // the audio is the PTT delay late in the buffer: keyed where each sound was, silent until where it is
+        for (const auto& [first, last] : sounding::sounds(call, set, rounds))
+            tx_->keyed.emplace_back(first, last + static_cast<std::size_t>(ptt_delay_));
+    tx_kiss_ = true;  // nobody's session: no reply timer
+    cw_plan({marker}, {len - static_cast<std::size_t>(ptt_delay_)}, t);  // cut short, it is owed an ID as any burst is
+    if (rec_)
+        rec_->event("sounding_tx", {{"t", json_num(rec_->t(t))}, {"set", json_str(set)}, {"rounds", std::to_string(rounds)}, {"seconds", json_num(static_cast<double>(len) / config::FS)}});
+}
+
+void Engine::cancel_sounding() {
+    if (!sounding()) return;
+    log_write(LOG, INFO, "TX sounding: cancelled");
+    abort_pending_ = true;
+    tx_.reset();
+    tx_kiss_ = false;
+    transmitting_ = false;
+    request_reset();
+}
+
 // A ping (or, with report, a reply): its identity burst at the top modes' level, the probe behind it.
 TxBurstPtr Engine::ping_burst(const std::string& to, const std::optional<Bytes>& report) const {
     const int pb = session_->policy->payload_bytes(ping::PING_MODE);
@@ -930,6 +965,7 @@ Engine::Done Engine::process(Block& b) {
         if (fresh) hear(b.items, t);
         if (!probes_.empty()) probe_check(t);
         hand_collect(b.x);
+        call_window_check(n_ + k);
         const double hand_hold = std::max(hand_hold_, call_hold_);
         const bool cw = fresh && b.cw && !(hand_hold > 0.0 && t < hand_hold + HAND_CW_TAIL_S);  // Hands, not an ID
         if (cw) cw_hold(t);
@@ -1003,13 +1039,14 @@ Engine::Done Engine::process(Block& b) {
             HandTx ht = std::move(*hand_tx_);
             hand_tx_.reset();
             if (n_ <= ht.first + static_cast<std::int64_t>(hand::LATE_S * config::FS)) {
-                static const TxBurstPtr marker = std::make_shared<const TxBurst>(TxBurst{.submode = "hand"});
                 log_write(LOG, INFO, format("TX hand %d", ht.channel));
                 const std::size_t len = ht.audio.size();
-                tx_ = Tx{marker, std::make_shared<TxBuffer>(std::move(ht.audio)), 0};
+                tx_ = Tx{ht.burst, std::make_shared<TxBuffer>(std::move(ht.audio)), 0};
                 tx_kiss_ = true;  // nobody's session: no reply timer
-                cw_plan({marker}, {len - static_cast<std::size_t>(ptt_delay_)}, t);  // a Hand is covered by CW planning like any other transmission; start_tx's length convention: the PTT delay prefix apart
+                cw_plan({ht.burst}, {len - static_cast<std::size_t>(ptt_delay_)}, t);  // a Hand is covered by CW planning like any other transmission; start_tx's length convention: the PTT delay prefix apart
                 hand_event("HAND SENT " + std::to_string(ht.channel));
+                if (on_send_) on_send_(ht.burst);
+                call_window_.reset();  // answered: the others' Hands went unheard under mine
                 if (rec_)
                     rec_->event("hand_tx", {{"t", json_num(rec_->t(now()))}, {"channel", std::to_string(ht.channel)}, {"seconds", json_num(static_cast<double>(len) / config::FS)}});
             } else {
@@ -1020,8 +1057,15 @@ Engine::Done Engine::process(Block& b) {
     }
     if (tx_) {
         const TxBuffer& a = *tx_->audio;
-        if (tx_->pos == 0) d.out.tx_burst = tx_->audio;
         const auto n = std::min<std::size_t>(static_cast<std::size_t>(k), a.size() - tx_->pos);
+        if (tx_->keyed.empty()) {
+            if (tx_->pos == 0) d.out.tx_burst = tx_->audio;
+        } else if (tx_->keyed.front().first < tx_->pos + n) {  // from this block's start: the engine's clock is kept
+            d.out.tx_burst = tx_->audio;
+            d.out.tx_from = tx_->pos;
+            d.out.tx_to = tx_->keyed.front().second;
+            tx_->keyed.pop_front();
+        }
         if (a.ready() < tx_->pos + n) {  // the build fell behind the air: wait for it (the burst's own audio)
             ++tx_build_waits_;
             log_write(LOG, WARNING, format("tx build behind playback at %.2f s of %.2f s", static_cast<double>(tx_->pos) / config::FS,
@@ -1035,6 +1079,10 @@ Engine::Done Engine::process(Block& b) {
         if (tx_->pos >= a.size()) {
             const TxBurstPtr sent = tx_->burst;
             tx_.reset();
+            if (sent->submode == sounding::NAME) {  // it ended with a CW ID, for all before it too
+                cw_last_ = now();
+                cw_at_.reset();
+            }
             noise_.mark(now(), now() + static_cast<double>(n) / config::FS + receiver::NoiseProfile::RECOVER_S);
             auto acked = cfg_.kiss ? cfg_.kiss->on_sent(sent) : std::vector<std::pair<int, std::int64_t>>{};  // a broadcast burst's frames are acked
             acked.insert(acked.end(), test_acks.begin(), test_acks.end());
@@ -1302,7 +1350,8 @@ void Engine::hand_send(int ref, int tag, double d_s, int channel, std::uint64_t 
     std::vector<double> audio(static_cast<std::size_t>(ptt_delay_), 0.0);
     const auto x = tone_scale(hand::tx_audio(tag, payload, channel, it->second.cfo, form));
     audio.insert(audio.end(), x.begin(), x.end());
-    hand_tx_ = HandTx{first, std::move(audio), channel};
+    hand_tx_ = HandTx{first, std::move(audio), channel,
+                      std::make_shared<const TxBurst>(TxBurst{.submode = "hand", .hand = SentHand{channel, tag, payload, wide}})};
 }
 
 void Engine::hand_listen(double d_s, int tag, int ack, const std::vector<int>& channels, bool wide) {
@@ -1465,11 +1514,15 @@ void Engine::hand_collect(std::span<const double> x) {
 void Engine::hand_close() {
     HandListen done = std::move(*hand_listen_);
     hand_listen_.reset();
+    // a heard call's window as well: a bystander's (any tag, false Hands among them) leaves it to call_window_'s read
+    const bool same = call_window_ && done.lo < call_window_->hi && call_window_->lo < done.hi;
+    const bool show = on_hands_ && !(same && done.passive);
+    if (same && !done.passive) call_window_.reset();
     if (hand_thread_.joinable()) hand_thread_.join();  // the last round's: long done (a round is 10 s+)
     // off the session stage: ~0.4 s of CPU for 40 channels on a desktop, under half that
     // with ROUND_CHEAP. A decoder throw costs the round, not the station.
     const hand::Round round = hand_round == "cheap" ? hand::ROUND_CHEAP : hand::ROUND_FULL;  // fixed at the window's close
-    hand_thread_ = std::thread([this, w = std::move(done), round] {
+    hand_thread_ = std::thread([this, w = std::move(done), round, show] {
         std::vector<std::string> lines;
         const std::int64_t nominal = w.anchor + w.d - w.first;
         std::vector<int> channels;  // a slot that lies before the capture: no decode (a search past the head reads zeros)
@@ -1477,9 +1530,11 @@ void Engine::hand_close() {
                      [&](int c) { return nominal + hand::slot_offset(c) >= 0; });
         if (!channels.empty())
             try {
-                for (const auto& r : hand::decode_window(w.buf, w.tag, channels, nominal, round, *w.form))
+                auto hands = hand::decode_window(w.buf, w.tag, channels, nominal, round, *w.form);
+                for (const auto& r : hands)
                     lines.push_back(format("HAND %d %016llx %.1f %.0f", r.c, static_cast<unsigned long long>(r.payload), r.snr, r.dt_ms)
                                     + (w.tag < 0 ? " " + std::to_string(r.tag) : ""));
+                if (show) on_hands_({.tag = w.tag, .wide = w.form == &hand::WIDE, .hands = std::move(hands)});
             } catch (const std::exception& e) {
                 log_write(LOG, 40, format("hand decode failed: %s", e.what()));
                 lines.clear();
@@ -1489,6 +1544,27 @@ void Engine::hand_close() {
         lines.emplace_back("HAND END");
         for (auto& l : lines) hand_event(std::move(l));
     });
+}
+
+CallWindow::CallWindow(handcall::Call c, std::int64_t end) : call(std::move(c)) {
+    lo = end + static_cast<std::int64_t>(std::nearbyint(call.delay_s * config::FS)) - hand::SEARCH_SAMPLES;
+    hi = lo + hand::WINDOW_SAMPLES;
+}
+
+HandRound CallWindow::round(std::vector<double> audio, hand::Round grid) const {
+    return {.tag = call.tag, .wide = call.wide, .audio = std::move(audio), .channels = call.channels,
+            .nominal = hand::SEARCH_SAMPLES, .grid = grid};
+}
+
+void Engine::call_window_check(std::int64_t end) {
+    if (!call_window_ || end < call_window_->hi) return;
+    const CallWindow w = *std::exchange(call_window_, std::nullopt);
+    const auto H = static_cast<std::int64_t>(hist_.size());
+    if (!on_hands_ || end - w.lo > H) return;  // (a transmission of mine ran on: it is gone from the ring)
+    std::vector<double> x;
+    x.reserve(static_cast<std::size_t>(w.hi - w.lo));
+    for (std::int64_t i = w.lo; i < w.hi; ++i) x.push_back(hist_[static_cast<std::size_t>(i % H)]);
+    on_hands_(w.round(std::move(x), hand_round == "cheap" ? hand::ROUND_CHEAP : hand::ROUND_FULL));
 }
 
 // Where the peer may nod after my burst that ended at sample `end` (engine.py _watch_nods): its reply in the
@@ -1748,6 +1824,7 @@ void Engine::hear_call(const receiver::BurstEvent& ev, double t) {
         rec_->event("hand_call", {{"t", json_num(rec_->t(t))}, {"cfo", json_num(ev.header.cfo())}, {"score", json_num(ev.header.score())},
                                   {"snr", json_num(snr)},
                                   {"payload", ev.call ? json_str(format("%016llx", static_cast<unsigned long long>(ev.call->payload))) : "null"}});
+    if (on_call_) on_call_({c, snr});
     if (!c) {
         log_write(LOG, INFO, format("RX hand call: header heard (score %.2f), burst lost", ev.header.score()));
         return;
@@ -1756,6 +1833,7 @@ void Engine::hear_call(const receiver::BurstEvent& ev, double t) {
                                  c->wide ? " WIDE" : "", c->delay_s));
     hand_event(format("CALL %d %s %d %.1f %d %d%s", ref, c->call.c_str(), c->tag, c->delay_s, c->channels, c->client,
                       c->wide ? " WIDE" : ""));
+    if (on_hands_) call_window_.emplace(*c, static_cast<std::int64_t>(std::nearbyint(call_span_.second * config::FS)));
     call_hold_ = std::max(call_hold_, call_span_.second + c->delay_s + hand::SEARCH_S + hand::LEN_S);
 }
 
@@ -1883,6 +1961,7 @@ void Engine::start_tx(const std::vector<TxBurstPtr>& bursts, double t, const TxB
         }
         if (b->submode == handcall::NAME) {  // as a CW ID
             add(tone_scale(handcall::tx_audio(b->call_payload, handcall::form(b->call_form).value(), b->cap)));
+            if (on_send_) on_send_(b);
             continue;
         }
         if (auto s = stream ? tx_stream(*b) : nullptr) {
