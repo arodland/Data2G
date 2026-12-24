@@ -23,6 +23,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
@@ -43,9 +44,11 @@
 #include <QTimer>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <random>
 
 #include "arq/engine.hpp"
@@ -59,6 +62,7 @@
 #include "settings_dialog.hpp"
 #include "app/settings.hpp"
 #include "app/station.hpp"
+#include "rig/controller.hpp"
 
 using namespace data2g;
 namespace check = data2g::check;
@@ -370,6 +374,81 @@ void test_restart_warning() {
     stopped.findChild<QSpinBox*>(QStringLiteral("kiss_port"))->setValue(9000);
     check::is_true(stopped.findChild<QLabel*>(QStringLiteral("restart_warning"))->isHidden(), "a stopped station: no warning");
 }
+
+#ifdef DATA2G_HAVE_RIG
+// #567: while the station holds the PTT port, Test PTT keys through it; Windows won't open a serial port twice. The
+// port here doesn't exist, so a test that opens it itself fails on any system.
+void test_ptt_while_running(const QTemporaryDir& dir) {
+    check::current_step = "Test PTT while running";
+    struct Fake final : rig::RigBackend {
+        std::shared_ptr<std::atomic<int>> keyed;
+        void open() override {}
+        void close() noexcept override {}
+        void set_ptt(bool on) override { *keyed += on; }
+        double frequency_hz() override { return 14.1e6; }
+        std::string description() const override { return "fake"; }
+    };
+    const std::string in = dir.filePath(QStringLiteral("ptt_in.f32")).toStdString();
+    const std::vector<float> quiet(60 * config::FS, 0.0f);
+    std::ofstream(in, std::ios::binary).write(reinterpret_cast<const char*>(quiet.data()),
+                                               static_cast<std::streamsize>(quiet.size() * sizeof(float)));
+    app::Args a;
+    a.mycall = "N0GUI";
+    a.audio_io = "pipe:" + in + "," + dir.filePath(QStringLiteral("ptt_out.f32")).toStdString();
+    a.rig_model = rig::MODEL_NONE;
+    a.rig_device.clear();
+    a.ptt_method = "rts";
+    a.ptt_device = "/nonexistent/data2g-ptt";
+    a.command_port = free_port_triple();
+    a.kiss_port = a.command_port + 2;
+    app::Station st(a);
+    const auto keyed = std::make_shared<std::atomic<int>>(0);
+    st.set_rig_factory([keyed](const rig::HamlibConfig&) {
+        auto f = std::make_unique<Fake>();
+        f->keyed = keyed;
+        return f;
+    });
+    st.start();
+    check::is_true(wait_for([&] { return st.rig_open(); }, 5000), "the station holds the rig");
+
+    // Clicks Test PTT and returns what the message box says.
+    const auto test = [](gui::SettingsDialog& d) {
+        QPushButton* button = nullptr;
+        for (auto* b : d.findChildren<QPushButton*>())
+            if (b->text().contains(QLatin1String("PTT"))) button = b;
+        check::is_true(button != nullptr, "Test PTT found");
+        QString said;
+        QTimer closer;
+        QObject::connect(&closer, &QTimer::timeout, [&said] {
+            if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                said = box->text();
+                box->accept();
+            }
+        });
+        closer.start(20);
+        if (button) button->click();
+        check::is_true(wait_for([&] { return !said.isEmpty(); }, 10000), "it answers");
+        return said.toStdString();
+    };
+    {
+        gui::SettingsDialog d(a, {}, {}, true);
+        d.set_station(&st);
+        check::equal(test(d), std::string("PTT keyed and released."), "the station's rig is keyed");
+        check::equal(keyed->load(), 1, "once");
+    }
+    {
+        app::Args b = a;
+        b.rig_dtr = "high";  // the same port, another setting: only a restart takes it
+        gui::SettingsDialog d(b, {}, {}, true);
+        d.set_station(&st);
+        const std::string said = test(d);
+        check::is_true(said.find("could not open") != std::string::npos && said.find("running modem") != std::string::npos,
+                       "changed settings: why the port is taken: " + said);
+        check::equal(keyed->load(), 1, "and the station's rig isn't keyed");
+    }
+    st.stop();
+}
+#endif
 
 void test_settings(const QTemporaryDir& dir) {
     check::current_step = "settings";
@@ -1175,6 +1254,9 @@ int main(int argc, char** argv) {
     test_restart_warning();
     test_waterfall_tx();
     test_sounding(dir);
+#ifdef DATA2G_HAVE_RIG
+    test_ptt_while_running(dir);
+#endif
     test_constellation_plot();
     test_burst_log_scroll(dir);
     test_window(dir);

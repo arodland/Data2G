@@ -241,7 +241,7 @@ Data2G uses the Hamlib library, which is built in, to control the radio. You don
 
 If another program already controls the radio, there are two ways to share it. Run `rigctld` (Hamlib's network daemon) and choose the rig **Hamlib NET rigctl** (model 2) in Data2G, with the device left empty for `localhost:4532`. This is the default rig on a fresh install. Or let the other program own the radio and set Data2G's PTT to VOX.
 
-The **Test CAT** button connects to the radio and reports its dial frequency. **Test PTT** keys the transmitter for half a second. Both act on the real radio at once, so have it on a dummy load or a clear frequency. If the modem is already running and using the same serial port, the test may report that the port is busy.
+The **Test CAT** button connects to the radio and reports its dial frequency. **Test PTT** keys the transmitter for half a second. Both act on the real radio at once, so have it on a dummy load or a clear frequency. While the modem is running with the settings shown, the tests use its connection to the radio. Test PTT is then refused during a transmission, a session or a sounding. If you have changed the rig settings but still use the same serial port, the test may report that the port is busy. Press **OK** to apply the new settings, then test again.
 
 ### CM108 interfaces on Linux
 

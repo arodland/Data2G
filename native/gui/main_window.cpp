@@ -638,6 +638,7 @@ void MainWindow::open_settings() {
         app::log_line(app::ERROR, e.what());
     }
     SettingsDialog d(station_->args(), inputs, outputs, station_->running(), this);
+    d.set_station(station_.get());
     d.set_announce(announce_level_);
     if (d.exec() != QDialog::Accepted) return;
     set_announce(d.announce());
