@@ -364,6 +364,7 @@ HeaderRead copy_header(std::span<const cd> z, const Lock& lock);
 struct DataEstimate : equalizer::Estimate {
     double clip_ratio = 0.0, gain = 1.0;
     std::string_view band;
+    Mat<cd> dar;  // (rows, nc) estimated received clip noise (arq/phy DAR, #566); empty when off
 };
 // config.clip_consts: gain by frame count, the default, the clip-noise ratio.
 struct ClipConsts {

@@ -8,6 +8,7 @@ sessions through the modem and hfchannel).
 Native: arq/phy.hpp.
 """
 
+from functools import lru_cache
 import logging
 import os
 import time
@@ -17,7 +18,7 @@ from functools import lru_cache
 import numpy as np
 
 from .. import codes, config, constellation, cpm, equalizer, modem
-from ..config import FM_FLAT_NOCLIP_BITS, FM_TX_PEAK, PROFILE, RS, SNR_REF_BW_HZ
+from ..config import FM_FLAT_NOCLIP_BITS, FM_TX_PEAK, FS, M, PROFILE, RS, SNR_REF_BW_HZ, SYMS_PER_FRAME
 from ..waveform import dsp, ofdm
 from . import predictor as P
 from .burst import COMPACT_CONNECT
@@ -30,6 +31,14 @@ log = logging.getLogger(__name__)
 # fails, its decoder's a-posteriori LLRs and every decoded codeword of the
 # burst become soft pilots (equalizer.refine), and it is decoded again, up
 # to DD_ITERS times.
+# DATA2G_DAR (default 0; 1 turns it on): single-pass baseband decision-aided
+# reconstruction (DAR, issue #566) inside OFDM DD. Synthesizes the TX clip
+# noise on the M=160 complex baseband grid from DD's soft symbols and subtracts
+# it from the received data cells; rolled back by ModemRx._undo on failure.
+DAR = os.environ.get("DATA2G_DAR", "0") == "1"
+DAR_MIN_BITS = 4  # 16-QAM and above (QPSK's operating SNR is far below its clip floor)
+DAR_RESIDUAL = 0.35  # fraction of clip_ratio variance kept after 1-pass bb1 DAR (~4.5 dB reduction)
+
 DD = os.environ.get("DATA2G_DD", "1") == "1"
 DD_ITERS = 2
 # CPM data slots (GF(M)): DD makes the metric coherent (cpm.dd_metric: a
@@ -380,6 +389,79 @@ def soft_bits(r: dict):
     return modem.burst_soft(r)
 
 
+@lru_cache(maxsize=None)
+def _dar_bb(band_name: str) -> tuple[np.ndarray, np.ndarray]:
+    """(M, nc) and (nc, M) complex baseband DFT matrices for DAR's bb1 proxy."""
+    b = ofdm.band(band_name)
+    ang = 2.0 * np.pi * np.outer(np.arange(M, dtype=np.float64), b.bb) / FS
+    mod_bb = np.exp(1j * ang)
+    return mod_bb, mod_bb.conj().T / M
+
+
+def _dar_clip_noise(r: modem.Received, x: np.ndarray, have_cells: np.ndarray,
+                    h_ref: np.ndarray, est: dict) -> np.ndarray:
+    """Single-pass complex baseband clip-noise estimate on `r`'s data cells
+    (issue #566). Missing cells (`~have_cells`) are filled from channel LLRs so
+    symbol peaks aren't under-estimated when multiple slots are undecoded."""
+    spec = r["spec"]
+    b = ofdm.band(spec.band)
+    pts = constellation.load(spec.constellation)
+    m = constellation.bits_per_symbol(pts)
+    x_dar = x.copy()
+    if not have_cells.all():
+        miss = ~have_cells
+        y = modem.data_symbols(r["raw"])
+        var = np.broadcast_to(modem.noise_var(h_ref, est) + est["mse"], h_ref.shape)
+        L = np.clip(constellation.llr(y[miss], h_ref[miss], var[miss], pts).reshape(-1, m), -30.0, 30.0)
+        labels = (np.arange(len(pts))[:, None] >> np.arange(m - 1, -1, -1)) & 1
+        lp = -np.logaddexp(0.0, L) @ labels.T - np.logaddexp(0.0, -L) @ (1 - labels).T
+        prob = np.exp(lp - lp.max(axis=1, keepdims=True))
+        prob /= prob.sum(axis=1, keepdims=True)
+        x_dar[miss] = prob @ pts
+
+    n_f = len(x_dar)
+    if "sc" in r:
+        kc = r["kc"]
+        frames = [f for f in range(n_f + (kc is not None)) if f != kc][:n_f]
+        X_full = np.empty((n_f, SYMS_PER_FRAME * b.nc), dtype=np.complex128)
+        df = x_dar.reshape(n_f, -1)
+        dc_list = []
+        for i, f in enumerate(frames):
+            P, PK, Dc = modem.sc_frame_cells(b.nc, f)
+            X_full[i, P] = b.pilot[PK]
+            X_full[i, Dc] = df[i]
+            dc_list.append(Dc)
+        X_full = X_full.reshape(-1, b.nc)
+    else:
+        X_full = x_dar.reshape(-1, b.nc)
+        dc_list = []
+
+    mod_bb, demod_bb = _dar_bb(spec.band)
+    xt = X_full @ mod_bb.T
+    rms = float(np.sqrt(np.mean(np.abs(xt) ** 2)))
+    if rms <= 1e-12:
+        return np.zeros_like(x_dar)
+    thresh = rms * (10.0 ** (spec.headroom / 20.0))
+    active = np.max(np.abs(xt), axis=1) > thresh
+    if not np.any(active):
+        return np.zeros_like(x_dar)
+
+    Y_full = X_full.copy()
+    xa = xt[active]
+    scale = np.minimum(1.0, thresh / np.maximum(np.abs(xa), 1e-12))
+    Y_full[active] = (xa * scale) @ demod_bb.T
+    alpha = float(np.vdot(X_full, Y_full).real / max(np.vdot(X_full, X_full).real, 1e-30))
+    C_full = Y_full - alpha * X_full
+
+    if dc_list:
+        C6 = C_full.reshape(n_f, SYMS_PER_FRAME * b.nc)
+        C_data = np.empty((n_f, x_dar.shape[1] * b.nc), dtype=np.complex128)
+        for i, Dc in enumerate(dc_list):
+            C_data[i] = C6[i, Dc]
+        return C_data.reshape(x_dar.shape)
+    return C_full.reshape(x_dar.shape)
+
+
 def _dd_estimate(r: modem.Received, post: dict) -> modem.DataEstimate:
     """r["est"] re-made by equalizer.refine with soft symbols as pilots:
     `post` {slot: a-posteriori LLRs of its coded bits, mapping order}
@@ -418,6 +500,12 @@ def _dd_estimate(r: modem.Received, post: dict) -> modem.DataEstimate:
     out = dict(est)
     out["h"] = g * h.reshape(shape)
     out["mse"] = g**2 * mse.reshape(shape)
+    if DAR and spec.bits_per_cu >= DAR_MIN_BITS and est.get("clip_ratio", 0.0) > 0:
+        have_cells = codes.spread(have, m, codes.spread_group(spec), codes.spread_cells(spec))[::m][:n_in]
+        have_cells = have_cells.reshape(shape).astype(bool)
+        c_hat = _dar_clip_noise(r, x, have_cells, out["h"], out)
+        out["dar"] = out["h"] * c_hat
+        out["clip_ratio"] = est["clip_ratio"] * DAR_RESIDUAL
     return out
 
 

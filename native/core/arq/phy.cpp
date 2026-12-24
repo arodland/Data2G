@@ -15,6 +15,7 @@
 #include "util/pool.hpp"
 #include "cpm/cpm.hpp"
 #include "dsp/dsp.hpp"
+#include "dsp/fft.hpp"
 #include "waveform/dsp.hpp"
 #include "generated/config.hpp"
 #include "arq/nod.hpp"
@@ -136,6 +137,14 @@ bool pin_est_default() {
     static const bool on = [] {
         const char* v = std::getenv("DATA2G_PIN_EST");
         return !v || std::strcmp(v, "1") == 0;
+    }();
+    return on;
+}
+
+bool dar_default() {
+    static const bool on = [] {
+        const char* v = std::getenv("DATA2G_DAR");
+        return v && std::strcmp(v, "1") == 0;
     }();
     return on;
 }
@@ -1203,10 +1212,14 @@ ModemRx::Est ModemRx::dd_estimate() const {
     SymCache& cache = sym_cache_;
     if (cache.valid.size() != n_sym) {
         cache.L.assign(n_sym * static_cast<std::size_t>(m), 0.0);
+        cache.x.assign(n_sym, 0.0);
         cache.z.assign(n_sym, 0.0);
         cache.w.assign(n_sym, 0.0);
         cache.valid.assign(n_sym, 0);
     }
+    const bool want_dar = dar_default() && spec.bits_per_cu >= 4 && est.clip_ratio > 0.0;
+    std::vector<cd> x_soft(want_dar ? n_sym : 0, 0.0);
+    std::vector<std::uint8_t> have_cell(want_dar ? n_sym : 0, 0);
     // Per-symbol soft pilots: independent across j, parallelized in chunks.
     // Converged codewords (all |L| >= 30) take an O(m) hard-bit fast path;
     // soft symbols use factorized bit probabilities (m exp calls instead of M).
@@ -1220,15 +1233,18 @@ ModemRx::Est ModemRx::dd_estimate() const {
         for (std::size_t j = j0; j < j1; ++j) {
             // no posterior for this symbol's codeword: no soft pilot (z, w stay 0), whatever the math says
             if (!K[j * m]) continue;
+            if (want_dar) have_cell[j] = 1;
             const std::size_t row = j / nc, c = j % nc;
             double* cL = &cache.L[j * static_cast<std::size_t>(m)];
             if (cache.valid[j] && std::equal(cL, cL + m, &L[j * m])) {
+                if (want_dar) x_soft[j] = cache.x[j];
                 z[row][c] = cache.z[j];
                 w[row][c] = cache.w[j];
                 continue;
             }
             std::copy(&L[j * m], &L[j * m] + m, cL);
             cache.valid[j] = 1;
+            cache.x[j] = 0.0;
             cache.z[j] = 0.0;
             cache.w[j] = 0.0;
             bool all_hard = true;
@@ -1271,6 +1287,8 @@ ModemRx::Est ModemRx::dd_estimate() const {
                 }
                 v = std::max(e2 - std::norm(x), 0.0);
             }
+            cache.x[j] = x;
+            if (want_dar) x_soft[j] = x;
             if (!(std::abs(x) > 1e-3)) continue;
             cache.z[j] = modem::data_row(R.raw, row)[c] / (g * x);
             // modem::noise_var's with |h|^2 at its expectation g^2 p, plus the soft symbol's own variance
@@ -1293,6 +1311,173 @@ ModemRx::Est ModemRx::dd_estimate() const {
     for (std::size_t i = 0; i < h.data.size(); ++i) {
         out->h.data[i] = g * h.data[i];
         out->mse.data[i] = g * g * mse.data[i];
+    }
+    if (want_dar) {
+        // Fill any undecoded cells from channel LLRs so symbol peaks aren't under-estimated.
+        std::vector<std::size_t> miss;
+        for (std::size_t j = 0; j < n_sym; ++j)
+            if (!have_cell[j]) miss.push_back(j);
+        if (!miss.empty()) {
+            std::vector<cd> ym(miss.size()), hm(miss.size());
+            std::vector<double> vm(miss.size());
+            for (std::size_t i = 0; i < miss.size(); ++i) {
+                const std::size_t j = miss[i], row = j / nc, c = j % nc;
+                ym[i] = modem::data_row(R.raw, row)[c];
+                hm[i] = out->h.data[j];
+                vm[i] = out->n0_at(row, c) + out->clip_ratio * std::norm(hm[i]) + out->mse.data[j];
+            }
+            const auto Lm = constellation::llr(ym, hm, vm, pts);
+            double p0[8], p1[8], prob[256];
+            for (std::size_t i = 0; i < miss.size(); ++i) {
+                for (int b = 0; b < m; ++b) {
+                    const double l = std::clamp(Lm[i * static_cast<std::size_t>(m) + b], -30.0, 30.0);
+                    p1[b] = 1.0 / (1.0 + std::exp(l));
+                    p0[b] = 1.0 - p1[b];
+                }
+                prob[0] = 1.0;
+                std::size_t cur = 1;
+                for (int b = 0; b < m; ++b) {
+                    const double q0 = p0[b], q1 = p1[b];
+                    for (std::size_t a = cur; a-- > 0;) {
+                        const double pa = prob[a];
+                        prob[2 * a] = pa * q0;
+                        prob[2 * a + 1] = pa * q1;
+                    }
+                    cur *= 2;
+                }
+                cd xm = 0.0;
+                for (std::size_t a = 0; a < M; ++a) xm += prob[a] * pts.points[a];
+                x_soft[miss[i]] = xm;
+            }
+        }
+
+        // Pack data (+ scattered pilots) into full OFDM symbols.
+        const auto& band = waveform::band(spec.band);
+        const std::size_t n_f = rows / config::DATA_SYMS_PER_FRAME;
+        const std::size_t n_full = R.sc ? (n_f * config::SYMS_PER_FRAME) : rows;
+        std::vector<cd> X_full(n_full * nc, 0.0);
+        std::vector<const modem::ScCells*> sc_cells_list;
+        if (R.sc) {
+            sc_cells_list.reserve(n_f);
+            const int kc = R.kc.value_or(-1);
+            int air = 0;
+            for (std::size_t f = 0; f < n_f; ++f) {
+                if (air == kc) ++air;
+                const auto& sc = modem::sc_frame_cells(band.nc(), air++);
+                sc_cells_list.push_back(&sc);
+                cd* dst = &X_full[f * config::SYMS_PER_FRAME * nc];
+                for (std::size_t i = 0; i < sc.P.size(); ++i)
+                    dst[static_cast<std::size_t>(sc.P[i])] = band.pilot[static_cast<std::size_t>(sc.PK[i])];
+                const cd* src = &x_soft[f * config::DATA_SYMS_PER_FRAME * nc];
+                for (std::size_t i = 0; i < sc.Dc.size(); ++i)
+                    dst[static_cast<std::size_t>(sc.Dc[i])] = src[i];
+            }
+        } else {
+            X_full = x_soft;
+        }
+
+        // Single-pass complex baseband clip on M=160 grid (bb1 proxy, issue #566).
+        constexpr std::size_t NM = static_cast<std::size_t>(config::M);
+        std::vector<cd> xt(n_full * NM, 0.0);
+        const bool use_fft = !band.fft_bins.empty();
+        if (use_fft) {
+            std::vector<cd> spec_in(n_full * NM, 0.0);
+            for (std::size_t s = 0; s < n_full; ++s) {
+                const cd* xs = &X_full[s * nc];
+                cd* sp = &spec_in[s * NM];
+                for (std::size_t k = 0; k < nc; ++k) sp[band.fft_bins[k]] = xs[k];
+            }
+            dsp::fft_rows_into(spec_in.data(), xt.data(), n_full, NM, false);
+        } else {
+            for (std::size_t s = 0; s < n_full; ++s) {
+                const cd* xs = &X_full[s * nc];
+                cd* dst = &xt[s * NM];
+                for (std::size_t k = 0; k < nc; ++k) {
+                    const cd xk = xs[k];
+                    const cd* dk = band.demod[k];
+                    for (std::size_t n = 0; n < NM; ++n) dst[n] += xk * std::conj(dk[n]);
+                }
+            }
+        }
+
+        double sum_p = 0.0;
+        for (const cd& v : xt) sum_p += std::norm(v);
+        const double rms = std::sqrt(sum_p / static_cast<double>(xt.size()));
+        if (rms > 1e-12) {
+            const double thresh = rms * std::pow(10.0, spec.headroom / 20.0);
+            const double thresh2 = thresh * thresh;
+            std::vector<std::size_t> active;
+            active.reserve(n_full);
+            for (std::size_t s = 0; s < n_full; ++s) {
+                const cd* row = &xt[s * NM];
+                double mx2 = 0.0;
+                for (std::size_t n = 0; n < NM; ++n) mx2 = std::max(mx2, std::norm(row[n]));
+                if (mx2 > thresh2) active.push_back(s);
+            }
+            if (!active.empty()) {
+                std::vector<cd> Y_full = X_full;
+                if (use_fft) {
+                    const std::size_t na = active.size();
+                    std::vector<cd> xa(na * NM), spec_out(na * NM);
+                    for (std::size_t i = 0; i < na; ++i) {
+                        const cd* src = &xt[active[i] * NM];
+                        cd* dst = &xa[i * NM];
+                        for (std::size_t n = 0; n < NM; ++n) {
+                            const double mag2 = std::norm(src[n]);
+                            dst[n] = (mag2 > thresh2) ? (src[n] * (thresh / std::sqrt(mag2))) : src[n];
+                        }
+                    }
+                    dsp::fft_rows_into(xa.data(), spec_out.data(), na, NM, true);
+                    for (std::size_t i = 0; i < na; ++i) {
+                        cd* ys = &Y_full[active[i] * nc];
+                        const cd* sp = &spec_out[i * NM];
+                        for (std::size_t k = 0; k < nc; ++k) ys[k] = sp[band.fft_bins[k]];
+                    }
+                } else {
+                    const double inv_m = 1.0 / static_cast<double>(NM);
+                    std::vector<cd> tmp(NM);
+                    for (const std::size_t s : active) {
+                        const cd* src = &xt[s * NM];
+                        for (std::size_t n = 0; n < NM; ++n) {
+                            const double mag2 = std::norm(src[n]);
+                            tmp[n] = (mag2 > thresh2) ? (src[n] * (thresh / std::sqrt(mag2))) : src[n];
+                        }
+                        cd* ys = &Y_full[s * nc];
+                        for (std::size_t k = 0; k < nc; ++k) {
+                            const cd* dk = band.demod[k];
+                            cd acc = 0.0;
+                            for (std::size_t n = 0; n < NM; ++n) acc += tmp[n] * dk[n];
+                            ys[k] = acc * inv_m;
+                        }
+                    }
+                }
+                double num = 0.0, den = 0.0;
+                for (std::size_t i = 0; i < X_full.size(); ++i) {
+                    num += (std::conj(X_full[i]) * Y_full[i]).real();
+                    den += std::norm(X_full[i]);
+                }
+                const double alpha = num / std::max(den, 1e-30);
+                out->dar = Mat<cd>(rows, nc);
+                if (R.sc) {
+                    for (std::size_t f = 0; f < n_f; ++f) {
+                        const auto& sc = *sc_cells_list[f];
+                        const std::size_t base = f * config::SYMS_PER_FRAME * nc;
+                        const std::size_t out_base = f * config::DATA_SYMS_PER_FRAME * nc;
+                        for (std::size_t i = 0; i < sc.Dc.size(); ++i) {
+                            const std::size_t idx = base + static_cast<std::size_t>(sc.Dc[i]);
+                            const cd c_hat = Y_full[idx] - alpha * X_full[idx];
+                            out->dar.data[out_base + i] = out->h.data[out_base + i] * c_hat;
+                        }
+                    }
+                } else {
+                    for (std::size_t i = 0; i < n_sym; ++i) {
+                        const cd c_hat = Y_full[i] - alpha * X_full[i];
+                        out->dar.data[i] = out->h.data[i] * c_hat;
+                    }
+                }
+                out->clip_ratio = est.clip_ratio * 0.35;
+            }
+        }
     }
     return out;
 }

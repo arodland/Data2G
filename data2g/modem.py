@@ -2995,7 +2995,11 @@ def burst_soft(r: Received, est: DataEstimate | None = None) -> np.ndarray:
     arq/phy's DD re-estimate): thermal, clip and estimation noise."""
     spec, est = r["spec"], est or r["est"]
     var = _data_var(r, est)
-    return np.asarray(codes.despread(soft_bits(r["raw"], est["h"], var, spec), r["n_cw"], spec.bits_per_cu,
+    raw = data_symbols(r["raw"])
+    if "dar" in est:
+        raw = raw - est["dar"]
+    return np.asarray(codes.despread(constellation.llr(raw, est["h"], var, constellation.load(spec.constellation)),
+                                     r["n_cw"], spec.bits_per_cu,
                                      codes.spread_group(spec), codes.spread_cells(spec)))
 
 
@@ -3005,7 +3009,10 @@ def _data_var(r: Received, est: DataEstimate) -> np.ndarray:
     var = np.broadcast_to(noise_var(est["h"], est) + est["mse"], est["h"].shape)
     if SYMBOL_NOISE:
         pts = constellation.load(r["spec"].constellation)
-        var = var * symbol_noise_scale(data_symbols(r["raw"]), est["h"], var, pts)
+        raw = data_symbols(r["raw"])
+        if "dar" in est:
+            raw = raw - est["dar"]
+        var = var * symbol_noise_scale(raw, est["h"], var, pts)
     return var
 
 
@@ -3037,7 +3044,10 @@ def slot_soft(r: Received, est: DataEstimate, slot: int) -> np.ndarray:
     var = _data_var(r, est)
     cells = slot_cells(r, slot)  # the slot's, in its order (within what is in, on a partial burst)
     pick = lambda a: a.reshape(-1)[cells]  # noqa: E731
-    return constellation.llr(pick(data_symbols(r["raw"])), pick(est["h"]), pick(var),
+    raw = data_symbols(r["raw"])
+    if "dar" in est:
+        raw = raw - est["dar"]
+    return constellation.llr(pick(raw), pick(est["h"]), pick(var),
                              constellation.load(r["spec"].constellation))
 
 
