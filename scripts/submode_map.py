@@ -6,8 +6,8 @@
 Rows: the four bands (the FSK modes count as their nearest: fsk8r50 and fsk16r25 at 500,
 fsk32r62 at 2400). Within a band, one lane per modulation: a bar over its bps
 range and a dot per code rate, labeled rate / bps / AWGN 10% point. Modes
-outside a code-rate family (polar acks and short-block polar) share a
-"specialty" lane per band, drawn as diamonds and labeled by name.
+outside a code-rate family (polar acks and short-block polar, all QPSK) sit
+in their band's QPSK lane, drawn as diamonds and labeled by name.
 
 Frontier: on a channel, a mode is beaten when another mode no wider is at
 least as fast and at least as robust there (10% threshold), better in one.
@@ -41,10 +41,10 @@ from data2g.arq.modes import MODES
 CH = L.CH
 BANDS = (200, 500, 1200, 2400)
 # lane order inside a band, top to bottom
-MODS = ("Specialty", "8-FSK wide", "16-FSK", "8-FSK", "32-FSK", "QPSK", "QAM16", "QAM64", "QAM256")
+MODS = ("8-FSK wide", "16-FSK", "8-FSK", "32-FSK", "QPSK", "QAM16", "QAM64", "QAM256")
 MOD_VAR = {"QPSK": "qpsk", "QAM16": "q16", "QAM64": "q64", "QAM256": "q256",
-           "8-FSK": "f8", "8-FSK wide": "f8", "16-FSK": "f16", "32-FSK": "f32", "Specialty": "spec"}
-MOD_NOTE = {"QAM64": "learned", "QAM256": "learned", "Specialty": "polar acks, short blocks"}
+           "8-FSK": "f8", "8-FSK wide": "f8", "16-FSK": "f16", "32-FSK": "f32"}
+MOD_NOTE = {"QAM64": "learned", "QAM256": "learned"}
 
 # geometry (SVG user units)
 LO, HI = 20, 10000
@@ -63,8 +63,6 @@ def band(s) -> int:
 
 
 def mod(m, s) -> str:
-    if s.code == "polar":
-        return "Specialty"
     if m.startswith("fsk8w"):
         return "8-FSK wide"
     return L.const_name(s).split(" ")[0]
@@ -147,6 +145,16 @@ def lanes_of(modes, b):
     return [(md, ds) for md, ds in lanes if ds]
 
 
+def spine(ds, v, cy, cls="") -> str:
+    """A lane's bar over its ordinary data modes; dotted out to its polar ones."""
+    xs, data = [d["x"] for d in ds], [d["x"] for d in ds if not d["polar"]]
+    ends = [(min(xs), min(data)), (max(data), max(xs))] if data else [(min(xs), max(xs))]
+    out = "".join(f'<line class="specline" style="stroke:var(--{v})" x1="{a:.1f}" x2="{b:.1f}" y1="{cy}" y2="{cy}"/>'
+                  for a, b in ends if a < b)
+    return out + (f'<line class="bar{cls}" style="stroke:var(--{v})" x1="{min(data):.1f}" x2="{max(data):.1f}" '
+                  f'y1="{cy}" y2="{cy}"/>' if data else "")
+
+
 def marker(d, md, x, cy, r=6.5, ring=11.5):
     v = MOD_VAR[md]
     g = [f'<rect class="hit" x="{x - 16:.1f}" y="{cy - 16}" width="32" height="32"/>']
@@ -154,8 +162,8 @@ def marker(d, md, x, cy, r=6.5, ring=11.5):
         g.append(f'<circle class="fadering" cx="{x:.1f}" cy="{cy}" r="{ring}"/>')
     # beaten everywhere: hollow, in the lane's colour
     fill = f"fill:var(--paper);stroke:var(--{v})" if d["beat"] and not d["role"] else f"fill:var(--{v})"
-    if md == "Specialty":
-        k = r + 1
+    if d["polar"]:
+        k = r + 2
         g.append(f'<path class="dot" style="{fill}" d="M{x:.1f} {cy - k}l{k} {k}l-{k} {k}l-{k} -{k}z"/>')
     else:
         g.append(f'<circle class="dot" style="{fill}" cx="{x:.1f}" cy="{cy}" r="{r}"/>')
@@ -182,14 +190,10 @@ def compact_svg(modes):
             v = MOD_VAR[md]
             if i:
                 svg.append(f'<line class="lanesep" x1="88" x2="{CW - 18}" y1="{cy - lane_h / 2}" y2="{cy - lane_h / 2}"/>')
-            svg.append(f'<rect x="88" y="{cy - 5}" width="10" height="10" rx="{5 if md != "Specialty" else 2}" '
+            svg.append(f'<rect x="88" y="{cy - 5}" width="10" height="10" rx="5" '
                        f'style="fill:var(--{v})"/><text class="modname c" x="104" y="{cy + 4}">{md}</text>')
-            xs = [d["x"] for d in ds]
-            if md == "Specialty":
-                svg.append(f'<line class="specline" x1="{min(xs) - 9:.1f}" x2="{max(xs) + 9:.1f}" y1="{cy}" y2="{cy}"/>')
-            else:
-                svg.append(f'<line class="bar c" style="stroke:var(--{v})" x1="{min(xs):.1f}" x2="{max(xs):.1f}" y1="{cy}" y2="{cy}"/>')
-            tops = [{"x": d["x"], "t": short(d["name"]) if md == "Specialty" else d["rate"], "d": d} for d in ds]
+            svg.append(spine(ds, v, cy, " c"))
+            tops = [{"x": d["x"], "t": short(d["name"]) if d["polar"] else d["rate"], "d": d} for d in ds]
             bots = [{"x": d["x"], "t": snr_txt(d["th"]["awgn"]), "d": d} for d in ds]
             for row in (tops, bots):
                 for it in row:
@@ -223,7 +227,7 @@ def build(th: dict, compact: bool = False, p1: dict | None = None, source: str =
         nom = re.search(r"-r(\d+/\d+)$", m)
         rtxt = nom.group(1) if nom and s.code != "polar" else L.rate(s)[0]
         modes.append({
-            "name": m, "band": band(s), "mod": mod(m, s), "bps": L.bps(s), "x": x_of(L.bps(s), x0, x1), "rate": rtxt,
+            "name": m, "band": band(s), "mod": mod(m, s), "polar": s.code == "polar", "bps": L.bps(s), "x": x_of(L.bps(s), x0, x1), "rate": rtxt,
             "hz": L.width(s), "th": {c: th[m][c] for c in CH}, "front": front, "beat": beat,
             "niche": [c for c in front if c != "awgn"] if front and "awgn" not in front else None,
             "role": ", ".join(L.ROLES.get(m, [])),
@@ -257,18 +261,14 @@ def build(th: dict, compact: bool = False, p1: dict | None = None, source: str =
                 sep = cy - 12 - (nl * LINE if any(d["side"] == "up" for d in ds) else 0) - LANE_PAD
                 svg.append(f'<line class="lanesep" x1="24" x2="{W - 24}" y1="{sep}" y2="{sep}"/>')
             note = MOD_NOTE.get(md, "")
-            svg.append(f'<g class="lanelabel"><rect x="24" y="{cy - 6}" width="12" height="12" rx="{6 if md != "Specialty" else 2}" '
+            svg.append(f'<g class="lanelabel"><rect x="24" y="{cy - 6}" width="12" height="12" rx="6" '
                        f'style="fill:var(--{v})"/><text class="modname" x="44" y="{cy + 4.5}">{md}</text>'
                        + (f'<text class="modnote" x="44" y="{cy + 17}">{note}</text>' if note else "") + "</g>")
-            xs = [d["x"] for d in ds]
-            if md == "Specialty":
-                svg.append(f'<line class="specline" x1="{min(xs) - 10}" x2="{max(xs) + 10}" y1="{cy}" y2="{cy}"/>')
-            else:
-                svg.append(f'<line class="bar" style="stroke:var(--{v})" x1="{min(xs)}" x2="{max(xs)}" y1="{cy}" y2="{cy}"/>')
+            svg.append(spine(ds, v, cy))
             for d in ds:
                 x = d["x"]
                 g = [f'<g class="mk" tabindex="0" data-m="{html.escape(d["name"])}">'] + marker(d, md, x, cy)
-                lines = [(short(d["name"]) if md == "Specialty" else d["rate"], "l-rate"),
+                lines = [(short(d["name"]) if d["polar"] else d["rate"], "l-rate"),
                          (f'{d["bps"]:.0f}', "l-bps"), (snr_txt(d["th"]["awgn"]), "l-snr")]
                 gap = 4 if d["niche"] else 0
                 if d["niche"]:
@@ -317,7 +317,7 @@ def finish(modes, n, svg, H, w, x0, x1, compact, source="") -> str:
     svgdoc = (f'<svg viewBox="0 0 {w} {H}" width="{w}" height="{H}" role="img" '
               f'aria-label="Data2G submodes by band and modulation against raw bits per second">{body}</svg>')
 
-    data = {d["name"]: {k: d[k] for k in ("band", "mod", "bps", "rate", "hz", "th", "p1", "front", "niche", "beat", "role")}
+    data = {d["name"]: {k: d[k] for k in ("band", "mod", "polar", "bps", "rate", "hz", "th", "p1", "front", "niche", "beat", "role")}
             for d in modes}
     for d in data.values():
         for k in ("th", "p1"):
@@ -334,7 +334,7 @@ def finish(modes, n, svg, H, w, x0, x1, compact, source="") -> str:
             cells += "".join(f'<td class="p1">{snr_txt(d["p1"][c])}</td>' for c in CH)
         cls = ' class="faded"' if d["niche"] else ' class="dom"' if d["beat"] and not d["role"] else ""
         table.append(f'<tr{cls}><td class="nm">{html.escape(d["name"])}</td>'
-                     f'<td>{d["band"]}</td><td class="tl">{d["mod"]}</td><td>{d["rate"]}</td>'
+                     f'<td>{d["band"]}</td><td class="tl">{d["mod"]}{", polar" if d["polar"] else ""}</td><td>{d["rate"]}</td>'
                      f'<td>{d["bps"]:.0f}</td>{cells}</tr>')
     nf = sum(1 for d in modes if d["niche"])
     nd = sum(1 for d in modes if d["beat"] and not d["role"])
@@ -355,7 +355,7 @@ FULL = {
               "lane's speeds and every dot is one code rate. Labels give the code rate, raw bps, and the AWGN SNR "
               "where 10% of bursts fail.",
     "{STACK}": "<b>3/4</b><span>bps</span><span>AWGN dB</span>",
-    "{SPEC}": "Specialty (polar), labeled by name",
+    "{SPEC}": "Polar-coded QPSK (acks, short blocks), labeled by name",
 }
 COMPACT = {
     "{TITLE}": "Data2G Submode Map, 1.0 beta",
@@ -364,7 +364,7 @@ COMPACT = {
     "{LEDE}": "All {N} submodes by band and modulation on one raw-bps axis. Each dot is a code rate: rate above, AWGN "
               "SNR for 10% burst failure below. Hover a dot for its bps and all four channels.",
     "{STACK}": "<b>3/4</b><span>&#9679;</span><span>AWGN dB</span>",
-    "{SPEC}": "Specialty (polar), labeled by name; QAM64 and QAM256 are learned",
+    "{SPEC}": "Polar-coded QPSK (acks, short blocks), labeled by name",
 }
 
 TEMPLATE = """<title>{TITLE}</title>
@@ -374,12 +374,12 @@ TEMPLATE = """<title>{TITLE}</title>
 <style>
 /* layout: one wide strip chart, four band panels stacked, a lane per modulation; scrolls sideways on narrow screens */
 :root{--ground:#F4F6F5;--paper:#FCFCFB;--band:#F1F4F3;--ink:#1C2428;--muted:#5D6A70;--faint:#9AA6AA;--rule:#DCE2E1;--grid:#E4E8E7;--gridminor:#EEF1F0;
---qpsk:#2a78d6;--q16:#1baf7a;--q64:#6250d6;--q256:#e87ba4;--f8:#eb6834;--f16:#eda100;--f32:#e34948;--spec:#7d8a8f;--fade:#008300;--fadeink:#006300;
+--qpsk:#2a78d6;--q16:#1baf7a;--q64:#6250d6;--q256:#e87ba4;--f8:#eb6834;--f16:#eda100;--f32:#e34948;--fade:#008300;--fadeink:#006300;
 --sans:"Instrument Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--ground:#111618;--paper:#171D20;--band:#1B2225;--ink:#E2E8EA;--muted:#93A1A7;--faint:#5E6B70;--rule:#283236;--grid:#263034;--gridminor:#1F282B;
---qpsk:#3987e5;--q16:#199e70;--q64:#9085e9;--q256:#d55181;--f8:#d95926;--f16:#c98500;--f32:#e66767;--spec:#8f9ca1;--fade:#0ca30c;--fadeink:#3fc23f}}
+--qpsk:#3987e5;--q16:#199e70;--q64:#9085e9;--q256:#d55181;--f8:#d95926;--f16:#c98500;--f32:#e66767;--fade:#0ca30c;--fadeink:#3fc23f}}
 :root[data-theme="dark"]{color-scheme:dark;--ground:#111618;--paper:#171D20;--band:#1B2225;--ink:#E2E8EA;--muted:#93A1A7;--faint:#5E6B70;--rule:#283236;--grid:#263034;--gridminor:#1F282B;
---qpsk:#3987e5;--q16:#199e70;--q64:#9085e9;--q256:#d55181;--f8:#d95926;--f16:#c98500;--f32:#e66767;--spec:#8f9ca1;--fade:#0ca30c;--fadeink:#3fc23f}
+--qpsk:#3987e5;--q16:#199e70;--q64:#9085e9;--q256:#d55181;--f8:#d95926;--f16:#c98500;--f32:#e66767;--fade:#0ca30c;--fadeink:#3fc23f}
 body{background:var(--ground);color:var(--ink);font-family:var(--sans);font-size:15px;line-height:1.5}
 main{max-width:{MAXW};margin:0 auto;padding-block:32px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
 h1{font-size:26px;font-weight:600;margin:0 0 6px;text-wrap:balance;letter-spacing:-0.01em}
@@ -405,7 +405,7 @@ svg text{font-family:var(--mono)}
 .modname{fill:var(--ink);font-family:var(--sans)!important;font-size:13.5px;font-weight:600}
 .modnote{fill:var(--faint);font-family:var(--sans)!important;font-size:11px}
 .bar{stroke-width:9;stroke-linecap:round;stroke-opacity:.28}
-.specline{stroke:var(--spec);stroke-width:1.5;stroke-dasharray:1 5;stroke-linecap:round}
+.specline{stroke-width:1.5;stroke-dasharray:1 5;stroke-linecap:round}
 .dot{stroke:var(--paper);stroke-width:2}
 .fadering{fill:none;stroke:var(--fade);stroke-width:2;stroke-dasharray:3.2 2.4}
 .hit{fill:transparent}
@@ -457,7 +457,7 @@ tr.dom td{color:var(--faint)}
 <span><span class="sw" style="background:var(--f8)"></span>8-FSK</span>
 <span><span class="sw" style="background:var(--f16)"></span>16-FSK</span>
 <span><span class="sw" style="background:var(--f32)"></span>32-FSK</span>
-<span><span class="sw dia" style="background:var(--spec)"></span>{SPEC}</span>
+<span><span class="sw dia" style="background:var(--qpsk)"></span>{SPEC}</span>
 <span><span class="ring"></span>On the frontier only on fading channels ({NF} modes)</span>
 <span><span class="hollow"></span>Beaten on every channel ({ND} modes)</span>
 <span class="stack">{STACK}</span>
@@ -487,7 +487,7 @@ function show(g){
   const rows=CHS.map(c=>`<tr class="${d.niche&&d.niche.includes(c)?"hl":""}"><td>${c.toUpperCase()}</td><td>${f(d.th[c])}</td>${d.p1?`<td>${f(d.p1[c])}</td>`:""}<td>${cost(c)}</td><td>${d.front.includes(c)?"\u25CF":"\u2013"}</td></tr>`).join("");
   const by=d.beat?[...new Set(Object.values(d.beat))]:[];
   const beat=d.beat?(by.length===1?`Beaten on every channel by ${by[0]}`:"Beaten on every channel: "+CHS.map(c=>`${c.toUpperCase()} by ${d.beat[c]}`).join(", "))+(d.role?`; kept for its role (${d.role})`:""):"";
-  tip.innerHTML=`<h3>${m}</h3><div class="sub">${d.hz} Hz · ${d.mod} · rate ${d.rate} · ${Math.round(d.bps)} bps</div>`+
+  tip.innerHTML=`<h3>${m}</h3><div class="sub">${d.hz} Hz · ${d.mod}${d.polar?" (polar code)":""} · rate ${d.rate} · ${Math.round(d.bps)} bps</div>`+
     `<table><tr><th></th><th>10% point</th>${d.p1?"<th>1% point</th>":""}<th>vs AWGN</th><th>frontier</th></tr>${rows}</table>`+
     (d.niche?`<div class="fadenote">On the frontier on ${d.niche.map(c=>c.toUpperCase()).join(", ")}, not on AWGN</div>`:"")+
     (beat?`<div class="sub" style="margin:6px 0 0">${beat}</div>`:"");
