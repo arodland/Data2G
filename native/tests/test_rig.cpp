@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -514,6 +515,66 @@ void test_ptt_function_pauses_polling_while_keyed() {
     check::is_true(controller.wait_for_shutdown(5.0), "rig/interlock: worker exited");
 }
 
+void test_read_asks_the_open_rig() {
+    // Settings' Test CAT while the station holds the rig: no polling, and never between a key and its unkey.
+    auto probe = std::make_shared<Probe>();
+    probe->open_gate();
+    Published pub;
+    rig::RigController controller(pub.freq_fn(), pub.status_fn());
+    const auto refused = [&] {
+        try {
+            controller.read();
+            return false;
+        } catch (const rig::RigError&) {
+            return true;
+        }
+    };
+    check::is_true(!controller.is_open() && refused(), "rig/read: refused with no rig");
+    rig::RigConfig config;
+    config.poll_interval_s = 0.0;
+    controller.start(make(probe), config);
+    while (!controller.is_open()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    const rig::RigReading r = controller.read().get();
+    check::equal(r.description, std::string("Fake Rig"), "rig/read: the description");
+    check::is_true(r.frequency_hz == probe->frequency, "rig/read: the dial");
+
+    const auto ptt = controller.ptt_function();
+    ptt(true);
+    check::is_true(refused(), "rig/read: refused while keyed");
+    ptt(false);
+
+    probe->fail_freq = true;
+    bool threw = false;
+    try {
+        controller.read().get();
+    } catch (const rig::RigError&) {
+        threw = true;
+    }
+    check::is_true(threw, "rig/read: the rig's failure reaches the caller");
+
+    // stopped with one waiting behind a wedged one: it ends, rather than hanging whoever waits
+    probe->fail_freq = false;
+    {
+        std::lock_guard<std::mutex> lock(probe->m);
+        probe->gate_open = false;
+    }
+    auto first = controller.read();
+    probe->wait_until_blocked();
+    auto second = controller.read();
+    controller.stop();
+    probe->open_gate();
+    first.wait();
+    bool broken = false;
+    try {
+        second.get();
+    } catch (const std::future_error&) {
+        broken = true;
+    }
+    check::is_true(broken, "rig/read: a stop ends one still waiting");
+    check::is_true(controller.wait_for_shutdown(5.0), "rig/read: worker exited");
+}
+
 void test_destruction_stops_a_running_controller() {
     auto probe = std::make_shared<Probe>();
     probe->open_gate();
@@ -641,6 +702,7 @@ int main() {
         test_polling_pauses_while_transmitting();
         test_ptt_function_pauses_polling_while_keyed();
         test_destruction_stops_a_running_controller();
+        test_read_asks_the_open_rig();
         test_poll_interval_zero_only_keys();
         test_exit_releases_ptt_only_if_the_rig_was_keyed();
     } catch (const std::exception& e) {

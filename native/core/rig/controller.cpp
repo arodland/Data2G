@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <deque>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -69,6 +70,7 @@ struct RigSession {
         std::string error;
     };
     std::shared_ptr<PttJob> ptt;
+    std::optional<std::promise<RigReading>> reading;  // read()'s, waiting to be run; after any PttJob, never while paused
 
     std::optional<double> frequency;
     std::string last_status;
@@ -140,6 +142,7 @@ void run(std::shared_ptr<RigSession> s) {
 
     while (true) {
         std::shared_ptr<RigSession::PttJob> job;
+        std::optional<std::promise<RigReading>> reading;
         {
             std::unique_lock<std::mutex> lock(s->m);
             // Wake for: a stop, a keying request, or the poll deadline.
@@ -156,7 +159,7 @@ void run(std::shared_ptr<RigSession> s) {
             // check it would sleep straight through that notify and leave
             // polling dead until the next over keys the rig, which is what
             // issue #40 saw as "the frequency stops updating".
-            const auto wake = [&] { return s->stopping || s->ptt != nullptr; };
+            const auto wake = [&] { return s->stopping || s->ptt != nullptr || (s->reading && !s->paused); };
             if (s->paused || !polling) {
                 s->cv.wait(lock, [&] { return wake() || (polling && !s->paused); });
             } else {
@@ -165,6 +168,7 @@ void run(std::shared_ptr<RigSession> s) {
             if (s->stopping) return;
             job = s->ptt;
             s->ptt.reset();
+            if (!job && !s->paused) reading.swap(s->reading);
         }
 
         if (job) {
@@ -189,6 +193,16 @@ void run(std::shared_ptr<RigSession> s) {
             // Keying costs a poll interval of quiet: a rig that has just
             // been keyed is the last thing worth interrogating.
             next_poll = Clock::now() + secs(interval);
+            continue;
+        }
+
+        if (reading) {
+            try {
+                const double hz = s->backend->frequency_hz();
+                reading->set_value({s->backend->description(), hz});
+            } catch (...) {
+                reading->set_exception(std::current_exception());
+            }
             continue;
         }
 
@@ -293,6 +307,35 @@ bool RigController::wait_for_shutdown(double seconds) {
 bool RigController::running() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return session_ != nullptr;
+}
+
+bool RigController::is_open() const {
+    std::shared_ptr<RigSession> s;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        s = session_;
+    }
+    if (!s) return false;
+    std::lock_guard<std::mutex> lock(s->m);
+    return s->opened;
+}
+
+std::future<RigReading> RigController::read() {
+    std::shared_ptr<RigSession> s;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        s = session_;
+    }
+    if (!s) throw RigError("rig control is not running");
+    std::future<RigReading> out;
+    {
+        std::lock_guard<std::mutex> lock(s->m);
+        if (!s->opened) throw RigError("rig is not open");
+        if (s->paused) throw RigError("the modem is transmitting");
+        out = s->reading.emplace().get_future();
+    }
+    s->cv.notify_all();
+    return out;
 }
 
 std::optional<double> RigController::frequency_hz() const {

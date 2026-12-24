@@ -38,6 +38,10 @@ class QSettings;
 class QSlider;
 class QSpinBox;
 
+namespace data2g::app {
+class Station;
+}
+
 namespace data2g::gui {
 
 // How much the main window tells screen readers unprompted
@@ -62,6 +66,9 @@ public:
     // drops its sessions and clients; a note by the buttons says so.
     SettingsDialog(const app::Args& a, const QStringList& inputs, const QStringList& outputs, bool running = false,
                    QWidget* parent = nullptr);
+    // The main window's station, which must outlive the dialog's use: while it holds the rig with the settings shown,
+    // Test CAT and Test PTT go through it, as its ports can't be opened twice on Windows (#567).
+    void set_station(app::Station* s) { station_ = s; }
     void apply_to(app::Args& a) const;
     void set_announce(Announce a);  // the main window's, shown on the Computer tab
     Announce announce() const;
@@ -78,6 +85,7 @@ private:
     void test_rig(bool key_ptt);
     void fill_cm108(const QString& current);
 
+    app::Station* station_ = nullptr;
     QComboBox* announce_;  // Announce, in its order
     app::Args base_;  // what apply_to keeps for fields the dialog doesn't show
     QWidget *serial_row_, *serial_row2_, *lines_row_, *hamlib_row_, *cm108_row_;

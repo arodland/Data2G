@@ -50,6 +50,7 @@ class QTcpSocket;
 #include <vector>
 #include <cstddef>
 #include <functional>
+#include <future>
 #include <span>
 
 #include "app/log.hpp"
@@ -79,6 +80,7 @@ struct Dump;
 namespace rig {
 class RigBackend;
 class RigController;
+struct RigReading;
 struct HamlibConfig;
 }  // namespace rig
 }  // namespace data2g
@@ -172,6 +174,13 @@ public:
     std::vector<double> input_tail(std::size_t n, std::uint64_t* total = nullptr, bool* tx = nullptr) const;
     // The dial frequency the rig last reported (--rig-poll-interval > 0), or nothing.
     std::optional<double> rig_frequency() const;
+    // The rig as this station holds it, for a settings dialog's tests: a serial port it has open can't be opened again
+    // on Windows. rig_open(): it is held now (never over TCI). test_ptt() keys it for Transmitter::PTT_TEST_S and
+    // read_rig() asks for its dial. Both throw rig::RigError when it can't be done now (transmitting, a session under
+    // way); neither waits: the futures do (Transmitter::test_ptt, rig::RigController::read).
+    bool rig_open() const;
+    std::future<void> test_ptt();
+    std::future<rig::RigReading> read_rig();
     // Monitoring: while on, every burst heard, and every one we send, is
     // also decoded as a packet dump (core/monitor), whoever it is for, on a
     // thread of its own. Its sessions are followed from one turning on to

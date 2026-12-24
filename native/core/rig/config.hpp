@@ -141,6 +141,8 @@ struct HamlibConfig {
     // worker that only exits when its call gives up.
     int timeout_ms = 1000;
     int retries = 1;
+
+    bool operator==(const HamlibConfig&) const = default;
 };
 
 }  // namespace data2g::rig
