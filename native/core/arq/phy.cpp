@@ -1196,8 +1196,17 @@ ModemRx::Est ModemRx::dd_estimate() const {
     const auto& pts = *constellation::find(spec.constellation);
     const int m = pts.m;
     const std::size_t M = pts.points.size(), cb = static_cast<std::size_t>(spec.coded_bits);
+    const bool want_dar = dar_default() && spec.bits_per_cu >= 4 && est.clip_ratio > 0.0
+                          && static_cast<int>(post_.size()) * 2 >= n_cw_;
     std::vector<double> llr(static_cast<std::size_t>(n_cw_) * cb, 0.0);
     std::vector<std::uint8_t> have(llr.size(), 0);
+    if (want_dar && soft_) {
+        for (int s = 0; s < n_cw_; ++s) {
+            if (post_.count(s)) continue;
+            const auto& v = (*soft_)[static_cast<std::size_t>(s)];
+            std::copy(v.begin(), v.end(), llr.begin() + static_cast<std::ptrdiff_t>(s * cb));
+        }
+    }
     for (const auto& [s, v] : post_) {
         std::copy(v.begin(), v.end(), llr.begin() + static_cast<std::ptrdiff_t>(s * cb));
         std::fill_n(have.begin() + static_cast<std::ptrdiff_t>(s * cb), cb, 1);
@@ -1217,9 +1226,7 @@ ModemRx::Est ModemRx::dd_estimate() const {
         cache.w.assign(n_sym, 0.0);
         cache.valid.assign(n_sym, 0);
     }
-    const bool want_dar = dar_default() && spec.bits_per_cu >= 4 && est.clip_ratio > 0.0;
     std::vector<cd> x_soft(want_dar ? n_sym : 0, 0.0);
-    std::vector<std::uint8_t> have_cell(want_dar ? n_sym : 0, 0);
     // Per-symbol soft pilots: independent across j, parallelized in chunks.
     // Converged codewords (all |L| >= 30) take an O(m) hard-bit fast path;
     // soft symbols use factorized bit probabilities (m exp calls instead of M).
@@ -1231,15 +1238,17 @@ ModemRx::Est ModemRx::dd_estimate() const {
         const std::size_t j1 = std::min(n_sym, j0 + CHUNK);
         double p0[8], p1[8], prob[256];
         for (std::size_t j = j0; j < j1; ++j) {
-            // no posterior for this symbol's codeword: no soft pilot (z, w stay 0), whatever the math says
-            if (!K[j * m]) continue;
-            if (want_dar) have_cell[j] = 1;
+            const bool is_pilot = K[j * m] != 0;
+            // no posterior for this symbol's codeword: skip unless DAR needs its initial soft E[X]
+            if (!is_pilot && !want_dar) continue;
             const std::size_t row = j / nc, c = j % nc;
             double* cL = &cache.L[j * static_cast<std::size_t>(m)];
             if (cache.valid[j] && std::equal(cL, cL + m, &L[j * m])) {
                 if (want_dar) x_soft[j] = cache.x[j];
-                z[row][c] = cache.z[j];
-                w[row][c] = cache.w[j];
+                if (is_pilot) {
+                    z[row][c] = cache.z[j];
+                    w[row][c] = cache.w[j];
+                }
                 continue;
             }
             std::copy(&L[j * m], &L[j * m] + m, cL);
@@ -1294,8 +1303,10 @@ ModemRx::Est ModemRx::dd_estimate() const {
             // modem::noise_var's with |h|^2 at its expectation g^2 p, plus the soft symbol's own variance
             const double n0 = est.n0_at(row, c);
             cache.w[j] = g * g * std::norm(x) / (n0 + est.clip_ratio * (g * g) * p + g * g * p * v);
-            z[row][c] = cache.z[j];
-            w[row][c] = cache.w[j];
+            if (is_pilot) {
+                z[row][c] = cache.z[j];
+                w[row][c] = cache.w[j];
+            }
         }
     });
     Mat<cd> h;
@@ -1313,44 +1324,6 @@ ModemRx::Est ModemRx::dd_estimate() const {
         out->mse.data[i] = g * g * mse.data[i];
     }
     if (want_dar) {
-        // Fill any undecoded cells from channel LLRs so symbol peaks aren't under-estimated.
-        std::vector<std::size_t> miss;
-        for (std::size_t j = 0; j < n_sym; ++j)
-            if (!have_cell[j]) miss.push_back(j);
-        if (!miss.empty()) {
-            std::vector<cd> ym(miss.size()), hm(miss.size());
-            std::vector<double> vm(miss.size());
-            for (std::size_t i = 0; i < miss.size(); ++i) {
-                const std::size_t j = miss[i], row = j / nc, c = j % nc;
-                ym[i] = modem::data_row(R.raw, row)[c];
-                hm[i] = out->h.data[j];
-                vm[i] = out->n0_at(row, c) + out->clip_ratio * std::norm(hm[i]) + out->mse.data[j];
-            }
-            const auto Lm = constellation::llr(ym, hm, vm, pts);
-            double p0[8], p1[8], prob[256];
-            for (std::size_t i = 0; i < miss.size(); ++i) {
-                for (int b = 0; b < m; ++b) {
-                    const double l = std::clamp(Lm[i * static_cast<std::size_t>(m) + b], -30.0, 30.0);
-                    p1[b] = 1.0 / (1.0 + std::exp(l));
-                    p0[b] = 1.0 - p1[b];
-                }
-                prob[0] = 1.0;
-                std::size_t cur = 1;
-                for (int b = 0; b < m; ++b) {
-                    const double q0 = p0[b], q1 = p1[b];
-                    for (std::size_t a = cur; a-- > 0;) {
-                        const double pa = prob[a];
-                        prob[2 * a] = pa * q0;
-                        prob[2 * a + 1] = pa * q1;
-                    }
-                    cur *= 2;
-                }
-                cd xm = 0.0;
-                for (std::size_t a = 0; a < M; ++a) xm += prob[a] * pts.points[a];
-                x_soft[miss[i]] = xm;
-            }
-        }
-
         // Pack data (+ scattered pilots) into full OFDM symbols.
         const auto& band = waveform::band(spec.band);
         const std::size_t n_f = rows / config::DATA_SYMS_PER_FRAME;
