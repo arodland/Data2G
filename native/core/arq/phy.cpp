@@ -144,7 +144,7 @@ bool pin_est_default() {
 bool dar_default() {
     static const bool on = [] {
         const char* v = std::getenv("DATA2G_DAR");
-        return v && std::strcmp(v, "1") == 0;
+        return !v || std::strcmp(v, "1") == 0;
     }();
     return on;
 }

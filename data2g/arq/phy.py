@@ -31,11 +31,11 @@ log = logging.getLogger(__name__)
 # fails, its decoder's a-posteriori LLRs and every decoded codeword of the
 # burst become soft pilots (equalizer.refine), and it is decoded again, up
 # to DD_ITERS times.
-# DATA2G_DAR (default 0; 1 turns it on): single-pass baseband decision-aided
+# DATA2G_DAR (default 1; 0 turns it off): single-pass baseband decision-aided
 # reconstruction (DAR, issue #566) inside OFDM DD. Synthesizes the TX clip
 # noise on the M=160 complex baseband grid from DD's soft symbols and subtracts
 # it from the received data cells; rolled back by ModemRx._undo on failure.
-DAR = os.environ.get("DATA2G_DAR", "0") == "1"
+DAR = os.environ.get("DATA2G_DAR", "1") == "1"
 DAR_MIN_BITS = 4  # 16-QAM and above (QPSK's operating SNR is far below its clip floor)
 DAR_RESIDUAL = 0.35  # fraction of clip_ratio variance kept after 1-pass bb1 DAR (~4.5 dB reduction)
 

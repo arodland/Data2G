@@ -35,6 +35,8 @@ namespace data2g::arq {
 // become soft pilots (equalizer::refine) and it decodes again, up to
 // DD_ITERS times.
 bool dd_default();
+// DATA2G_DAR (default 1; 0 turns it off), read once: single-pass baseband
+// decision-aided clipping-noise cancellation inside OFDM DD (issue #566).
 bool dar_default();
 inline constexpr int DD_ITERS = 2;
 // CPM data slots (GF(M)): DD makes the metric coherent (cpm::dd_metric, a
