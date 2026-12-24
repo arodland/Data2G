@@ -35,6 +35,9 @@ namespace data2g::arq {
 // become soft pilots (equalizer::refine) and it decodes again, up to
 // DD_ITERS times.
 bool dd_default();
+// DATA2G_DAR (default 1; 0 turns it off), read once: single-pass baseband
+// decision-aided clipping-noise cancellation inside OFDM DD (issue #566).
+bool dar_default();
 inline constexpr int DD_ITERS = 2;
 // CPM data slots (GF(M)): DD makes the metric coherent (cpm::dd_metric, a
 // channel per row from the decoder's soft decisions), up to CPM_DD_ITERS
@@ -319,7 +322,8 @@ private:
     // dd_estimate()'s per-symbol results, keyed on the symbol's input LLRs: a DD iteration changes
     // one codeword's posterior, and the rest of the burst's symbols come out the same again.
     struct SymCache {
-        std::vector<double> L;               // m LLRs per symbol, as last computed
+        std::vector<double> L;                // m LLRs per symbol, as last computed
+        std::vector<std::complex<double>> x;  // soft symbol expectation E[X] (for DAR)
         std::vector<std::complex<double>> z;  // the soft pilot (0: none)
         std::vector<double> w;                // its weight
         std::vector<std::uint8_t> valid;

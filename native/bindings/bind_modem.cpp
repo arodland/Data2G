@@ -165,6 +165,7 @@ py::dict est_dict(const modem::DataEstimate& e) {
     d["clip_ratio"] = e.clip_ratio;
     d["gain"] = e.gain;
     d["band"] = std::string(e.band);
+    if (!e.dar.data.empty()) d["dar"] = np3(e.dar, S);
     return d;
 }
 
@@ -180,6 +181,7 @@ modem::DataEstimate est_of(const py::dict& d) {
     e.n0_snr = get<double>(d, "n0_snr", e.n0);
     e.p_sig = get<double>(d, "p_sig", 0.0);
     e.clip_ratio = d["clip_ratio"].cast<double>();
+    if (d.contains("dar")) e.dar = mat2(d["dar"].cast<In<cd>>());
     return e;
 }
 

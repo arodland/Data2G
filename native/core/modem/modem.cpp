@@ -2744,15 +2744,19 @@ std::vector<double> soft_bits(const Mat<cd>& raw, const Mat<cd>& h, const Mat<do
     return constellation::llr(y, h.data, var.data, points_of(spec));
 }
 
-std::vector<double> symbol_noise_scale(const Received& r, const Mat<cd>& h, const Mat<double>& var) {
+std::vector<double> symbol_noise_scale(const Received& r, const Mat<cd>& h, const Mat<double>& var,
+                                       const Mat<cd>& dar = {}) {
     const auto& pts = points_of(*r.spec).points;
+    const bool has_dar = !dar.data.empty();
     std::vector<double> ratio(h.rows);
     for (size_t row = 0; row < h.rows; ++row) {
         const cd* y = data_row(r.raw, row);
+        const cd* dr = has_dar ? dar[row] : nullptr;
         double s = 0;
         for (size_t k = 0; k < h.cols; ++k) {
+            const cd yk = has_dar ? (y[k] - dr[k]) : y[k];
             double d = std::numeric_limits<double>::infinity();
-            for (const cd& p : pts) d = std::min(d, std::abs(y[k] - h[row][k] * p));
+            for (const cd& p : pts) d = std::min(d, std::abs(yk - h[row][k] * p));
             s += d * d / var[row][k];
         }
         ratio[row] = s / static_cast<double>(h.cols);
@@ -2769,7 +2773,7 @@ Mat<double> data_var(const Received& r, const DataEstimate& est) {
     auto var = noise_var(est.h, est);
     for (size_t i = 0; i < var.data.size(); ++i) var.data[i] += est.mse.data[i];
     if constexpr (config::SYMBOL_NOISE) {
-        const auto scale = symbol_noise_scale(r, est.h, var);
+        const auto scale = symbol_noise_scale(r, est.h, var, est.dar);
         for (size_t row = 0; row < var.rows; ++row)
             for (size_t k = 0; k < var.cols; ++k) var[row][k] *= scale[row];
     }
@@ -2778,8 +2782,21 @@ Mat<double> data_var(const Received& r, const DataEstimate& est) {
 
 Mat<double> burst_soft(const Received& r, const DataEstimate& est) {
     const auto var = data_var(r, est);
+    std::vector<double> raw_llrs;
+    if (est.dar.data.empty()) {
+        raw_llrs = soft_bits(r.raw, est.h, var, *r.spec);
+    } else {
+        const size_t nc = r.raw.cols, rows = est.h.rows;
+        std::vector<cd> y(rows * nc);
+        for (size_t row = 0; row < rows; ++row) {
+            const cd* yr = data_row(r.raw, row);
+            const cd* dr = est.dar[row];
+            for (size_t k = 0; k < nc; ++k) y[row * nc + k] = yr[k] - dr[k];
+        }
+        raw_llrs = constellation::llr(y, est.h.data, var.data, points_of(*r.spec));
+    }
     Mat<double> out;
-    out.data = codes::despread<double>(soft_bits(r.raw, est.h, var, *r.spec), r.n_cw, r.spec->bits_per_cu,
+    out.data = codes::despread<double>(raw_llrs, r.n_cw, r.spec->bits_per_cu,
                                        spread_group(*r.spec), spread_cells(*r.spec));
     out.rows = static_cast<size_t>(r.n_cw);
     out.cols = out.data.size() / out.rows;
@@ -2815,18 +2832,20 @@ std::vector<double> soft_scale(const Received& r, const DataEstimate& est) {
     if constexpr (!config::SYMBOL_NOISE) return {};
     auto full = noise_var(est.h, est);
     for (size_t i = 0; i < full.data.size(); ++i) full.data[i] += est.mse.data[i];
-    return symbol_noise_scale(r, est.h, full);
+    return symbol_noise_scale(r, est.h, full, est.dar);
 }
 
 std::vector<double> slot_soft(const Received& r, const DataEstimate& est, int slot, std::span<const double> scale) {
     const size_t nc = r.raw.cols;
+    const bool has_dar = !est.dar.data.empty();
     std::vector<cd> y, h;
     std::vector<double> var;
     // the slot's cells in its order (within what is in, on a partial burst)
     for (const size_t j : slot_cells(r, slot)) {
         const size_t row = j / nc, c = j % nc;
         const cd hj = est.h.data[j];
-        y.push_back(data_row(r.raw, row)[c]);
+        const cd yj = data_row(r.raw, row)[c];
+        y.push_back(has_dar ? (yj - est.dar.data[j]) : yj);
         h.push_back(hj);
         const double v = est.n0_at(row, c) + est.clip_ratio * std::norm(hj) + est.mse.data[j];
         var.push_back(scale.empty() ? v : v * scale[row]);
