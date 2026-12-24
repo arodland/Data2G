@@ -49,13 +49,18 @@ FADING_TRIALS = 4
 # <= 1 s, a CPM data burst <= policy.CPM_MAX_S 24 s, 0.5 s tail), so the taps at a given time depend only on
 # the seed: a change of burst length moves the burst within the same fade instead of redrawing it
 FADING_WINDOW_S = 32.0
+LEAD_S = (0.3, 1.0)  # the silence ahead of the burst, drawn per trial
+# receive_any searches starts up to here. Past LEAD_S by more than the channel's delay (4 ms on MPD) and the front
+# hit's placement error (up to 4 ms): with the limit at LEAD_S's top, a burst drawn in its last ~3 ms was found and
+# thrown out, a failure at any SNR (6 of the 16 a 1% point allows on n4-qpsk-r1/5 MPD)
+SEARCH_S = 1.1
 
 
 def trial(args):
     name, chan, snr, seed = args
     rng = np.random.default_rng(seed)
     b = O.burst(name, 2, rng)
-    lead = int(rng.uniform(0.3, 1.0) * FS)
+    lead = int(rng.uniform(*LEAD_S) * FS)
     tx = PHY.tx_audio(b)
     if not is_cpm(MODES[name]) and PHY.has_front(b):
         # SNR against the payload, as snr_est reads it, not the whole burst: the universal front (#375) sits
@@ -69,7 +74,7 @@ def trial(args):
                                 fading_preset=None if chan == "awgn" else chan, seed=seed,
                                 fading_window_s=FADING_WINDOW_S)
     try:
-        r = receive_any(y, lead=FS)
+        r = receive_any(y, lead=int(SEARCH_S * FS))
     except Exception:  # noqa: BLE001 (a header read past the audio: a miss)
         return False
     if r is None or r["spec"].name != name or r["n_cw"] != 2:
