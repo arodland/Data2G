@@ -440,7 +440,7 @@ std::vector<double> overshoot(const tables::CpmTxFilter& f) {
 std::vector<double> bandpass(const Grid& g, std::span<const double> x, int cap, bool by_input) {
     const auto& f = tx_filter(g, cap);
     return waveform::tx_condition(x, g.clip_db, overshoot(f), 0, std::numeric_limits<std::size_t>::max(),
-                                  {g.f0 - f.bp, g.f0 + (g.m - 1) * g.rate + f.bp}, {}, {}, by_input);
+                                  {g.f0 - f.bp, g.f0 + (g.m - 1) * g.rate + f.bp}, by_input);
 }
 
 double full_level(const Spec& s, int cap) {

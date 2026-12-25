@@ -238,9 +238,8 @@ def _hosts(band: str) -> bool:
 # - Wide bands (w, w48, nc >= 24): frame-staggered intra-frame combs (fk3d2: K=3, symbols 0/2/4, comb fa % 3)
 #   estimated by the Slepian-mode separable 2-D LMMSE.
 # - Narrow bands (n10, n4): one pilot per carrier per frame (gold: SC_STRIDES).
-# After each ACE clip pass, scattered pilots are restored onto their constellation points (SC_RESTORE_ACE = 1.0);
-# plain (non-ACE) modes keep pilots as clipped (0.0) to preserve PEP.
-SC_RESTORE_ACE = 1.0
+# Baseband ACE (bb_ace_shape) holds scattered pilots at their points times each pass's gain; plain modes'
+# are sent as clipped, to preserve PEP.
 
 
 def sc_spec(spec, n_f: int) -> bool:
@@ -701,7 +700,7 @@ def modulate_bits(bits: np.ndarray, spec: SubmodeSpec, tx_path: str | None = Non
     # FM flat path: sent unclipped from 16-QAM up (a headroom no burst reaches)
     headroom = 40.0 if fm and path == "flat" and m >= config.FM_FLAT_NOCLIP_BITS else spec.headroom
     ace_dirs = None
-    if spec.ace and not fm:
+    if spec.ace and not fm:  # FM: no ACE (the only modes with it, w48's, are never chosen there: arq.modes)
         idx = (bits.reshape(-1, m) @ (1 << np.arange(m - 1, -1, -1))).reshape(data.shape)
         ace_dirs = constellation.ace_dirs(spec.constellation)[idx]
     x = burst_waveform(data, spec, connect_hash=connect_hash, ace_dirs=ace_dirs, headroom=headroom, bits_per_sym=m)
@@ -2829,7 +2828,7 @@ def _sc_cal(spec) -> tuple:
     noise does not rotate pilot phases across frames (issue #358)."""
     if codes.payload_bytes(spec) <= 0:
         return (1.0, spec.clip.ratio)
-    key = (spec.name, SC_RESTORE_ACE, tuple(SC_BANDS))
+    key = (spec.name, tuple(SC_BANDS))
     if key not in _SC_CAL:
         b = ofdm.band(spec.band)
         sb = ofdm.band(spec.sync_band)

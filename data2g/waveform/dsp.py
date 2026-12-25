@@ -81,8 +81,6 @@ def tx_condition(
     overshoot: Sequence[float] = CLIP_OVERSHOOT,
     active: slice = slice(None),
     bandpass: tuple[float, float] = TX_BANDPASS,
-    project=None,
-    closing: Sequence[float] = (),
     by_input: bool = False,
     power_ref: float | None = None,
 ) -> np.ndarray:
@@ -100,11 +98,6 @@ def tx_condition(
     inverts the envelope where this clipper bites hardest. The factors
     are SSTVAE's, measured there (its config.CLIP_OVERSHOOT): the pass
     count, not the overshoot, is most of the gain.
-
-    `project`: active constellation extension (modem.ace_projector): after
-    each pass, the data cells go back into their allowed regions; then the
-    `closing` passes (overshoot per pass) clip and filter again, so the
-    peak holds.
 
     Returns unit RMS (over `active`); with `by_input`, scaled by the input's
     RMS instead, so the clip threshold lands at sqrt(2) * 10^(headroom/20)
@@ -124,7 +117,7 @@ def tx_condition(
     # mean envelope power is 2x mean real power
     thresh = np.sqrt(2 * power) * 10 ** (clip_headroom_db / 20)
     taps = signal.firwin(TX_FILTER_TAPS, bandpass, fs=FS, pass_zero=False)
-    for i, k in enumerate(list(overshoot) + list(closing) if project else overshoot):
+    for k in overshoot:
         z = analytic(x)
         mag = np.abs(z)
         scale = np.minimum(1.0, thresh / np.maximum(mag, 1e-12))
@@ -132,8 +125,6 @@ def tx_condition(
             scale = scale**k
         x = np.real(z * scale)
         x = np.convolve(x, taps, mode="same")
-        if project and i < len(overshoot):
-            x = project(x)
     return x / np.sqrt(power if by_input else np.mean(x[active] ** 2))
 
 

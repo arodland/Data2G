@@ -637,7 +637,7 @@ std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec
     const std::span<const double> ov = use_bb_ace ? spec.ace : std::span<const double>(b.spec->clip_overshoot);
     const double p_ref = use_bb_ace ? (0.5 * static_cast<double>(nc)) : 0.0;
     auto y = waveform::tx_condition(x, headroom, ov, LEADIN_SAMPLES, x.size() - LEADOUT_SAMPLES,
-                                    waveform::band(spec.sync_band).tx_bandpass(), {}, {}, !fm, p_ref);
+                                    waveform::band(spec.sync_band).tx_bandpass(), !fm, p_ref);
     if (!fm) return y;
     if (path == "mic") {
         const double g = config::FM_MIC_GAIN[static_cast<size_t>(pts.m)];
@@ -727,7 +727,7 @@ std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits
     const std::size_t hi = x.size() - LEADOUT_SAMPLES;
     return std::make_unique<waveform::TxStream>(std::move(x), spec.headroom, std::vector<double>(o.begin(), o.end()),
                                                 LEADIN_SAMPLES, hi, waveform::band(spec.sync_band).tx_bandpass(),
-                                                std::move(f), gain, std::vector<double>{}, nullptr, p_ref);
+                                                std::move(f), gain, p_ref);
 }
 
 double front_level(const Spec& spec) {

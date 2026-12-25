@@ -134,7 +134,6 @@ class BurstChannel:
         x = self.base.expand(b, -1).clone()
         x[:, self.frames0 : self.frames0 + wav.shape[1]] += wav
         self.sent = None
-        self.ace_hold = None
         if self.ace and config.PROFILE != "fm":
             sent_d = data.reshape(b, -1, self.nc)
             dirs_d = torch.cat([self.dirs[(s[..., None] - self.points).abs().argmin(dim=-1)]
@@ -178,9 +177,6 @@ class BurstChannel:
             if self.sc:
                 # Re-modulate data frames cleanly with shaped Xc (pilots + data together)
                 x = self.base.expand(b, -1).clone()
-                if self.kc is not None:
-                    # Restore base waveform's header copy + closing pilot; replace data frames
-                    pass
                 j = torch.tensor([f * SYMS_PER_FRAME + s for f in frames for s in range(SYMS_PER_FRAME)],
                                  device=self.device)
                 full = self.frames0 + j[:, None] * NSYM + torch.arange(NSYM, device=self.device)[None]
@@ -193,10 +189,6 @@ class BurstChannel:
                 x[:, self.frames0 : self.frames0 + wav.shape[1]] += wav
             return self.tx_condition(x, power_ref=0.5 * self.nc, use_bb_ace=True)
         return self.tx_condition(x)
-
-    def _ace(self, x: torch.Tensor, i: int) -> torch.Tensor:
-        """Legacy in-loop projector hook (unused under baseband ACE #565)."""
-        return x
 
     def _filter(self, x: torch.Tensor) -> torch.Tensor:
         """np.convolve(x, taps, "same") per row, by FFT. conv1d built a

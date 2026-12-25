@@ -64,7 +64,7 @@ def import_native():
 
 # modem's scattered-pilot globals (and the constants its estimate reads): native has them as the process started.
 # A test that patches one (e.g. SC_SEP_HZ) keeps that call in Python; compared by identity.
-SC_NAMES = ("SC_BANDS", "SC_STRIDES", "SC_RESTORE_ACE", "SC_SPREADS_SLOW", "SC_LOO_TOL", "SC_COPY_SUBBINS",
+SC_NAMES = ("SC_BANDS", "SC_STRIDES", "SC_SPREADS_SLOW", "SC_LOO_TOL", "SC_COPY_SUBBINS",
             "SC_FAST_HZ", "SC_SPREADS", "SC_SLOW_RHO", "SC_WIDEN", "SC_FRAMES", "SC_SEP_HZ", "SC_SEP_REPORT_HZ",
             "SC_JOINT_REACH2_HZ", "SC_SEARCH_MIN", "SC_HOT_PASSES", "SC_HOT_EXCESS", "SC_HOT_POWER",
             "SC_PADDED_SLACK", "SC_PADDED_MIN_FRAMES")

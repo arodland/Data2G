@@ -148,11 +148,6 @@ int main() {
         for (std::size_t i = 800; i < y.size() - 800; ++i) ms += y[i] * y[i];
         check::is_true(std::abs(ms / static_cast<double>(y.size() - 1600) - 1) < 1e-12, "tx_condition unit RMS");
         check::is_true(waveform::papr_db(y) < waveform::papr_db(tx) - 3, "tx_condition cuts PAPR");
-        int calls = 0;
-        waveform::tx_condition(tx, 1.0, config::CLIP_OVERSHOOT, 800, tx.size() - 800, b.tx_bandpass(),
-                               [&](std::span<const double> v) { ++calls; return std::vector<double>(v.begin(), v.end()); },
-                               std::vector<double>{1.0});
-        check::equal(calls, 3, "ACE projector after each overshoot pass, not the closing ones");
     }
 
     check::current_step = "acquire";

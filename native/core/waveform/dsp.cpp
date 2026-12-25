@@ -130,8 +130,7 @@ double envelope_peak(std::span<const double> x) {
 
 std::vector<double> tx_condition(std::span<const double> x, double clip_headroom_db, std::span<const double> overshoot,
                                  std::size_t active_lo, std::size_t active_hi, std::pair<double, double> bandpass,
-                                 const Projector& project, std::span<const double> closing, bool by_input,
-                                 double power_ref) {
+                                 bool by_input, double power_ref) {
     active_hi = std::min(active_hi, x.size());
     active_lo = std::min(active_lo, active_hi);
     const auto active = [&](std::span<const double> v) { return v.subspan(active_lo, active_hi - active_lo); };
@@ -141,10 +140,7 @@ std::vector<double> tx_condition(std::span<const double> x, double clip_headroom
     // mean envelope power is 2x mean real power
     const double thresh = std::sqrt(2 * power) * std::pow(10.0, clip_headroom_db / 20);
     const std::vector<double> taps = dsp::firwin_bandpass(config::TX_FILTER_TAPS, bandpass.first, bandpass.second, FS);
-    std::vector<double> ks(overshoot.begin(), overshoot.end());
-    if (project) ks.insert(ks.end(), closing.begin(), closing.end());
-    for (std::size_t i = 0; i < ks.size(); ++i) {
-        const double k = ks[i];
+    for (const double k : overshoot) {
         const std::vector<cdouble> z = analytic(out);
         // most samples are under the threshold: scale exactly 1, so skip abs and pow there (the
         // margin keeps a sample whose abs() rounds onto the threshold on the full path)
@@ -161,7 +157,6 @@ std::vector<double> tx_condition(std::span<const double> x, double clip_headroom
             out[j] = z[j].real() * scale;
         }
         out = dsp::convolve_same(out, taps);
-        if (project && i < overshoot.size()) out = project(out);
     }
     const double rms = std::sqrt(by_input ? power : mean_square(active(out)));
     for (double& v : out) v /= rms;

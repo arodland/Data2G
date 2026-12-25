@@ -76,17 +76,11 @@ void bind_waveform(py::module_& m) {
           py::arg("x"), py::arg("n0") = 0);
     w.def("freq_correct", [](const In<cdouble>& z, double f) { return np(waveform::freq_correct(view(z), f)); });
     w.def("tx_condition", [](const In<double>& x, double headroom, const std::vector<double>& overshoot,
-                             std::size_t lo, std::size_t hi, std::pair<double, double> bandpass, py::object project,
-                             const std::vector<double>& closing, bool by_input, double power_ref) {
-        waveform::Projector proj;
-        if (!project.is_none())
-            proj = [project](std::span<const double> v) {
-                return vec(project(np<double>(v)).cast<In<double>>());
-            };
-        return np(waveform::tx_condition(view(x), headroom, overshoot, lo, hi, bandpass, proj, closing, by_input, power_ref));
+                             std::size_t lo, std::size_t hi, std::pair<double, double> bandpass, bool by_input,
+                             double power_ref) {
+        return np(waveform::tx_condition(view(x), headroom, overshoot, lo, hi, bandpass, by_input, power_ref));
     }, py::arg("x"), py::arg("clip_headroom_db"), py::arg("overshoot"), py::arg("active_lo"), py::arg("active_hi"),
-       py::arg("bandpass"), py::arg("project") = py::none(), py::arg("closing") = std::vector<double>{},
-       py::arg("by_input") = false, py::arg("power_ref") = 0.0);
+       py::arg("bandpass"), py::arg("by_input") = false, py::arg("power_ref") = 0.0);
     w.def("papr_db", [](const In<double>& x) { return waveform::papr_db(view(x)); });
     // dsp.limiter_gain; `chunk` > 0: fed to LimiterGain that many samples at a time (the streaming path)
     w.def("limiter_gain", [](const In<double>& env, std::size_t chunk) {

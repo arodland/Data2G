@@ -1,6 +1,6 @@
 """Bussgang gain and distortion per cell kind of a clipped burst, no channel:
 data cells, scattered pilots, the closing whole pilot symbol; flag off (frame
-pilot rows) and on, plain and with the pilots restored (SC_RESTORE)."""
+pilot rows) and on."""
 
 from data2g import threads
 
@@ -26,8 +26,8 @@ def fit(y, x, k, nc):
 for name in ("16qam-r1/2", "w48-qpsk-r1/2", "w48-16qam-r1/2", "w48-16qam-r3/4", "w48-64l-r3/4"):
     spec = SUBMODES[name]
     b = ofdm.band(spec.band)
-    for lab, sc, restore in (("off", (), False), ("on", ("w", "w48"), False), ("on restore", ("w", "w48"), True)):
-        modem.SC_BANDS, modem.SC_RESTORE_ACE, modem.SC_RESTORE_PLAIN = sc, (1.0 if restore else 0.0), (1.0 if restore else 0.0)
+    for lab, sc in (("off", ()), ("on", ("w", "w48"))):
+        modem.SC_BANDS = sc
         rows = []
         for seed in range(6):
             rng = np.random.default_rng(seed)
