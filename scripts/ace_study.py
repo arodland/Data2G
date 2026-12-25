@@ -5,7 +5,7 @@ production specs): per variant and headroom, the clip constants
 (thresholds.py, 16-frame bursts) on AWGN and MPD. PEP-fair score:
 threshold + mean burst peak (dB); lower is better.
 
-Variants: plain; ACE closing with one plain pass (overshoot 1.0); ACE
+Variants: plain; ACE closing with one or two plain passes (overshoot 1.0); ACE
 closing with the stock three (1.0, 1.5, 2.0). Resumable CSV; submode
 column "<name>" or "<name>+ace<closing>" for scripts/pick_headroom.py.
 
@@ -37,7 +37,7 @@ from data2g.config import CLIP_OVERSHOOT, SUBMODES  # noqa: E402
 NAMES = ("w48-16qam-r1/3", "w48-16qam-r1/2", "w48-16qam-r2/3", "w48-16qam-r3/4", "w48-16qam-r5/6",
          "w48-64l-r1/2", "w48-64l-r7/12", "w48-64l-r2/3", "w48-64l-r3/4", "w48-256l-r5/8",
          "n10-16qam-r2/3", "n10-16qam-r3/4")
-VARIANTS = {"": (), "+ace1": (1.0,), "+ace1-1.5-2": (1.0, 1.5, 2.0)}
+VARIANTS = {"": (), "+ace1": (1.0,), "+ace1-1": (1.0, 1.0), "+ace1-1.5-2": (1.0, 1.5, 2.0)}
 HEADROOMS = (0, 1, 2, 3, 4, 5, 6)
 BURST_FRAMES = 16
 

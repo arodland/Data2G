@@ -19,7 +19,7 @@ from collections import defaultdict
 from data2g.config import SUBMODES, clip_key
 
 MIN_GAIN = 0.2  # dB, mean over channels
-CLOSINGS = {"": (), "ace1": (1.0,), "ace1-1.5-2": (1.0, 1.5, 2.0)}
+CLOSINGS = {"": (), "ace1": (1.0,), "ace1-1": (1.0, 1.0), "ace1-1.5-2": (1.0, 1.5, 2.0)}
 
 
 def main():

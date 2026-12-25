@@ -488,7 +488,7 @@ _TX_REGROWTH, _TX_FRONT = _load_tx_regrowth()
 
 # Per-pass constant scalar Bussgang gains for baseband ACE (modem.bb_ace_shape,
 # issue #565): keyed by (bits_per_symbol, headroom_db), measured on w48 under
-# CLIP_OVERSHOOT = (1.0, 1.5, 2.0) with Voronoi cones (scripts/ace_alg_study.py).
+# CLIP_OVERSHOOT = (1.0, 1.5, 2.0) with Voronoi cones (scripts/ace_bb_gain.py).
 # Constant across symbols and carriers so 2-D LMMSE channel smoothing sees zero
 # symbol-to-symbol amplitude jitter and streaming TX needs no per-carrier table.
 ACE_BB_GAIN: dict[tuple[int, int], tuple[float, float, float]] = {
@@ -634,8 +634,10 @@ SUBMODES = dict([
     _m(4, "w48-16qam-r1/3", "ldpc", "gray-qam16", 4, 1280, band="w48", headroom=1),  # 2167 bps
     _m(5, "w48-qpsk-r3/4", "ldpc", "gray-qam4", 4, 1440, band="w48", headroom=0),  # 2444 bps
     # Per-symbol baseband ACE (modem.bb_ace_shape, issue #565) with Voronoi cones
-    # and two closing TxStream passes (1.0, 1.0): beats cur-ace on 16-QAM and adds
-    # +0.3..+4.95 dB PEP-fair on w48-16qam-r5/6 and w48-64l-* (runs/ace_buss_thr.csv).
+    # and two closing TxStream passes (1.0, 1.0). PEP-fair 1% points against the 5-pass ACE
+    # or plain clipping before it, AWGN / worst fading channel, dB (#565): 16qam-r1/2 -0.19 / +0.06,
+    # r2/3 +0.06 / +0.06, r3/4 +0.11 / +0.11 (kept for one streaming path at under half the TX CPU),
+    # r5/6 +0.51 / +1.76; 64l-r1/2 -0.01 / +0.74, r7/12 +0.36 / +0.11, r2/3 +0.29 / +0.54, r3/4 +1.70 / +4.95.
     _m(6, "w48-16qam-r1/2", "ldpc", "gray-qam16", 4, 1920, band="w48", headroom=0, ace=(1.0, 1.0)),  # 3278 bps
     _m(7, "w48-16qam-r2/3", "ldpc", "gray-qam16", 4, 2560, band="w48", headroom=0, ace=(1.0, 1.0)),  # 4389 bps
     _m(8, "w48-64l-r1/2", "ldpc", "c64-w48-r12", 2, 1440, band="w48", headroom=3, ace=(1.0, 1.0)),  # 4889 bps
