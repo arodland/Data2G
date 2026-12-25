@@ -1010,6 +1010,8 @@ def _check_connect(body: bytes) -> str | None:
         return f"CONNECT: {e}"
     if c.cap > 2:
         return f"CONNECT: cap code {c.cap}"
+    if not c.caller or " " in c.caller:  # the host's CONNECTED line is split on spaces
+        return f"CONNECT: caller {c.caller!r}"
     return None
 
 

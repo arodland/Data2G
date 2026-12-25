@@ -28,6 +28,8 @@ std::optional<std::string> check_connect(ByteView body) {
     try {
         const Connect c = Connect::unpack(body);
         if (c.cap > 2) return "CONNECT: cap code " + std::to_string(c.cap);
+        if (c.caller.empty() || c.caller.find(' ') != std::string::npos)  // the host's CONNECTED line is split on spaces
+            return "CONNECT: caller '" + c.caller + "'";
     } catch (const std::invalid_argument& e) {
         return std::string("CONNECT: ") + e.what();
     }
