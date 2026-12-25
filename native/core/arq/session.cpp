@@ -44,6 +44,7 @@ std::optional<std::string> check_frame(ByteView body) {
         const int cap = ConnectAck::unpack(body).cap;
         if (cap > 2) return "CONNECT_ACK: cap code " + std::to_string(cap);
     }
+    if (sub == CONNECT && body.size() >= Connect::BYTES) return check_connect(body);  // on_session_frame reads it as one
     return std::nullopt;
 }
 }  // namespace

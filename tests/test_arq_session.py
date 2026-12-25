@@ -757,10 +757,11 @@ def _frame(body, direction):
     return FakeRx(burst, random.Random(0), 0.0, {}, {"mismatch": 0})
 
 
-@pytest.mark.parametrize("bad", ["short ack", "ack cap", "callsign"])
+@pytest.mark.parametrize("bad", ["short ack", "ack cap", "callsign", "callsign while dialing"])
 def test_malformed_session_frame_is_dropped(bad):
     """A CRC-valid but malformed session frame is dropped as if it had not
-    decoded (the peer retries), never raised."""
+    decoded (the peer retries), never raised. A dialing station reads key-0
+    session frames, a CONNECT's body among them."""
     a = S.Session("W1AW", Policy(random.Random(1)), rng=random.Random(2))
     b = S.Session("K2XYZ", Policy(random.Random(3)), rng=random.Random(4))
     a.connect("K2XYZ", 2, 0.0)
@@ -770,6 +771,10 @@ def test_malformed_session_frame_is_dropped(bad):
         body = bytes([F.CONNECT, S.VERSION]) + b"\xff" * 8 + F.pack_call("K2XYZ") + nonce + b"\x02\x0a"
         b.on_rx(_frame(body, 0), 1.0)
         assert b.state == S.LISTEN and b.poll(1.0) is None
+    elif bad == "callsign while dialing":
+        # read as a CONNECT (4 b of version, then the calls in base 40), its callee is past the alphabet
+        a.on_rx(_frame(bytes([F.CONNECT]) + b"\xff" * (F.Connect.BYTES - 1), 1), 1.0)
+        assert a.state == S.CONNECTING and a.station is None
     else:
         body = bytes([F.CONNECT_ACK]) + nonce + (b"" if bad == "short ack" else b"\x07\x0a")
         a.on_rx(_frame(body, 1), 1.0)

@@ -1021,6 +1021,8 @@ def _check_frame(body: bytes) -> str | None:
         return f"{name} of {len(body)} B"
     if body[0] == F.CONNECT_ACK and (cap := F.ConnectAck.unpack(body).cap) > 2:
         return f"{name}: cap code {cap}"
+    if body[0] == F.CONNECT and len(body) >= F.Connect.BYTES:  # _on_session_frame reads it as one
+        return _check_connect(body)
     return None
 
 
