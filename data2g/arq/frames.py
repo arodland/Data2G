@@ -451,14 +451,16 @@ class RecordReader:
     def __init__(self):
         self.buf = bytearray()
         self.delivered = 0  # host bytes out, for the log's throughput
+        self.padding = 0  # zero bytes between records in the last feed (they only end a codeword)
 
     def feed(self, b: bytes) -> bytes:
         self.buf += b
         out = bytearray()
-        i = 0
+        i = self.padding = 0
         while i < len(self.buf):
             n = self.buf[i]
             if n == 0:
+                self.padding += 1
                 i += 1
                 continue
             if i + 1 + n > len(self.buf):

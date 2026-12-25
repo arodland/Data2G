@@ -60,6 +60,9 @@ OPTIONAL_TLVS = (F.T_BUFFER, F.T_CHAT, F.T_REPLY, F.T_DUPCTL)
 LINK_LOST_MISSES = 12  # consecutive timeouts; the session layer adds its 90 s bound
 # DATA2G_COMPRESS=0: send every codeword raw (for testing); compressed ones are still received
 COMPRESS = os.environ.get("DATA2G_COMPRESS", "1") != "0"
+# Study switch (scripts/comp_pad_study.py), a wire change both ends must share. DATA2G_HIST_PAD=0:
+# compression's history leaves out the zero padding that ends a raw codeword
+HIST_PAD = os.environ.get("DATA2G_HIST_PAD", "1") != "0"
 # DATA2G_INLINE=0: never send a codeword in the control's padding (T_INLINE; for A/B runs); still received
 INLINE = os.environ.get("DATA2G_INLINE", "1") != "0"
 # DATA2G_PRIME=0: no primed retry of a peer control that failed blind (docs/arq.md §3a; for A/B runs)
@@ -309,7 +312,7 @@ class TxSide:
             payload, comp = z + bytes(pb - len(z)), True
         c = Codeword(self.next, self.stream_end, n, submode, payload, comp=comp,
                      cstart=self.hist_off + len(self.hist), first_bn=bn)
-        self.hist += self.buf[i:i + n] if comp else payload
+        self.hist += payload if HIST_PAD and not comp else self.buf[i:i + n]
         self.cws[c.seq] = c
         self.next += 1
         self.stream_end += n
@@ -469,8 +472,10 @@ class RxSide:
                 except ValueError as e:
                     raise ProtocolError(f"seq {self.cum}: {e}") from None
             self.plain += len(p)
-            self.hist = (self.hist + p)[-F.HIST:]
             self.out += self.reader.feed(p)
+            if not HIST_PAD:
+                p = p[:len(p) - self.reader.padding]
+            self.hist = (self.hist + p)[-F.HIST:]
             self.cum += 1
             delivered = True
         if not self.buf and not self.harq:
