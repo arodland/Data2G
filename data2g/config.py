@@ -486,32 +486,43 @@ def _load_tx_regrowth() -> tuple[dict, dict]:
 _TX_REGROWTH, _TX_FRONT = _load_tx_regrowth()
 
 
-# ACE's clip gain (modem.ace_projector, streaming TX #412): per mode, per projection pass (one per
-# clip overshoot factor) and carrier, the mean of the per-burst estimate over long bursts, so each
-# symbol's projection reads only that symbol. codes_data/ace_gain.json, scripts/ace_gain.py --write;
-# each entry with the clip setting it was measured under (headroom, overshoot, closing): another
-# setting (a clip study's) estimates the gain from its own burst, as before.
-def _load_ace_gain() -> dict:
-    import json
+# Per-pass constant scalar Bussgang gains for baseband ACE (modem.bb_ace_shape,
+# issue #565): keyed by (bits_per_symbol, headroom_db), measured on w48 under
+# CLIP_OVERSHOOT = (1.0, 1.5, 2.0) with Voronoi cones (scripts/ace_bb_gain.py).
+# Constant across symbols and carriers so 2-D LMMSE channel smoothing sees zero
+# symbol-to-symbol amplitude jitter and streaming TX needs no per-carrier table.
+ACE_BB_GAIN: dict[tuple[int, int], tuple[float, float, float]] = {
+    (4, 0): (0.7727, 0.6833, 0.6455),
+    (4, 1): (0.8293, 0.7506, 0.7140),
+    (4, 2): (0.8802, 0.8167, 0.7841),
+    (4, 3): (0.9227, 0.8773, 0.8520),
+    (4, 4): (0.9552, 0.9276, 0.9117),
+    (4, 5): (0.9774, 0.9640, 0.9570),
+    (4, 6): (0.9905, 0.9857, 0.9842),
+    (6, 0): (0.7729, 0.6691, 0.6199),
+    (6, 1): (0.8296, 0.7362, 0.6873),
+    (6, 2): (0.8806, 0.8029, 0.7574),
+    (6, 3): (0.9231, 0.8651, 0.8269),
+    (6, 4): (0.9555, 0.9181, 0.8904),
+    (6, 5): (0.9776, 0.9575, 0.9415),
+    (6, 6): (0.9905, 0.9819, 0.9750),
+    (8, 0): (0.7722, 0.6622, 0.6072),
+    (8, 1): (0.8288, 0.7292, 0.6739),
+    (8, 2): (0.8797, 0.7959, 0.7437),
+    (8, 3): (0.9223, 0.8587, 0.8136),
+    (8, 4): (0.9548, 0.9125, 0.8786),
+    (8, 5): (0.9770, 0.9533, 0.9321),
+    (8, 6): (0.9900, 0.9793, 0.9690),
+}
 
-    p = data_path("ace_gain.json")
-    if PROFILE != "hf" or not p.exists():
-        return {}
-    return json.loads(p.read_text())["gain"]
 
-
-_ACE_GAIN = _load_ace_gain()
-
-
-def ace_gain(mode: str, headroom: float, overshoot, closing):
-    """(passes, carriers) ACE clip gains for a mode at this clip setting, or None (none measured there)."""
-    e = _ACE_GAIN.get(mode)
-    if e is None or (e["headroom"], tuple(e["overshoot"]), tuple(e["closing"])) != \
-            (float(headroom), tuple(map(float, overshoot)), tuple(map(float, closing))):
+def ace_bb_gain(m: int, headroom: float) -> tuple[float, float, float] | None:
+    """Constant per-pass Bussgang gains for baseband ACE at (bits_per_symbol, headroom),
+    or None if not tabulated (studies at fractional headrooms then estimate per burst)."""
+    h = int(round(headroom))
+    if abs(headroom - h) > 1e-9:
         return None
-    import numpy as np
-
-    return np.asarray(e["g"], dtype=float)
+    return ACE_BB_GAIN.get((m, h))
 
 
 def tx_regrowth_db(mode: str, cap: int = 0) -> float | None:
@@ -622,17 +633,19 @@ SUBMODES = dict([
     _m(3, "w48-qpsk-r2/3", "ldpc", "gray-qam4", 4, 1280, band="w48", headroom=0),  # 2167 bps
     _m(4, "w48-16qam-r1/3", "ldpc", "gray-qam16", 4, 1280, band="w48", headroom=1),  # 2167 bps
     _m(5, "w48-qpsk-r3/4", "ldpc", "gray-qam4", 4, 1440, band="w48", headroom=0),  # 2444 bps
-    # Two closing clip passes on HF scattered-pilot ACE modes: pilot restore
-    # (SC_RESTORE_ACE) regrows envelope peaks after ACE projection, and a second
-    # closing pass recovers 0.3-0.4 dB of PEP-fair SNR across awgn/mpg/mpp/mpd.
-    _m(6, "w48-16qam-r1/2", "ldpc", "gray-qam16", 4, 1920, band="w48", headroom=1, ace=(1.0, 1.0)),  # 3278 bps
-    _m(7, "w48-16qam-r2/3", "ldpc", "gray-qam16", 4, 2560, band="w48", headroom=1, ace=(1.0, 1.0)),  # 4389 bps
-    _m(8, "w48-64l-r1/2", "ldpc", "c64-w48-r12", 2, 1440, band="w48", headroom=4),  # 4889 bps
-    _m(9, "w48-16qam-r3/4", "ldpc", "gray-qam16", 4, 2880, band="w48", headroom=3, ace=(1.0, 1.0)),  # 4944 bps
-    _m(10, "w48-16qam-r5/6", "ldpc", "gray-qam16", 4, 3200, band="w48", headroom=5),  # 5500 bps
-    _m(11, "w48-64l-r7/12", "ldpc", "c64-w48-r712", 2, 1680, band="w48", headroom=5),  # 5722 bps
-    _m(12, "w48-64l-r2/3", "ldpc", "c64-w48-r23", 2, 1920, band="w48", headroom=6),  # 6556 bps
-    _m(13, "w48-64l-r3/4", "ldpc", "c64-w48-r34", 2, 2160, band="w48", headroom=5),  # 7389 bps
+    # Per-symbol baseband ACE (modem.bb_ace_shape, issue #565) with Voronoi cones
+    # and two closing TxStream passes (1.0, 1.0). PEP-fair 1% points against the 5-pass ACE
+    # or plain clipping before it, AWGN / worst fading channel, dB (#565): 16qam-r1/2 -0.19 / +0.06,
+    # r2/3 +0.06 / +0.06, r3/4 +0.11 / +0.11 (kept for one streaming path at under half the TX CPU),
+    # r5/6 +0.51 / +1.76; 64l-r1/2 -0.01 / +0.74, r7/12 +0.36 / +0.11, r2/3 +0.29 / +0.54, r3/4 +1.70 / +4.95.
+    _m(6, "w48-16qam-r1/2", "ldpc", "gray-qam16", 4, 1920, band="w48", headroom=0, ace=(1.0, 1.0)),  # 3278 bps
+    _m(7, "w48-16qam-r2/3", "ldpc", "gray-qam16", 4, 2560, band="w48", headroom=0, ace=(1.0, 1.0)),  # 4389 bps
+    _m(8, "w48-64l-r1/2", "ldpc", "c64-w48-r12", 2, 1440, band="w48", headroom=3, ace=(1.0, 1.0)),  # 4889 bps
+    _m(9, "w48-16qam-r3/4", "ldpc", "gray-qam16", 4, 2880, band="w48", headroom=1, ace=(1.0, 1.0)),  # 4944 bps
+    _m(10, "w48-16qam-r5/6", "ldpc", "gray-qam16", 4, 3200, band="w48", headroom=4, ace=(1.0, 1.0)),  # 5500 bps
+    _m(11, "w48-64l-r7/12", "ldpc", "c64-w48-r712", 2, 1680, band="w48", headroom=3, ace=(1.0, 1.0)),  # 5722 bps
+    _m(12, "w48-64l-r2/3", "ldpc", "c64-w48-r23", 2, 1920, band="w48", headroom=5, ace=(1.0, 1.0)),  # 6556 bps
+    _m(13, "w48-64l-r3/4", "ldpc", "c64-w48-r34", 2, 2160, band="w48", headroom=4, ace=(1.0, 1.0)),  # 7389 bps
     _m(14, "w48-256l-r5/8", "ldpc", "c256-w48-r58", 2, 2400, band="w48", headroom=6),  # 8222 bps
 ])
 # FM's narrow (f55) and wide (f108) ladders (FM plan M4/M5), measured on FM

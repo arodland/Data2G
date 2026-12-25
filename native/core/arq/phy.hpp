@@ -87,7 +87,7 @@ double full_level(const TxBurst& burst);
 // a CPM burst on a LIGHT_GRIDS grid).
 bool has_front(const TxBurst& burst);
 // full_scale(tx_audio(burst), &burst) built a piece at a time (waveform::TxStream, streaming TX #412);
-// nullptr for a burst to build whole (FM, a nod, a probe or level, an unmeasured or ACE mode, a short burst).
+// nullptr for a burst to build whole (FM, a nod, a probe or level, an unmeasured mode, a short burst).
 std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst);
 // A constant-envelope signal built at peak 1.0 (a CW ID, a Hand) for the sound card
 // (phy.py tone_scale): HF as built; FM, a burst's RMS.

@@ -4,7 +4,9 @@
 // area asks config, not modem or codes, which submode or band it is given.
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <optional>
 #include <string_view>
 
 #include "generated/config.hpp"
@@ -19,6 +21,9 @@ inline int preamble_samples(const Band& b) { return PREAMBLE_CP + b.preamble_rep
 
 // Scattered-pilot bands (config.SC_BANDS): HF 6-symbol OFDM bands (w, w48, n10, n4); none on FM.
 bool sc_band(std::string_view band);  // band in config.SC_BANDS
+
+// Constant per-pass Bussgang gains for baseband ACE (config.ace_bb_gain, issue #565).
+std::optional<std::array<double, 3>> ace_bb_gain(int m, double headroom);
 
 // Callee-callsign hash carried in a CONNECT burst's header (config.connect_hash, docs/pending-header.md):
 // FNV-1a 32-bit over upper-cased trimmed ASCII, folded to `bits` bits.

@@ -116,18 +116,11 @@ def test_tx_condition(native, py, name):
         got = native.waveform.tx_condition(x, 1.0, [1.0, 1.5, 2.0], 800, len(x) - 800, bp)
         close(got, want, SUM_TOL)
     assert 300 * len(b.mod) > config.ANALYTIC_MIN
-    # the ACE hook: a projector after each overshoot pass, then the closing passes
-    calls = []
-
-    def project(v):
-        calls.append(len(v))
-        return v * 1.01 + 0.001 * np.sin(np.arange(len(v)))
-
-    want = py.tx_condition(x, 0.5, (1.0, 1.5), bandpass=bp, project=project, closing=(1.2,))
-    n_py = len(calls)
-    got = native.waveform.tx_condition(x, 0.5, [1.0, 1.5], 0, len(x), bp, project, [1.2])
-    assert len(calls) == 2 * n_py == 4
+    # baseband ACE's closing passes (#565): the threshold from a given power, not the input's
+    want = py.tx_condition(x, 0.5, (1.0, 1.0), bandpass=bp, by_input=True, power_ref=0.4 * b.nc)
+    got = native.waveform.tx_condition(x, 0.5, [1.0, 1.0], 0, len(x), bp, True, 0.4 * b.nc)
     close(got, want, SUM_TOL)
+    assert not np.allclose(want, py.tx_condition(x, 0.5, (1.0, 1.0), bandpass=bp, by_input=True))
     assert native.waveform.tx_condition(np.zeros(500), 1.0, [1.0], 0, 500, bp).tolist() == [0.0] * 500
     assert abs(native.waveform.papr_db(x) - py.papr_db(x)) < 1e-12
 

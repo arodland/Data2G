@@ -52,7 +52,7 @@ def setup(arm: str, flag: bool):
         modem.SC_LAYOUT = "k3d2"
     modem.SC_BANDS = (("w", "w48", "n10", "n4") if modem.SC_LAYOUT != "k3d2" else ("w", "w48")) if flag else ()
     modem.SC_BOOST, modem.SC_PILOT_FIX, modem.SC_SLACK, modem.SC_WIDEN = 1.0, None, None, 1.25
-    modem.SC_RESTORE_ACE, modem.SC_RESTORE_PLAIN, modem.SC_MODES = 1.0, 0.0, "all"
+    modem.SC_RESTORE_PLAIN, modem.SC_MODES = 0.0, "all"
     modem.SC_COMB_SPREAD, modem.SC_SPREADS = arm == "comb", (2.0, 3.0, 4.5, 7.0, 10.0, 15.0)
     modem.SC_STRIDE = {}
     if arm.startswith("gold-"):  # gold-<carriers>.<stride>[-...]: other strides, the spread by mutual prediction
@@ -61,10 +61,8 @@ def setup(arm: str, flag: bool):
         modem.SC_SPREADS = (10.0,)
     dsp.tx_condition, config.SubmodeSpec.clip = _TX, _CLIP
     if arm == "noclip":
-        dsp.tx_condition = lambda x, headroom, *a, **k: _TX(x, 40.0, *a, **{**k, "project": None})
+        dsp.tx_condition = lambda x, headroom, *a, **k: _TX(x, 40.0, *a, **k)
         config.SubmodeSpec.clip = property(lambda self: config.ClipConsts({}, 1.0, 0.0))
-    elif arm == "ace0":  # ACE modes' pilots left as clipped (round 2's transmitter), the receiver told what they are
-        modem.SC_RESTORE_ACE = 0.0
     elif arm.startswith("plainres"):  # the modes without ACE: pilots put back this far
         modem.SC_RESTORE_PLAIN = float(arm[8:])
     elif arm == "rows":  # pilot rows in the higher orders (the band's header pilot and copy frame kept)

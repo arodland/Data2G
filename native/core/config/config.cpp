@@ -1,11 +1,20 @@
 #include "config/config.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
 
 namespace data2g::config {
+
+std::optional<std::array<double, 3>> ace_bb_gain(int m, double headroom) {
+    const int h = static_cast<int>(std::llround(headroom));
+    if (std::abs(headroom - h) > 1e-9) return std::nullopt;
+    for (const auto& e : ACE_BB_GAIN)
+        if (e.m == m && e.headroom == h) return e.g;
+    return std::nullopt;
+}
 
 const Band& band(std::string_view name) {
     for (const auto& b : BANDS)
