@@ -73,7 +73,8 @@ One question each, answered in the docstring. By area:
   `ctl_prior_study.py`, `bicm_id_study.py`, `sc_padded_study.py` (its cell
   lists: `data/sc_padded/`).
 - **Peak power**: `clip_study.py`, `ace_study.py`, `slm_study.py`,
-  `slm_blind_study.py`, `cpm_papr_study.py`, `plot_constellations.py`.
+  `slm_ace_study.py`, `slm_blind_study.py`, `cpm_papr_study.py`,
+  `plot_constellations.py`.
 - **CRC and false accepts**: `crc_study.py`, `crc_cost.py`,
   `crc_exposure.py`, `crc_exposure_engine.py`.
 - **ARQ and the gear shifter**: `arq_stress.py`, `idle_study.py`,
