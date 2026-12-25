@@ -96,14 +96,7 @@ class BurstChannel:
         cs = clip_setting or (spec.headroom, b.spec.clip_overshoot, spec.ace)
         self.headroom, self.overshoot, self.ace = cs[0], cs[1], tuple(cs[2]) if len(cs) > 2 else ()
         self.clip_consts = clip_consts or spec.clip
-        self.ace_gain = None
         if self.ace:
-            # config.ace_gain's measured gains where this clip setting has them (modem.ace_projector's)
-            table = config.ace_gain(spec.name, self.headroom, self.overshoot, self.ace)
-            if table is not None:
-                self.ace_gain = torch.tensor(table, dtype=dtype, device=device)
-            win, full = modem.ace_cells(spec, n_frames)
-            self.ace_win, self.ace_full = torch.tensor(win, device=device), torch.tensor(full, device=device)
             pts = constellation.load(spec.constellation)
             self.points = torch.tensor(pts, dtype=cdtype, device=device)
             self.dirs = torch.tensor(constellation.ace_dirs(spec.constellation), dtype=cdtype, device=device)

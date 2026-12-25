@@ -486,23 +486,6 @@ def _load_tx_regrowth() -> tuple[dict, dict]:
 _TX_REGROWTH, _TX_FRONT = _load_tx_regrowth()
 
 
-# ACE's clip gain (modem.ace_projector, streaming TX #412): per mode, per projection pass (one per
-# clip overshoot factor) and carrier, the mean of the per-burst estimate over long bursts, so each
-# symbol's projection reads only that symbol. codes_data/ace_gain.json, scripts/ace_gain.py --write;
-# each entry with the clip setting it was measured under (headroom, overshoot, closing): another
-# setting (a clip study's) estimates the gain from its own burst, as before.
-def _load_ace_gain() -> dict:
-    import json
-
-    p = data_path("ace_gain.json")
-    if PROFILE != "hf" or not p.exists():
-        return {}
-    return json.loads(p.read_text())["gain"]
-
-
-_ACE_GAIN = _load_ace_gain()
-
-
 # Per-pass constant scalar Bussgang gains for baseband ACE (modem.bb_ace_shape,
 # issue #565): keyed by (bits_per_symbol, headroom_db), measured on w48 under
 # CLIP_OVERSHOOT = (1.0, 1.5, 2.0) with Voronoi cones (scripts/ace_alg_study.py).
@@ -540,17 +523,6 @@ def ace_bb_gain(m: int, headroom: float) -> tuple[float, float, float] | None:
     if abs(headroom - h) > 1e-9:
         return None
     return ACE_BB_GAIN.get((m, h))
-
-
-def ace_gain(mode: str, headroom: float, overshoot, closing):
-    """(passes, carriers) ACE clip gains for a mode at this clip setting, or None (none measured there)."""
-    e = _ACE_GAIN.get(mode)
-    if e is None or (e["headroom"], tuple(e["overshoot"]), tuple(e["closing"])) != \
-            (float(headroom), tuple(map(float, overshoot)), tuple(map(float, closing))):
-        return None
-    import numpy as np
-
-    return np.asarray(e["g"], dtype=float)
 
 
 def tx_regrowth_db(mode: str, cap: int = 0) -> float | None:

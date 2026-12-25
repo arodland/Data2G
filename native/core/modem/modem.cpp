@@ -589,15 +589,6 @@ std::vector<double> burst_waveform(const Mat<cd>& data_in, const Spec& spec, std
     return burst_waveform_impl(data_in, spec, connect_hash, {}, spec.headroom, 4);
 }
 
-const tables::AceGain* ace_gain(const Spec& spec) {
-    const auto o = waveform::band(spec.band).spec->clip_overshoot;
-    for (const auto& r : tables::ACE_GAIN)
-        if (r.mode == spec.name && r.headroom == spec.headroom && std::equal(r.overshoot.begin(), r.overshoot.end(), o.begin(), o.end()) &&
-            std::equal(r.closing.begin(), r.closing.end(), spec.ace.begin(), spec.ace.end()))
-            return &r;
-    return nullptr;
-}
-
 namespace {
 std::string tx_path_ = "mic";
 std::mutex tx_path_mu_;
