@@ -88,11 +88,11 @@ def substitutions(native):
         return W.freq_correct(z, float(f_hz))
 
     def tx_condition(x, clip_headroom_db, overshoot=config.CLIP_OVERSHOOT, active=slice(None),
-                     bandpass=config.TX_BANDPASS, project=None, closing=(), by_input=False):
+                     bandpass=config.TX_BANDPASS, project=None, closing=(), by_input=False, power_ref=None):
         lo, hi, step = active.indices(len(x))
         assert step == 1
         return W.tx_condition(x, float(clip_headroom_db), list(overshoot), lo, hi, tuple(map(float, bandpass)),
-                              project, list(closing), by_input)
+                              project, list(closing), by_input, 0.0 if power_ref is None else float(power_ref))
 
     return {
         (ofdm, "band"): band,

@@ -49,7 +49,7 @@ std::vector<double> tx_condition(std::span<const double> x, double clip_headroom
                                  std::size_t active_hi = std::numeric_limits<std::size_t>::max(),
                                  std::pair<double, double> bandpass = {config::TX_BANDPASS[0], config::TX_BANDPASS[1]},
                                  const Projector& project = {}, std::span<const double> closing = {},
-                                 bool by_input = false);
+                                 bool by_input = false, double power_ref = 0.0);
 
 // dsp.clip_level: tx_condition(by_input)'s clip threshold, an envelope level in its output's units.
 double clip_level(double clip_headroom_db);

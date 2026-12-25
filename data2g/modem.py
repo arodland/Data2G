@@ -652,6 +652,38 @@ def front_level(spec: SubmodeSpec) -> float:
     return dsp.clip_level(spec.headroom) * 10 ** (config.tx_front_db(spec.name) / 20)
 
 
+def bb_ace_shape(X: np.ndarray, dirs: np.ndarray, b: ofdm.Band, headroom: float, m: int,
+                 overshoot=None) -> np.ndarray:
+    """Per-symbol complex baseband ACE pre-shaper on the M=160 grid (issue #565).
+    X: (n_sym, nc) complex (data + scattered pilots; pilots have dirs == 0).
+    Uses constant per-pass scalar Bussgang gains (config.ace_bb_gain) so every
+    symbol is independent (streaming-TX native) with zero symbol-to-symbol jitter."""
+    ov = b.spec.clip_overshoot if overshoot is None else overshoot
+    mod_bb = b.demod.conj().T  # (M, nc): exp(+2j*pi*bb*n/FS)
+    demod_bb = b.demod / M  # (nc, M): exact inverse on the nc carriers
+    A = np.sqrt(b.nc) * 10.0 ** (headroom / 20.0)
+    gs = config.ace_bb_gain(m, headroom)
+    X_cur = X.copy()
+    for i, k in enumerate(ov):
+        xc = X_cur @ mod_bb.T  # (n_sym, M)
+        mag = np.abs(xc)
+        over = mag > A
+        if not np.any(over):
+            break
+        scale = np.where(over, A / np.maximum(mag, 1e-12), 1.0)
+        if k == 2.0:
+            scale = scale * scale
+        elif k != 1.0:
+            scale = scale ** k
+        Yc = (xc * scale) @ demod_bb.T  # (n_sym, nc)
+        if gs is not None and i < len(gs):
+            g = gs[i]
+        else:
+            g = float(np.vdot(X, Yc).real / max(np.vdot(X, X).real, 1e-30))
+        X_cur = constellation.ace_project(Yc, g * X, dirs)
+    return X_cur
+
+
 def modulate_bits(bits: np.ndarray, spec: SubmodeSpec, tx_path: str | None = None,
                   connect_hash: int | None = None) -> np.ndarray:
     """Coded bits in burst order (whole codewords, after `codes.spread`)
@@ -660,26 +692,27 @@ def modulate_bits(bits: np.ndarray, spec: SubmodeSpec, tx_path: str | None = Non
     measurements that send raw bits."""
     b = ofdm.band(spec.band)
     pts = constellation.load(spec.constellation)
+    m = constellation.bits_per_symbol(pts)
     data = constellation.modulate(bits, pts).reshape(-1, DATA_SYMS_PER_FRAME, b.nc)
-    x = burst_waveform(data, spec, connect_hash=connect_hash)
-    project = None
-    closing = spec.ace
-    if spec.ace:
-        m = constellation.bits_per_symbol(pts)
-        idx = (bits.reshape(-1, m) @ (1 << np.arange(m - 1, -1, -1))).reshape(data.shape)
-        project = ace_projector(spec, data, constellation.ace_dirs(spec.constellation)[idx])
     path = TX_PATH if tx_path is None else tx_path
     if path not in TX_PATHS:
         raise ValueError(f"tx_path: {path!r}, not one of {TX_PATHS}")
     fm = config.PROFILE == "fm"
-    m = constellation.bits_per_symbol(pts)
     # FM flat path: sent unclipped from 16-QAM up (a headroom no burst reaches)
     headroom = 40.0 if fm and path == "flat" and m >= config.FM_FLAT_NOCLIP_BITS else spec.headroom
-    # the sync band's filter: it contains the data band (BandSpec.sync)
+    ace_dirs = None
+    if spec.ace and not fm:
+        idx = (bits.reshape(-1, m) @ (1 << np.arange(m - 1, -1, -1))).reshape(data.shape)
+        ace_dirs = constellation.ace_dirs(spec.constellation)[idx]
+    x = burst_waveform(data, spec, connect_hash=connect_hash, ace_dirs=ace_dirs, headroom=headroom, bits_per_sym=m)
+    # Baseband ACE (#565): data frames already shaped per symbol; TxStream runs only the
+    # closing passes (spec.ace) at the unshaped burst's analytical active power (0.5 * nc).
+    ov = spec.ace if ace_dirs is not None else b.spec.clip_overshoot
+    p_ref = 0.5 * b.nc if ace_dirs is not None else None
     y = dsp.tx_condition(
-        x, headroom, b.spec.clip_overshoot,
+        x, headroom, ov,
         active=slice(LEADIN_SAMPLES, len(x) - LEADOUT_SAMPLES), bandpass=BANDS[spec.sync_band].tx_bandpass,
-        project=project, closing=closing, by_input=not fm,  # HF: the clip level fixed (full_level)
+        by_input=not fm, power_ref=p_ref,
     )
     if not fm:
         return y
@@ -751,8 +784,11 @@ def ace_projector(spec: SubmodeSpec, data: np.ndarray, dirs: np.ndarray, headroo
     return project
 
 
-def burst_waveform(data: np.ndarray, spec: SubmodeSpec, connect_hash: int | None = None) -> np.ndarray:
-    """(n_f, 5, nc) data symbols -> the unclipped burst waveform."""
+def burst_waveform(data: np.ndarray, spec: SubmodeSpec, connect_hash: int | None = None,
+                   ace_dirs: np.ndarray | None = None, headroom: float | None = None,
+                   bits_per_sym: int = 4) -> np.ndarray:
+    """(n_f, 5, nc) data symbols -> the unclipped burst waveform (with baseband
+    ACE shaping applied to data frames when `ace_dirs` is given)."""
     b = ofdm.band(spec.band)
     n_f = len(data)
     n_cw = n_f // spec.frames_per_cw
@@ -776,10 +812,23 @@ def burst_waveform(data: np.ndarray, spec: SubmodeSpec, connect_hash: int | None
                 P, PK, Dc = sc_frame_cells(b.nc, f_)
                 fr[idx[:, None], P], fr[idx[:, None], Dc] = b.pilot[PK], df[idx]
         fr = fr.reshape(n_f, SYMS_PER_FRAME, b.nc)
+        if ace_dirs is not None:
+            dr = ace_dirs.reshape(n_f, -1, 2)
+            D_fr = np.zeros((n_f, SYMS_PER_FRAME * b.nc, 2), dtype=np.complex128)
+            for f_ in range(per):
+                idx = np.flatnonzero(norm % per == f_)
+                if len(idx):
+                    _, _, Dc = sc_frame_cells(b.nc, f_)
+                    D_fr[idx[:, None], Dc] = dr[idx]
+            hr = spec.headroom if headroom is None else headroom
+            fr = bb_ace_shape(fr.reshape(-1, b.nc), D_fr.reshape(-1, b.nc, 2), b, hr, bits_per_sym).reshape(fr.shape)
         if kc is not None:  # the header copy's frame: copy_close, the 4 header symbols, copy_close
             fr = np.insert(fr, kc, np.concatenate([copy_open(b)[None], hdr.reshape(-1, b.nc), copy_close(b)[None]]), axis=0)
         syms = np.concatenate([fr.reshape(-1, b.nc), b.pilot[None]])
     else:
+        if ace_dirs is not None:
+            hr = spec.headroom if headroom is None else headroom
+            data = bb_ace_shape(data.reshape(-1, b.nc), ace_dirs.reshape(-1, b.nc, 2), b, hr, bits_per_sym).reshape(data.shape)
         if kc is not None:  # the header copy: a frame of its own (data band = sync band here)
             h = hdr.reshape(sb.spec.header_syms, sb.nc)
             # (a scattered-pilot band's copy frame ends on a pilot whatever the submode: _copy_llr)

@@ -230,18 +230,60 @@
    "peak_db": 8.13
   },
   "w48@1+ace1-1:gray-qam16": {
-   "gain_1f": 0.7263,
-   "gain": 0.733,
-   "sdr_db": 13.82,
-   "papr_db": 4.6,
-   "peak_db": 4.68
+   "gain_1f": 1.0524,
+   "gain": 1.0641,
+   "sdr_db": 14.2,
+   "papr_db": 5.21,
+   "peak_db": 5.23
   },
   "w48@3+ace1-1:gray-qam16": {
-   "gain_1f": 0.8598,
-   "gain": 0.8692,
-   "sdr_db": 16.13,
-   "papr_db": 5.58,
-   "peak_db": 5.68
+   "gain_1f": 1.0613,
+   "gain": 1.0579,
+   "sdr_db": 16.6,
+   "papr_db": 5.84,
+   "peak_db": 5.91
+  },
+  "w48@0+ace1-1:gray-qam16": {
+   "gain_1f": 1.0582,
+   "gain": 1.0699,
+   "sdr_db": 13.49,
+   "papr_db": 4.93,
+   "peak_db": 4.95
+  },
+  "w48@3+ace1-1:c64-w48-r12": {
+   "gain_1f": 1.0332,
+   "gain": 1.0296,
+   "sdr_db": 18.99,
+   "papr_db": 6.14,
+   "peak_db": 6.21
+  },
+  "w48@3+ace1-1:c64-w48-r712": {
+   "gain_1f": 1.0321,
+   "gain": 1.0283,
+   "sdr_db": 19.07,
+   "papr_db": 6.15,
+   "peak_db": 6.21
+  },
+  "w48@4+ace1-1:c64-w48-r34": {
+   "gain_1f": 1.0327,
+   "gain": 1.0291,
+   "sdr_db": 19.98,
+   "papr_db": 6.4,
+   "peak_db": 6.51
+  },
+  "w48@4+ace1-1:gray-qam16": {
+   "gain_1f": 1.0492,
+   "gain": 1.045,
+   "sdr_db": 18.35,
+   "papr_db": 6.2,
+   "peak_db": 6.32
+  },
+  "w48@5+ace1-1:c64-w48-r23": {
+   "gain_1f": 1.0212,
+   "gain": 1.0171,
+   "sdr_db": 22.57,
+   "papr_db": 6.95,
+   "peak_db": 7.05
   }
  }
 }

@@ -84,6 +84,7 @@ def tx_condition(
     project=None,
     closing: Sequence[float] = (),
     by_input: bool = False,
+    power_ref: float | None = None,
 ) -> np.ndarray:
     """Envelope clip-and-filter for PAPR (PEP) control.
 
@@ -110,12 +111,14 @@ def tx_condition(
     whatever the burst (clip_level): HF's full_scale sets its gain from that
     before the burst is built (streaming TX, #412). The output then sits
     under unit RMS by what the clipper and filter remove (16qam-r1/2: 2.5 dB).
+    `power_ref`: overrides the measured input active power (used by baseband
+    ACE, #565, so the closing passes clip at the unshaped burst's threshold).
     """
     # Data2G: power (and the final level) over `active` only, so the
     # lead-in/out silence does not pull the threshold down. SSTVAE uses
     # the whole signal, which a 30-95 s transmission never notices and a
     # one-frame burst does (measured 11.1 dB SDR at 1 frame vs 13.0 at 60).
-    power = np.mean(x[active] ** 2)
+    power = float(power_ref) if power_ref is not None else float(np.mean(x[active] ** 2))
     if power == 0:
         return x
     # mean envelope power is 2x mean real power

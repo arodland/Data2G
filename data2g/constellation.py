@@ -59,42 +59,71 @@ def load(name: str) -> np.ndarray:
 
 @lru_cache(maxsize=None)
 def ace_dirs(name: str) -> np.ndarray:
-    """(2^m, 2) complex unit directions each point may move along, outward
-    only (active constellation extension; zero: none). Moving along them
-    only takes a point further from its decision boundaries.
-    - Square QAM (gray-qam*): an outer level may move out along its axis; a
-      corner along both.
-    - Learned sets: a point on the convex hull may move radially out, the
-      rest not. Conservative: its true region (the outer part of its
-      Voronoi cell) is wider."""
+    """(2^m, 2) complex unit rays (r1, r2) ordered CCW spanning each point's
+    outward Voronoi normal cone (active constellation extension; zero: interior
+    point; r1 == r2: 1D edge ray). Moving inside the cone never decreases the
+    distance to any Voronoi bisector (decision boundary).
+    - Square QAM (gray-qam*): corners get their two orthogonal outward axes
+      (ordered CCW), edges get their outward normal twice.
+    - Learned sets: each convex-hull vertex gets the two outward unit normals
+      of its two incident hull edges (ordered CCW)."""
     pts = load(name)
     d = np.zeros((len(pts), 2), dtype=complex)
     if name.startswith("gray-qam"):
         top = np.max(np.abs(pts.real))
         re, im = np.isclose(np.abs(pts.real), top), np.isclose(np.abs(pts.imag), top)
-        d[re, 0] = np.sign(pts.real[re])
-        d[im, 1] = 1j * np.sign(pts.imag[im])
+        for i in range(len(pts)):
+            if re[i] and im[i]:
+                a, b = complex(np.sign(pts[i].real), 0.0), complex(0.0, np.sign(pts[i].imag))
+                if (a.conjugate() * b).imag < 0:
+                    a, b = b, a
+                d[i, 0], d[i, 1] = a, b
+            elif re[i]:
+                u = complex(np.sign(pts[i].real), 0.0)
+                d[i, 0], d[i, 1] = u, u
+            elif im[i]:
+                u = complex(0.0, np.sign(pts[i].imag))
+                d[i, 0], d[i, 1] = u, u
     else:
         from scipy.spatial import ConvexHull
 
-        hull = ConvexHull(np.c_[pts.real, pts.imag]).vertices
-        d[hull, 0] = pts[hull] / np.abs(pts[hull])
+        xy = np.c_[pts.real, pts.imag]
+        verts = ConvexHull(xy).vertices  # CCW order in 2D
+        nv = len(verts)
+        for k in range(nv):
+            idx = verts[k]
+            p, p_prev, p_next = xy[idx], xy[verts[(k - 1) % nv]], xy[verts[(k + 1) % nv]]
+            e1 = p - p_prev
+            n1 = np.array([e1[1], -e1[0]]) / np.linalg.norm(e1)
+            e2 = p_next - p
+            n2 = np.array([e2[1], -e2[0]]) / np.linalg.norm(e2)
+            a, b = complex(n1[0], n1[1]), complex(n2[0], n2[1])
+            if (a.conjugate() * b).imag < 0:
+                a, b = b, a
+            d[idx, 0], d[idx, 1] = a, b
     d.setflags(write=False)
     return d
 
 
 def ace_project(got: np.ndarray, want: np.ndarray, dirs: np.ndarray) -> np.ndarray:
-    """ACE's projection: `got` (received cells) onto the region around
-    `want` (the sent points, scaled) that `dirs` (per cell, (..., 2)) allow:
-    want plus the outward part of the error along each direction. Works
-    for numpy and torch alike."""
+    """ACE's exact Euclidean projection of `got` onto the 2D convex cone around
+    `want` spanned by `dirs` (CCW unit rays (r1, r2) per cell, or 0). Works for
+    numpy and torch alike."""
     e = got - want
-    out = want
-    for i in range(2):
-        di = dirs[..., i]
-        a = (e * di.conj()).real  # component along di (unit or zero)
-        out = out + di * (a * (a > 0))
-    return out
+    r1, r2 = dirs[..., 0], dirs[..., 1]
+    c1 = (e * r1.conj()).real
+    c1 = c1 * (c1 > 0)
+    c2 = (e * r2.conj()).real
+    c2 = c2 * (c2 > 0)
+    use1 = c1 >= c2
+    ray = use1 * (c1 * r1) + (~use1) * (c2 * r2)
+    sin_t = (r1.conj() * r2).imag
+    has_2d = sin_t > 1e-6
+    safe_sin = has_2d * sin_t + (~has_2d)
+    a1 = (e.conj() * r2).imag / safe_sin
+    a2 = (r1.conj() * e).imag / safe_sin
+    inside = has_2d & (a1 >= 0) & (a2 >= 0)
+    return want + inside * e + (~inside) * ray
 
 
 def bits_per_symbol(points: np.ndarray) -> int:

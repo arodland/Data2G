@@ -30,7 +30,7 @@ bool TxStream::fits(std::size_t n) { return n >= static_cast<std::size_t>(config
 
 TxStream::TxStream(std::vector<double> x, double clip_headroom_db, std::vector<double> overshoot, std::size_t active_lo,
                    std::size_t active_hi, std::pair<double, double> bandpass, std::vector<double> front, double gain,
-                   std::vector<double> closing, std::shared_ptr<const Projection> project)
+                   std::vector<double> closing, std::shared_ptr<const Projection> project, double power_ref)
     : x_(std::move(x)), front_(std::move(front)), project_(std::move(project)), n_(x_.size()), taps_(0) {
     for (double& v : front_) v *= gain;
     out_.assign(front_.size() + n_, 0.0);
@@ -39,7 +39,8 @@ TxStream::TxStream(std::vector<double> x, double clip_headroom_db, std::vector<d
     seg_.resize(SEG);  // the limiter reads it even for silence
     active_hi = std::min(active_hi, n_);
     active_lo = std::min(active_lo, active_hi);
-    const double power = mean_square(std::span<const double>(x_).subspan(active_lo, active_hi - active_lo));
+    const double power = power_ref > 0.0 ? power_ref
+                                         : mean_square(std::span<const double>(x_).subspan(active_lo, active_hi - active_lo));
     if (!(power > 0)) {  // silence: tx_condition returns it as it is
         scale_ = gain;
         return;

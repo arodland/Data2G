@@ -142,17 +142,19 @@ class BurstChannel:
         x[:, self.frames0 : self.frames0 + wav.shape[1]] += wav
         self.sent = None
         self.ace_hold = None
-        if self.ace:
+        if self.ace and config.PROFILE != "fm":
             sent_d = data.reshape(b, -1, self.nc)
-            # the point each cell was sent as, a few bursts at a time: the
-            # (cells x points) table was 2 GB for 2000 one-frame 256-point bursts
             dirs_d = torch.cat([self.dirs[(s[..., None] - self.points).abs().argmin(dim=-1)]
                                 for s in sent_d.split(32)])
+            m = constellation.bits_per_symbol(constellation.load(self.spec.constellation))
+            mod_bb = torch.tensor(self.band.demod.conj().T, dtype=self.cdtype, device=self.device)
+            demod_bb = torch.tensor(self.band.demod / M, dtype=self.cdtype, device=self.device)
+            A = float(np.sqrt(self.nc) * 10.0 ** (self.headroom / 20.0))
+            gs = config.ace_bb_gain(m, self.headroom)
             if self.sc:
                 pilot = torch.tensor(self.band.pilot, dtype=self.cdtype, device=self.device)
                 X6 = torch.zeros(b, self.n_f, SYMS_PER_FRAME * self.nc, dtype=self.cdtype, device=self.device)
                 D6 = torch.zeros(b, self.n_f, SYMS_PER_FRAME * self.nc, 2, dtype=self.cdtype, device=self.device)
-                hold = torch.zeros(self.n_f, SYMS_PER_FRAME * self.nc, dtype=torch.bool, device=self.device)
                 df = data.reshape(b, self.n_f, -1)
                 dr = dirs_d.reshape(b, self.n_f, -1, 2)
                 for i, f in enumerate(frames):
@@ -160,28 +162,47 @@ class BurstChannel:
                     X6[:, i, P] = pilot[PK]
                     X6[:, i, Dc] = df[:, i]
                     D6[:, i, Dc] = dr[:, i]
-                    hold[i, P] = True
-                self.sent = X6.reshape(b, -1, self.nc)
-                self.sent_dirs = D6.reshape(b, -1, self.nc, 2)
-                self.ace_hold = hold.reshape(-1, self.nc)
+                X0 = X6.reshape(b, -1, self.nc)
+                D0 = D6.reshape(b, -1, self.nc, 2)
             else:
-                self.sent = sent_d
-                self.sent_dirs = dirs_d
+                X0, D0 = sent_d, dirs_d
+            Xc = X0.clone()
+            for i, k in enumerate(self.overshoot):
+                xc = torch.einsum("bjc,mc->bjm", Xc, mod_bb)
+                mag = xc.abs()
+                over = mag > A
+                if not over.any():
+                    break
+                scale = torch.where(over, A / mag.clamp_min(1e-12), torch.ones_like(mag))
+                if k != 1.0:
+                    scale = scale ** k
+                Yc = torch.einsum("bjm,cm->bjc", xc * scale, demod_bb)
+                if gs is not None and i < len(gs):
+                    g = gs[i]
+                else:
+                    g = ((X0.conj() * Yc).real.sum() / X0.abs().pow(2).sum().clamp_min(1e-30)).item()
+                Xc = constellation.ace_project(Yc, g * X0, D0)
+            if self.sc:
+                # Re-modulate data frames cleanly with shaped Xc (pilots + data together)
+                x = self.base.expand(b, -1).clone()
+                if self.kc is not None:
+                    # Restore base waveform's header copy + closing pilot; replace data frames
+                    pass
+                j = torch.tensor([f * SYMS_PER_FRAME + s for f in frames for s in range(SYMS_PER_FRAME)],
+                                 device=self.device)
+                full = self.frames0 + j[:, None] * NSYM + torch.arange(NSYM, device=self.device)[None]
+                x[:, full] = torch.einsum("bjc,nc->bjn", Xc, self.mod).real
+            else:
+                syms = torch.zeros(b, self.n_air, SYMS_PER_FRAME, self.nc, dtype=self.cdtype, device=self.device)
+                syms[:, frames, 1:] = Xc.reshape(b, self.n_f, DATA_SYMS_PER_FRAME, self.nc)
+                wav = torch.einsum("bfsc,nc->bfsn", syms, self.mod).real.reshape(b, -1)
+                x = self.base.expand(b, -1).clone()
+                x[:, self.frames0 : self.frames0 + wav.shape[1]] += wav
+            return self.tx_condition(x, power_ref=0.5 * self.nc, use_bb_ace=True)
         return self.tx_condition(x)
 
     def _ace(self, x: torch.Tensor, i: int) -> torch.Tensor:
-        """modem.ace_projector, batched; `i` the projection pass."""
-        X = self.sent
-        got = (2.0 / M) * torch.einsum("bjm,mc->bjc", x[:, self.ace_win].to(self.cdtype), self.mod[NCP:].conj())
-        if self.ace_gain is not None and i < len(self.ace_gain):
-            g = self.ace_gain[i][None, None, :]
-        else:
-            g = (torch.sum(X.conj() * got, dim=1).real / torch.sum(X.abs() ** 2, dim=1))[:, None, :]
-        fix = constellation.ace_project(got, g * X, self.sent_dirs) - got
-        if self.ace_hold is not None:
-            fix = torch.where(self.ace_hold[None], modem.SC_RESTORE_ACE * (g * X - got), fix)
-        x = x.clone()
-        x[:, self.ace_full] += torch.einsum("bjc,nc->bjn", fix, self.mod).real
+        """Legacy in-loop projector hook (unused under baseband ACE #565)."""
         return x
 
     def _filter(self, x: torch.Tensor) -> torch.Tensor:
@@ -192,20 +213,20 @@ class BurstChannel:
         y = torch.fft.irfft(torch.fft.rfft(x, n + k - 1) * torch.fft.rfft(self.taps, n + k - 1), n + k - 1)
         return y[..., (k - 1) // 2:(k - 1) // 2 + n]
 
-    def tx_condition(self, x: torch.Tensor) -> torch.Tensor:
+    def tx_condition(self, x: torch.Tensor, power_ref: float | None = None, use_bb_ace: bool = False) -> torch.Tensor:
         """dsp.tx_condition, batched, power over the non-silent part."""
         act = slice(LEADIN_SAMPLES, x.shape[1] - LEADOUT_SAMPLES)
-        power = x[:, act].pow(2).mean(dim=1, keepdim=True)
+        power = torch.full((x.shape[0], 1), power_ref, dtype=self.dtype, device=self.device) if power_ref is not None \
+            else x[:, act].pow(2).mean(dim=1, keepdim=True)
         thresh = torch.sqrt(2 * power) * 10 ** (self.headroom / 20)
-        for i, k in enumerate(list(self.overshoot) + list(self.ace)):
+        ks = list(self.ace) if use_bb_ace else list(self.overshoot)
+        for k in ks:
             z = _analytic_tx(x)
             scale = torch.clamp(thresh / z.abs().clamp_min(1e-12), max=1.0)
             if k != 1.0:
                 scale = scale**k
             x = (z * scale).real
             x = self._filter(x)
-            if self.ace and i < len(self.overshoot):
-                x = self._ace(x, i)
         # HF: by the input's power (dsp.tx_condition by_input, as modem.modulate_bits), FM: the output's
         return x / (power if config.PROFILE != "fm" else x[:, act].pow(2).mean(dim=1, keepdim=True)).sqrt()
 

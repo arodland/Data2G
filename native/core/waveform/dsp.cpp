@@ -130,12 +130,13 @@ double envelope_peak(std::span<const double> x) {
 
 std::vector<double> tx_condition(std::span<const double> x, double clip_headroom_db, std::span<const double> overshoot,
                                  std::size_t active_lo, std::size_t active_hi, std::pair<double, double> bandpass,
-                                 const Projector& project, std::span<const double> closing, bool by_input) {
+                                 const Projector& project, std::span<const double> closing, bool by_input,
+                                 double power_ref) {
     active_hi = std::min(active_hi, x.size());
     active_lo = std::min(active_lo, active_hi);
     const auto active = [&](std::span<const double> v) { return v.subspan(active_lo, active_hi - active_lo); };
     std::vector<double> out(x.begin(), x.end());
-    const double power = mean_square(active(x));
+    const double power = power_ref > 0.0 ? power_ref : mean_square(active(x));
     if (!(power > 0)) return out;  // silence, or (NaN) an empty active range
     // mean envelope power is 2x mean real power
     const double thresh = std::sqrt(2 * power) * std::pow(10.0, clip_headroom_db / 20);

@@ -42,7 +42,8 @@ public:
     // project: with `closing`, tx_condition's (ACE), the closing passes after the overshoot ones.
     TxStream(std::vector<double> x, double clip_headroom_db, std::vector<double> overshoot, std::size_t active_lo,
              std::size_t active_hi, std::pair<double, double> bandpass, std::vector<double> front, double gain,
-             std::vector<double> closing = {}, std::shared_ptr<const Projection> project = nullptr);
+             std::vector<double> closing = {}, std::shared_ptr<const Projection> project = nullptr,
+             double power_ref = 0.0);
 
     std::size_t size() const { return out_.size(); }
     std::size_t ready() const { return ready_; }
