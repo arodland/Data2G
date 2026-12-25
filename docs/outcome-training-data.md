@@ -136,6 +136,7 @@ the same `--first` seeds draw other kinds after it.
 | `session_data_r427_floor.csv` | `--floor --agc --sessions 3000 --first 25500000` (same) | floor + AGC | same | f0794c9 | 156,974 rows |
 | `session_data_r427_sev.csv` | `--severe --agc --sessions 2000 --first 25700000` (same) | severe + AGC | same | f0794c9 | 70,046 rows |
 | `session_data_r427_short.csv` | `--short --agc --sessions 800 --first 25800000` (same) | short chat/winlink + AGC | same | f0794c9 | 30,945 rows |
+| `session_data_ace565.csv` | `with_native session_data --agc --cells awgn:8,awgn:12,awgn:15,awgn:18,mpg:10,mpg:14,mpg:18,mpg:22,mpp:15,mpp:20,mpd:15,mpd:20 --sessions 1200 --first 27400000` (`runs/retrain565/`) | targeted `w48` 16/64-QAM cells + AGC, 600 s | `r4s_lcb05` as installed, native shifter | 614910f (#565 / PR #570: per-symbol baseband Voronoi ACE on all 8 `w48` 16/64-QAM modes) | re-calibrate `headroom` input and upgraded `w48` ACE modes (111,906 rows; 27401000+ held out) |
 
 **Sizing `--short`.** A 100-session pilot (seeds 18000000-18000099, 2.6 min on 4 workers, peak RSS 0.3 GB) gave
 37.5 rows per session, 38% of them in that cell: median 4 frames measured and 1.05 s per burst (on air 4 and 1.05 s;
@@ -382,3 +383,12 @@ sent at the same moment; one row per candidate.
   (21000+); against #533 with r2s_lcb05: -0.0% (22000+, `confirm.sh`). Same sign on all three sets, all small:
   `mpd` 20 -13..-57 bps of ~3000, `lowlat-d` 20 -2..-15 of ~520, `mpg` 10 +9..+22 of ~1700. The FM profile's
   predictor holds the same weights and was not judged.
+- **ace565le12 / ace565s_lcb05 (installed on `tx-ace-565-retrain`; CNP, no fast region):** retrain for #565 / PR #570
+  (per-symbol baseband Voronoi ACE on all 8 `w48` 16/64-QAM modes, `runs/retrain565/`): `r4l1..12` continued
+  (`--labels --init`, lr 2e-4, 15 epochs; held-out test 1.198-1.210) on `r4`'s mix plus `session_data_ace565_train.csv`
+  (1000 sessions, 93,330 rows; 200 held out); student `ace565s_lcb05` from `r4s_lcb05`'s weights at LCB 0.5
+  (20 epochs, lr 2e-4; held-out mean `|dP|` 0.0027 vs teacher). Against unretrained `tx-ace-565` and `master` on
+  39 cells, 12 x 600 s, PEP 5, `shift+cpm`, untouched seeds 23000..23011: mean **+0.5%** vs unretrained
+  (`awgn:15` +15.8% from 4033.5 to 4669.9 bps, `awgn:20` +1.7%, `mpd:20` +0.9%), mean **+0.2%** vs `master`
+  (`awgn:20` +2.5%, `mpg:20` +2.0%, `mpp:20` +1.6%, `awgn:15` +0.4%, `mpd:20` +1.1%). The FM profile's predictor
+  holds the same weights and was not judged.
