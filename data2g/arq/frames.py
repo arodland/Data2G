@@ -420,7 +420,10 @@ def unpack_cq(body: bytes) -> tuple[str, int]:
         raise ValueError(f"CQ of {len(body)} B")
     if body[8] > 2:
         raise ValueError(f"CQ: cap code {body[8]}")
-    return unpack_call(body[:8]), body[8]
+    call = unpack_call(body[:8])
+    if not call or " " in call:  # the host's CQFRAME line is split on spaces
+        raise ValueError(f"CQ: callsign {call!r}")
+    return call, body[8]
 
 
 def pack_id(call: str, key: int) -> bytes:
