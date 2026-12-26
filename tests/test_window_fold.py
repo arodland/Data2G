@@ -84,7 +84,7 @@ def test_receive_folds_what_the_support_leaves(mode, chan, snr, want):
 @hf_only
 def test_signal_power_is_read_through_the_fold():
     """The pilots' power less the noise's: with the unfolded window's noise taken off folded pilots, ack-4f at
-    -9 dB read a third low, and lost 0.3 dB on awgn to the over-smoothed estimate."""
+    -9 dB read a third low, and failed 32 of 400 for 7."""
     p = []
     for seed in range(12):
         x = np.concatenate([np.zeros(2000), modem.modulate([bytes(4)] * 2, "ack-4f"), np.zeros(2000)])
