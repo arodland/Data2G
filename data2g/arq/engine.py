@@ -909,7 +909,7 @@ class Engine:
         except AssertionError:
             raise
         except Exception as e:
-            log.error("session stage: %s: session dropped", e)
+            log.exception("session stage: %s: session dropped", e)
             self.n = end_n
             if was in (S.IDLE, S.LISTEN, S.CLOSED):
                 self.session.station = None

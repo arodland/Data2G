@@ -6,6 +6,7 @@ import time
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from data2g import audio, host
 
@@ -337,6 +338,7 @@ def test_cwid_sets_the_cw_id_with_data2g_on():
     assert (e.cw_id, e.cw_wpm) == ("add", 25.0)
 
 
+@pytest.mark.drops_session
 def test_session_stage_exception_notifies_disconnected_and_keeps_listening():
     """#583: an unhandled exception in the session stage drops the active dial
     or session with DISCONNECTED, clears DATA2G's connected state, and leaves a
