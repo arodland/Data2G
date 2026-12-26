@@ -11,11 +11,16 @@
 #include <QThread>
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <memory>
+#include <stdexcept>
+#include <string>
+#include <thread>
 #include <vector>
 
 #include "app/station.hpp"
@@ -277,6 +282,71 @@ void card_stops() {
     check::is_true(on == 2 && !tx.ptt(), "and once it is known to be gone, the radio isn't keyed at all");
 }
 
+// Settings' Test PTT through the transmitter: keyed for its half second, refused while something is on the air, and
+// a PTT that fails or a test that is dropped is told, never left waiting.
+void ptt_test() {
+    check::current_step = "Test PTT";
+    const int rate = 48000;
+    audio::PlaybackFifo play(rate, 0.1);
+    std::atomic<bool> done{false}, fail{false};
+    std::thread card([&] {
+        std::vector<float> period(480);
+        while (!done) {
+            play.pull(period);
+            QThread::msleep(10);
+        }
+    });
+    std::atomic<int> on{0}, off{0};
+    {
+        app::Transmitter tx(play, rate, 1.0,
+                            [&](bool k) {
+                                if (fail) throw std::runtime_error("no such line");
+                                ++(k ? on : off);
+                            },
+                            {}, 0.0, [](bool) {});
+        const auto outcome = [](std::future<void> f) -> std::string {
+            try {
+                f.get();
+                return "";
+            } catch (const std::exception& e) {
+                return e.what();
+            }
+        };
+        QElapsedTimer t;
+        t.start();
+        check::equal(outcome(tx.test_ptt()), std::string(), "keyed and released");
+        check::is_true(on == 1 && off == 1 && !tx.ptt(), "once each");
+        check::is_true(t.elapsed() >= 450, "after half a second: " + std::to_string(t.elapsed()) + " ms");
+
+        tx.submit(std::make_shared<const arq::TxBuffer>(std::vector<double>(20 * config::FS, 0.1)));
+        check::is_true(wait_for([&] { return tx.ptt(); }, 5000), "a burst on the air");
+        bool refused = false;
+        try {
+            tx.test_ptt();
+        } catch (const std::exception&) {
+            refused = true;
+        }
+        check::is_true(refused, "no test over a burst");
+        tx.abort();
+        check::is_true(wait_for([&] { return !tx.ptt() && !tx.active(); }, 5000), "aborted");
+
+        auto cut = tx.test_ptt();
+        check::is_true(wait_for([&] { return tx.ptt(); }, 5000), "a test on the air");
+        tx.abort();
+        // all of it was queued ahead already, so it may play out: what counts is that it ends, with PTT off
+        check::is_true(cut.wait_for(std::chrono::seconds(5)) == std::future_status::ready && on == off && !tx.ptt(),
+                       "after ABORT it still ends, unkeyed");
+
+        fail = true;
+        check::is_true(outcome(tx.test_ptt()).find("no such line") != std::string::npos, "why the PTT failed is told");
+        fail = false;
+        play.set_stopped(true);
+        check::is_true(!outcome(tx.test_ptt()).empty(), "no audio output: told, not keyed");
+    }
+    done = true;
+    card.join();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -288,5 +358,6 @@ int main(int argc, char** argv) {
     volume();
     sounding_unkeyed();
     card_stops();
+    ptt_test();
     return check::report("test_station_tx");
 }

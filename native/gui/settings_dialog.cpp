@@ -33,13 +33,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <future>
 #include <initializer_list>
 #include <memory>
 #include <utility>
 
+#include "app/station.hpp"
 #include "app/web_password.hpp"
 #include "colors.hpp"
 #include "rig/cm108.hpp"
+#include "rig/controller.hpp"
 
 #ifdef DATA2G_HAVE_RIG
 #include "rig/hamlib/hamlib.hpp"
@@ -750,6 +753,30 @@ void SettingsDialog::fill_cm108(const QString& current) {
     cm108_->setCurrentIndex(cm108_->findData(current));
 }
 
+#ifdef DATA2G_HAVE_RIG
+namespace {
+
+// The serial ports `c` opens: the CAT rig's and the DTR/RTS line's.
+QStringList serial_ports(const rig::HamlibConfig& c) {
+    QStringList out;
+    const auto info = rig::model_info(c.model);
+    if (c.model != rig::MODEL_NONE && info && info->port == rig::PortType::Serial) out << qs(c.device);
+    if (c.ptt_method == rig::PttMethod::Dtr || c.ptt_method == rig::PttMethod::Rts) out << qs(c.ptt_device);
+    out.removeAll(QString());  // "the CAT port", already there
+    return out;
+}
+
+// One both open. Windows port names are caseless.
+bool share_a_port(const rig::HamlibConfig& a, const rig::HamlibConfig& b) {
+    const QStringList theirs = serial_ports(b);
+    for (const QString& p : serial_ports(a))
+        if (theirs.contains(p, Qt::CaseInsensitive)) return true;
+    return false;
+}
+
+}  // namespace
+#endif
+
 void SettingsDialog::test_rig(bool key_ptt) {
 #ifdef DATA2G_HAVE_RIG
     app::Args a = base_;
@@ -760,13 +787,44 @@ void SettingsDialog::test_rig(bool key_ptt) {
         return;
     }
     const rig::HamlibConfig config = app::hamlib_config(a);
+    // The running modem's rig, if these are its settings; else one of our own, which fails where the modem holds the port.
+    std::shared_future<void> keyed;
+    std::shared_future<rig::RigReading> reading;
+    bool port_held = false;
+    if (station_ && station_->rig_open()) {
+        const rig::HamlibConfig live = app::hamlib_config(station_->args());
+        if (config == live) {
+            try {
+                if (key_ptt) keyed = station_->test_ptt().share();
+                else reading = station_->read_rig().share();
+            } catch (const std::exception& e) {
+                QMessageBox::warning(this, tr("Rig control"), tr("Can't test now: %1.").arg(QString::fromUtf8(e.what())));
+                return;
+            }
+        } else {
+            port_held = share_a_port(config, live);
+        }
+    }
     test_cat_->setEnabled(false);
     test_ptt_->setEnabled(false);
     // A worker thread: a rig that is off costs the timeout, and the GUI never
     // waits on one. The answer reaches the dialog only if it still exists.
     auto result = std::make_shared<std::pair<bool, QString>>();
-    QThread* t = QThread::create([config, key_ptt, result] {
+    QThread* t = QThread::create([config, key_ptt, keyed, reading, port_held, result] {
+        const auto connected = [](const std::string& description, double hz) {
+            return tr("Connected to %1.\nDial frequency: %2 MHz").arg(qs(description)).arg(hz / 1e6, 0, 'f', 4);
+        };
         try {
+            if (keyed.valid()) {
+                keyed.get();
+                *result = {true, tr("PTT keyed and released.")};
+                return;
+            }
+            if (reading.valid()) {
+                const rig::RigReading r = reading.get();
+                *result = {true, connected(r.description, r.frequency_hz)};
+                return;
+            }
             auto backend = rig::make_rig_backend(config);
             if (!backend) throw rig::RigError("no CAT rig and no PTT: nothing to test");
             backend->open();
@@ -776,13 +834,17 @@ void SettingsDialog::test_rig(bool key_ptt) {
                 backend->set_ptt(false);
                 *result = {true, tr("PTT keyed and released.")};
             } else {
-                *result = {true, tr("Connected to %1.\nDial frequency: %2 MHz")
-                                     .arg(qs(backend->description()))
-                                     .arg(backend->frequency_hz() / 1e6, 0, 'f', 4)};
+                *result = {true, connected(backend->description(), backend->frequency_hz())};
             }
             backend->close();
+        } catch (const std::future_error&) {
+            *result = {false, tr("The test was interrupted.")};
         } catch (const std::exception& e) {
-            *result = {false, QString::fromUtf8(e.what())};
+            QString why = QString::fromUtf8(e.what());
+            if (port_held)
+                why += QLatin1String("\n\n") + tr("The running modem has this serial port open with its current settings. "
+                                                   "Press OK to apply the new ones, then test again.");
+            *result = {false, why};
         }
     });
     connect(t, &QThread::finished, this, [this, result] {

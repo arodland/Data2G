@@ -17,8 +17,11 @@
 #include <cstddef>
 #include <deque>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -50,6 +53,11 @@ public:
     // Only its samples [from, to), if given (Engine::Out::tx_from).
     void submit(std::shared_ptr<const arq::TxBuffer> burst, double behind_s = 0.0, std::size_t from = 0,
                 std::size_t to = static_cast<std::size_t>(-1));
+    // Settings' Test PTT: the radio keyed for PTT_TEST_S with silence, as a burst is, so nothing else can key or
+    // unkey it meanwhile; a burst submitted during it waits. Throws rig::RigError if one is playing or queued. The
+    // future throws rig::RigError saying what failed, or std::future_error if it was dropped before it began.
+    static constexpr double PTT_TEST_S = 0.5;
+    std::future<void> test_ptt();
     // ABORT, or the engine dying: what is playing stops (the FIFO is flushed, PTT drops) and what is queued is dropped.
     // (A card that stops pulling mid-burst, PlaybackFifo::STALL_S, ends that burst with no abort().)
     void abort();
@@ -74,6 +82,7 @@ private:
         unsigned generation;  // an abort moves the generation on: older jobs are dropped, a playing one stops
         std::chrono::steady_clock::time_point engine_t;  // real time of the burst's first sample by the engine's clock
         std::size_t from, to;  // the part to play
+        std::optional<std::promise<void>> tested;  // test_ptt's
     };
 
     audio::PlaybackFifo& play_;
@@ -81,6 +90,7 @@ private:
     std::atomic<double> gain_;
     std::function<void(bool)> on_ptt_;
     std::function<void(double)> on_latency_;
+    std::string ptt_error_;  // transmit thread: the first PTT call of this job that failed
     rig::Keyer keyer_;
     std::mutex mu_;
     std::condition_variable cv_;

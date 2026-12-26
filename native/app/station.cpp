@@ -575,6 +575,25 @@ std::optional<double> Station::rig_frequency() const {
     return rig_ ? rig_->frequency_hz() : std::nullopt;
 }
 
+bool Station::rig_open() const { return running_ && rig_ && rig_->is_open(); }
+
+std::future<void> Station::test_ptt() {
+    if (!rig_open()) throw rig::RigError("the modem has no rig open");
+    {
+        std::lock_guard lock(status_mu_);
+        const auto s = link_status_.state;
+        if (s == arq::SessionState::CONNECTING || s == arq::SessionState::CONNECTED || s == arq::SessionState::DISCONNECTING)
+            throw rig::RigError("a session is under way");
+        if (sounding_.sending) throw rig::RigError("a sounding is being sent");
+    }
+    return tx_->test_ptt();
+}
+
+std::future<rig::RigReading> Station::read_rig() {
+    if (!rig_open()) throw rig::RigError("the modem has no rig open");
+    return rig_->read();
+}
+
 void Station::start() {
     if (running_) return;
     try {

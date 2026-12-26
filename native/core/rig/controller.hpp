@@ -45,6 +45,7 @@
 
 #include <atomic>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -89,6 +90,12 @@ struct RigConfig {
 using OnFrequency = std::function<void(std::optional<double> hz)>;
 using OnStatus = std::function<void(const std::string& text, bool error)>;
 
+// What a rig answers when asked directly (RigController::read).
+struct RigReading {
+    std::string description;
+    double frequency_hz = 0.0;
+};
+
 class RigController {
 public:
     RigController(OnFrequency on_frequency = {}, OnStatus on_status = {});
@@ -112,6 +119,17 @@ public:
     // only thing that can distinguish "connecting" from "no such
     // device" anyway.
     bool running() const;
+
+    // Whether the rig opened and is still held: its ports are ours, and on
+    // Windows nothing else, this process included, can open them.
+    bool is_open() const;
+
+    // Ask the open rig for its description and dial frequency, on the
+    // worker, without waiting: Settings' Test CAT while the station runs.
+    // Throws RigError if the rig isn't open or is transmitting. The future
+    // throws what the rig did, or std::future_error if the session stops
+    // (or another read replaces this one) first.
+    std::future<RigReading> read();
 
     // Wait until an abandoned worker has finished shutting the rig down.
     // Returns true if it has; false if `seconds` elapsed first.
