@@ -1542,7 +1542,7 @@ std::pair<double, double> residual_cfo(const Mat<cd>& raw0, const Mat<cd>& hp, s
 }
 
 Full full(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& raw, const Mat<cd>& hp, std::optional<int> kc,
-          int shift, std::string_view db) {
+          int shift, std::string_view db, int fold) {
     const auto& b = waveform::band(hd.band);
     const int R = b.spec->preamble_repeats, ref = std::min(R, REF_REPEATS);
     const auto& dbs = config::band(db);
@@ -1558,13 +1558,13 @@ Full full(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& raw, const
     for (int r = R - ref; r < R; ++r) {
         const int64_t u = hd.start + PREAMBLE_CP + static_cast<int64_t>(r) * M;
         usum += static_cast<double>(u);
-        const auto w = b.demod_window(z, u + shift, DEMOD_BACKOFF);
+        const auto w = b.demod_window(z, u + shift, DEMOD_BACKOFF, fold);
         for (size_t k = 0; k < mean.size(); ++k) mean[k] += w[k];
     }
     std::vector<cd> row(ncd);
     for (size_t k = 0; k < ncd; ++k) row[k] = mean[col0 + k] / static_cast<double>(ref) / b.pilot[col0 + k];
     add(row, (usum / ref - NCP - static_cast<double>(hd.p0)) / FS);
-    const auto hw = b.demod_window(z, hd.p0 - NSYM + NCP + shift, DEMOD_BACKOFF);  // the header's own pilot
+    const auto hw = b.demod_window(z, hd.p0 - NSYM + NCP + shift, DEMOD_BACKOFF, fold);  // the header's own pilot
     for (size_t k = 0; k < ncd; ++k) row[k] = hw[col0 + k] / b.pilot[col0 + k];
     add(row, -static_cast<double>(NSYM) / FS);
     if (kc) {  // (a copy frame: data band = sync band)
@@ -1641,7 +1641,8 @@ int sc_padded(const Mat<cd>& ls, std::span<const int> norm, int nc, std::span<co
 }  // namespace
 
 Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& raw, const Mat<cd>& hp,
-                   std::optional<int> kc, int n_f, int shift, equalizer::Support support, const Spec& spec) {
+                   std::optional<int> kc, int n_f, int shift, equalizer::Support support, const Spec& spec,
+                   int fold) {
     const std::string_view db = spec.band;
     const auto& b = waveform::band(db);
     const int nci = b.nc();
@@ -1674,6 +1675,9 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
         const auto nk = equalizer::per_carrier_noise(cubic_residual_noise(reps), R - 4);
         n0 = *std::ranges::min_element(nk);
     }
+    // the preamble's windows are unfolded, the pilots' and the data's are not (n0_snr stays the unfolded one)
+    const double quiet = waveform::fold_noise(fold);
+    n0 *= quiet;
     const auto n_p_norm = sc_pilot_counts(nci, norm);
     std::vector<double> pk(nc, 0.0), act_pk;
     for (size_t f = 0; f < uf; ++f) {
@@ -1748,7 +1752,7 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
     std::optional<double> spread;
     if (!loo_rule && rho > SC_SLOW_RHO)
         spread = std::clamp(SC_WIDEN * std::sqrt(-2 * std::log(std::min(rho, 0.99999))) / (PI * rho_dt), 0.05, SC_FAST_HZ);
-    const auto fl = full(z, hd, raw, hp, kc, shift, db);
+    const auto fl = full(z, hd, raw, hp, kc, shift, db, fold);
     Obs o;
     for (size_t f = 0; f < uf; ++f) {
         const auto& cells = sc_frame_cells(nci, norm[f]);
@@ -1943,7 +1947,8 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
         if (!kw.empty()) weigh();
         J = est_fn(kw);
     }
-    est.n0 = est.n0_snr = n0;
+    est.n0 = n0;
+    est.n0_snr = n0 / quiet;
     est.n0_k.assign(nc, n0);
     if (any_hot) {
         est.n0_k.resize(uf * DATA_SYMS_PER_FRAME * nc);

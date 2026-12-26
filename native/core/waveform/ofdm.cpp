@@ -127,11 +127,40 @@ std::vector<double> Band::modulate_symbols(const Mat<cdouble>& symbols) const {
     return out;
 }
 
-std::vector<cdouble> Band::demod_window(std::span<const cdouble> z, std::int64_t start, std::int64_t backoff) const {
+namespace {
+
+// ofdm.fold_weights, every even fold up to the prefix, built once
+std::span<const double> fold_weights(int fold) {
+    static const auto all = [] {
+        std::array<std::vector<double>, NCP / 2 + 1> t;
+        for (std::size_t h = 1; h < t.size(); ++h)
+            for (std::size_t i = 0; i < 2 * h; ++i)
+                t[h].push_back(0.5 - 0.25 * std::cos(std::numbers::pi * (static_cast<double>(i) + 0.5) / static_cast<double>(2 * h)));
+        return t;
+    }();
+    return all.at(static_cast<std::size_t>(fold / 2));
+}
+
+}  // namespace
+
+double fold_noise(int fold) {
+    double s = 0.0;
+    for (double w : fold_weights(fold)) s += w * (1 - w);
+    return 1 - 2 * s / M;
+}
+
+std::vector<cdouble> Band::demod_window(std::span<const cdouble> z, std::int64_t start, std::int64_t backoff, int fold) const {
     const auto len = static_cast<std::int64_t>(z.size());
     const std::int64_t s = start - backoff, a = slice_bound(s, len), e = slice_bound(s + M, len);
     std::array<cdouble, M> win{};
     for (std::int64_t i = a; i < e; ++i) win[static_cast<std::size_t>(i - a)] = z[static_cast<std::size_t>(i)];
+    if (const std::int64_t half = fold / 2; half > 0 && s >= half && s + M + half <= len) {
+        const auto w = fold_weights(fold);
+        for (std::int64_t i = -half; i < half; ++i) {
+            const cdouble early = z[static_cast<std::size_t>(s + i)], late = z[static_cast<std::size_t>(s + i + M)];
+            win[static_cast<std::size_t>(i < 0 ? i + M : i)] = late + (early - late) * w[static_cast<std::size_t>(i + half)];
+        }
+    }
     const std::size_t nc = static_cast<std::size_t>(spec->nc);
     std::vector<cdouble> out(nc);
     if (!fft_bins.empty()) {

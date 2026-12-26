@@ -87,12 +87,13 @@ int main() {
         for (auto& v : s.data) v = std::polar(1.0, 2 * PI * u(rng));
         const auto z = waveform::to_baseband(b.modulate_symbols(s));
         double err = 0;
-        for (std::size_t i = 1; i < 5; ++i) {
-            const auto got = b.demod_window(z, static_cast<std::int64_t>(i) * config::NSYM + config::NCP, 6);
-            // a 6-sample backoff turns each carrier by its baseband frequency
-            for (std::size_t k = 0; k < got.size(); ++k)
-                err = std::max(err, std::abs(got[k] * waveform::phasor(6 * b.bb[k]) - s[i][k]));
-        }
+        for (const int fold : {0, 12})  // 12: up to the symbol's last sample, 6 of backoff
+            for (std::size_t i = 1; i < 5; ++i) {
+                const auto got = b.demod_window(z, static_cast<std::int64_t>(i) * config::NSYM + config::NCP, 6, fold);
+                // a 6-sample backoff turns each carrier by its baseband frequency
+                for (std::size_t k = 0; k < got.size(); ++k)
+                    err = std::max(err, std::abs(got[k] * waveform::phasor(6 * b.bb[k]) - s[i][k]));
+            }
         check::is_true(err < 1e-9, name + " symbol loopback");
         // demod_window (FFT path on wide bands) matches direct DFT (b.demod)
         {

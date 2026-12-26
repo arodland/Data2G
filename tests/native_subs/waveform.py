@@ -24,8 +24,8 @@ def substitutions(native):
         def modulate_symbols(self, symbols):
             return self._n.modulate_symbols(np.atleast_2d(symbols))
 
-        def demod_window(self, z, start, backoff=0):
-            return self._n.demod_window(z, int(start), int(backoff))
+        def demod_window(self, z, start, backoff=0, fold=0):
+            return self._n.demod_window(z, int(start), int(backoff), int(fold))
 
         def preamble_waveform(self):
             return self._n.preamble_waveform()

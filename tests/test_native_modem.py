@@ -179,7 +179,7 @@ if "f55" in BANDS:  # FM's own bands (FM profile)
 
 
 def same_received(n, r):
-    for k in ("n_cw", "kc", "p0", "shift", "preamble_start", "band"):
+    for k in ("n_cw", "kc", "p0", "shift", "fold", "preamble_start", "band"):
         assert n[k] == r[k], k
     assert n["spec"] == r["spec"].name
     assert tuple(n["support"]) == tuple(r["support"])
@@ -293,6 +293,9 @@ def test_search_parts_match(native, py):
     np.testing.assert_array_equal(nslips, slips)
     close(nraw, raw)
     close(nhp, hp)
+    fraw = py._demod_frames(z, hd["p0"], 9, 3, 0.4, fold=12)[0]
+    close(native.modem.demod_frames(z, hd["p0"], 9, 3, 0.4, fold=12)[0], fraw)
+    assert np.abs(fraw - raw).max() > 1e-3  # (the fold did something)
     replay = np.array([0, 1, 1, 0, -1, 0, 0, 2, 2, 2], float)
     close(native.modem.demod_frames(z, hd["p0"], 9, 0, 0.0, replay)[0], py._demod_frames(z, hd["p0"], 9, 0, 0.0, replay)[0])
     # a slip found (the sliding DFT against the matrix) and replayed (whole pilot rows)
