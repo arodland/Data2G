@@ -22,6 +22,8 @@ std::uint8_t byte(std::int64_t v) {
 }
 
 std::uint8_t tenths(double t_turn) { return byte(static_cast<std::int64_t>(std::nearbyint(t_turn * 10))); }  // round(): half to even
+}  // namespace
+
 // What is wrong with a CRC-valid compact CONNECT payload, or nullopt.
 std::optional<std::string> check_connect(ByteView body) {
     if (body.size() < Connect::BYTES) return "CONNECT of " + std::to_string(body.size()) + " B";
@@ -36,10 +38,13 @@ std::optional<std::string> check_connect(ByteView body) {
     return std::nullopt;
 }
 
-// What is wrong with a CRC-valid T_SESS frame body, or nullopt. A bad one
-// is dropped as if it had not decoded (the peer retries).
+// What is wrong with a CRC-valid T_SESS frame body, or nullopt. Only
+// CONNECT_ACK, CONNECT_NAK, DISC and DISC_ACK ride in T_SESS (CONNECT uses
+// COMPACT_CONNECT). A bad one is dropped as if it had not decoded.
 std::optional<std::string> check_frame(ByteView body) {
     const int sub = body[0];
+    if (sub < CONNECT_ACK || sub > DISC_ACK)
+        return sub == CONNECT ? std::string("CONNECT in T_SESS") : frame_desc(body.first(1));
     const std::size_t need = sub == CONNECT_ACK ? ConnectAck::BYTES : sub == CONNECT_NAK ? ConnectNak::BYTES : 1;
     if (body.size() < need) return frame_desc(body.first(1)) + " of " + std::to_string(body.size()) + " B";
     if (sub == CONNECT_ACK) {
@@ -48,7 +53,6 @@ std::optional<std::string> check_frame(ByteView body) {
     }
     return std::nullopt;
 }
-}  // namespace
 
 const char* state_name(SessionState s) {
     static const char* names[] = {"idle", "listen", "connecting", "connected", "disconnecting", "closed"};

@@ -137,6 +137,7 @@ private:
     void read(arq::PlainRx& rx, Dump& d);
     bool broadcast(arq::PlainRx& rx, Dump& d);
     bool keyed(arq::PlainRx& rx, Dump& d);
+    void connect_frame(ByteView body, Dump& d);
     void session_frame(const Bytes& body, int key, int direction, Dump& d);
     void arq_burst(arq::PlainRx& rx, const arq::Control& ctl, int key, int direction, int dup, Dump& d);
     void start(Side& s, std::int64_t cum);

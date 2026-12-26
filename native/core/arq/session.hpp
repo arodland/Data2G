@@ -77,6 +77,8 @@ const char* state_name(SessionState s);  // as session.py's strings
 // Nonzero 16-bit key; 0 means no session (connect frames).
 int session_key(const std::string& caller, const std::string& callee, std::int64_t nonce);
 std::string frame_desc(ByteView body, int sub = 0);
+std::optional<std::string> check_connect(ByteView body);
+std::optional<std::string> check_frame(ByteView body);
 
 // session.py's module constants that a study patches (scripts/idle_study.py's
 // variants). Defaults are the constants; a binding copies Python's values in
