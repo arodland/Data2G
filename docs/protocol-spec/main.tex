@@ -1,0 +1,190 @@
+% Data2G 1.0 Wire Protocol Specification -- Master LaTeX Document
+\documentclass[10pt,oneside,openany]{report}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{ae}
+\usepackage{microtype}
+\usepackage[letterpaper,margin=0.92in,headheight=19pt]{geometry}
+
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,fit}
+\usepackage{hyperref}
+
+% Palette
+\definecolor{navy}{HTML}{1B365D}
+\definecolor{teal}{HTML}{006D77}
+\definecolor{amber}{HTML}{B85D00}
+\definecolor{slate}{HTML}{4A5568}
+\definecolor{codebg}{HTML}{F4F6F9}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=navy,
+    citecolor=teal,
+    urlcolor=teal,
+    pdftitle={Data2G 1.0 Wire Protocol Specification},
+    pdfauthor={Data2G Project},
+    pdfsubject={HF SSB Digital Modem and ARQ/Broadcast Wire Protocol Specification}
+}
+
+% Section & Chapter Typography
+\titleformat{\chapter}[display]
+  {\normalfont\sffamily\bfseries\color{navy}}
+  {\filright\normalsize\MakeUppercase{\chaptertitlename}\ \thechapter}
+  {4pt}
+  {\huge}
+  [\vspace{4pt}{\titlerule[1.1pt]}]
+\titlespacing*{\chapter}{0pt}{-12pt}{18pt}
+
+\titleformat{\section}
+  {\normalfont\sffamily\Large\bfseries\color{navy}}
+  {\thesection}{0.7em}{}
+\titleformat{\subsection}
+  {\normalfont\sffamily\large\bfseries\color{navy!90!black}}
+  {\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}
+  {\normalfont\sffamily\normalsize\bfseries\color{slate}}
+  {\thesubsubsection}{0.6em}{}
+
+% Running Headers and Footers
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\footnotesize\color{slate}Data2G 1.0 Wire Protocol Specification}
+\fancyhead[R]{\sffamily\footnotesize\color{slate}\nouppercase{\leftmark}}
+\fancyfoot[C]{\sffamily\footnotesize\color{slate}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{navy!30}\leaders\hrule height \headrulewidth\hfill}}
+
+% Captions and Lists
+\captionsetup{font={small},labelfont={bf,sf,color=navy},margin=8pt}
+\setlist{topsep=4pt,itemsep=2pt,parsep=1pt}
+\renewcommand{\labelitemi}{\textcolor{navy}{$\bullet$}}
+\renewcommand{\labelitemii}{\textcolor{navy}{$\circ$}}
+\renewcommand{\labelitemiii}{\textcolor{navy}{$\cdot$}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.5pt}
+\emergencystretch=2em
+
+% Normative RFC 2119 Macros & Inline Code Helpers
+\newcommand{\MUST}{\textbf{\small MUST}}
+\newcommand{\MUSTNOT}{\textbf{\small MUST NOT}}
+\newcommand{\REQUIRED}{\textbf{\small REQUIRED}}
+\newcommand{\SHALL}{\textbf{\small SHALL}}
+\newcommand{\SHALLNOT}{\textbf{\small SHALL NOT}}
+\newcommand{\SHOULD}{\textbf{\small SHOULD}}
+\newcommand{\SHOULDNOT}{\textbf{\small SHOULD NOT}}
+\newcommand{\RECOMMENDED}{\textbf{\small RECOMMENDED}}
+\newcommand{\MAY}{\textbf{\small MAY}}
+\newcommand{\OPTIONAL}{\textbf{\small OPTIONAL}}
+
+\newcommand{\code}[1]{\texttt{\small #1}}
+\newcommand{\hex}[1]{\texttt{\small 0x#1}}
+\newcommand{\datafile}[1]{\texttt{\small data/#1}}
+
+% Callout Boxes
+\newtcolorbox{infonote}[1]{
+  breakable,
+  enhanced,
+  colback=codebg,
+  colframe=navy!75,
+  boxrule=0.5pt,
+  leftrule=3.2pt,
+  arc=2pt,
+  left=8pt,right=8pt,top=6pt,bottom=6pt,
+  fonttitle=\sffamily\bfseries\small,
+  coltitle=white,
+  colbacktitle=navy!85,
+  title={#1}
+}
+
+\newtcolorbox{important}{
+  breakable,
+  enhanced,
+  colback=orange!6,
+  colframe=amber,
+  boxrule=0.5pt,
+  leftrule=3.2pt,
+  arc=2pt,
+  left=8pt,right=8pt,top=5pt,bottom=5pt
+}
+
+\begin{document}
+
+% --- Title Page ---
+\begin{titlepage}
+\thispagestyle{empty}
+\vspace*{1.0cm}
+{\sffamily\large\bfseries\color{teal} OPEN AMATEUR RADIO DIGITAL PROTOCOL STANDARD\par}
+\vspace{0.5cm}
+{\color{navy}\rule{\textwidth}{1.8pt}\par}
+\vspace{0.7cm}
+{\sffamily\Huge\bfseries\color{navy} Data2G 1.0\\[0.25em]
+\LARGE Wire Protocol Specification\par}
+\vspace{0.5cm}
+{\sffamily\large\color{slate} Physical Waveforms, Universal Front, Error-Correcting Codes,\\
+Broadcast Framing, Hybrid ARQ State Machine, Show of Hands, and Extensibility\par}
+\vspace{0.7cm}
+{\color{navy}\rule{\textwidth}{0.8pt}\par}
+
+\vspace{1.4cm}
+\begin{tcolorbox}[colback=codebg,colframe=navy!40,boxrule=0.6pt,arc=3pt,left=12pt,right=12pt,top=10pt,bottom=10pt]
+\sffamily\small
+\begin{tabular}{@{}ll@{}}
+\textbf{Protocol Release Baseline:} & Data2G 1.0 (frozen at \code{v1.0.0-beta4} / December 2026) \\[4pt]
+\textbf{Radio Service Profile:}     & HF Single-Sideband Audio Passband (\code{PROFILE = "hf"}, $F_s = 8000\text{ Hz}$) \\[4pt]
+\textbf{PHY Protocol Version:}      & \code{PROTOCOL\_VERSION = 16} (\code{PROFILE\_TAG = 0x00}) \\[4pt]
+\textbf{Universal Floor Header:}    & \code{front.VERSION = 0} \\[4pt]
+\textbf{Broadcast Control Version:} & \code{kisslink.VERSION = 3} \\[4pt]
+\textbf{Connected ARQ Major Version:}& \code{session.VERSION = 1} \\[4pt]
+\textbf{Companion Reference Data:}  & \code{docs/protocol-spec/data/} (SHA-256 verified in Appendix~\ref{app:manifest}) \\[4pt]
+\textbf{Reference Implementation:}  & \url{https://github.com/arodland/Data2G} (Artistic License 2.0)
+\end{tabular}
+\end{tcolorbox}
+
+\vfill
+{\small\color{slate}
+This specification defines the complete on-air signal and framing contract of Data2G~1.0 on HF. Companion JSON and binary reference files in \code{docs/protocol-spec/data/} are incorporated by reference and may be regenerated deterministically from the normative Python package (\code{data2g/}) using \code{export\_spec\_data.py}.\par}
+\end{titlepage}
+
+% --- Front Matter ---
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\listoffigures
+\listoftables
+\clearpage
+
+% --- Normative Chapters ---
+\pagenumbering{arabic}
+\input{chapters/01-introduction}
+\input{chapters/02-universal-front}
+\input{chapters/03-ofdm-phy}
+\input{chapters/04-cpm-phy}
+\input{chapters/05-fec-and-framing}
+\input{chapters/06-primitives}
+\input{chapters/07-unconnected-and-broadcast}
+\input{chapters/08-arq-framing-and-nods}
+\input{chapters/09-arq-state-machine}
+\input{chapters/10-show-of-hands}
+\input{chapters/11-extensibility}
+
+% --- Appendices ---
+\appendix
+\input{chapters/A-reference-tables}
+\input{chapters/B-external-data-manifest}
+
+\end{document}

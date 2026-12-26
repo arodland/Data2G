@@ -1,0 +1,196 @@
+% Chapter 4: Constant-Envelope CPM Physical Layer
+\chapter{Constant-Envelope CPM Physical Layer}
+\label{ch:cpm}
+
+\section{Overview and Waveform Definition}
+\label{ch:cpm-overview}
+
+At the bottom of the SNR ladder---and on severely disturbed high-latitude or NVIS paths with large delay and Doppler spreads---Data2G~1.0 transitions to single-carrier, constant-envelope \textbf{Continuous-Phase M-ary Frequency-Shift Keying (CPM / CP-MFSK)} with modulation index $h = 1$ (orthogonal tone spacing equal to the sub-window rate). Because a constant-envelope waveform has near-$0\text{ dB}$ crest factor ($0.14\text{--}0.6\text{ dB}$ after SSB bandpass filtering), an amateur PEP-limited transmitter radiates $3\text{--}4.5\text{ dB}$ more average energy than clipped OFDM, yielding a $4\text{--}7\text{ dB}$ PEP-fair sensitivity advantage at the link floor.
+
+\subsection{Grids and Wide-Bin Sub-Windows}
+Data2G~1.0 defines four CPM tone grids centered around $1500\text{ Hz}$ (Table~\ref{tab:cpm-grids}). In a standard grid ($L = 1$), the tone spacing $R$ equals the symbol baud rate, and each symbol lasts $T = \operatorname{round}(F_s / R)$ samples. In the wide-bin grid \code{c8w50} ($L = 2$), tones remain spaced by $R = 50\text{ Hz}$ (providing $50\text{ Hz}$ frequency bins tolerant of $30\text{ Hz}$ auroral Doppler spread), while each symbol lasts $L = 2$ sub-windows ($T = 2 \times 160 = 320\text{ samples} = 40\text{ ms}$, $25\text{ Bd}$), allowing a receiver to sum the energies of both $160$-sample sub-windows noncoherently.
+
+\begin{table}[htbp]
+\centering
+\caption{Normative HF 1.0 CPM Tone Grids ($F_s = 8000\text{ Hz}$)}
+\label{tab:cpm-grids}
+\begin{tabular}{@{}lrrrrrrrrl@{}}
+\toprule
+\textbf{Grid} & $M$ & \textbf{Bits $p$} & $R$ \textbf{(Hz)} & $L$ & \textbf{Baud (Bd)} & $T$ \textbf{(samp / ms)} & $f_0$ \textbf{(Hz)} & \textbf{Top Tone (Hz)} & \textbf{Min Cap} \\
+\midrule
+\code{c16r25} & $16$ & $4$ & $25.0$ & $1$ & $25.0$ & $320$ / $40.0$ & $1300.0$ & $1675.0$ & Cap \code{0} ($500\text{ Hz}$) \\
+\code{c8r50}  & $8$  & $3$ & $50.0$ & $1$ & $50.0$ & $160$ / $20.0$ & $1300.0$ & $1650.0$ & Cap \code{0} ($500\text{ Hz}$) \\
+\code{c8w50}  & $8$  & $3$ & $50.0$ & $2$ & $25.0$ & $320$ / $40.0$ & $1300.0$ & $1650.0$ & Cap \code{0} ($500\text{ Hz}$) \\
+\code{c32r62} & $32$ & $5$ & $62.5$ & $1$ & $62.5$ & $128$ / $16.0$ & $500.0$  & $2437.5$ & Cap \code{2} ($2400\text{ Hz}$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Note that the lowest tone frequency $f_0$ of every CPM grid is rounded to an exact multiple of the tone spacing $R$:
+\begin{equation}
+  f_0 = \operatorname{round}\!\left(\frac{1500.0 - \frac{1}{2}(M - 1)R}{R}\right)\cdot R.
+\end{equation}
+
+\subsection{Symbol-to-Tone Gray Mapping}
+Every $p = \log_2 M$ interleaved coded bits $(c_0, c_1, \dots, c_{p-1})$ (both for binary Polar control codewords and unpacked $\text{GF}(2^p)$ LDPC data codewords, MSB first) form integer $u = \sum_{j=0}^{p-1} c_j 2^{p-1-j} \in \{0, \dots, M-1\}$ and map to tone index
+\begin{equation}
+  a = u \oplus (u \gg 1) \in \{0, \dots, M-1\}.
+  \label{eq:cpm-gray}
+\end{equation}
+
+\subsection{Continuous-Phase Synthesis, Glide, and Bandwidth-Cap Filtering}
+\label{sec:cpm-synthesis}
+To prevent SSB envelope ringing at instantaneous frequency jumps while keeping out-of-band energy below $-37\text{ dB}$ at the active bandwidth cap edge, CPM transmitters smooth tone transitions and apply a cap-dependent bandpass clip-and-filter stage (Table~\ref{tab:cpm-tx-filters}):
+\begin{enumerate}
+  \item \textbf{Sample-Rate Frequency Trajectory:} Each segment of tone indices $a_k$ on grid $g_k$ is expanded by repeating its frequency $f_0^{(g_k)} + a_k R^{(g_k)}$ for $T^{(g_k)}$ samples, forming $f_{\text{step}}[0 \dots N - 1]$.
+  \item \textbf{Frequency Glide Smoothing:} Let $N_{\text{glide}} = \lfloor \text{glide} \cdot T_{\text{body}} \rfloor$. When $N_{\text{glide}} > 1$, let $w[m] = 0.5 - 0.5\cos\!\bigl(2\pi (m + 1)/(N_{\text{glide}} + 1)\bigr)$ for $m = 0 \dots N_{\text{glide}} - 1$ (interior points of an $(N_{\text{glide}}+2)$-point Hanning window, normalized to $\sum_m w[m] = 1$). Pad $f_{\text{step}}$ by $N_{\text{glide}}$ edge-held samples on each side and convolve with $w$ (\code{mode="same"}), retaining the central $N$ samples $f_{\text{smooth}}[n]$.
+  \item \textbf{Phase Integration and Edge Ramps:}
+  \begin{equation}
+    x_{\text{raw}}[n] = w_{\text{ramp}}[n]\,\sqrt{2}\cos\!\left(\frac{2\pi}{F_s}\sum_{i=0}^{n} f_{\text{smooth}}[i]\right), \qquad n \in \{0, \dots, N-1\},
+  \end{equation}
+  where $w_{\text{ramp}}[n]$ is the $10\text{ ms}$ ($80$-sample) raised-cosine edge ramp defined in Equation~\eqref{eq:cpm-ramp}.
+  \item \textbf{Post-Glide Clip-and-Filter:} Apply $6$ passes of \code{tx\_condition} (Section~\ref{sec:ofdm-tx-rx}) at $0.0\text{ dB}$ headroom with overshoot exponents $(1.0, 1.5, 2.0, 2.0, 2.0, 2.0)$ and 201-tap FIR passband $[f_0 - \text{bp},\ f_0 + (M-1)R + \text{bp}]$.
+\end{enumerate}
+
+\begin{table}[htbp]
+\centering
+\caption{CPM Transmitter Glide and Filter Margin Parameters by Bandwidth Cap (\code{TX\_FILTERS})}
+\label{tab:cpm-tx-filters}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+ & \multicolumn{2}{c}{\textbf{Cap \code{0} ($500\text{ Hz}$)}} & \multicolumn{2}{c}{\textbf{Cap \code{1} ($1200\text{ Hz}$)}} & \multicolumn{2}{c}{\textbf{Cap \code{2} ($2400\text{ Hz}$)}} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(l){6-7}
+\textbf{Grid} & \textbf{Margin \code{bp}} & \textbf{\code{glide}} & \textbf{Margin \code{bp}} & \textbf{\code{glide}} & \textbf{Margin \code{bp}} & \textbf{\code{glide}} \\
+\midrule
+\code{c16r25}, \code{c8r50}, \code{c8w50} & $75\text{ Hz}$ & $0.20\,T$ & $150\text{ Hz}$ & $0.10\,T$ & $150\text{ Hz}$ & $0.10\,T$ \\
+\code{c32r62} (Cap \code{2} only) & --- & --- & --- & --- & $200\text{ Hz}$ & $0.10\,T$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{CPM Control and Data Modes}
+\label{sec:cpm-modes}
+
+Unlike OFDM bursts (where control and data codewords use the same submode FEC), every CPM burst carries its control payload in its grid's dedicated \textbf{short Polar control codeword} ($\code{CTL\_K} = 184\text{ info bits}$ including CRC-24C $= 20\text{ payload bytes}$, $\code{CTL\_N} = 360\text{ coded bits}$, filling $90$, $120$, or $72$ whole tones at $4$, $3$, or $5$ bits/tone), followed by $0 \le n_{\text{data}} \le 8$ \textbf{non-binary $\text{GF}(M)$ LDPC data codewords} ($\code{DATA\_N} = 960\text{ coded bits}$ each). Table~\ref{tab:cpm-modes} lists all $9$ normative CPM data modes and the $4$ per-grid control codeword formats.
+
+\begin{table}[htbp]
+\centering
+\caption{Normative HF 1.0 CPM Data Modes ($9$ Modes) and Per-Grid Control Codewords ($4$ Specs)}
+\label{tab:cpm-modes}
+\footnotesize
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{@{}lllrrrrrrrl@{}}
+\toprule
+\textbf{Mode / Spec Name} & \textbf{Grid} & \textbf{Hdr Idx}$^*$ & \textbf{FEC Code} & $k$ & \textbf{CRC} & \textbf{Pay B} & $N_{\text{sym}}$ & $N_{\text{coded}}$ & \textbf{CW Time} & \textbf{Burst Head} \\
+\midrule
+\code{fsk16r25-r1/3} & \code{c16r25} & Floor \code{0} & $\text{GF}(16)$ LDPC & 320 & 16 & 38 & 240 & 960 & $9.60\text{ s}$ & Floor Head (\code{C}) \\
+\code{fsk16r25-r1/2} & \code{c16r25} & Floor \code{1} & $\text{GF}(16)$ LDPC & 480 & 16 & 58 & 240 & 960 & $9.60\text{ s}$ & Floor Head (\code{C}) \\
+\code{fsk8r50-r1/3}  & \code{c8r50}  & Floor \code{2} & $\text{GF}(8)$ LDPC  & 320 & 16 & 38 & 320 & 960 & $6.40\text{ s}$ & Floor Head (\code{C}) \\
+\code{fsk8r50-r1/2}  & \code{c8r50}  & Floor \code{3} & $\text{GF}(8)$ LDPC  & 480 & 16 & 58 & 320 & 960 & $6.40\text{ s}$ & Floor Head (\code{C}) \\
+\code{fsk8w50-r1/3}  & \code{c8w50}  & Floor \code{6} & $\text{GF}(8)$ LDPC$^\dagger$ & 320 & 16 & 38 & 320 & 960 & $12.80\text{ s}$ & Floor Head (\code{C}) \\
+\code{fsk8w50-r1/2}  & \code{c8w50}  & Floor \code{7} & $\text{GF}(8)$ LDPC$^\dagger$ & 480 & 16 & 58 & 320 & 960 & $12.80\text{ s}$ & Floor Head (\code{C}) \\
+\code{fsk32r62-r1/3} & \code{c32r62} & Grid \code{0}  & $\text{GF}(32)$ LDPC & 320 & 16 & 38 & 192 & 960 & $3.072\text{ s}$ & Light Front (\code{F3}) \\
+\code{fsk32r62-r1/2} & \code{c32r62} & Grid \code{1}  & $\text{GF}(32)$ LDPC & 480 & 16 & 58 & 192 & 960 & $3.072\text{ s}$ & Light Front (\code{F3}) \\
+\code{fsk32r62-r2/3} & \code{c32r62} & Grid \code{4}  & $\text{GF}(32)$ LDPC & 640 & 32 & 76 & 192 & 960 & $3.072\text{ s}$ & Light Front (\code{F3}) \\
+\midrule
+\code{fsk16r25-ctl}  & \code{c16r25} & --- & Polar ($N\!=\!512$) & 184 & 24 & 20 & 90  & 360 & $3.60\text{ s}$ & Control slot \\
+\code{fsk8r50-ctl}   & \code{c8r50}  & --- & Polar ($N\!=\!512$) & 184 & 24 & 20 & 120 & 360 & $2.40\text{ s}$ & Control slot \\
+\code{fsk8w50-ctl}   & \code{c8w50}  & --- & Polar ($N\!=\!512$) & 184 & 24 & 20 & 120 & 360 & $4.80\text{ s}$ & Control slot \\
+\code{fsk32r62-ctl}  & \code{c32r62} & --- & Polar ($N\!=\!512$) & 184 & 24 & 20 & 72  & 360 & $1.152\text{ s}$ & Control slot \\
+\bottomrule
+\multicolumn{11}{@{}l@{}}{\footnotesize $^*$Floor \code{0..7} is the 4-bit \code{mode} in the 12-bit Floor Header; Grid \code{0, 1, 4} is \code{c32r62}'s own 16-bit header base index (+2 when \code{dup=1}).}\\
+\multicolumn{11}{@{}l@{}}{\footnotesize $^\dagger$\code{fsk8w50-r1/3} and \code{-r1/2} reuse the frozen $\text{GF}(8)$ parity-check matrices of \code{fsk8r50-r1/3} and \code{-r1/2}, respectively.}
+\end{tabular}
+\end{table}
+
+\section{CPM Burst Layouts}
+\label{sec:cpm-layouts}
+
+Let a CPM burst contain $1 + \mathbb{I}_{\text{dup}}$ control slots followed by $n_{\text{data}} \in \{0, \dots, 8\}$ data slots ($n_{\text{cw}} = 1 + \mathbb{I}_{\text{dup}} + n_{\text{data}}$ total slots). Note that unlike OFDM (where multiple codewords are symbol-interleaved across the burst), CPM slots are concatenated \textbf{sequentially without cross-codeword spreading}: first the control codeword's $N_{\text{sym,ctl}}$ Gray-mapped tones, then (if $\code{dup} = 1$) the RV~1 control copy's $N_{\text{sym,ctl}}$ tones (scrambled with slot~1's PN9 seed!), followed by data slots $0 \dots n_{\text{data}}-1$ in slot order, forming a stream of
+\begin{equation}
+  N_{\text{stream}} = (1 + \mathbb{I}_{\text{dup}})\,N_{\text{sym,ctl}} + n_{\text{data}}\,N_{\text{sym,data}}
+\end{equation}
+coded symbols. Two physical framing layouts exist in HF~1.0 depending on the grid, illustrated in Figure~\ref{fig:cpm-timelines}.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\scriptsize,
+    node distance=0pt,
+    blk/.style={draw=navy!80, thick, minimum height=0.76cm, align=center, inner xsep=3.5pt},
+]
+  % Row 1: Floor-headed single ctl (dup=0)
+  \node[anchor=east, font=\scriptsize\bfseries] at (-0.2, 2.0) {(a) Floor (\code{dup=0}):};
+  \node[blk, fill=orange!20, minimum width=1.4cm, anchor=west] (a1) at (0, 2.0) {\code{C} (16)\\$0.64\text{ s}$};
+  \node[blk, fill=orange!35, minimum width=1.9cm, right=of a1] (a2) {Floor Hdr (24)\\$0.96\text{ s}$};
+  \node[blk, fill=blue!12, minimum width=2.4cm, right=of a2]   (a3) {Ctl RV0\\($90$ or $120$ syms)};
+  \node[blk, fill=navy!6, minimum width=6.1cm, right=of a3]    (a4) {Data Slots $0 \dots n_{\text{data}}-1$\\($240$ or $320$ syms each)};
+
+  % Row 2: Floor-headed dup=1
+  \node[anchor=east, font=\scriptsize\bfseries] at (-0.2, 1.0) {(b) Floor (\code{dup=1}):};
+  \node[blk, fill=orange!20, minimum width=1.2cm, anchor=west] (b1) at (0, 1.0) {\code{C}\\$0.64\text{ s}$};
+  \node[blk, fill=orange!35, minimum width=1.55cm, right=of b1] (b2) {Floor Hdr\\$0.96\text{ s}$};
+  \node[blk, fill=blue!12, minimum width=2.1cm, right=of b2]    (b3) {Stream$[0..S_1\!-\!1]$\\($0.88\text{ s}$)};
+  \node[blk, fill=orange!20, minimum width=1.2cm, right=of b3]  (b4) {\code{C'}\\$0.64\text{ s}$};
+  \node[blk, fill=orange!35, minimum width=1.55cm, right=of b4] (b5) {Floor Hdr\\$0.96\text{ s}$};
+  \node[blk, fill=navy!8, minimum width=4.2cm, right=of b5]     (b6) {Stream$[S_1 \dots N_{\text{stream}}\!-\!1]$\\(Rest of Ctl RV0, Ctl RV1, Data)};
+
+  % Row 3: Light-fronted c32r62
+  \node[anchor=east, font=\scriptsize\bfseries] at (-0.2, 0.0) {(c) \code{c32r62} Light:};
+  \node[blk, fill=teal!15, minimum width=1.2cm, anchor=west]   (c1) at (0, 0.0) {\code{F3} (16)\\$0.32\text{ s}$};
+  \node[blk, fill=orange!30, minimum width=1.45cm, right=of c1] (c2) {Hdr~1 (16)\\$0.256\text{ s}$};
+  \node[blk, fill=blue!10, minimum width=2.85cm, right=of c2]   (c3) {Stream$[0..D\!-\!1]$\\($\le 156$ syms, $2.496\text{ s}$)};
+  \node[blk, fill=purple!15, minimum width=1.55cm, right=of c3] (c4) {Mid Sync\\(16 syms)};
+  \node[blk, fill=orange!30, minimum width=1.45cm, right=of c4] (c5) {Hdr~2 (16)\\$0.256\text{ s}$};
+  \node[blk, fill=navy!6, minimum width=3.3cm, right=of c5]     (c6) {Stream$[D \dots N_{\text{stream}}\!-\!1]$\\(Remaining Data)};
+\end{tikzpicture}%
+}
+\caption{CPM Burst Layouts: (a) Floor-headed with single control, (b) Floor-headed with \code{dup=1} splicing \code{C'}+Header at $2.48\text{ s}$ ($S_1 = 22$ on \code{c16r25}/\code{c8w50}, $44$ on \code{c8r50}), and (c) Light-fronted \code{c32r62} ($D = \min(156, N_{\text{stream}})$).}
+\label{fig:cpm-timelines}
+\end{figure}
+
+\subsection{Floor-Headed Layout (\code{c16r25}, \code{c8r50}, \code{c8w50})}
+\label{sec:cpm-floor-layout}
+Bursts on \code{c16r25}, \code{c8r50}, and \code{c8w50} carry \emph{no} grid-specific sync blocks or headers of their own:
+\begin{itemize}
+  \item \textbf{When \code{dup = 0}:} The frequency trajectory concatenates the $40$-symbol Floor Head on \code{c16r25} ($12800\text{ samples} = 1.60\text{ s}$) followed directly by all $N_{\text{stream}}$ stream symbols on the mode's grid.
+  \item \textbf{When \code{dup = 1}:} Let $S_1 = 7040 / T$ ($S_1 = 22$ symbols on \code{c16r25} and \code{c8w50}; $S_1 = 44$ symbols on \code{c8r50}). The frequency trajectory concatenates:
+  \begin{enumerate}
+    \item Opening $40$-symbol Floor Head on \code{c16r25} (samples $0 \dots 12799$);
+    \item Stream symbols $0 \dots S_1 - 1$ on the mode's grid (samples $12800 \dots 19839$);
+    \item Duplicate $40$-symbol Mid Head (\code{C'} + Floor Header) on \code{c16r25} (samples $19840 \dots 32639$);
+    \item Remaining stream symbols $S_1 \dots N_{\text{stream}} - 1$ on the mode's grid.
+  \end{enumerate}
+\end{itemize}
+The entire composite trajectory is smoothed with the mode grid's glide, phase-integrated, tapered once at the outer ends with the $80$-sample ramp, and filtered with the mode grid's \code{TX\_FILTERS} bandpass (Section~\ref{sec:cpm-synthesis}). Total duration is $1.60\,(1 + \mathbb{I}_{\text{dup}}) + N_{\text{stream}}\,T / F_s\text{ seconds}$.
+
+\subsection{Light-Fronted Layout (\code{c32r62})}
+\label{sec:cpm-light-layout}
+Because \code{c32r62}'s native 32-FSK sync and two 16-symbol headers take only $0.768\text{ s}$ total (plus the $0.32\text{ s}$ \code{F3} front $= 1.088\text{ s}$, saving over $0.5\text{ s}$ vs.\ the $1.60\text{ s}$ Floor Head, and $2.1\text{ s}$ under \code{dup}), \code{c32r62} uses standalone front \code{F3} ($2560\text{ samples} = 0.32\text{ s}$) concatenated ahead of a self-contained \code{c32r62} body ($T = 128\text{ samples} = 16\text{ ms}$):
+\begin{enumerate}
+  \item \textbf{Header Copy 1 ($16$ symbols, indices $0 \dots 15$):} A 16-bit header word is formed using OFDM's $\operatorname{CRC6}$ (Section~\ref{sec:ofdm-header}):
+  \begin{equation}
+    v = \bigl((\code{mode\_idx} + 2\,\mathbb{I}_{\text{dup}}) \ll 6\bigr) \;\mid\; n_{\text{data}}, \qquad
+    W = (v \ll 6) \;\mid\; \operatorname{CRC6}(v),
+  \end{equation}
+  where $\code{mode\_idx} \in \{0, 1, 4\}$ (Table~\ref{tab:cpm-modes}, occupying 4-bit header indices $\code{mode\_idx} + 2\,\mathbb{I}_{\text{dup}} \in \{0, 1, 2, 3, 4, 6\}$) and $0 \le n_{\text{data}} \le 8$, giving $3 \times 2 \times 9 = 54$ valid words. Each valid 16-bit word $W$ maps to a fixed 16-symbol 32-ary tone vector $\mathbf{h}(W) \in \{0, \dots, 31\}^{16}$ (drawn via \code{np.random.default\_rng([32, 6250, W]).integers(0, 32, 16)} and tabulated in full for all 54 valid words in \datafile{floor\_and\_cpm\_headers.json} under \code{c32r62\_light\_front\_cpm.valid\_header\_words}).
+  \item \textbf{First Data Stretch:} The first $D = \min(156, N_{\text{stream}})$ symbols of the coded stream ($156 = \operatorname{round}(2.5 \times 62.5)$). Note that when $n_{\text{data}} = 0$ and $\code{dup} = 0$, $N_{\text{stream}} = 72 < 156$, so all $72$ control symbols sit in this stretch and the second stretch is empty.
+  \item \textbf{Mid Costas Sync Block ($16$ symbols):} The doubled Welch-$17$ Costas array on \code{c32r62}:
+  \begin{equation}
+    \mathbf{s}_{\text{mid}} = (0, 4, 16, 18, 24, 8, 28, 20, 30, 26, 14, 12, 6, 22, 2, 10).
+  \end{equation}
+  \item \textbf{Header Copy 2 ($16$ symbols):} A second identical copy of $\mathbf{h}(W)$.
+  \item \textbf{Remaining Data Stretch:} Stream symbols $D \dots N_{\text{stream}} - 1$ (if $N_{\text{stream}} > 156$).
+\end{enumerate}
+Total \code{c32r62} burst duration is $0.32 + (48 + N_{\text{stream}}) \times 0.016\text{ seconds}$.
+
+\begin{infonote}{Informative Receiver Guidance: CPM Tone Likelihoods, Spill, and Coherent DD}
+Data2G's reference CPM receiver (\code{data2g/cpm.py}) extracts maximum performance from noncoherent M-FSK via four non-binding techniques:
+\begin{itemize}
+  \item \textbf{Outlier-Floored Bessel Log-Likelihoods:} Symbol tone energies $E_{t,m}$ (or sums of $L=2$ sub-window FFT energies on \code{c8w50}) are converted to log-likelihoods against a local median-estimated noise floor $N_0$ with a $2\%$ outlier floor (\code{LLR\_EPS = 0.02}), preventing impulsive QRN spikes or deep fades from saturating individual symbol metrics.
+  \item \textbf{Adjacent-Bin Spill Compensation:} Under high Doppler spread on $L=1$ grids, when energy spilling into adjacent tones stands $\ge 2.0$ standard errors above white noise, the likelihood model accounts for inter-bin leakage.
+  \item \textbf{Semi-Coherent Run Metric \& Coherent DD:} Short runs of consecutive symbols (window $\sim 7$ symbols) exploit local carrier phase continuity; if a $\text{GF}(M)$ LDPC data slot fails noncoherently, up to $4$ passes of Decision-Directed coherent channel re-estimation use the decoder's symbol posteriors as phase references.
+  \item \textbf{Expected-Slot Primed Lock (\code{prime\_lock}):} While waiting in an ARQ session's learned turnaround window ($\pm 0.15\text{ s}$ around median peer reply latency, within $\pm R/16$ of the peer's last CFO), if blind front detection misses a deeply faded burst, the receiver jointly scores all known front and header rows across valid words (\code{PRIME\_LLR}), recovering $1\text{--}3\text{ dB}$ of lock sensitivity at the floor.
+\end{itemize}
+\end{infonote}

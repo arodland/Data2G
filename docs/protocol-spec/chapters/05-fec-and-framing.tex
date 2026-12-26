@@ -1,0 +1,252 @@
+% Chapter 5: Forward Error Correction, CRC Masking, Scrambling, Interleaving, and Burst Spreading
+\chapter{FEC, CRC Masking, Scrambling, Interleaving, and Spreading}
+\label{ch:fec}
+
+Every OFDM and CPM burst transports an ordered list of $n_{\text{cw}}$ \textbf{codeword slots} ($i = 0, 1, \dots, n_{\text{cw}} - 1$). Both waveform families share a single unified codec pipeline above the symbol mapper (\code{data2g/codes.py}):
+\begin{enumerate}
+  \item Append a $16$-, $24$-, or $32$-bit CRC over the payload bytes and XOR it with the slot's codeword-identity mask (\code{crc\_mask});
+  \item Unpack to $k$ information bits (MSB first) and XOR with the slot-seeded PN9 scrambler;
+  \item Encode with the mode's Binary QC-LDPC, Non-Binary $\text{GF}(2^p)$ LDPC, or Polar code and extract the bits/symbols of Redundancy Version $\text{RV} \in \{0, 1, 2, 3\}$;
+  \item Apply the mode's frozen BICM bit (or $\text{GF}(M)$ symbol) interleaver \code{perm}; and
+  \item On OFDM bursts, spread constellation symbols round-robin across all $n_{\text{cw}}$ slots with \code{CELL\_ROTATE} per-symbol carrier rotation.
+\end{enumerate}
+
+\section{Codeword Payload Framing and CRCs}
+\label{sec:crcs}
+
+A mode with $k$ information bits per codeword selects its CRC width $n_{\text{crc}} \in \{16, 24, 32\}$ according to
+\begin{equation}
+  n_{\text{crc}} =
+  \begin{cases}
+    24, & \text{if } \code{code} = \code{"polar"}, \\
+    32, & \text{if } \code{code} \in \{\code{"ldpc"}, \code{"gf"}\} \text{ and } k \ge 512, \\
+    16, & \text{if } \code{code} \in \{\code{"ldpc"}, \code{"gf"}\} \text{ and } k < 512,
+  \end{cases}
+\end{equation}
+yielding exact payload byte capacity
+\begin{equation}
+  P = \code{payload\_bytes} = \frac{k - n_{\text{crc}}}{8}.
+\end{equation}
+(Note that Polar list decoding tests up to $L=8$ candidate paths against the CRC without an independent parity-check convergence test, requiring a 24-bit CRC to keep false control accepts below $8 \times 2^{-24} = 2^{-21}$; conversely, LDPC and $\text{GF}(M)$ LDPC decoders \MUST{} require \emph{both} full parity-check syndrome satisfaction $\mathbf{H}\hat{\mathbf{x}}^T = \mathbf{0}$ \emph{and} a passing CRC before accepting a decoded codeword.)
+
+Table~\ref{tab:crc-specs} gives the exact polynomial, shift direction, initial register value, final XOR, and test vector for all three codeword CRCs. Given a $P$-byte payload $\mathbf{p}$ and an unsigned 32-bit \code{crc\_mask}, the masked CRC integer is
+\begin{equation}
+  C_{\text{masked}} = \bigl(\operatorname{CRC}_{n_{\text{crc}}}(\mathbf{p}) \oplus \code{crc\_mask}\bigr) \mathbin{\&} \bigl(2^{n_{\text{crc}}} - 1\bigr),
+\end{equation}
+which is serialized as $n_{\text{crc}} / 8$ bytes in \textbf{big-endian} order and appended to $\mathbf{p}$ to form $(P + n_{\text{crc}}/8)$ bytes. Unpacking those bytes MSB first (and appending $k - 8P - n_{\text{crc}}$ zero bits if needed; equal to $0$ for every HF~1.0 mode) produces the unscrambled information vector $\mathbf{u} \in \{0,1\}^k$.
+
+\begin{table}[htbp]
+\centering
+\caption{Normative Codeword CRC Specifications (Appended Big-Endian Prior to XOR Masking)}
+\label{tab:crc-specs}
+\footnotesize
+\setlength{\tabcolsep}{3.8pt}
+\begin{tabular}{@{}llllll@{}}
+\toprule
+\textbf{CRC Name} & \textbf{Width} & \textbf{Polynomial} & \textbf{Bit Order} & \textbf{Init / Final XOR} & \textbf{\code{"Data2G 1.0"}} \\
+\midrule
+CRC-16/CCITT-FALSE & 16 bits & \hex{1021} ($x^{16}+x^{12}+x^5+1$) & MSB-first (unreflected) & \hex{FFFF} / \hex{0000} & \hex{9D1B} \\
+CRC-24C            & 24 bits & \hex{B2B117}                       & MSB-first (unreflected) & \hex{FFFFFF} / \hex{000000} & \hex{64FE29} \\
+CRC-32 (IEEE / zlib) & 32 bits & \hex{04C11DB7} (refl.\ \hex{EDB88320}) & LSB-first (reflected) & \hex{FFFFFFFF} / \hex{FFFFFFFF} & \hex{313CB996} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Codeword Identity and Masked CRCs (\code{mask\_value})}
+\label{sec:crc-mask}
+
+Every codeword slot carries a logical 3-tuple identity $\code{mask\_id} = (\code{key},\ \code{dir\_byte},\ \code{s})$, where $\code{key} \in \{0, \dots, 65535\}$, $\code{dir\_byte} \in \{0, \dots, 255\}$, and $\code{s} \in \{0, \dots, 255\}$:
+\begin{itemize}
+  \item \textbf{Control Codewords (\code{ctl\_mask}):} For control codeword index $i \in \{0, 1, 2, 3\}$ sent in direction $d \in \{0, 1\}$ ($0$ for ARQ caller, Broadcast, \code{CQ}, and \code{ID}; $1$ for ARQ callee):
+  \begin{equation}
+    \code{ctl\_mask}(d, i, \code{key}) = (\code{key},\ d,\ 128 + i).
+  \end{equation}
+  \item \textbf{Unified 20-Byte \code{CONNECT} (\code{COMPACT\_CONNECT}):} Uses reserved pre-session identity
+  \begin{equation}
+    \code{COMPACT\_CONNECT} = (0,\ 0,\ 132).
+  \end{equation}
+  \item \textbf{ARQ Data Codewords (\code{data\_mask}):} For direction $d \in \{0, 1\}$, 7-bit sequence number $\text{seq} \bmod 128$, DEFLATE compression flag $\text{comp} \in \{0, 1\}$, and 6-bit sender abandon epoch $\text{epoch} \bmod 64$:
+  \begin{equation}
+    \code{data\_mask}(d, \text{seq}, \code{key}, \text{comp}, \text{epoch}) = \bigl(\code{key},\; d \mid (2 \cdot \text{comp}) \mid \bigl(4 \cdot (\text{epoch} \bmod 64)\bigr),\; \text{seq} \bmod 128\bigr).
+  \end{equation}
+  \item \textbf{Broadcast Data Codewords (\code{data\_start\_mask}):} For burst slot index $\text{slot}$ in a Broadcast burst whose first data slot is $\text{start} \in \{1, 2, 3, 4, 6, 8\}$ under nonzero $\code{group\_key}$:
+  \begin{equation}
+    \code{data\_start\_mask}(\text{slot}, \text{start}, \code{group\_key}) = \bigl(\code{group\_key},\; 4 \cdot (\text{start} \bmod 64),\; \text{slot} \bmod 128\bigr).
+  \end{equation}
+\end{itemize}
+
+The 32-bit unsigned integer \code{crc\_mask} is derived from $\code{mask\_id} = (\code{key}, \code{dir\_byte}, \code{s})$ via \code{mask\_value}:
+\begin{equation}
+  \code{mask\_value}(\code{key}, d_b, s) =
+  \begin{cases}
+    \hex{00C0C0C0}, & \text{if } \code{key} = 0 \text{ and } s = 132, \\[3pt]
+    \hex{00000000}, & \text{if } \code{key} = 0 \text{ and } s \neq 132, \\[3pt]
+    \max\!\Bigl(1,\; \operatorname{CRC32}_{\text{zlib}}\!\bigl([\code{key} \gg 8,\; \code{key} \mathbin{\&} \hex{FF},\; d_b,\; s]\bigr)\Bigr), & \text{if } \code{key} \neq 0.
+  \end{cases}
+  \label{eq:mask-value}
+\end{equation}
+\emph{Test vectors:} For $\code{key} = \hex{9369}$, $\code{ctl\_mask}(0, 0, \hex{9369}) \mapsto \hex{240FE2D9}$; $\code{data\_mask}(0, 5, \hex{9369}, 0, 0) \mapsto \hex{B9DD9576}$; $\code{data\_mask}(1, 5, \hex{9369}, 1, 3) \mapsto \hex{3E4589B9}$.
+
+\section{Slot-Seeded PN9 Scrambler and HARQ Linearity}
+\label{sec:scrambler}
+
+Before FEC encoding, a codeword placed at zero-based burst slot index $\text{index} \in \{0, 1, \dots, n_{\text{cw}} - 1\}$ XORs its $k$ information bits $\mathbf{u}$ with a $k$-bit PN9 sequence ($x^9 + x^5 + 1$) seeded deterministically from $\text{index}$ alone:
+\begin{equation}
+  \text{seed}(\text{index}) = 1 + \bigl((\text{index} \times \hex{9E3779B1}) \bmod 511\bigr) \in \{1, 2, \dots, 511\}.
+\end{equation}
+Initializing 9-bit integer $\text{reg}_0 = \text{seed}(\text{index})$, the scrambler bits $s_0, s_1, \dots, s_{k-1}$ are generated by
+\begin{equation}
+  s_i = \bigl((\text{reg}_i \gg 8) \oplus (\text{reg}_i \gg 4)\bigr) \mathbin{\&} 1, \qquad
+  \text{reg}_{i+1} = \bigl((\text{reg}_i \ll 1) \mid s_i\bigr) \mathbin{\&} \hex{1FF},
+\end{equation}
+producing scrambled information bits $\tilde{\mathbf{u}} = \mathbf{u} \oplus \mathbf{s}$. (\emph{Test vector:} At $\text{index} = 0$, $\text{seed} = 1$, and $s_{0..15} = \code{0000100011000010}$; at $\text{index} = 3$, $\text{seed} = 303$, and $s_{0..15} = \code{1110100010110001}$.)
+
+\paragraph{Cross-Slot HARQ Soft Combining:} Because all three FEC families (Binary QC-LDPC, $\text{GF}(2^p)$ LDPC, and Polar) are linear over $\text{GF}(2)$, encoding $\mathbf{u} \oplus \mathbf{s}$ at Redundancy Version $r$ satisfies
+\begin{equation}
+  \mathcal{C}_r(\mathbf{u} \oplus \mathbf{s}) = \mathcal{C}_r(\mathbf{u}) \oplus \mathcal{C}_r(\mathbf{s}).
+\end{equation}
+When a codeword is retransmitted in a different burst slot $\text{index}'$ (and therefore with a different scrambler vector $\mathbf{s}'$) and/or at a new RV $r'$, a receiver removes each slot's scrambling \emph{prior} to adding soft values into the HARQ circular buffer:
+\begin{itemize}
+  \item For binary codes (\code{"ldpc"}, \code{"polar"}): multiply each received bit LLR $L_j$ by $(1 - 2\,[\mathcal{C}_r(\mathbf{s})]_j) \in \{+1, -1\}$.
+  \item For $\text{GF}(2^p)$ codes (\code{"gf"}): for each symbol $t$ with $p$-bit scrambling symbol $\sigma_t \in \{0, \dots, 2^p - 1\}$, permute the $2^p$ symbol log-likelihoods via $L'_{t}[w] = L_{t}[w \oplus \sigma_t]$.
+\end{itemize}
+The combined HARQ buffer is then decoded unscrambled ($\mathbf{s} = \mathbf{0}$).
+
+\section{Binary Quasi-Cyclic LDPC Codes (\code{code == "ldpc"})}
+\label{sec:qc-ldpc}
+
+All $36$ non-Polar OFDM submodes use systematic Quasi-Cyclic LDPC codes lifted from two project-specific protograph base matrices stored in \datafile{ldpc\_shifts.json}:
+\begin{itemize}
+  \item \textbf{Base Graph 1 (BG1):} $46 \times 68$ base blocks with $k_b = 22$ systematic information columns and up to $46$ parity columns.
+  \item \textbf{Base Graph 2 (BG2):} $42 \times 52$ base blocks with $k_b = 10$ systematic information columns and up to $42$ parity columns.
+\end{itemize}
+
+\subsection{Base Graph and Lifting Size Selection}
+For $(k, n)$ bits ($n = N_{\text{coded}}$, rate $R = k/n$), the base graph and lifting factor $Z \in \{a \cdot 2^j \le 384 : a \in \{2,3,5,7,9,11,13,15\},\ j \in 0..7\}$ are selected deterministically (and tabulated per submode in Table~\ref{tab:ofdm-submodes} and \datafile{ldpc\_shifts.json}):
+\begin{align}
+  \text{BG} &= \begin{cases} 2, & \text{if } k \le 292 \text{ or } (k \le 3824 \text{ and } R \le 0.67) \text{ or } R \le 0.25, \\ 1, & \text{otherwise}, \end{cases} \\
+  k_{b,\text{eff}} &= \begin{cases} 22, & \text{BG} = 1, \\ 10, & \text{BG} = 2 \text{ and } k > 640, \\ 9, & \text{BG} = 2 \text{ and } 560 < k \le 640, \\ 8, & \text{BG} = 2 \text{ and } 192 < k \le 560, \\ 6, & \text{BG} = 2 \text{ and } k \le 192, \end{cases} \qquad
+  Z = \min\bigl\{z \in \mathcal{Z}_{\text{lift}} : k_{b,\text{eff}}\,z \ge k\bigr\}.
+\end{align}
+
+\subsection{Circulant Lifting and Dual-Diagonal Systematic Encoding}
+Let $\mathbf{B} \in \{-1, 0, \dots, Z-1\}^{M_{\text{full}} \times (k_b + M_{\text{full}})}$ be the shift matrix for $(\text{BG}, Z)$. Each entry $B_{r,c} = -1$ expands to the $Z \times Z$ zero matrix $\mathbf{0}$, while $B_{r,c} = s \ge 0$ expands to the right-shifted identity matrix $\mathbf{I}_Z^{(s)}$ whose row $i \in \{0, \dots, Z-1\}$ has a $1$ in column $(i + s) \bmod Z$.
+
+Given scrambled information bits $\tilde{\mathbf{u}} \in \{0,1\}^k$:
+\begin{enumerate}
+  \item Form the systematic block vector $\mathbf{s} \in \{0,1\}^{k_b Z}$ by placing $\tilde{\mathbf{u}}$ in indices $0 \dots k-1$ and setting filler positions $k \dots k_b Z - 1$ to $0$.
+  \item Rows $0 \dots 3$ and parity columns $k_b \dots k_b + 3$ of $\mathbf{B}$ form an invertible $4Z \times 4Z$ dual-diagonal core $\mathbf{H}_{\text{core}}$ over $\text{GF}(2)$. Compute the first $4Z$ core parity bits via
+  \begin{equation}
+    \mathbf{p}_{\text{core}}^T = \mathbf{H}_{\text{core}}^{-1}\,\bigl(\mathbf{H}_{0..3,\,0..k_b-1}\,\mathbf{s}^T\bigr) \bmod 2.
+  \end{equation}
+  \item Every subsequent base row $r \in \{4, \dots, m_b - 1\}$ has an identity block ($B_{r,\,k_b + r} = 0$) on its own parity column $k_b + r$ and $-1$ to the right, determining parity block $\mathbf{p}_r$ directly by forward substitution:
+  \begin{equation}
+    \mathbf{p}_r^T = \mathbf{H}_{r,\,0..k_b + r - 1} \begin{bmatrix}\mathbf{s},\ \mathbf{p}_{\text{core}},\ \mathbf{p}_4,\ \dots,\ \mathbf{p}_{r-1}\end{bmatrix}^T \bmod 2.
+  \end{equation}
+  For a single RV~0 transmission of length $n$, only $m_b = \max\!\bigl(4,\ \lceil (n - (k - 2Z)) / Z \rceil\bigr)$ base rows are required; for incremental redundancy ($\text{RV} \in \{1, 2, 3\}$), all $M_{\text{full}}$ mother rows are evaluated.
+\end{enumerate}
+
+\subsection{Puncturing and Circular-Buffer Incremental Redundancy}
+In the full mother codeword $\mathbf{v} = [\mathbf{s},\ \mathbf{p}_{\text{core}},\ \mathbf{p}_4,\ \dots,\ \mathbf{p}_{M_{\text{full}}-1}]$:
+\begin{itemize}
+  \item The first two systematic base columns ($0 \dots 2Z - 1$) are \textbf{always punctured} (never transmitted; initialized to LLR~$0$ at the decoder).
+  \item The known zero filler columns ($k \dots k_b Z - 1$) are \textbf{shortened} (never transmitted; pinned to $+\infty$ LLR at the decoder).
+\end{itemize}
+Concatenating the remaining columns $\mathbf{v}[2Z \dots k-1]$ and $\mathbf{v}[k_b Z \dots (k_b + M_{\text{full}})Z - 1]$ yields the mother circular buffer $\mathbf{w}_{\text{buf}}$ of length $L_{\text{buf}} = (M_{\text{full}} + k_b - 2)Z - (k_b Z - k)$. Redundancy Version $r \in \{0, 1, 2, 3\}$ (\code{rv\_cycle = 4}) transmits the $n$-bit slice
+\begin{equation}
+  c_{\text{code}}[j] = w_{\text{buf}}\bigl[(r \cdot n + j) \bmod L_{\text{buf}}\bigr], \qquad j \in \{0, 1, \dots, n - 1\}.
+  \label{eq:ldpc-rv}
+\end{equation}
+
+\section{Non-Binary \texorpdfstring{$\text{GF}(2^p)$}{GF(2\^{}p)} LDPC Codes (\code{code == "gf"})}
+\label{sec:gf-ldpc}
+
+All $9$ CPM data modes use ultra-sparse non-binary LDPC codes over $\text{GF}(2^p)$ matched one-to-one to the grid's $M = 2^p$ tones ($p = 3$ on \code{c8r50}/\code{c8w50}, $p = 4$ on \code{c16r25}, $p = 5$ on \code{c32r62}), allowing soft decoding directly on $M$-ary tone log-likelihood vectors without bit-marginalization loss.
+
+\subsection{Finite Field Arithmetic}
+Field elements $0 \dots 2^p - 1$ represent binary polynomials of degree $< p$. Addition is bitwise XOR, and multiplication is polynomial multiplication modulo the primitive polynomial $P_p(x)$:
+\begin{equation}
+  P_3(x) = x^3 + x + 1\ (\code{0b1011}), \qquad
+  P_4(x) = x^4 + x + 1\ (\code{0b10011}), \qquad
+  P_5(x) = x^5 + x^2 + 1\ (\code{0b100101}).
+\end{equation}
+
+\subsection{Bit-to-Symbol Packing, Systematic Core Encoding, and Extension Rows}
+Each frozen mother code in \datafile{gf\_codes.json} specifies $(p, n_{\text{mother}}, n_0, k_{\text{sym}})$ and sparse check rows $(\code{chk\_var}, \code{chk\_h})$:
+\begin{enumerate}
+  \item \textbf{Bit Packing:} The $k$ scrambled info bits $\tilde{\mathbf{u}}$ are right-padded with zeros to $k_{\text{sym}} \cdot p$ bits (e.g., $k = 320, p = 3 \implies k_{\text{sym}} = 107$, $1$ trailing zero bit) and packed MSB-first $p$ bits per symbol into $\mathbf{U} \in \text{GF}(2^p)^{k_{\text{sym}}}$.
+  \item \textbf{Core RREF Encoding ($0 \dots n_0 - 1$):} Restricting $\mathbf{H}$ to the core rows whose variable indices all satisfy $v < n_0$ ($n_0 = N_{\text{sym}} = 960 / p$), Gaussian elimination over $\text{GF}(2^p)$ selecting pivot columns \emph{from right to left} ($c = n_0 - 1$ down to $0$) partitions $\{0, \dots, n_0 - 1\}$ into $k_{\text{sym}}$ non-pivot information positions $\mathcal{I}$ (in ascending order; precomputed in \datafile{gf\_codes.json}) and $n_0 - k_{\text{sym}}$ parity pivot positions $\mathcal{P}$ with reduced submatrix $\mathbf{A}$:
+  \begin{equation}
+    \mathbf{x}[\mathcal{I}] = \mathbf{U}, \qquad
+    x[\mathcal{P}_i] = \bigoplus_{j=0}^{k_{\text{sym}}-1} \bigl(A_{i,j} \otimes_{\text{GF}(2^p)} U_j\bigr).
+  \end{equation}
+  \item \textbf{Rate-Compatible Extension Symbols ($n_0 \dots n_{\text{mother}} - 1$):} Each symbol $v \in \{n_0, \dots, n_{\text{mother}} - 1\}$ appears as the highest-indexed variable in a dedicated extension check row $r_v$, fixing $x[v]$ sequentially for HARQ RVs $1\dots 3$:
+  \begin{equation}
+    x[v] = h_{r_v, v}^{-1} \otimes_{\text{GF}(2^p)} \bigoplus_{u \in \mathcal{N}(r_v) \setminus \{v\}} \bigl(h_{r_v, u} \otimes_{\text{GF}(2^p)} x[u]\bigr).
+  \end{equation}
+  \item \textbf{Symbol RV Selection, Interleaving, and Unpacking:} For $\text{RV} = r \in \{0, 1, 2, 3\}$ (\code{rv\_cycle = 4}), select the $N_{\text{sym}} = n_0$ symbols $y[j] = x[(r \cdot N_{\text{sym}} + j) \bmod n_{\text{mother}}]$, permute whole symbols via the frozen symbol interleaver $z[i] = y[\code{perm}[i]]$, and unpack each symbol $z[i]$ MSB-first into $p$ bits to obtain the $960$ coded bits in tone-mapping order.
+\end{enumerate}
+
+\section{CRC-Aided Polar Codes (\code{code == "polar"})}
+\label{sec:polar}
+
+All $8$ low-rate OFDM ACK/Polar submodes and all $4$ CPM grid control codewords use punctured systematic-ordered Arikan Polar codes of transmitted length $E = N_{\text{coded}}$ and mother block length $N = 2^n$ where $n = \lceil \log_2 E \rceil$:
+\begin{enumerate}
+  \item \textbf{Bit-Reversal Quasi-Uniform Puncturing:} Let $\operatorname{bitrev}_n(i)$ reverse the $n$-bit binary representation of $i \in \{0, \dots, N-1\}$. The punctured index set is $\mathcal{Q} = \{\operatorname{bitrev}_n(0), \dots, \operatorname{bitrev}_n(N - E - 1)\}$, and the transmitted index set $\mathcal{S} = \{0, \dots, N-1\} \setminus \mathcal{Q}$ (sorted ascending, $|\mathcal{S}| = E$).
+  \item \textbf{Synthetic-Channel Reliability Input Ordering (\code{polar\_order}):} Let $\mathcal{A} = \code{info\_pos}$ ($|\mathcal{A}| = k$, sorted ascending) be the frozen information channel set in \datafile{submode\_formats.json}. Ranking $\mathcal{A}$ in descending order of Trifonov Gaussian-Approximation mean LLR at design $\text{SNR} = -3.0\text{ dB}$ (with punctured positions $\mathcal{Q}$ given input mean LLR~$0$), the $k$ scrambled info bits $\tilde{\mathbf{u}}$ are assigned to $\mathcal{A}$ in priority order:
+  \begin{itemize}
+    \item First (most reliable synthetic channels): the $24$ masked CRC-24C bits $\tilde{u}_{8P \dots 8P + 23}$;
+    \item Next (descending reliability): the $8P$ payload bits $\tilde{u}_{0 \dots 8P - 1}$ from byte~$0$ to byte~$P-1$;
+    \item Last (least reliable synthetic channels): any trailing fill bits.
+  \end{itemize}
+  This permutation $\pi = \code{polar\_order}$ is precomputed for every Polar spec in \datafile{submode\_formats.json}. Because trailing payload bytes occupy the weakest synthetic channels, freezing known zero-padding bytes during control decoding dynamically yields an optimal lower-rate Polar code!
+  \item \textbf{Arikan Transform:} Place $v[\mathcal{A}_j] = \tilde{u}[\pi_j]$ for $j = 0 \dots k-1$ and $v[i] = 0$ for all frozen channels $i \notin \mathcal{A}$. Apply $\mathbf{x} = \mathbf{v}\,\mathbf{F}^{\otimes n} \bmod 2$ where $\mathbf{F} = \begin{bmatrix}1 & 0\\1 & 1\end{bmatrix}$, and extract $\mathbf{c}_{\text{code}} = \mathbf{x}[\mathcal{S}] \in \{0,1\}^E$. All Redundancy Versions transmit the same vector (\code{rv\_cycle = 1}, Chase combining).
+\end{enumerate}
+
+\section{BICM Interleaving and Multi-Codeword Burst Spreading}
+\label{sec:interleave-spread}
+
+\subsection{Per-Codeword BICM Interleaving}
+For binary codes (\code{"ldpc"} and \code{"polar"}), the frozen permutation $\code{perm} \in \{0, \dots, N_{\text{coded}}-1\}^{N_{\text{coded}}}$ stored in \datafile{submode\_formats.json} maps code-order bits to constellation-mapping order via
+\begin{equation}
+  c_{\text{mapped}}[i] = c_{\text{code}}\bigl[\code{perm}[i]\bigr], \qquad i \in \{0, \dots, N_{\text{coded}} - 1\}.
+\end{equation}
+(On multi-level constellations, \code{perm} was constructed degree-aware so high-degree LDPC variable nodes map onto high-BMI constellation bit labels.)
+
+\subsection{OFDM Symbol Spreading and \code{CELL\_ROTATE}}
+\label{sec:cell-rotate}
+On CPM bursts, each slot's mapped bits are converted directly to tones one slot after another (Section~\ref{sec:cpm-layouts}). On OFDM bursts with $n_{\text{cw}}$ slots, let $\mathbf{C}$ have shape $(n_{\text{cw}}, S_{\text{cw}}, m)$, where $m$ is bits per constellation symbol and $S_{\text{cw}} = N_{\text{coded}} / m$ is constellation symbols per codeword:
+\begin{enumerate}
+  \item \textbf{Round-Robin Symbol Dealing:} Swap the codeword and symbol axes to shape $(S_{\text{cw}}, n_{\text{cw}}, m)$ and flatten to $N_{\text{cells}} = n_{\text{cw}} S_{\text{cw}} = 5\,n_f\,n_c$ cells $\mathbf{D}_{\text{dealt}}[0 \dots N_{\text{cells}}-1]$, so cell $q \cdot n_{\text{cw}} + j$ holds symbol $q$ of codeword $j$.
+  \item \textbf{Per-Symbol Carrier Rotation (\code{CELL\_ROTATE}):} Let $g = \gcd(n_{\text{cw}}, n_c)$ and $N_{\text{data\_sym}} = N_{\text{cells}} / n_c = 5\,n_f$.
+  \begin{itemize}
+    \item If $g = 1$, every codeword already visits all $n_c$ carriers uniformly; $\mathbf{D}_{\text{burst}} = \mathbf{D}_{\text{dealt}}$.
+    \item If $g > 1$ (Figure~\ref{fig:cell-rotate}), unrotated dealing traps codeword $j$ onto residue class $j \bmod g$ ($n_c / g$ carriers). Reshape $\mathbf{D}_{\text{dealt}}$ into $(N_{\text{data\_sym}}, n_c)$ symbols $t \in \{0, \dots, N_{\text{data\_sym}}-1\}$. Define block index $b(t) = \lfloor t \cdot g / n_{\text{cw}} \rfloor$ and block group $\gamma = \lfloor b / g \rfloor$. For each group $\gamma$, generate a permutation $\boldsymbol{\pi}_\gamma$ of $(0, 1, \dots, g-1)$ via Fisher--Yates shuffle driven by SplitMix64 initialized to $\text{state}_0 = (n_{\text{cw}} \ll 32) \mid (n_c \ll 16) \mid \gamma$:
+\begin{verbatim}
+order = [0, 1, ..., g - 1]
+state = (n_cw << 32) | (nc << 16) | group
+for i from g - 1 down to 1:
+    state = (state + 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF
+    z = state
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & 0xFFFFFFFFFFFFFFFF
+    z = z ^ (z >> 31)
+    swap(order[i], order[z % (i + 1)])
+\end{verbatim}
+    The shift for data symbol $t$ with $b = b(t)$ is
+    \begin{equation}
+      r(t) = \bigl(\pi_{\lfloor b / g \rfloor}[b \bmod g] + g \cdot \lfloor b / g \rfloor\bigr) \bmod n_c,
+    \end{equation}
+    and the transmitted cell at data symbol $t$, carrier slot $p \in \{0, \dots, n_c - 1\}$ is
+    \begin{equation}
+      \mathbf{D}_{\text{burst}}[t, p] = \mathbf{D}_{\text{dealt}}\bigl[t,\; (p - r(t)) \bmod n_c\bigr].
+    \end{equation}
+  \end{itemize}
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_cell_rotate.pdf}
+\caption{Effect of \code{CELL\_ROTATE} on multi-codeword OFDM symbol dealing for $n_{\text{cw}} = 6, n_c = 10$ ($g = \gcd(6, 10) = 2$): (a) unrotated round-robin vs.\ (b) SplitMix64 block-shuffled carrier shifts.}
+\label{fig:cell-rotate}
+\end{figure}
