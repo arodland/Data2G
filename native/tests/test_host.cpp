@@ -292,6 +292,9 @@ void process_safe_drop(bool worker) {
             auto ob = eb.step(silence);
             b.after_step(ob.ptt);
         }
+        b.data_in(std::vector<std::uint8_t>(5000, 'x'));
+        b.after_step(false);
+        check::is_true(has(b.out_cmd, "BUFFER 5000"), "unacked bytes reported");
         b.out_cmd.clear();
         *arm_b = true;
         auto ob = eb.step(silence);
@@ -299,6 +302,8 @@ void process_safe_drop(bool worker) {
         check::is_true(ob.tx_abort && !ob.ptt, "tx_abort and PTT off");
         check::is_true(has(b.out_cmd, "DISCONNECTED ABORT"), "client told DISCONNECTED ABORT");
         check::is_true(eb.session().state == arq::SessionState::LISTEN, "callee re-armed LISTEN");
+        for (int i = 0; i < 3; ++i) b.after_step(eb.step(silence).ptt);
+        check::is_true(!has(b.out_cmd, "BUFFER 0"), "the unacked count stands (#492)");
     }
 }
 

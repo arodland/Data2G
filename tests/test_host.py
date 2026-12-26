@@ -414,12 +414,18 @@ def test_session_stage_exception_notifies_disconnected_and_keeps_listening():
         a.after_step(pa)
         _, pb = b.engine.step(np.zeros(BLOCK))
         b.after_step(pb)
+    b.data_in(b"x" * 5000)
+    b.after_step(False)
+    assert "BUFFER 5000" in b.out_cmd
     b.out_cmd.clear()
     b.engine.session.policy.expected_reply = boom
     _, pb = b.engine.step(np.zeros(BLOCK))
     b.after_step(pb)
     assert "DISCONNECTED ABORT" in b.out_cmd
     assert b.engine.session.state == S.LISTEN
+    for _ in range(3):  # the unacked count stands, as after ABORT: no BUFFER 0, as if it had gone (#492)
+        b.after_step(b.engine.step(np.zeros(BLOCK))[1])
+    assert not any(x.startswith("BUFFER") for x in b.out_cmd)
     # DATA2G ON drops writes before CONNECTED: verifies _up was cleared
     b.data_in(b"before reconnect")
     assert b.engine.session.queued_bytes()[1] == 0
