@@ -43,6 +43,11 @@ constexpr int RETRY_MS = 2000;
 // TX_STREAM_AUDIO_BUFFERING's default (50 ms) and a TX_CHRONO period (2048 samples at 48 kHz); the PTT off delay
 // covers a server that holds more
 constexpr double OUTPUT_LATENCY_S = 0.1;
+// What a Stream header may say (protocol 2.1): the server's word is checked before it sizes anything
+constexpr std::uint32_t MAX_RATE = 48000;  // AUDIO_SAMPLERATE's highest
+constexpr std::uint32_t MAX_CHANNELS = 2;  // AUDIO_STREAM_CHANNELS: 1 or 2
+// A TX_CHRONO asks for a period of audio (2048 samples at 48 kHz, 43 ms); one for more than this asks for nothing
+constexpr double MAX_CHRONO_S = 1.0;
 
 // `f` has a header (HEADER bytes or more).
 std::array<std::uint32_t, 16> header(const QByteArray& f) {
@@ -91,7 +96,7 @@ struct Tci::Worker : QObject {
     QString last_error;
     std::unique_ptr<audio::CapturePipeline> pipe;
     std::uint32_t pipe_format = 0, pipe_channels = 0, pipe_rate = 0;
-    bool format_warned = false;
+    bool format_warned = false, chrono_warned = false;
     qint64 last_rx = 0, fill_from = 0;  // ms on `clock`
     qint64 last_chrono = -1, keyed_at = 0, push_from = 0;
     std::uint32_t tx_count = 0;
@@ -211,10 +216,12 @@ struct Tci::Worker : QObject {
             const std::uint32_t r = h[SAMPLE_RATE];
             // 0 before TCI 1.9, which was stereo
             const std::uint32_t ch = h[CHANNELS] ? h[CHANNELS] : 2;
-            if (!fmt || r < config::FS || r % config::FS) {
+            if (!fmt || r < config::FS || r % config::FS || r > MAX_RATE || ch > MAX_CHANNELS) {
                 if (!format_warned)
-                    logf(ERROR, "TCI: RX audio as type %u at %u Hz: want int16/int32/float32 at 8, 24 or 48 kHz",
-                         h[FORMAT], r);
+                    logf(ERROR,
+                         "TCI: RX audio as type %u at %u Hz on %u channels: want int16/int32/float32, mono or stereo, at "
+                         "8, 24 or 48 kHz",
+                         h[FORMAT], r, ch);
                 format_warned = true;
                 return;
             }
@@ -228,11 +235,18 @@ struct Tci::Worker : QObject {
             (*pipe)({reinterpret_cast<const std::byte*>(f.constData() + HEADER), static_cast<std::size_t>(f.size() - HEADER)});
             last_rx = fill_from = now;
         } else if (h[TYPE] == TX_CHRONO) {
-            last_chrono = now;
-            if (!ptt_on) return;
             // the reply echoes length and channels; before 1.9 (channels 0) length was per channel, in stereo
             const std::uint32_t length = h[LENGTH], ch = h[CHANNELS];
-            send_tx(ch ? length / ch : length, ch ? ch : 2, length, ch);
+            const std::uint32_t frames = ch ? length / ch : length;
+            if (ch > MAX_CHANNELS || frames > MAX_CHRONO_S * rate) {
+                // not counted as a TX_CHRONO either: a server that sends only these is fed on our clock (on_tick)
+                if (!chrono_warned) logf(ERROR, "TCI: TX_CHRONO for %u samples on %u channels: ignored", length, ch);
+                chrono_warned = true;
+                return;
+            }
+            last_chrono = now;
+            if (!ptt_on) return;
+            send_tx(frames, ch ? ch : 2, length, ch);
         }
     }
 

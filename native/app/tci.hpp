@@ -18,6 +18,9 @@
 // - dial: the server's VFO:0,0,Hz notifications.
 //
 // Transceiver 0, channel 0 only. A lost connection is retried every 2 s.
+// A frame whose header says what no TCI server sends (more than two channels,
+// a rate past 48 kHz, a TX_CHRONO for more than a second of audio) is dropped:
+// those numbers size buffers here.
 #pragma once
 
 #include <QThread>
