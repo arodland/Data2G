@@ -776,6 +776,21 @@ def test_malformed_session_frame_is_dropped(bad):
         assert a.state == S.CONNECTING and a.station is None
 
 
+@pytest.mark.parametrize("caller", ["", "K2 XYZ"])
+def test_a_connect_without_a_usable_caller_is_dropped(caller):
+    """A CONNECT whose caller is empty or has a space in it is malformed: the
+    host's CONNECTED line can't carry it (an empty one raised out of the
+    host, after the session stage's own handler)."""
+    from data2g.arq import policy as G
+
+    a = S.Session(caller, G.GearShifter(), rng=random.Random(1))
+    b = S.Session("K2XYZ", G.GearShifter(), rng=random.Random(2))
+    b.listen()
+    a.connect("K2XYZ", 2, 0.0)
+    b.on_rx(_rx(a.poll(0.0)), 1.0)
+    assert b.state == S.LISTEN and b.events == [] and b.poll(1.0) is None
+
+
 @pytest.mark.hf_only("ROBUST_CONNECT is CPM on HF only (FM's is n10-qpsk-r1/5, whose payload holds a full Connect)")
 def test_compact_connect_over_the_cpm_modem():
     """ROBUST_CONNECT is CPM: its one 20 B control codeword can't hold a
