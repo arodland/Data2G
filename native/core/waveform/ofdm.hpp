@@ -57,6 +57,9 @@ struct Band {
 
 // The band named `name` (config::BANDS); throws std::out_of_range.
 // Built once, then read-only.
+// White noise power in a folded demod_window, over an unfolded one's (ofdm.fold_noise).
+double fold_noise(int fold);
+
 const Band& band(std::string_view name);
 
 }  // namespace data2g::waveform

@@ -2275,6 +2275,10 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec, fold=0) -> tuple
     if R > 4:
         n0_k = np.sum(np.abs(reps - V @ np.linalg.lstsq(V, reps, rcond=None)[0]) ** 2, axis=0) / (R - 4)
         n0 = float(np.min(equalizer.per_carrier_noise(n0_k, R - 4)))
+    # the preamble's windows are unfolded, the pilots' and the data's are not; n0_snr stays the unfolded one, so
+    # that snr_est means the same on every channel
+    quiet = ofdm.fold_noise(fold)
+    n0 *= quiet
     # per-carrier pilot power for hot-carrier masking in p_y
     n_p_norm = _sc_pilot_counts(nc, norm)
     pk_sum = np.zeros(nc)
@@ -2296,7 +2300,7 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec, fold=0) -> tuple
     p_y = max(float(np.mean(np.abs(ls[cool_ls]) ** 2)) - n0, 1e-12) / (1 + ratio)
     n0_y = n0 + ratio * p_y  # the scattered pilots': thermal + clip
     p_sig = p_y / g**2
-    est.update(n0=n0, n0_snr=n0, n0_k=np.full(nc, n0), p_sig=p_sig)
+    est.update(n0=n0, n0_snr=n0 / quiet, n0_k=np.full(nc, n0), p_sig=p_sig)
     max_comb_d = 52  # fk3d2 (K=3) single-comb Nyquist window (52 samples = 6.5 ms)
     slack = int(np.clip((max_comb_d - (support[1] - support[0])) // 2, 0, equalizer.SUPPORT_SLACK))
     est["slack"] = slack if nc >= 24 else _sc_slack(nc)
@@ -2434,7 +2438,7 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec, fold=0) -> tuple
         n0, n0_y = n0 + excess * g**2, n0_y + excess * g**2
         extra = np.maximum(extra - excess, 0.0)
         h6, mse6, _, _ = joint(None if kw is None else 1 + extra / (n0_y / g**2))
-    est.update(n0=n0, n0_snr=n0, n0_k=np.full(nc, n0))
+    est.update(n0=n0, n0_snr=n0 / quiet, n0_k=np.full(nc, n0))
     if hot.any():  # per data cell, as h: a frame's cells (n_f, 5, nc) are in sending order, not by carrier
         nk_base = n0 + extra * g**2
         nk_arr = np.empty((n_f, DATA_SYMS_PER_FRAME, nc))

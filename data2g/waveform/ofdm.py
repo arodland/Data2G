@@ -138,5 +138,11 @@ def fold_weights(fold: int) -> np.ndarray:
     return w
 
 
+def fold_noise(fold: int) -> float:
+    """White noise power in a folded demod_window, over an unfolded one's."""
+    w = fold_weights(fold)
+    return 1 - 2 * float(np.sum(w * (1 - w))) / M
+
+
 def pilot_sequence() -> np.ndarray:
     return _W.pilot

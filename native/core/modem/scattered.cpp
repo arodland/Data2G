@@ -1675,6 +1675,9 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
         const auto nk = equalizer::per_carrier_noise(cubic_residual_noise(reps), R - 4);
         n0 = *std::ranges::min_element(nk);
     }
+    // the preamble's windows are unfolded, the pilots' and the data's are not (n0_snr stays the unfolded one)
+    const double quiet = waveform::fold_noise(fold);
+    n0 *= quiet;
     const auto n_p_norm = sc_pilot_counts(nci, norm);
     std::vector<double> pk(nc, 0.0), act_pk;
     for (size_t f = 0; f < uf; ++f) {
@@ -1944,7 +1947,8 @@ Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& r
         if (!kw.empty()) weigh();
         J = est_fn(kw);
     }
-    est.n0 = est.n0_snr = n0;
+    est.n0 = n0;
+    est.n0_snr = n0 / quiet;
     est.n0_k.assign(nc, n0);
     if (any_hot) {
         est.n0_k.resize(uf * DATA_SYMS_PER_FRAME * nc);

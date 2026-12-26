@@ -143,6 +143,12 @@ std::span<const double> fold_weights(int fold) {
 
 }  // namespace
 
+double fold_noise(int fold) {
+    double s = 0.0;
+    for (double w : fold_weights(fold)) s += w * (1 - w);
+    return 1 - 2 * s / M;
+}
+
 std::vector<cdouble> Band::demod_window(std::span<const cdouble> z, std::int64_t start, std::int64_t backoff, int fold) const {
     const auto len = static_cast<std::int64_t>(z.size());
     const std::int64_t s = start - backoff, a = slice_bound(s, len), e = slice_bound(s + M, len);

@@ -28,7 +28,7 @@ def test_fold_cuts_noise_and_far_tones():
     b = ofdm.band("w48")
     power = {f: np.mean([np.abs(b.demod_window(z, START, 0, f)) ** 2
                          for z in np.random.default_rng(1).normal(size=(500, START + 2 * M)) + 0j]) for f in (0, 28)}
-    want = 1 - np.sum(2 * ofdm.fold_weights(28) * (1 - ofdm.fold_weights(28))) / M
+    want = ofdm.fold_noise(28)
     assert power[28] / power[0] == pytest.approx(want, rel=0.02)
     assert want < 1 - 0.4 * 28 / M  # HF: 0.35 dB
     tone = np.exp(2j * np.pi * (b.bb[0] - 325.0) * np.arange(START + 2 * M) / FS)
@@ -72,5 +72,23 @@ def test_receive_folds_what_the_support_leaves(mode, chan, want):
     r = modem.receive(hfchannel.apply_channel(x, snr_db=25, fading_preset=chan, seed=4))
     assert abs(r["fold"] - want) <= 2
     assert r["fold"] <= max(0, NCP - (r["support"][1] - r["support"][0]))
+    # snr_est's noise is the unfolded window's, whatever this burst folded
+    assert r["est"]["n0"] / r["est"]["n0_snr"] == pytest.approx(ofdm.fold_noise(r["fold"]), rel=1e-6)
     if chan is None:
         assert modem.decode_received(r).payloads == pay
+
+
+@hf_only
+def test_signal_power_is_read_through_the_fold():
+    """The pilots' power less the noise's: with the unfolded window's noise taken off folded pilots, ack-4f at
+    -9 dB read a third low, and lost 0.3 dB on awgn to the over-smoothed estimate."""
+    p = []
+    for seed in range(12):
+        x = np.concatenate([np.zeros(2000), modem.modulate([bytes(4)] * 2, "ack-4f"), np.zeros(2000)])
+        y = hfchannel.apply_channel(x, snr_db=-7, seed=seed)
+        clean = modem.receive(hfchannel.apply_channel(x, snr_db=30, seed=seed))
+        r = modem.receive(y)
+        if r is not None and r["fold"] >= 20:
+            p.append(r["est"]["p_sig"] / clean["est"]["p_sig"])
+    assert len(p) >= 6
+    assert np.median(p) == pytest.approx(1, abs=0.12)
