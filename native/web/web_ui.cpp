@@ -20,6 +20,7 @@
 #include "app/web_password.hpp"
 #include "arq/modes.hpp"
 #include "arq/session.hpp"
+#include "arq/sounding.hpp"
 #include "generated/config.hpp"
 #include "rig/cm108.hpp"
 #ifdef DATA2G_HAVE_RIG
@@ -165,9 +166,15 @@ void WebUi::poll() {
     }
     s.set_monitor(monitoring_);
     for (auto& d : s.take_dumps()) dumps_.push(std::move(d));
-    if (auto c = s.take_constellation())
+    if (auto c = s.take_constellation()) {
+        QJsonArray weights;
+        for (const float w : c->weights) weights.append(std::round(w * 100.0) / 100.0);
+        QJsonArray failed;
+        for (const auto f : c->failed) failed.append(int(f));
         constellation_.push(QJsonObject{{"mode", qs(c->mode)}, {"tones", c->tones}, {"live", c->live}, {"lost", c->lost},
-                                        {"symbols", points(c->symbols)}, {"points", points(c->points)}});
+                                        {"symbols", points(c->symbols)}, {"weights", weights},
+                                        {"failed", failed}, {"n_failed", c->n_failed}, {"n_cw", c->n_cw}, {"points", points(c->points)}});
+    }
     for (const auto& b : s.take_bursts()) {
         const QString result = b.lost           ? QStringLiteral("Lost")
                                : b.decoded == 0 ? QStringLiteral("Undecoded")  // none of it ours, or none of it decoded
@@ -246,6 +253,11 @@ void WebUi::command(Client& c, const QString& message) {
         c.seq.d = 0;  // every dump kept, again
     } else if (cmd == QLatin1String("abort")) {
         station_->abort_session();
+    } else if (cmd == QLatin1String("sounding")) {
+        station_->start_sounding(in.value(QStringLiteral("set")).toString().toStdString(),
+                                 in.value(QStringLiteral("repeats")).toInt(arq::sounding::ROUNDS), in.value(QStringLiteral("unkey")).toBool());
+    } else if (cmd == QLatin1String("cancel_sounding")) {
+        station_->cancel_sounding();
     } else if (cmd == QLatin1String("monitor")) {
         monitoring_ = in.value(QStringLiteral("on")).toBool();
         store_.setValue(QStringLiteral("web/monitoring"), monitoring_);
@@ -308,6 +320,10 @@ QJsonObject WebUi::status(Seqs& seq, bool hex) const {
                                 {"late", double(c.late)},           {"underruns", double(c.underruns)},
                                 {"decode_dropped", double(c.decode_dropped)}};
     o["monitoring"] = monitoring_;
+    if constexpr (config::PROFILE == "hf") {  // absent: the page has no Sounding tab
+        const auto so = s.sounding();
+        o["sounding"] = QJsonObject{{"sending", so.sending && s.running()}, {"elapsed_s", so.elapsed_s}, {"total_s", so.total_s}, {"refused", qs(so.refused)}};
+    }
 
     const auto same = [](const QJsonObject& x) { return x; };
     o["bursts"] = since(bursts_, seq.b, same);
@@ -315,7 +331,9 @@ QJsonObject WebUi::status(Seqs& seq, bool hex) const {
     // every dump kept (a new client, a format change, a restart of ours): the client starts its view over
     if (seq.d == 0 || seq.d > dumps_.last) o["reset_dumps"] = true;
     o["dumps"] = since(dumps_, seq.d, [&](const monitor::Dump& d) {
-        return QJsonObject{{"tx", d.tx}, {"text", qs(monitor::render(d, fmt))}};
+        QJsonArray parts;
+        for (const auto& p : monitor::render_parts(d, fmt)) parts.append(QJsonObject{{"text", qs(p.text)}, {"resent", p.resent}});
+        return QJsonObject{{"tx", d.tx}, {"parts", parts}};
     });
     if (!constellation_.items.empty() && seq.c != constellation_.last) o["constellation"] = constellation_.items.back().second;
     QJsonArray rows = since(rows_, seq.w, same);
@@ -385,6 +403,15 @@ WebUi::Reply WebUi::handle(const QByteArray& method, const QByteArray& target, c
         if (!authed) return error(401, QStringLiteral("log in"));
         if (path == "/api/session") return {200, "application/json", json({{"ok", true}})};
         if (path == "/api/settings") return {200, "application/json", json(settings())};
+        if (path == "/api/sounding" && config::PROFILE == "hf") {
+            QJsonObject o;
+            for (const char* set : {"narrow", "wide", "all"}) {
+                QJsonArray seconds;
+                for (int n = 1; n <= arq::sounding::MAX_ROUNDS; ++n) seconds.append(station_->sounding_seconds(set, n));
+                o[QLatin1String(set)] = seconds;
+            }
+            return {200, "application/json", json(o)};
+        }
         if (path == "/api/cm108") return {200, "application/json", json({{"cm108", cm108_list()}})};  // the Refresh button
         return error(404, QStringLiteral("no such page"));
     }

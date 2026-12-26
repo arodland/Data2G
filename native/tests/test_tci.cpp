@@ -1,7 +1,8 @@
 // The station over TCI (--tci) against a fake server in this process: the setup it sends after READY, the
 // server's RX audio reaching the engine, the dial from VFO, and a CQ keyed with TRX:0,true,tci whose audio goes
 // out in answer to TX_CHRONO without a hole, then TRX:0,false. Run again with a server that sends no TX_CHRONO
-// (AetherSDR): the audio is pushed on the station's own clock.
+// (AetherSDR): the audio is pushed on the station's own clock. Both servers also send, once each, an RX audio frame and
+// a TX_CHRONO whose headers no real server sends: the station drops them and carries on.
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -55,10 +56,10 @@ std::array<std::uint32_t, 16> header(const QByteArray& f) {
     return h;
 }
 
-// A Stream frame: receiver 0, float32, mono.
-QByteArray frame(std::uint32_t type, int rate, const std::vector<float>& x, std::uint32_t length) {
+// A Stream frame: receiver 0, float32, mono unless `channels` says otherwise.
+QByteArray frame(std::uint32_t type, int rate, const std::vector<float>& x, std::uint32_t length, std::uint32_t channels = 1) {
     QByteArray f(64 + static_cast<qsizetype>(x.size() * sizeof(float)), '\0');
-    const std::uint32_t h[8] = {0, static_cast<std::uint32_t>(rate), 3, 0, 0, length, type, 1};
+    const std::uint32_t h[8] = {0, static_cast<std::uint32_t>(rate), 3, 0, 0, length, type, channels};
     std::memcpy(f.data(), h, sizeof h);
     if (!x.empty()) std::memcpy(f.data() + 64, x.data(), x.size() * sizeof(float));
     return f;
@@ -72,6 +73,7 @@ struct FakeServer {
     QStringList got;
     std::vector<float> tx;
     bool chrono = true, keyed = false, bad_tx = false;
+    bool sent_bad_rx = false, sent_bad_chrono = false;
     int rate = 48000;
     double phase = 0;
     QTimer timer;
@@ -117,6 +119,14 @@ struct FakeServer {
             phase += 2 * M_PI * 1000 / rate;
         }
         client->sendBinaryMessage(frame(1, rate, x, static_cast<std::uint32_t>(n)));
+        if (!sent_bad_rx) {  // 2^31 channels: dropped, not what the capture pipeline is sized by
+            client->sendBinaryMessage(frame(1, rate, x, static_cast<std::uint32_t>(n), 0x80000000u));
+            sent_bad_rx = true;
+        }
+        if (keyed && !sent_bad_chrono) {  // 2^32 - 1 samples: dropped, not what the reply is sized by
+            client->sendBinaryMessage(frame(3, rate, {}, 0xFFFFFFFFu));
+            sent_bad_chrono = true;
+        }
         if (keyed && chrono) client->sendBinaryMessage(frame(3, rate, {}, static_cast<std::uint32_t>(n)));
     }
 };
@@ -181,6 +191,7 @@ void run(bool chrono) {
     check::is_true(wait_for([&] { return !server.keyed; }, 2000), "released by trx:0,false");
     st.stop();
 
+    check::is_true(server.sent_bad_rx && server.sent_bad_chrono, "the malformed frames went out");
     check::is_true(!server.bad_tx, "TX frames: float32, mono, at our rate, length matching");
     const Burst b = analyse(server.tx);
     const double seconds = static_cast<double>(b.last - b.first) / server.rate;

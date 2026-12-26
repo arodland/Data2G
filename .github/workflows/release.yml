@@ -12,6 +12,12 @@
 #      (docs/user-guide-pdf.sh), appends a Downloads
 #      table below the notes (tools/release_notes.py), and publishes.
 #
+# With `draft` ticked it does all of that, the Google Play upload included,
+# except publish the GitHub release. Look the draft over, then press Publish
+# on it (or `gh release edit TAG --draft=false`). Don't re-run the workflow
+# to publish: it would rebuild, and Play refuses the version code twice.
+# The draft's target is by then the commit that was built, not the branch.
+#
 # Manual only. A tag push would release before the notes are written, and
 # GitHub does not fire `release: created` for drafts. Re-running against
 # the same tag rebuilds, replaces the assets and regenerates the table,
@@ -30,6 +36,10 @@ on:
         description: "Tag of the draft release to build and publish, e.g. v0.2.0 or v1.0.0-beta1"
         required: true
         type: string
+      draft:
+        description: "Leave the GitHub release as a draft: do everything except publish it (Google Play still gets its upload)"
+        type: boolean
+        default: false
 
 # Never two runs against one tag, and never cancel one: by the time a
 # second starts the first may be most of the way through signed builds.
@@ -152,7 +162,7 @@ jobs:
     secrets: inherit
 
   publish:
-    name: Write the download table and publish
+    name: Write the download table${{ !inputs.draft && ' and publish' || '' }}
     needs: [resolve, build, android]
     runs-on: ubuntu-latest
     steps:
@@ -174,11 +184,12 @@ jobs:
           sudo apt-get install -y -q pandoc fonts-noto-core fonts-inter fonts-dejavu-core
           docs/user-guide-pdf.sh data2g-user-guide.pdf
           gh release upload "$TAG" data2g-user-guide.pdf --clobber --repo "$GITHUB_REPOSITORY"
-      - name: Append the downloads and drop the draft flag
+      - name: Append the downloads and, unless told not to, publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.resolve.outputs.tag }}
           SHA: ${{ needs.resolve.outputs.sha }}
+          DRAFT: ${{ inputs.draft }}
         shell: bash
         run: |
           set -euo pipefail
@@ -190,6 +201,10 @@ jobs:
           # and a branch may have moved since the build; pin it to what was
           # built (ignored when the tag already exists).
           # --notes-file: notes carry backticks and dollar signs.
+          # Omitted, never --draft=true: that would unpublish a release that
+          # is already out.
+          publish=(--draft=false)
+          [ "$DRAFT" != true ] || publish=()
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --notes-file body.md --target "$SHA" --draft=false
-          echo "published $TAG"
+            --notes-file body.md --target "$SHA" "${publish[@]}"
+          [ "$DRAFT" = true ] && echo "$TAG is ready; not published" || echo "published $TAG"

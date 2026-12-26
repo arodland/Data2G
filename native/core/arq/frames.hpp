@@ -180,7 +180,8 @@ struct ConnectNak {
 };
 
 Bytes pack_cq(const std::string& call, int cap);  // a T_CQ body: the call and its bandwidth cap code
-std::pair<std::string, int> unpack_cq(ByteView body);  // invalid_argument: "CQ of n B", "CQ: cap code n"
+// invalid_argument: "CQ of n B", "CQ: cap code n", "CQ: callsign 'x'" (empty, or with a space in it)
+std::pair<std::string, int> unpack_cq(ByteView body);
 Bytes pack_id(const std::string& call, int key);  // a T_ID body: the call and the session key it identifies for
 std::pair<std::string, int> unpack_id(ByteView body);  // invalid_argument: "ID of n B"
 

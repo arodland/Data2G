@@ -10,7 +10,11 @@ A 2400Hz channel is required for full speed but Data2G can be configured for a m
 
 ## Status
 
-This is beta-quality software. It's been tested on air, it has a growing community, and the protocol is mostly stabilized. However, bugs may exist and incompatible changes may occur. The authors don't warrant Data2G for life-safety purposes. Experiment and have fun!
+Data2G is beta-quality software, but it has proved fairly reliable. As of the 1.0 release (December 27th, 2026) the on-air protocol is stabilized and is not expected to change for some time. Any fully backward-incompatible change will be the occasion for a 2.0 release.
+
+The Data2G 1.0 protocol has an extensibility mechanism: in connected (ARQ) sessions, the peers agree on a set of features they both support, so that if new features (such as a 2700 Hz mode) are introduced in the future, they will be usable by users who upgrade, while older nodes will remain working, just without access to the new features. For broadcast traffic, provision is made for new frame types so that a node receiving them is aware that it's receiving something that it doesn't know how to decode, and how long it will be on-air, even though it can't do anything with the content.
+
+Although we're proud of our work, this is free software provided without warranty. Use your judgment before making it a part of any critical or life-safety application.
 
 ## Versatile
 

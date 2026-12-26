@@ -1,0 +1,152 @@
+% Chapter 9: Connected ARQ Protocol -- Session and Link State Machines
+\chapter{Connected ARQ Protocol: Session and Link State Machines}
+\label{ch:arq-state}
+
+The overarching design rule of Data2G's ARQ state machine is \textbf{zero silent disagreement}: two stations that hear each other must never trade bursts indefinitely under incompatible assumptions about sequence numbers, byte-stream slicing, or compression. Everything required for state agreement is either transmitted explicitly in every control word or verified per codeword by its masked CRC, backed by a bounded progress watchdog.
+
+\section{Session Lifecycle State Machine}
+\label{sec:session-fsm}
+
+An ARQ \code{Session} (\code{data2g/arq/session.py}) progresses through six states: \code{IDLE}, \code{LISTEN}, \code{CONNECTING}, \code{CONNECTED}, \code{DISCONNECTING}, and \code{CLOSED} (Figure~\ref{fig:session-fsm}).
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\footnotesize,
+    st/.style={draw=navy!85, very thick, rounded corners=4pt, fill=navy!6, minimum width=2.55cm, minimum height=0.88cm, align=center},
+    arr/.style={-{Stealth[length=2.2mm]}, thick, draw=navy!80},
+    lbl/.style={font=\scriptsize, align=center, fill=white, inner sep=1.5pt}
+]
+  \node[st] (idle) at (0, 2.8) {\textbf{IDLE}};
+  \node[st] (list) at (0, 0.0) {\textbf{LISTEN}};
+  \node[st] (conn) at (5.3, 2.8) {\textbf{CONNECTING}\\(Caller / Master)};
+  \node[st, fill=teal!10, draw=teal!80!black] (act) at (5.3, 0.0) {\textbf{CONNECTED}\\(Alternating Turns)};
+  \node[st] (disc) at (10.8, 0.0) {\textbf{DISCONNECTING}};
+  \node[st, fill=gray!15, draw=gray!70!black] (clos) at (10.8, 2.8) {\textbf{CLOSED}};
+
+  \draw[arr] (idle) -- node[lbl, left=2pt] {\code{LISTEN ON}} (list);
+  \draw[arr] (idle) -- node[lbl, above=2pt] {\code{CONNECT}} (conn);
+  \draw[arr] (list.north east) -- node[lbl, sloped, above=2pt, pos=0.45] {\code{CONNECT}} (conn.south west);
+  \draw[arr] (list) -- node[lbl, below=2pt] {RX valid \code{CONNECT}\\TX \code{CONNECT\_ACK}} (act);
+  \draw[arr] (conn) -- node[lbl, left=2pt] {RX \code{CONNECT\_ACK}\\TX Turn~0} (act);
+  \draw[arr] (conn) -- node[lbl, above=2pt] {RX \code{CONNECT\_NAK} /\\$6$ tries (\code{NO\_ANSWER})} (clos);
+  \draw[arr] (act) -- node[lbl, below=2pt] {Data acked \&\\(\code{DISCONNECT} / \code{IDLE})} (disc);
+  \draw[arr] (act.north east) -- node[lbl, sloped, above=2pt, pos=0.52] {RX \code{DISC} $\rightarrow$ TX \code{DISC\_ACK}\\or \code{LINK\_LOST} / \code{FAILED}} (clos.south west);
+  \draw[arr] (disc) -- node[lbl, right=2pt] {RX \code{DISC\_ACK} /\\$29\text{ s}$ / $3$ tries} (clos);
+\end{tikzpicture}%
+}
+\caption{ARQ Session Lifecycle State-Transition Diagram.}
+\label{fig:session-fsm}
+\end{figure}
+
+\subsection{Connection Handshake and Retry Ladder}
+\begin{enumerate}
+  \item \textbf{Dialing (\code{CONNECTING}):} The caller chooses a random 16-bit \code{nonce}, sets $\code{tries} = 0$, and transmits a 20-byte \code{CONNECT} burst (Section~\ref{sec:connect-frames}), waiting a uniform random $3.0\text{--}5.0\text{ s}$ backoff after each unanswered reply deadline up to $\text{limit} = \code{CONNECT\_TRIES} = 6$ total attempts by default:
+  \begin{itemize}
+    \item \emph{Linear transmitter (\code{REQ\_TX\_CONST\_ENV} clear):} Attempt~$0$ uses the bandwidth cap's primary OFDM connect mode (\code{n10-qpsk-r1/3} for cap~\code{0}; \code{qpsk-r1/5} for caps~\code{1} and~\code{2}); attempts $1, 2, 3$ use \code{fsk16r25-r1/2}; attempts $4, 5$ (and the final attempt $\text{limit} - 1$ whenever $\text{limit} \ge 3$) use \code{fsk8w50-r1/2} ($50\text{ Hz}$ wide-bin FSK, surviving $30\text{--}60\text{ Hz}$ auroral Doppler spread where $25\text{ Hz}$ tones fail).
+    \item \emph{Constant-envelope transmitter (\code{REQ\_TX\_CONST\_ENV} set):} Skips the OFDM attempt and indexes directly into the CPM retry sequence: attempts $0, 1, 2$ use \code{fsk16r25-r1/2}, and attempts $3, 4, 5$ (and the final attempt $\text{limit} - 1$ whenever $\text{limit} \ge 3$) use \code{fsk8w50-r1/2}.
+  \end{itemize}
+  Because every retry of one dial attempt carries the identical 20-byte \code{CONNECT} payload (same \code{nonce}), receivers \MAY{} soft-combine failed single-codeword \code{CONNECT} receptions arriving within $\code{REPEAT\_GAP\_S} = 30.0\text{ s}$.
+  \item \textbf{Callee Acceptance or Refusal:} Upon decoding a \code{CONNECT} addressed to its primary or alias callsign, the station evaluates duplicate/re-dial recovery \emph{before} state and capability refusals:
+  \begin{itemize}
+    \item \emph{Same-Nonce Repeat:} If this station is an active non-master callee ($\code{station} \neq \text{None}$, $\code{master} = \text{False}$) and $\code{c.nonce} == \code{\_nonce}$, its \code{CONNECT\_ACK} was lost; it immediately retransmits \code{CONNECT\_ACK} in the mode of the arrived retry (or \code{fsk16r25-r1/2} if local \code{REQ\_TX\_CONST\_ENV} is set and the retry arrived in OFDM).
+    \item \emph{Same-Caller New-Nonce Re-Dial:} If this station is a non-master callee in \code{CONNECTED} or \code{DISCONNECTING} and $\code{c.caller} == \code{peer}$ with $\code{c.nonce} \neq \code{\_nonce}$, the caller gave up on the prior session; the callee closes the old session (\code{PEER\_RECONNECTED}) and resets to \code{LISTEN} to evaluate the new call below.
+    \item \emph{Refusals (evaluated in order):}
+    \begin{enumerate}[label=(\alph*), topsep=2pt, itemsep=1pt]
+      \item If $\code{state} \neq \code{LISTEN}$, reply \code{CONNECT\_NAK} with \code{NAK\_BUSY = 3} (when in \code{CONNECTING}, \code{CONNECTED}, or \code{DISCONNECTING}) or \code{NAK\_NOT\_LISTENING = 2} (when in \code{IDLE} or \code{CLOSED});
+      \item If $\code{c.version} \neq 1$, reply \code{CONNECT\_NAK(NAK\_VERSION = 1, detail = 0x11)};
+      \item If $(\code{c.req} \mathbin{\&} \neg\code{SUPPORTED\_REQ}) \neq 0$, reply \code{CONNECT\_NAK(NAK\_CAPS = 5, detail = bad\_req)};
+      \item If local host/operator call-acceptance policy rejects $(\code{caller}, \code{callee})$, reply \code{CONNECT\_NAK(NAK\_REFUSED = 4, detail = 0)}.
+    \end{enumerate}
+    \item \emph{Acceptance:} Otherwise, enter \code{CONNECTED} with $\code{direction} = 1$, $\code{master} = \text{False}$, $\code{cap} = \min(\code{c.cap}, \text{local\_cap})$, and $K_s = \code{session\_key}(\text{caller}, \text{callee}, \text{nonce})$, and transmit \code{CONNECT\_ACK} in the mode the \code{CONNECT} arrived in (or \code{fsk16r25-r1/2} if the callee has \code{REQ\_TX\_CONST\_ENV} and the \code{CONNECT} arrived in OFDM).
+  \end{itemize}
+  \item \textbf{Caller Entry to \code{CONNECTED}:} Upon decoding a \code{CONNECT\_ACK} matching \code{nonce} (and verifying $\code{a.req}$ contains no unsupported mandatory constraints), the caller enters \code{CONNECTED} ($\code{direction} = 0$, $\code{master} = \text{True}$) and immediately transmits Turn~$0$ (\code{burst\_seq = 0}).
+\end{enumerate}
+
+\subsection{Graceful Disconnect (\code{DISC} / \code{DISC\_ACK}) and Post-Abort Courtesy}
+When a client requests \code{DISCONNECT} (or the idle timer fires), the station waits until all of its own queued and in-flight TX data has been cumulatively acknowledged ($\code{tx.pending()} == \text{False}$), transitions to \code{DISCONNECTING}, and sends \code{DISC} (staying in the session's active robust CPM mode if the link is operating at the robust floor, else the cap's connect mode). Up to $\code{DISC\_TRIES} = 3$ attempts are sent, subject to a hard wall-clock budget $\code{DISC\_BUDGET\_S} = 29.0\text{ s}$ from the first \code{DISC} key-up: a retry is sent only if waiting out an unheard \code{DISC\_ACK} plus the retry and its reply window finishes within $29.0\text{ s}$. Any station receiving \code{DISC} under its active (or recently aborted) $K_s$ immediately sends \code{DISC\_ACK} in the \code{DISC}'s mode and transitions to \code{CLOSED}.
+
+\section{Half-Duplex Turn Discipline and Protocol Timers}
+\label{sec:arq-timers}
+
+While \code{CONNECTED}, turns alternate strictly. The caller (\code{master = True}) is the \textbf{only} station that owns a reply-timeout retry timer and an idle keepalive poll timer; the callee transmits only in direct response to a decoded caller burst, or via a bounded CSMA-like \textbf{wake burst} to break an idle period. Table~\ref{tab:arq-timers} summarizes all normative session timers.
+
+\begin{table}[htbp]
+\centering
+\caption{Normative ARQ Session and Link Timers and Bounds}
+\label{tab:arq-timers}
+\small
+\begin{tabular}{@{}llrl@{}}
+\toprule
+\textbf{Constant} & \textbf{Owner} & \textbf{1.0 Value} & \textbf{Role} \\
+\midrule
+\code{t\_turn} & Both & $0.1\text{--}6.3\text{ s}$ (typ.\ $1.0\text{ s}$) & Advertised max turnaround from peer burst end to reply PTT \\
+\code{REPLY\_START\_S} & Caller / \code{DISC} & $2.5\text{ s}$ & Margin past peer \code{t\_turn} by which reply header must lock \\
+\code{REPEAT\_MAX\_S} & Caller & $3.0\text{ s}$ & Max burst airtime eligible for identical repeat on timeout~1 \\
+\code{REPLY\_HOLD\_S} & Both & $0.25\text{ s}$ & Reply coalescing hold after delivering peer's \code{T\_DRAINED} end \\
+\code{COALESCE\_S} & Both & $0.10\text{ s}$ & Short host-write coalescing delay when \code{CHAT OFF} \\
+\code{KEEPALIVE\_S} & Caller & $\mathcal{U}(15.0, 30.0)\text{ s}$ & Idle keepalive poll interval when neither side has pending data \\
+\code{WAKE\_GUARD\_S} & Callee & $1.0\text{ s}$ & Extra guard past $\code{peer\_t\_turn} + 2.5\text{ s}$ before callee wake \\
+\code{WAKE\_JITTER\_S} & Callee & $1.0\text{ s} \times 2^{\text{wakes}}$ & Exponential random backoff jitter on callee wake attempts \\
+\code{WAKE\_TRIES} & Callee & $2$ ($6$ if \code{CHAT ON}) & Max unanswered callee wakes per idle interval \\
+\code{LINK\_LOST\_S} & Both & $90.0\text{ s}$ & Hard link-loss disconnect without any decoded peer burst \\
+\code{IDLE\_CLOSE\_S} & Both & $300.0\text{ s}$ & Auto-disconnect if no data moves either way (host configurable) \\
+\code{DISC\_BUDGET\_S} & Either (\code{DISC}) & $29.0\text{ s}$ & Max total wall-clock window for \code{DISC} retries (\code{DISC\_TRIES = 3}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Reply Deadline Extension:} After caller burst transmission ends at $t_{\text{tx\_end}}$, the reply deadline is armed at $t_{\text{tx\_end}} + t_{\text{turn,peer}} + \max(2.5\text{ s},\ t_{\text{expected\_reply}})$. As soon as the receiver locks a valid burst header of duration $T_{\text{burst}}$ at $t_{\text{hdr}}$, the deadline extends to at least $t_{\text{hdr}} + T_{\text{burst}} + t_{\text{turn,peer}}$ (plus an additional $\code{REPLY\_START\_S} = 2.5\text{ s}$ if the locked burst is a 1-codeword burst in the peer's connect mode, i.e., a peer \code{ID} frame preceding its actual reply).
+  \item \textbf{Caller Timeout Escalation:} On timeout~$1$, if the timed-out burst was $\le 3.0\text{ s}$, not a Nod, and $\code{esc\_floor} = 0$, the caller retransmits \code{last\_sent} bit-identically (same \code{burst\_seq}). Otherwise (and on subsequent timeouts), the caller builds a non-fresh control-only poll ($\code{Core.ftype} = \code{PROBE}$) at escalation level $E = \min\!\bigl(\max(r,\ \code{esc\_floor} + r - 1),\ 4\bigr)$ where $r = \max(\text{misses},\ \text{reply\_escalation})$, stepping down toward the robust CPM floor ($E = 4$: \code{fsk16r25-r1/2}, or \code{fsk8r50-r1/3} if measured Doppler spread $\ge 6.0\text{ Hz}$). Upon recovery, $\code{esc\_floor}$ remembers the winning escalation and decays by $1$ every $\code{FLOOR\_DECAY\_TURNS} = 4$ clean turns.
+  \item \textbf{Interactive \code{T\_DRAINED} Reply Hold:} When a station with no queued TX data of its own receives a burst that delivers new host bytes reaching the peer's \code{T\_DRAINED} end (and neither side is in timeout/abandon recovery), it holds its empty ACK for $\code{REPLY\_HOLD\_S} = 0.25\text{ s}$; if the local application (e.g., a BBS or chat prompt) writes a response within $250\text{ ms}$, the response rides the immediate reply turn instead of waiting for an idle wake.
+  \item \textbf{Callee Wake Bursts:} When the session is idle and the callee queues new host data (or \code{DISC}), it waits until $\code{peer\_t\_turn} + 2.5\text{ s} + 1.0\text{ s} + \mathcal{U}(0,\ 1.0 \cdot 2^{w})$ of silence has elapsed since its last burst or any heard burst ($1.0\text{ s}$ alone for a \code{DISC} after a drained caller), then sends a fresh burst ($w = 0$) or repeats \code{last\_sent} ($1 \le w < \text{max\_wakes}$). Any burst decoded from the caller immediately cancels the callee's wake state and resumes normal turn alternation.
+\end{itemize}
+
+\section{Selective-Repeat Data Link State Machine}
+\label{sec:link-fsm}
+
+\subsection{Sequence Unwrapping and the 63-Codeword Window}
+Data sequence numbers are unbounded non-negative integers internally, transmitted modulo $\code{SEQ\_MOD} = 128$ (7 bits). A 7-bit wire value $s_7$ is unwrapped relative to an anchor $A$ (\code{tx.base} for peer ACKs; \code{rx.cum} for incoming \code{T\_NEW}, \code{T\_BITMAP}, \code{T\_ABANDON}, and \code{T\_INLINE}) to the unique integer in $[A - 64,\ A + 64)$:
+\begin{equation}
+  \operatorname{unwrap}(s_7, A) = A + \bigl(((s_7 - A + 64) \bmod 128) - 64\bigr).
+\end{equation}
+A sender \MUST{} enforce two window bounds:
+\begin{enumerate}
+  \item \textbf{Data Window ($\code{WINDOW} = 63$):} At most $63$ unacknowledged data codewords may be outstanding ($\code{tx.next} - \code{tx.base} \le 63 < 128 / 2$). Allowing $64$ would cause a cumulative ACK advancing across all $64$ codewords to unwrap to $\code{tx.base} - 64$, violating state agreement.
+  \item \textbf{Unconfirmed Burst Window ($7$ bursts):} If $\text{latest\_bn} - \text{confirmed\_bn} = 7$, the sender \MUST{} repeat \code{last\_sent} rather than allocating a new 3-bit \code{burst\_seq}, guaranteeing that $\code{Core.acted\_on}$ resolves to a unique burst in $[\text{confirmed\_bn},\ \text{latest\_bn}]$.
+\end{enumerate}
+
+\subsection{Snapshot-Driven Resend Mapping and HARQ RV Cycling}
+Whenever a station transmits burst $\text{bn}$, it records the exact ACK snapshot $\mathcal{S}_{\text{bn}} = (\text{cum},\ \mathcal{R}_{\text{bitmap}})$ conveyed by that burst, along with the data sequence numbers $\mathcal{D}_{\text{bn}}$ carried in it.
+\begin{itemize}
+  \item When the peer receives burst $\text{bn}$ and builds a fresh reply acting on $\code{acted\_on} = \text{bn} \bmod 8$, the missing sequence list is strictly $\{s \in [\text{cum},\ \text{peer\_next}) : s \notin \mathcal{R}_{\text{bitmap}}\}$ in ascending order. The first $K = \code{Core.k}$ elements of that list are the exact sequence numbers occupying the $K$ resend slots---requiring zero per-slot sequence numbers on the wire.
+  \item Whenever a received ACK acts on my burst $b^*$ (or newly acknowledges a sequence number that was transmitted \emph{only} in an earlier burst $b < b^*$ whose reply was lost), every non-inline data codeword carried in $b^*$ (and such vouched-for $b$) increments its \code{heard} counter by~$1$ (and marks $\code{comp\_known} = \text{True}$ if $b$ was its first transmission). On its next retransmission, codeword $x$ uses Redundancy Version $\text{rv} = x.\code{heard} \bmod \code{rv\_cycle}$, stepping deterministically through RV~$0 \rightarrow 1 \rightarrow 2 \rightarrow 3$.
+\end{itemize}
+
+\subsection{Submode Re-Slicing and Buffer Flush (\code{T\_ABANDON} and \code{epoch})}
+\label{sec:arq-abandon}
+Because different modes have different payload byte capacities $P$ (Table~\ref{tab:ofdm-submodes} and~\ref{tab:cpm-modes}), a resend \MUST{} always use the same mode it was originally sliced in. As noted in Section~\ref{sec:hf-recommend}, a peer's mode recommendation is advisory rather than mandatory: a sender \MAY{} retain its current mode to finish resending outstanding codewords without abandoning, or choose another cap-permitted mode when local policy or timeout escalation dictates, though adopting the peer's recommendation on fresh turns is generally advantageous. Whenever the sender does switch to a new data mode while unacknowledged codewords exist (or when the watchdog triggers a resync, or host \code{CLEANTXBUFFER} settles unacknowledged limbo on a record boundary):
+\begin{enumerate}
+  \item Re-slicing is permitted \emph{only} on a \textbf{fresh, non-stale} turn---never on a caller timeout poll and never when answering a duplicate repeat of a peer burst already answered (whose cumulative ACK may predate data the peer already delivered).
+  \item The sender resets its stream cursor and DEFLATE history back to the start of $\code{tx.base}$, clears all outstanding codewords $\ge \code{tx.base}$, increments its 8-bit $\code{abandon\_epoch} \leftarrow (\code{abandon\_epoch} + 1) \bmod 256$, and attaches $\code{T\_ABANDON} = [\code{tx.base} \bmod 128,\ \code{abandon\_epoch}]$ to every burst until the peer acts on a burst that carried it.
+  \item Upon receiving a \code{T\_ABANDON} with $\text{epoch} \neq \code{peer\_epoch}$, the receiver verifies $\operatorname{unwrap}(a_7, \code{rx.cum}) == \code{rx.cum}$ (raising \code{ProtocolError} if not), updates $\code{peer\_epoch}$, discards all out-of-order buffered payloads and stored PHY HARQ soft-bit buffers at or above $\code{rx.cum}$, and decodes subsequent data slots under the new $\code{peer\_epoch}$ in $\code{data\_mask}$. Any late/reordered codeword from an older slicing fails its masked CRC automatically.
+\end{enumerate}
+
+\section{State-Agreement Invariants and Progress Watchdog}
+\label{sec:arq-watchdog}
+
+\begin{enumerate}
+  \item \textbf{Pre-Mutation Sanity Gate (\code{\_check}):} Before mutating any link state, a CRC-passing control is discarded as malformed if $K > n_{\text{data}}$, $|\code{T\_RV}| < \lceil 2K/8\rceil$, \code{T\_NEW} is empty, $|\code{T\_ABANDON}| < 2$, $|\code{T\_INLINE}| \notin [3, 3+P]$, or $|\code{T\_REC\_EXT}| \notin \{1, 2\}$. A burst whose multi-codeword control fails to decode \emph{all} $n_{\text{ctl}}$ codewords is discarded whole without reply.
+  \item \textbf{Contradiction Fail-Fast vs.\ Primed Drop:} On a blind-decoded control, if $\code{acted\_on}$ fails to resolve in $[\text{confirmed},\ \text{latest}]$, if unwrapped $\code{cum} \notin [\code{tx.base},\ \code{tx.next}]$, if an ACK of a pre-abandon burst advances past the abandon point, if $\code{T\_ABANDON}$ disagrees with $\code{rx.cum}$, or if raw-DEFLATE inflation fails, the station immediately aborts the link (\code{LINK\_FAILED protocol: ...}) rather than guessing. On a primed control or Nod, the same checks (\code{\_implausible}) simply drop the candidate hypothesis.
+  \item \textbf{Progress Watchdog:} If a station has pending TX data ($\code{tx.pending()}$) and decodes $\code{NO\_PROGRESS\_TURNS} = 8$ consecutive peer turns without either $\code{tx.base}$ advancing or new RX bytes being delivered, it schedules a resync (\code{T\_ABANDON} from \code{tx.base}). After $\code{RESYNCS\_BEFORE\_FAIL} = 3$ consecutive resync cycles without progress ($32$ stalled turns), the link terminates cleanly with \code{LINK\_FAILED no progress}.
+\end{enumerate}
+
+\begin{infonote}{Informative Guidance: Primed Reception and Neural Rate Shifting}
+Two major performance features in Data2G require zero wire changes and are completely optional for an independent implementation:
+\begin{itemize}
+  \item \textbf{Primed Control \& Connect Reception (\code{arq.md} \S3a):} When a Polar control codeword (CPM control or OFDM Polar ACK) or 1-codeword \code{CONNECT}/\code{CONNECT\_ACK} fails blind decoding (including padding-prior estimation), Data2G constructs up to $\code{PRIME\_TRIES} = 6$ whole-stream hypotheses from known session state (freezing known bits in the Polar decoder), accepting a candidate only if one of the top $4$ SCL list paths passes the 24-bit masked CRC, scores $\ge 10.0$ nats above random bits (with per-bit soft values capped at $\pm 4.0$), passes \code{\_check}, and satisfies \code{\_implausible}. This gains $2.5\text{--}8\text{ dB}$ on floor controls while preserving a $\le 24 \times 2^{-24}$ false-accept bound.
+  \item \textbf{Gear Shifter (\code{arq/policy.py}, \code{arq/predictor.py}):} Because stations exchange mode recommendations rather than raw CSI (Section~\ref{sec:hf-recommend}), neither the receiver's channel measurements nor the sender's willingness to follow a recommendation are bound by the wire format: any policy outputting valid $(\code{recommend}, \code{size\_hint}, \code{T\_REPLY}, \code{T\_DUPCTL})$ codes within the negotiated bandwidth cap (and honoring \code{REQ\_TX\_CONST\_ENV}) is wire-compatible, and a responder is free to follow or override the peer's recommendation (though following it on normal turns is strongly advisable). Data2G's reference \code{GearShifter} evaluates a compact neural Conditional Neural Process (CNP) outcome predictor over pilot SNR, delay spread, Doppler spread, per-constellation pilot mutual information, HARQ buffer credit, turnaround gap, and an online per-session calibration bias to maximize expected net delivered bits per second of airtime (or minimize queue-delivery latency when \code{T\_CHAT} is active).
+\end{itemize}
+\end{infonote}

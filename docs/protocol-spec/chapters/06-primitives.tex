@@ -1,0 +1,114 @@
+% Chapter 6: Shared Identifiers, Callsign Encodings, and TLV Primitives
+\chapter{Shared Identifiers, Callsign Encodings, and TLV Primitives}
+\label{ch:primitives}
+
+This chapter defines the callsign/group-name binary packings, non-cryptographic protocol hash functions, and Type--Length--Value (TLV) extension container shared across Connected ARQ, Broadcast, and Show-of-Hands transmissions.
+
+\section{Callsign and Group-Name Encodings}
+\label{sec:callsigns}
+
+Data2G uses a 39-character uppercase alphanumeric alphabet (\code{CALL\_ALPHABET}) for amateur callsigns (with optional SSIDs or portable suffixes such as \code{K2XYZ-7} or \code{W1AW/P}) and Broadcast group names (up to $\code{CALL\_CHARS} = 10$ characters):
+\begin{equation}
+  \code{CALL\_ALPHABET}[0..38] = \text{\code{" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/-"}}.
+\end{equation}
+Specifically, space \code{' '} has index~$0$, \code{'A'}--\code{'Z'} have indices $1\dots 26$, \code{'0'}--\code{'9'} have indices $27\dots 36$, \code{'/'} has index~$37$, and \code{'-'} has index~$38$. Before packing in Sections~\ref{sec:pack-call-6}--\ref{sec:pack-call-b40}, an input string is converted to ASCII uppercase, verified to have length $\le 10$ containing only characters in \code{CALL\_ALPHABET}, and right-padded with spaces (index~$0$) to exactly $10$ characters $c_0, c_1, \dots, c_9$; unpacking strips trailing spaces (so embedded spaces such as \code{"KISS 0"} survive round-trip, while trailing spaces do not).
+
+\subsection{6-Bit Fixed Packing (\code{pack\_call}, 8 Bytes)}
+\label{sec:pack-call-6}
+Used in \code{T\_CQ}, \code{T\_ID}, and Broadcast \code{T\_GROUP}. Each of the $10$ padded characters occupies $6$ bits, forming a 60-bit integer stored in the low $60$ bits of an \textbf{8-byte (64-bit) big-endian unsigned integer} (the top 4 bits of byte~0 are \code{0000}):
+\begin{equation}
+  V_{60} = \sum_{i=0}^{9} \operatorname{idx}(c_i)\,2^{6(9 - i)}, \qquad \text{bytes} = \operatorname{to\_be64}(V_{60}).
+\end{equation}
+Decoders \MUST{} reject any 8-byte field containing a 6-bit character code $\ge 39$.
+\begin{itemize}
+  \item \emph{Test vector:} \code{"W1AW"} $\mapsto$ \hex{05dc057000000000}; \code{"K2XYZ-7"} $\mapsto$ \hex{02dd6196a6880000}.
+\end{itemize}
+
+\subsection{Paired 120-Bit Group+Callsign Packing (\code{pack\_pair}, 15 Bytes)}
+\label{sec:pack-pair}
+Used in Broadcast \code{T\_GROUP\_FROM} so both a 10-character group name and a 10-character sender callsign fit inside a single 20-byte CPM control codeword ($1\text{ B header} + 2\text{ B TLV header} + 15\text{ B} = 18\text{ B}$). The two 60-bit integers $V_{60}(\text{group})$ and $V_{60}(\text{call})$ are concatenated without the 4-bit padding nibble into a \textbf{15-byte (120-bit) big-endian integer}:
+\begin{equation}
+  V_{120} = \bigl(V_{60}(\text{group}) \ll 60\bigr) \;\mid\; V_{60}(\text{call}), \qquad \text{bytes} = \operatorname{to\_be120}(V_{120}).
+\end{equation}
+\begin{itemize}
+  \item \emph{Test vector:} $(\code{"CHAT"},\ \code{"W1AW"})$ $\mapsto$ \hex{0c80540000000005dc057000000000}.
+\end{itemize}
+
+\subsection{54-Bit Base-40 Packing (\code{pack\_call\_b40})}
+\label{sec:pack-call-b40}
+Used for both \code{caller} and \code{callee} inside the unified 160-bit (20-byte) \code{CONNECT} frame (Section~\ref{sec:connect-frames}), saving $12$ bits across the two callsigns so capability and constraint bitmasks fit in 20~bytes with zero loss of alphabet. Because $40^{10} = 10{,}485{,}760{,}000{,}000{,}000 < 2^{54} = 18{,}014{,}398{,}509{,}481{,}984$, the 10-character string packs as a 10-digit base-40 integer:
+\begin{equation}
+  V_{\text{b40}} = \sum_{i=0}^{9} \operatorname{idx}(c_i)\,40^{9 - i} \in \bigl[0,\ 40^{10} - 1\bigr].
+\end{equation}
+Decoders \MUST{} reject any 54-bit value $V_{\text{b40}} \ge 40^{10}$ or any value containing a base-40 digit $39$ (which randomly rejects $\approx 55\%$ of forged 54-bit values on noise).
+\begin{itemize}
+  \item \emph{Test vector:} \code{"W1AW"} $\mapsto 6{,}213{,}070{,}848{,}000{,}000$; \code{"K2XYZ-7"} $\mapsto 3{,}077{,}675{,}721{,}856{,}000$.
+\end{itemize}
+
+\subsection{28-Bit Standard Callsign / SHA-256 Hash Packing (\code{handcall.pack\_call})}
+\label{sec:pack-call-28}
+Used in 63-bit Hand Call payloads (Section~\ref{sec:hand-call}) and recommended for 63-bit Hand response payloads. An uppercase trimmed string matching \code{[A-Z0-9/-]+} is encoded into $28$ bits ($0 \dots 2^{28}-1$):
+\begin{enumerate}
+  \item \textbf{Standard Callsigns ($0 \le n < 262{,}192{,}560$):} If the callsign matches the ITU standard structure \code{[A-Z0-9]\{1,2\}[0-9][A-Z]\{1,3\}} (1--2 prefix characters, 1 numeral, 1--3 suffix letters, no \code{/} or \code{-}), align the numeral to index~2 by prepending a space if the prefix has 1 character, and right-pad with spaces to 6 characters $s_0 s_1 s_2 s_3 s_4 s_5$. Using $\mathcal{F} = \code{" 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"}$ ($37$ chars; note $s_1 \neq \text{space}$) and $\mathcal{L} = \code{" ABCDEFGHIJKLMNOPQRSTUVWXYZ"}$ ($27$ chars):
+  \begin{equation}
+    n = \Bigl(\bigl(\operatorname{idx}_{\mathcal{F}}(s_0)\cdot 36 + (\operatorname{idx}_{\mathcal{F}}(s_1) - 1)\bigr)\cdot 10 + (s_2 - \code{'0'})\Bigr)\cdot 27^3
+        + \sum_{j=3}^{5} \operatorname{idx}_{\mathcal{L}}(s_j)\,27^{5 - j}.
+  \end{equation}
+  Unpacking reverses the mixed-radix division and verifies that the unpacked string re-matches \code{[A-Z0-9]\{1,2\}[0-9][A-Z]\{1,3\}} with the same integer $n$ (rejecting non-canonical embedded spaces).
+  \item \textbf{Non-Standard Callsign Hash Fallback ($264{,}241{,}152 \le n < 2^{28}$):} Any valid \code{[A-Z0-9/-]+} string not matching the standard pattern (e.g., compound calls \code{W1AW/P} or SSIDs \code{K2XYZ-7}) is encoded as $\code{HASH\_BASE} = 2^{28} - 2^{22} = 264{,}241{,}152$ plus the most significant $22$ bits of $\operatorname{SHA256}(\text{ASCII uppercase callsign})$.
+  \item \textbf{Invalid Gap Reject:} Integers in $[262{,}192{,}560,\ 264{,}241{,}151]$ are never emitted by any sender and \MUST{} be rejected as false decodes.
+\end{enumerate}
+\begin{itemize}
+  \item \emph{Test vector:} \code{"W1AW"} $\mapsto 6{,}319{,}593$ (\hex{0606DC9}); \code{"W1AW/P"} $\mapsto 264{,}558{,}466$ (\hex{FC4D782}, unpacks as \code{"\#04d782"}).
+\end{itemize}
+
+\section{Protocol Hash Functions}
+\label{sec:hashes}
+
+Four protocol identifiers derive from the 32-bit FNV-1a hash over a byte sequence $B_0, \dots, B_{m-1}$:
+\begin{equation}
+  h_0 = \hex{811C9DC5}, \qquad
+  h_{i+1} = \bigl((h_i \oplus B_i) \times \hex{01000193}\bigr) \mathbin{\&} \hex{FFFFFFFF}.
+  \label{eq:fnv1a}
+\end{equation}
+Table~\ref{tab:hashes} specifies the exact input byte representation and output folding of every FNV-1a derivative in Data2G~1.0. Pay particular attention to \code{session\_key}, which hashes the ASCII string \code{"<CALLER>|\allowbreak<CALLEE>|\allowbreak<DECIMAL\_NONCE>"} with \code{nonce} formatted in base-10 ASCII digits (no leading zeros except \code{"0"}), whereas \code{group\_key} hashes the 8-byte binary output of \code{pack\_call(group)}.
+
+\begin{table}[htbp]
+\centering
+\caption{Normative FNV-1a Hash Derivatives and Test Vectors}
+\label{tab:hashes}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\textwidth}{@{}l >{\raggedright\arraybackslash}p{0.28\textwidth} >{\raggedright\arraybackslash}p{0.24\textwidth} >{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Function} & \textbf{Exact Input Bytes to Eq.~\eqref{eq:fnv1a}} & \textbf{Output Folding Rule} & \textbf{Golden Vector} \\
+\midrule
+\code{session\_key} & ASCII \code{f"\{caller\}|\{callee\}|\{nonce\}"} (calls uppercase trimmed, \code{nonce} in decimal ASCII) & $(h_m \mathbin{\&} \hex{FFFF}) \text{ or } 1$ ($1\dots 65535$) & \code{("W1AW", "K2XYZ-7", 0x42AF)} (\code{"...17071"}) $\mapsto$ \hex{9369} \\
+\addlinespace
+\code{group\_key} & 8-byte binary \code{pack\_call(group)} (\S\ref{sec:pack-call-6}) & $(h_m \mathbin{\&} \hex{FFFF}) \text{ or } 1$ ($1\dots 65535$) & \code{"KISS 0"} $\mapsto$ \hex{701A}; \code{"CHAT"} $\mapsto$ \hex{7D30} \\
+\addlinespace
+\code{connect\_hash} & Uppercase trimmed ASCII bytes of destination callsign & $(h_m \oplus (h_m \gg 16)) \mathbin{\&} (2^b - 1)$ ($b \in \{3, 5, 6\}$) & \code{"K2XYZ-7"}: 6b $\mapsto 41$, 5b $\mapsto 9$, 3b $\mapsto 1$ \\
+\addlinespace
+\code{station\_hash} & Uppercase ASCII bytes of AX.25 callsign (with \code{-SSID} if non-zero) & $(h_m \mathbin{\&} \hex{FFFF}) \text{ or } 1$ ($1\dots 65535$) & \code{"W1AW"} $\mapsto$ \hex{1F61} \\
+\addlinespace
+\code{hand.slot}$^*$ & \code{bytes([tag]) + call.strip().upper().encode()} & Murmur3 32-bit finalizer on $h_m$, then $\bmod\,m$ & Deterministic FM/roster slot map \\
+\bottomrule
+\multicolumn{4}{@{}p{0.98\textwidth}@{}}{{\scriptsize $^*$Murmur3 finalizer: $h \oplus= h \gg 16;\ h = (h \cdot \hex{85EBCA6B}) \mathbin{\&} (2^{32}\!-\!1);\ h \oplus= h \gg 13;\ h = (h \cdot \hex{C2B2AE35}) \mathbin{\&} (2^{32}\!-\!1);\ (h \oplus (h \gg 16)) \bmod m$.}}
+\end{tabularx}
+\end{table}
+
+\section{TLV Extension Stream Format and Criticality Contract}
+\label{sec:tlv-rules}
+
+Both Connected ARQ control streams (after the 4-byte \code{Core} word) and Broadcast control streams (after the 1-byte Broadcast header) carry variable-length extensions as a contiguous byte stream sliced across $n_{\text{ctl}} \in \{1, 2, 3, 4\}$ control codewords ($n_{\text{ctl}} = 1$ on CPM) and right-padded with \hex{00} bytes to $n_{\text{ctl}} \cdot P_{\text{ctl}}$ bytes:
+\begin{equation}
+  \text{TLV Entry} = \bigl[\,\code{type}\ (1\text{ B})\,\;\big|\;\,\code{length}\ (1\text{ B},\ 0\dots 255)\,\;\big|\;\,\code{value}\ (\code{length}\text{ B})\,\bigr].
+\end{equation}
+
+Every compliant sender and receiver \MUST{} enforce the following four parsing invariants:
+\begin{enumerate}
+  \item \textbf{Zero-Padding Termination (\code{T\_PAD = 0}):} Senders \MUST{} pad all unused trailing bytes of the control stream with \hex{00} (and in ARQ \code{Control.pack}, sort TLVs in ascending order of \code{type}). At the receiver, encountering $\code{type} = 0$ immediately terminates TLV parsing; remaining trailing bytes are ignored (except in Broadcast's codeword-0 \code{addressee} check, which requires all trailing padding bytes of codeword~$0$ to be \hex{00}).
+  \item \textbf{Bounds Validation:} Receivers parse TLV entries while at least $2$ bytes remain ($\text{cursor} + 2 \le n_{\text{ctl}} \cdot P_{\text{ctl}}$) and $\text{stream}[\text{cursor}] \neq 0$. If $\text{cursor} + 2 + \code{length} > n_{\text{ctl}} \cdot P_{\text{ctl}}$, the TLV is truncated and the control stream \MUST{} be discarded as malformed. If parsing ends with $1$ trailing byte remaining ($\text{cursor} = n_{\text{ctl}} \cdot P_{\text{ctl}} - 1$), both ARQ \code{Control.unpack} and Broadcast \code{parse\_tlvs} stop without error and ignore that final byte (whereas Broadcast \code{addressee} rejects codeword~$0$ if a lone final byte is non-zero).
+  \item \textbf{Ignorable Types ($\code{type} \in \{1, \dots, 127\}$):} If a receiver encounters an unrecognized \code{type} in $1\dots 127$, it \MUST{} skip over its $\code{length}$ value bytes without error and continue parsing subsequent TLVs. Ignorable TLVs carry optional hints, telemetry, or negotiated additive advisories that never alter the framing or state-agreement semantics of a station that ignores them.
+  \item \textbf{Critical / Must-Understand Types ($\code{type} \in \{128, \dots, 255\}$):} If a receiver encounters an unrecognized \code{type} $\ge 128$, it \MUST{} reject the control stream (in ARQ: drop the burst as malformed; in Broadcast: treat the burst as an unreadable newer format, Section~\ref{sec:bcast-newer}). Senders \MUSTNOT{} emit an ARQ critical TLV unless the peer explicitly advertised support for it in \code{caps}.
+\end{enumerate}

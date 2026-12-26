@@ -11,7 +11,8 @@
 // that window (and turns monitoring on).
 // Settings... opens the dialog; OK saves to QSettings and applies them:
 // live where the station can (app::LIVE_SETTINGS), else by a restart.
-// Menus: File > Settings... (the same dialog) and Exit, Help > About.
+// Menus: File > Settings... (the same dialog), Sounding... (HF: every mode, for a far station to record) and
+// Exit, Help > About.
 #pragma once
 
 #include <QMainWindow>
@@ -38,6 +39,7 @@ namespace data2g::gui {
 
 class ConstellationPlot;
 class MonitorWindow;
+class SoundingDialog;
 class Waterfall;
 
 class MainWindow : public QMainWindow {
@@ -71,6 +73,7 @@ public:
 public Q_SLOTS:
     void poll();  // a slot so a test can drive it
     void open_settings();
+    void open_sounding();  // HF: sends an over-the-air sounding (docs/sounding.md)
     void open_monitor();  // the Monitor window: every burst heard and sent, as a packet dump
     void show_about();
 
@@ -96,6 +99,7 @@ private:
     QTableWidget* log_;
     QCheckBox* monitoring_;
     MonitorWindow* monitor_;  // made hidden with this window, fed while monitoring_ is checked
+    SoundingDialog* sounding_;  // made hidden with this window; polled while shown
     struct Sample {
         std::chrono::steady_clock::time_point t;
         std::int64_t rx, tx;

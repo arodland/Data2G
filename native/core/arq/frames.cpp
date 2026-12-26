@@ -441,7 +441,10 @@ Bytes pack_cq(const std::string& call, int cap) {
 std::pair<std::string, int> unpack_cq(ByteView body) {
     if (body.size() < 9) throw std::invalid_argument("CQ of " + std::to_string(body.size()) + " B");
     if (body[8] > 2) throw std::invalid_argument("CQ: cap code " + std::to_string(body[8]));
-    return {unpack_call(body.first(8)), body[8]};
+    std::string call = unpack_call(body.first(8));
+    if (call.empty() || call.find(' ') != std::string::npos)  // the host's CQFRAME line is split on spaces
+        throw std::invalid_argument("CQ: callsign '" + call + "'");
+    return {std::move(call), body[8]};
 }
 
 Bytes pack_id(const std::string& call, int key) {

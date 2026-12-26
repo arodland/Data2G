@@ -41,3 +41,18 @@ def test_onair_presets_render(name, doppler, delay_ms):
     f = np.fft.fftfreq(len(g), 40 / FS)
     m = np.abs(f) < 5  # the fade, not the Hilbert transform's edge leakage
     assert abs(2 * np.sqrt(np.sum((P * f**2)[m]) / np.sum(P[m])) / doppler - 1) < 0.1
+
+
+@pytest.mark.parametrize("preset", ["mpg", "mpd"])
+def test_fading_window_makes_the_fade_independent_of_length(preset):
+    """With window_s, a longer signal gets the same taps at the same times, so a
+    seeded study stays paired when a burst grows; without it the fade is redrawn."""
+    x = np.random.default_rng(5).normal(size=3 * FS)  # unit power
+    longer = np.concatenate([x, np.zeros(FS // 3)])
+    mid = slice(FS // 2, -FS // 2)  # the analytic signal (an FFT over the whole input) differs near the ends
+
+    def rms_diff(**k):
+        return np.sqrt(np.mean((fading(longer, preset, seed=7, **k)[: len(x)] - fading(x, preset, seed=7, **k))[mid] ** 2))
+
+    assert rms_diff(window_s=8.0) < 0.01  # measured 0.0015 (mpg)
+    assert rms_diff() > 0.3  # measured 0.60 (mpg): redrawn

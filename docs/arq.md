@@ -489,10 +489,13 @@ Where the rest comes from:
   read is dropped the same way, with a warning in the log naming the fault, before
   any state changes. Examples: `T_RV` shorter than K resends, an empty `T_NEW`,
   `T_ABANDON` under 2 bytes, K or C past the burst's codeword count, a truncated TLV.
-  Session frames likewise: shorter than their subtype's length, callsign codes past
-  the alphabet, a CONNECT_ACK cap code above 2. CQ and ID frames (§7a) too: a `T_CQ`
-  under 9 B or with a cap code above 2, a `T_ID` under 10 B, callsign codes past the
-  alphabet. No new recovery: repeats, the
+  Session frames likewise: an unknown `T_SESS` subtype (`CONNECT` included, which rides only
+  under `COMPACT_CONNECT`), shorter than their subtype's length, a CONNECT whose caller is
+  empty or has a space in it (the host's `CONNECTED` line can't carry one), callsign codes past
+  the alphabet, a CONNECT or CONNECT_ACK cap code above 2. CQ and ID frames (§7a) too: a `T_CQ`
+  under 9 B, with a cap code above 2 or whose callsign is empty or has a space in it
+  (the host's `CQFRAME call bw` line has no way to say either), a `T_ID` under 10 B,
+  callsign codes past the alphabet. No new recovery: repeats, the
   watchdog and bounded failure (§10) handle it. Before 2026-10 these raised out of
   the receiver (16% of fuzzed link runs with corrupted control).
 - **Repeats:** a timed-out sender's first retry is the identical burst, with the same
@@ -1331,7 +1334,9 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
         records acked whole. From it: on air unacked, the peer may have it.
 - **Replies and events:** OK, WRONG, CONNECTED from to bw, DISCONNECTED [reason],
   BUFFER n (host bytes the peer has not acked, as VARA counts them; less the
-  next-burst credit for VARA clients), PTT ON/OFF, BUSY ON/OFF, PENDING /
+  next-burst credit for VARA clients; when a session ends with bytes unacked,
+  the plain count goes once before its DISCONNECTED and stands, unrepeated,
+  until the next write or CONNECTED), PTT ON/OFF, BUSY ON/OFF, PENDING /
   CANCELPENDING, and a Data2G-specific `MODE name`; to VARA clients also
   `SN snr` and `BITRATE (level) bps TX|RX`, unasked (above).
 - **PENDING:** while listening, a CONNECT header (`docs/pending-header.md`,

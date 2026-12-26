@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Data2G</title>
 <!-- data2g-web's page (web/web_ui.hpp): data2g-gui's main window, monitor
-     window and settings dialog as two tabs. Self-contained: no CDN, so it
+     window, sounding dialog and settings dialog as tabs. Self-contained: no CDN, so it
      works on a shack network with no internet. -->
 <style>
 /* The semantic colours of docs/ui-guidelines.md section 5 (busy, ptt = tx,
    bad = error, ok = good), contrast-checked: --bad and --busy-text reach 4.5:1
    as text, --on-bad is the text on a --bad badge. Our own transmissions in the
-   monitor stay #f0a040 on its black, in both schemes. */
+   monitor stay #f0a040 on its black, data sent again #8c8c8c, in both schemes. */
 :root {
   --bg: #16181c; --panel: #1f2228; --line: #343841; --text: #e4e6ea; --dim: #9aa0aa;
   --accent: #4a9eff; --busy: #e6a01e; --busy-text: #e6a01e; --ptt: #f03c3c; --bad: #ff7a7a; --on-bad: #000; --ok: #3cb44b;
@@ -27,7 +27,7 @@
 body { margin: 0; background: var(--bg); color: var(--text); font: 0.875rem/1.4 system-ui, sans-serif; }  /* rem: the browser's text size applies */
 header { display: flex; align-items: center; gap: 16px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 header h1 { font-size: 1rem; margin: 0; }
-nav { display: flex; gap: 4px; }
+nav { display: flex; flex-wrap: wrap; gap: 4px; }
 nav button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--dim); padding: 6px 12px; font: inherit; cursor: pointer; }
 nav button[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
 #station { color: var(--dim); flex: 1; min-width: 200px; }
@@ -67,6 +67,7 @@ h2 { font-size: 0.8125rem; text-transform: uppercase; letter-spacing: .05em; col
 h2 .spacer { flex: 1; }
 #dumps { background: #000; color: #d8d8d8; font: 0.75rem/1.35 ui-monospace, monospace; height: 420px; overflow: auto; margin: 0; padding: 6px 8px; border-radius: 4px; white-space: pre; }
 #dumps .tx { color: #f0a040; }
+#dumps .resent { color: #8c8c8c; }
 /* settings */
 .groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; align-items: start; }
 fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); margin: 0; padding: 8px 12px 12px; }
@@ -108,12 +109,11 @@ input[type=range] { flex: 1; min-width: 120px; }
 </style>
 </head>
 <body>
-<!-- Remove at the 1.0.0 release. -->
-<div style="background:#c00000;color:#fff;font-weight:bold;text-align:center;padding:4px">DEVELOPMENT RELEASE</div>
 <header>
   <h1>Data2G</h1>
   <nav role="tablist" aria-label="Pages">
     <button role="tab" id="tab-btn-monitor" aria-controls="tab-monitor" aria-selected="true" data-tab="monitor">Modem</button>
+    <button role="tab" id="tab-btn-sounding" aria-controls="tab-sounding" aria-selected="false" tabindex="-1" data-tab="sounding" hidden>Sounding</button>
     <button role="tab" id="tab-btn-settings" aria-controls="tab-settings" aria-selected="false" tabindex="-1" data-tab="settings">Settings</button>
   </nav>
   <span id="station">-</span>
@@ -172,6 +172,24 @@ input[type=range] { flex: 1; min-width: 120px; }
   <div class="sep" role="separator"></div>
   <button role="menuitem" tabindex="-1" id="clear-clip">Clear CLIP</button>
 </div>
+
+<!-- gui/main_window.cpp's SoundingDialog; HF only (the state says) -->
+<section id="tab-sounding" role="tabpanel" aria-labelledby="tab-btn-sounding" hidden>
+  <div class="panel">
+    <p style="margin-top:0">Sends every mode of the chosen bands, with a CW ID before and after, for another station to record and analyze. Choose a clear frequency.</p>
+    <div class="row"><label for="sounding-bands">Bands</label><select id="sounding-bands" aria-describedby="sounding-duration">
+      <option value="narrow">Narrow (n4, n10, c8r50, c16r25, c8w50)</option><option value="wide">Wide (w, w48, c32r62)</option><option value="all">All</option></select></div>
+    <div class="row"><label for="sounding-repeats">Repeats</label><span class="inline"><input type="number" id="sounding-repeats" aria-describedby="sounding-duration" min="1" max="10" value="2"></span></div>
+    <div class="check"><input type="checkbox" id="sounding-unkey" aria-describedby="sounding-unkey-hint"><label for="sounding-unkey">Unkey between bursts</label></div>
+    <div class="hint under-check" id="sounding-unkey-hint">For a radio that can't stay keyed for the whole sounding.</div>
+    <div class="hint">Duration: <span id="sounding-duration">-</span></div>
+    <div class="controls">
+      <button class="act" id="sounding-send">Send</button>
+      <span id="sounding-state">Not sending</span>
+      <span id="sounding-refused" class="bad" role="status"></span>
+    </div>
+  </div>
+</section>
 
 <section id="tab-settings" role="tabpanel" aria-labelledby="tab-btn-settings" hidden>
   <form id="settings" autocomplete="off">
@@ -298,17 +316,19 @@ function selectTab(b) {
   }
   if (b.dataset.tab === "settings" && !dirty.size) loadSettings();
   if (b.dataset.tab === "monitor") resizeScope();
+  if (b.dataset.tab === "sounding") loadSounding();
   try { localStorage.setItem("data2g-tab", b.dataset.tab); } catch (e) {}
 }
 for (const b of tabButtons) {
   b.onclick = () => selectTab(b);
   b.onkeydown = e => {
-    const i = tabButtons.indexOf(b), n = tabButtons.length;
+    const shown = tabButtons.filter(o => !o.hidden);  // FM has no Sounding
+    const i = shown.indexOf(b), n = shown.length;
     const to = {ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1}[e.key];
     if (to === undefined) return;
     e.preventDefault();
-    tabButtons[to].focus();
-    selectTab(tabButtons[to]);
+    shown[to].focus();
+    selectTab(shown[to]);
   };
 }
 
@@ -481,9 +501,11 @@ function drawCons() {
   cx.beginPath(); cx.moveTo(mid, 0); cx.lineTo(mid, side); cx.moveTo(0, mid); cx.lineTo(side, mid); cx.stroke();
   if (plot.tones) { cx.beginPath(); cx.arc(mid, mid, scale, 0, 2 * Math.PI); cx.stroke(); }
   const n = S.length / 2, dot = 1.5;
-  for (let i = 0; i < n; i++) {  // tones: early blue to late green, so drift and fades show by when
+  for (let i = 0; i < n; i++) {  // tones: early blue to late green, so drift and fades show by when; OFDM: faded symbols dim, a failed codeword's amber
     const t = plot.tones && n > 1 ? i / (n - 1) : 1;
-    cx.fillStyle = `rgba(0,${Math.round(120 + 135 * t)},${Math.round(255 - 135 * t)},.55)`;
+    const a = 0.15 + 0.8 * (plot.weights[i] ?? 0.5);  // RxConstellation::dot_alpha
+    cx.fillStyle = plot.failed[i] ? `rgba(230,160,30,${a.toFixed(3)})`  // --busy
+                                  : `rgba(0,${Math.round(120 + 135 * t)},${Math.round(255 - 135 * t)},${a.toFixed(3)})`;
     cx.fillRect(X(S[2 * i]) - dot / 2, Y(S[2 * i + 1]) - dot / 2, dot, dot);
   }
   cx.strokeStyle = "#ff5050"; cx.beginPath();
@@ -493,11 +515,13 @@ function drawCons() {
     else { const x = X(re), y = Y(im); cx.moveTo(x - 3, y); cx.lineTo(x + 3, y); cx.moveTo(x, y - 3); cx.lineTo(x, y + 3); }
   }
   cx.stroke();
+  const decoded = `${plot.n_cw - plot.n_failed}`;
   $("cons-desc").textContent = plot.live ? `The received symbols of a ${plot.mode} burst, still arriving.`
                              : plot.lost ? `The received symbols of a ${plot.mode} burst that was lost.`
+                             : plot.n_failed ? `The received symbols of the last burst, ${plot.mode}. ${decoded} of ${plot.n_cw} codewords decoded.`
                                          : `The received symbols of the last burst, ${plot.mode}.`;
   cx.fillStyle = "#888"; cx.font = "11px system-ui, sans-serif";
-  cx.fillText(plot.mode + (plot.live ? " (live)" : plot.lost ? " (lost)" : ""), 4, 13);
+  cx.fillText(plot.mode + (plot.live ? " (live)" : plot.lost ? " (lost)" : plot.n_failed ? ` (${decoded}/${plot.n_cw} decoded)` : ""), 4, 13);
 }
 function resizeScope() { drawOverlay(); drawCons(); }
 addEventListener("resize", resizeScope);
@@ -511,6 +535,34 @@ $("fmt").onchange = () => send({cmd: "fmt", fmt: $("fmt").value});
 $("clear-dumps").onclick = () => { $("dumps").textContent = ""; };
 $("monitoring").onchange = e => send({cmd: "monitor", on: e.target.checked});
 $("abort").onclick = () => send({cmd: "abort"});
+
+// ---- sounding (gui/main_window.cpp's SoundingDialog)
+let soundingSeconds = {}, soundingOn = false;
+const clock = s => `${Math.floor(Math.round(s) / 60)}:${String(Math.round(s) % 60).padStart(2, "0")}`;
+function showDuration() {
+  const s = soundingSeconds[$("sounding-bands").value]?.[Number($("sounding-repeats").value) - 1];
+  $("sounding-duration").textContent = s === undefined ? "-" : `${Math.floor(Math.round(s) / 60)} min ${Math.round(s) % 60} s`;
+}
+async function loadSounding() {  // on each visit: the CW ID's length follows the callsign
+  try {
+    const r = await fetch("/api/sounding");
+    if (r.ok) soundingSeconds = await r.json();
+  } catch (e) {}  // no connection: the header says so
+  showDuration();
+}
+$("sounding-bands").onchange = $("sounding-repeats").oninput = showDuration;
+$("sounding-send").onclick = () => send(soundingOn ? {cmd: "cancel_sounding"} : {cmd: "sounding", set: $("sounding-bands").value,
+  repeats: Number($("sounding-repeats").value), unkey: $("sounding-unkey").checked});
+function showSounding(s) {
+  $("tab-btn-sounding").hidden = !s;
+  if (!s) return;
+  soundingOn = s.sending;
+  $("sounding-send").textContent = s.sending ? "Cancel" : "Send";
+  for (const id of ["sounding-bands", "sounding-repeats", "sounding-unkey"]) $(id).disabled = s.sending;
+  $("sounding-state").textContent = s.sending ? `Sending: ${clock(s.elapsed_s)} of ${clock(s.total_s)}` : s.refused ? "" : "Not sending";
+  const refused = s.refused && !s.sending ? `Not sent: ${s.refused}.` : "";
+  if ($("sounding-refused").textContent !== refused) $("sounding-refused").textContent = refused;  // a live region: only on a change
+}
 
 function addBursts(list) {
   const body = $("bursts");
@@ -528,7 +580,13 @@ function addDumps(list) {
   for (const d of list) {
     const span = document.createElement("span");
     if (d.tx) span.className = "tx";
-    span.textContent = (pre.childNodes.length ? "\n" : "") + d.text.replace(/\n$/, "");
+    if (pre.childNodes.length) span.append("\n");
+    d.parts.forEach((p, i) => {
+      const part = document.createElement("span");
+      if (p.resent) part.className = "resent";
+      part.textContent = i === d.parts.length - 1 ? p.text.replace(/\n$/, "") : p.text;
+      span.append(part);
+    });
     pre.appendChild(span);
   }
   while (pre.childNodes.length > 1000) pre.removeChild(pre.firstChild);
@@ -553,6 +611,7 @@ function show(s) {
   tell({running: s.running, busy: s.busy, tx: s.ptt, link: $("link").textContent, station: s.station});
   $("abort").disabled = !s.abortable;
   if (document.activeElement !== $("monitoring")) $("monitoring").checked = s.monitoring;
+  showSounding(s.sounding);
   addBursts(s.bursts);
   if (s.reset_dumps) $("dumps").textContent = "";
   addDumps(s.dumps);

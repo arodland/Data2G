@@ -1,0 +1,154 @@
+% Chapter 10: Show of Hands (Multi-Station Roll-Call Waveforms)
+\chapter{Show of Hands (Roll-Call Waveforms)}
+\label{ch:hands}
+
+In directed HF nets and multicast file/chat distributions (e.g., FLAMP-style block fill-ins or net roll calls), sequentially polling dozens of stations via turn-by-turn ARQ or CSMA broadcast bursts would consume minutes of airtime. Data2G~1.0 provides a dedicated simultaneous frequency-division multi-station response mechanism called a \textbf{Show of Hands}:
+\begin{enumerate}
+  \item Net control transmits an opening burst---either a standard Broadcast frame carrying application roll-call metadata or a compact standalone \textbf{Hand Call} burst (Floor Header $\code{mode} = 14$)---ending at audio clock instant $t_{\text{end}}$ with receiver-measured frequency offset $\Delta f_{\text{ref}}$.
+  \item After a lead delay $D$ ($1.0\text{ s} \le D \le 15.5\text{ s}$, typically $3.0\text{ s}$ to cover embedded decode and PTT latencies), participating stations simultaneously transmit $10.56\text{ s}$ constant-envelope 8-FSK \textbf{Hand} bursts in assigned frequency channels around $1500\text{ Hz}$, pre-shifted by $+\Delta f_{\text{ref}}$ so all Hands arrive aligned to net control's passband.
+\end{enumerate}
+
+\section{Hand Call Opening Burst (Floor Mode 14)}
+\label{sec:hand-call}
+
+A Hand Call (\code{data2g/handcall.py}) announces a Show-of-Hands round in $3.24\text{--}6.44\text{ s}$ without requiring a full $14.8\text{--}20.0\text{ s}$ floor broadcast burst. It is transmitted entirely on \code{c16r25} ($16$ tones, $25\text{ Hz}$ spacing, $T = 320\text{ samples} = 40\text{ ms}$) using a Floor Head with $\code{version} = 0$, $\code{mode} = 14$ (\code{MODE\_CALL}), and one of three self-identifying forms (Table~\ref{tab:handcall-forms}).
+
+\begin{table}[htbp]
+\centering
+\caption{Normative Hand Call Forms (\code{c16r25} Grid, Floor Header \code{mode = 14})}
+\label{tab:handcall-forms}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lrrrrrrl@{}}
+\toprule
+\textbf{Form} & \code{n\_data} (\code{fmt}) & \code{dup} & \textbf{Coded Bits $E$} & \textbf{Pad Bits} & \textbf{Payload Syms} & \textbf{Total Syms / Time} & \textbf{Symbol Layout} \\
+\midrule
+\code{FAST}   & \code{1} & \code{0} & $162$ & $2$ & $41$ & $81$ / $3.24\text{ s}$  & \code{[Head 40][Payload 41]} \\
+\code{NORMAL} & \code{0} & \code{0} & $324$ & $0$ & $81$ & $121$ / $4.84\text{ s}$ & \code{[Head 40][Payload 81]} \\
+\code{DUP}    & \code{0} & \code{1} & $324$ & $0$ & $81$ & $161$ / $6.44\text{ s}$ & \code{[Head 40][Pay 22][MidHead 40][Pay 59]} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{63-Bit Hand Call Payload and Polar Encoding}
+The 63-bit Hand Call payload is packed MSB first into an unsigned integer $P_{63} \in [0, 2^{63}-1]$ (Figure~\ref{fig:handcall-bits}):
+\begin{equation}
+  P_{63} = (\code{call}_{28} \ll 35) \;\mid\; (\code{tag}_8 \ll 27) \;\mid\; (\code{delay\_steps}_5 \ll 22) \;\mid\; (\code{chan\_code}_6 \ll 16) \;\mid\; \code{client}_{16},
+\end{equation}
+where:
+\begin{itemize}
+  \item \textbf{\code{call} (28 bits, bits 62..35):} Net-control callsign packed via \code{handcall.pack\_call} (Section~\ref{sec:pack-call-28}); values in the unused gap $[262{,}192{,}560,\ 264{,}241{,}151]$ \MUST{} be rejected.
+  \item \textbf{\code{tag} (8 bits, bits 34..27):} Round request tag ($0\dots 255$), echoed into answering Hands' CRC seeds.
+  \item \textbf{\code{delay\_steps} (5 bits, bits 26..22):} Window delay $D$ in $0.5\text{ s}$ steps, $\operatorname{round}(D / 0.5) \in \{2, \dots, 31\}$ ($1.0\text{ s} \le D \le 15.5\text{ s}$; values $0$ and $1$ are invalid and \MUST{} be rejected).
+  \item \textbf{\code{chan\_code} (6 bits, bits 21..16):} Encodes both the Hand waveform form and active channel count $N_{\text{ch}}$:
+    \begin{itemize}
+      \item $1 \le \code{chan\_code} \le 40$: Narrow Hand round with $N_{\text{ch}} = \code{chan\_code}$ channels;
+      \item $41 \le \code{chan\_code} \le 60$: Wide Hand round with $N_{\text{ch}} = \code{chan\_code} - 40 \in \{1, \dots, 20\}$ channels;
+      \item $\code{chan\_code} = 0$ or $\ge 61$: invalid (reject as false decode).
+    \end{itemize}
+  \item \textbf{\code{client} (16 bits, bits 15..0):} Unconstrained application-defined bits.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    font=\scriptsize,
+    node distance=0pt,
+    bitbox/.style={draw=navy!80, thick, minimum height=0.76cm, fill=navy!4, align=center, inner xsep=4pt},
+    crcbox/.style={draw=teal!80!black, thick, minimum height=0.76cm, fill=teal!6, align=center, inner xsep=4pt}
+]
+  \node[bitbox, minimum width=3.0cm] (ca) {\code{call} (28b, \S\ref{sec:pack-call-28})};
+  \node[bitbox, minimum width=1.4cm, right=of ca] (tg) {\code{tag} (8b)};
+  \node[bitbox, minimum width=1.55cm, right=of tg] (dl) {\code{delay} (5b)};
+  \node[bitbox, minimum width=1.9cm, right=of dl] (ch) {\code{channels} (6b)};
+  \node[bitbox, minimum width=1.85cm, right=of ch] (cl) {\code{client} (16b)};
+  \node[crcbox, minimum width=2.45cm, right=of cl] (cr) {CRC-16 (\hex{CA11})\\(16b)};
+\end{tikzpicture}
+\caption{79-Bit Hand Call Codeword Input ($63$ payload bits MSB first $+$ $16$ CRC-16 bits).}
+\label{fig:handcall-bits}
+\end{figure}
+
+Unpacking $P_{63}$ MSB first into $\mathbf{b} = (b_0, \dots, b_{62}) \in \{0,1\}^{63}$, a 16-bit bitwise CRC-16/CCITT (\hex{1021}) is computed with initial register $\code{CRC\_SEED} = \hex{CA11}$:
+\begin{verbatim}
+c = init    # 0xCA11 for Hand Call; (tag << 8) | channel for Hand response
+for b in b[0..62]:
+    fb = ((c >> 15) & 1) ^ b
+    c  = ((c << 1) & 0xFFFF) ^ (0x1021 if fb else 0)
+\end{verbatim}
+Appending the 16 register bits MSB first yields 79 information bits $\mathbf{u}_{79} \in \{0,1\}^{79}$.
+
+\begin{important}
+\textbf{Important Difference from \code{codes.py}:} Neither Hand Calls nor Hand responses apply PN9 scrambling or \code{codes.polar\_order}. Instead, $\mathbf{u}_{79}$ is placed \emph{directly in ascending order} onto the $79$ frozen GA information positions \code{polar\_info\_pos} ($N = 256$ for $E = 162$; $N = 512$ for $E = 324$, exported in \datafile{hand\_formats.json}), Arikan-transformed, sliced at \code{polar\_sent\_pos}, and permuted via $c_{\text{mapped}}[i] = c_{\text{sent}}[\code{perm}[i]]$ (seed-0 permutation in \datafile{hand\_formats.json}).
+\end{important}
+
+For \code{FAST} ($E = 162$), two zero bits are appended to reach $164 = 41 \times 4$ bits; groups of $4$ bits map via Gray code (Equation~\eqref{eq:cpm-gray}) onto \code{c16r25} tones placed in the payload symbol positions of Table~\ref{tab:handcall-forms} and synthesized with \code{c16r25}'s glide and \code{TX\_FILTERS} bandpass for the active cap.
+
+\section{Hand Response Bursts (Narrow 40-Channel and Wide 20-Channel)}
+\label{sec:hand-burst}
+
+A Hand response (\code{data2g/hand.py}) is a $10.56\text{ s}$ ($84480$-sample) continuous-phase 8-FSK burst ($M = 8$, $3$ bits/symbol) available in two forms selected per round by net control (Table~\ref{tab:hand-forms} and Figure~\ref{fig:hand-channels}):
+\begin{itemize}
+  \item \textbf{Narrow Hand (40 channels, $60\text{ Hz}$ pitch, $6.25\text{ Bd}$ / $6.25\text{ Hz}$ spacing):} $T = 1280\text{ samples}$ ($160\text{ ms}$), $E = 162$ coded bits ($54$ data symbols), $2$ blocks of $[\text{Costas-6} + \text{Data-27}] = 66$ symbols. Reaches $-19.3\text{ dB}$ on AWGN and $-16.4\text{ dB}$ on CCIR poor fading.
+  \item \textbf{Wide Hand (20 channels, $120\text{ Hz}$ pitch, $12.5\text{ Bd}$ / $12.5\text{ Hz}$ spacing):} $T = 640\text{ samples}$ ($80\text{ ms}$), $E = 324$ coded bits ($108$ data symbols), $4$ blocks of $[\text{Costas-6} + \text{Data-27}] = 132$ symbols. Tolerates $10\text{--}30\text{ Hz}$ Doppler spread ($-15.4\text{ dB}$ on $10\text{ Hz}$, $-7.7\text{ dB}$ on $30\text{ Hz}$ auroral channels where $6.25\text{ Hz}$ tones fail completely).
+\end{itemize}
+
+\begin{table}[htbp]
+\centering
+\caption{Normative HF Hand Response Waveform Forms ($M = 8$ Tones, Duration $10.56\text{ s}$)}
+\label{tab:hand-forms}
+\small
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+\textbf{Form} & \textbf{Rate / Spacing} & $T$ \textbf{(samp)} & \textbf{Blocks} & \textbf{Syms} & $E$ \textbf{Bits} & \textbf{Pitch} & \textbf{Ch in 500 / 1200 / 2400 Hz} \\
+\midrule
+Narrow & $6.25\text{ Hz}$ & $1280$ & $2 \times (6+27)$ & $66$  & $162$ & $60\text{ Hz}$  & $8$ (\code{0..7}) / $20$ (\code{0..19}) / $40$ (\code{0..39}) \\
+Wide   & $12.5\text{ Hz}$ & $640$  & $4 \times (6+27)$ & $132$ & $324$ & $120\text{ Hz}$ & $4$ (\code{0..3}) / $10$ (\code{0..9}) / $20$ (\code{0..19}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.98\textwidth]{fig_hand_channels.pdf}
+\caption{Center-out frequency channel map for Narrow Hands (40 channels) and Wide Hands (20 channels) relative to the $500\text{ Hz}$, $1200\text{ Hz}$, and $2400\text{ Hz}$ bandwidth caps.}
+\label{fig:hand-channels}
+\end{figure}
+
+\subsection{Center-Out Channel Frequency Map and Tone Alignment}
+Channels $c \in \{0, \dots, C_{\max}-1\}$ are numbered outward from $1500\text{ Hz}$, with even channels below $1500\text{ Hz}$ and odd channels above $1500\text{ Hz}$ so any bandwidth cap retains a contiguous prefix $0 \dots N_{\text{cap}}-1$:
+\begin{equation}
+  \Delta_c = \frac{\text{pitch}}{2} + \left\lfloor \frac{c}{2} \right\rfloor \cdot \text{pitch}, \qquad
+  f_{\text{chan}}(c) = \begin{cases} 1500.0 - \Delta_c, & c \text{ even}, \\ 1500.0 + \Delta_c, & c \text{ odd}. \end{cases}
+\end{equation}
+The lowest tone frequency $f_0(c)$ (with tones $m \in \{0,\dots,7\}$ at $f_0(c) + m R$) differs slightly in grid quantization between the two forms (tabulated for every channel in \datafile{hand\_formats.json}):
+\begin{itemize}
+  \item \textbf{Narrow Hand (\code{exact = False}):} Uses \code{cpm.Grid}'s integer-bin rounding to multiples of $R = 6.25\text{ Hz}$:
+  \begin{equation}
+    f_{0,\text{narrow}}(c) = \operatorname{round}\!\left(\frac{f_{\text{chan}}(c) - 3.5 \times 6.25}{6.25}\right) \times 6.25\text{ Hz}.
+  \end{equation}
+  (For example, $c = 0$ has $f_{\text{chan}}(0) = 1470\text{ Hz}$, $1470 - 21.875 = 1448.125 \mapsto f_0(0) = 1450.0\text{ Hz}$, tones $1450.0 \dots 1493.75\text{ Hz}$.)
+  \item \textbf{Wide Hand (\code{exact = True}):} Centers the 8 tones \emph{exactly} on $f_{\text{chan}}(c)$ without rounding to multiples of $12.5\text{ Hz}$, preserving uniform $32.5\text{ Hz}$ tone separation between adjacent channels:
+  \begin{equation}
+    f_{0,\text{wide}}(c) = f_{\text{chan}}(c) - 3.5 \times 12.5 = f_{\text{chan}}(c) - 43.75\text{ Hz}.
+  \end{equation}
+  (For example, $c = 0$ has $f_{\text{chan}}(0) = 1440\text{ Hz} \mapsto f_0(0) = 1396.25\text{ Hz}$, tones $1396.25 \dots 1483.75\text{ Hz}$.)
+\end{itemize}
+
+\subsection{Channel-Bound CRC-16, Costas Sync Blocks, and Synthesis}
+\begin{enumerate}
+  \item \textbf{63-Bit Payload and Channel-Seeded CRC-16:} The 63 application payload bits $\mathbf{b} \in \{0,1\}^{63}$ (MSB first; applications \SHOULD{} place the responder's 28-bit \code{handcall.pack\_call} callsign in bits $62..35$) are protected by the bitwise CRC-16 (\hex{1021}) of Section~\ref{sec:hand-call} initialized with
+  \begin{equation}
+    \code{crc\_init}(\text{tag}, c) = \bigl((\text{tag} \mathbin{\&} \hex{FF}) \ll 8\bigr) \;\mid\; (c \mathbin{\&} \hex{FF}).
+  \end{equation}
+  Binding both the 8-bit round \code{tag} and 8-bit channel index $c$ into the CRC seed costs zero payload bits while preventing a Hand from answering another net or bleeding into an adjacent channel slot.
+  \item \textbf{Polar Encoding \& Interleaving:} The 79 bits $[\mathbf{b},\ \text{CRC-16}]$ are Polar-encoded ($K = 79$, $E = 162$ or $324$, direct \code{polar\_info\_pos} placement without scrambling or \code{polar\_order}), permuted by \code{bit\_interleaver\_perm} (\datafile{hand\_formats.json}), and mapped 3 bits per symbol via Gray code ($u \oplus (u \gg 1)$) to $54$ (Narrow) or $108$ (Wide) data tones.
+  \item \textbf{Welch Costas-6 Sync Framing \& CFO Pre-Shift:} Every 33-symbol block opens with the 6-symbol Welch-$7$ Costas array
+  \begin{equation}
+    \mathbf{s}_{\text{hand}} = (0,\ 2,\ 1,\ 5,\ 3,\ 4),
+  \end{equation}
+  followed by $27$ data symbols (repeated $2\times$ for Narrow, $4\times$ for Wide). The tone sequence is synthesized via \code{cpm.tones} (continuous phase, $\text{glide} = 0$, $80$-sample end ramps, no post-bandpass), frequency-shifted by $+\Delta f_{\text{ref}}$ (multiplying its analytic signal by $e^{j 2\pi \Delta f_{\text{ref}} n / F_s}$ and taking $\operatorname{Re}\{\cdot\}$), and normalized to unit peak envelope.
+\end{enumerate}
+
+\begin{infonote}{Informative Guidance: Near--Far Channel Assignment and Windowed Decoding}
+On fading HF paths, an adjacent Narrow Hand $+15\text{ dB}$ stronger than a weak station's Hand at $60\text{ Hz}$ pitch causes severe spectral-skirt desensitization, whereas neighbours within $+5\text{ dB}$ cost $< 1\text{ dB}$ (and one empty guard channel, $120\text{ Hz}$ pitch, tolerates $+20\text{ dB}$; Wide Hands tolerate $+15\text{ dB}$ on adjacent channels). Net-control applications should sort expected responders by last-heard SNR, insert an empty guard channel wherever expected SNR jumps by $> 5\text{ dB}$ ($> 15\text{ dB}$ on Wide), and place unknown check-in channels at the outer edge past a guard channel. Net control's windowed decoder searches each active channel across $\pm 0.6\text{ s} \times \pm 5.0\text{ Hz}$ using Costas energy shares, refines the top $3$ peaks to $(T/16,\ R/16)$, and runs Polar SCL ($L=8$). Passive bystanders (\code{HAND OVERHEAR}) can check all 256 possible \code{tag} values with a single CRC pass per list candidate using CRC seed linearity: $\operatorname{CRC16}(\mathbf{b}, \text{init}(t,c)) = \operatorname{CRC16}(\mathbf{b}, 0) \oplus \operatorname{CRC16}(\mathbf{0}, \text{init}(t,c))$.
+\end{infonote}

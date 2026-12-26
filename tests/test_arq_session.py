@@ -750,30 +750,87 @@ def test_a_second_burst_leaves_the_callers_hold_standing():
     assert step(a, b, t + 0.1) - 1.5 == pytest.approx(due, abs=0.011)
 
 
-def _frame(body, direction):
-    """A CRC-valid session frame (key 0) carrying `body`."""
+def _frame(body, direction, key=0):
+    """A CRC-valid session frame carrying `body` in T_SESS."""
     ctl = F.Control(F.Core(ftype=F.SESSION), {S.T_SESS: body}).pack(46)
-    burst = L.TxBurst("m46", [L.Slot(L.ctl_mask(direction, i, 0), 0, p) for i, p in enumerate(ctl)], 0)
+    burst = L.TxBurst("m46", [L.Slot(L.ctl_mask(direction, i, key), 0, p) for i, p in enumerate(ctl)], 0)
     return FakeRx(burst, random.Random(0), 0.0, {}, {"mismatch": 0})
 
 
-@pytest.mark.parametrize("bad", ["short ack", "ack cap", "callsign"])
+def _compact_connect(body):
+    """A CRC-valid COMPACT_CONNECT burst carrying `body`."""
+    burst = L.TxBurst("m46", [L.Slot(L.COMPACT_CONNECT, 0, body.ljust(46, b"\0"))], 0)
+    return FakeRx(burst, random.Random(0), 0.0, {}, {"mismatch": 0})
+
+
+@pytest.mark.parametrize("bad", [
+    "short ack", "ack cap", "callsign", "connect cap",
+    "tsess connect bad callsign", "tsess connect valid", "tsess short connect",
+    "tsess unknown zero", "tsess unknown high", "tsess unknown in session",
+])
 def test_malformed_session_frame_is_dropped(bad):
     """A CRC-valid but malformed session frame is dropped as if it had not
-    decoded (the peer retries), never raised."""
+    decoded (the peer retries), never raised or answered. Only CONNECT_ACK,
+    CONNECT_NAK, DISC and DISC_ACK may ride in T_SESS."""
     a = S.Session("W1AW", Policy(random.Random(1)), rng=random.Random(2))
     b = S.Session("K2XYZ", Policy(random.Random(3)), rng=random.Random(4))
     a.connect("K2XYZ", 2, 0.0)
+    conn = a.poll(0.0)
+    a.on_tx_end(conn, 0.5)
     b.listen()
-    nonce = a._nonce.to_bytes(2, "big")
     if bad == "callsign":
-        body = bytes([F.CONNECT, S.VERSION]) + b"\xff" * 8 + F.pack_call("K2XYZ") + nonce + b"\x02\x0a"
-        b.on_rx(_frame(body, 0), 1.0)
-        assert b.state == S.LISTEN and b.poll(1.0) is None
+        b.on_rx(_compact_connect(b"\x1f" + b"\xff" * (F.Connect.BYTES - 1)), 1.0)
+        assert b.state == S.LISTEN and b.events == [] and b.poll(1.0) is None
+    elif bad == "connect cap":
+        b.on_rx(_compact_connect(F.Connect(S.VERSION, "W1AW", "K2XYZ", 1, 3, 10).pack()), 1.0)
+        assert b.state == S.LISTEN and b.events == [] and b.poll(1.0) is None
+    elif bad == "tsess unknown in session":
+        b.on_rx(FakeRx(conn, random.Random(0), 0.0, {}, {"mismatch": 0}), 0.6)
+        ack = b.poll(0.6)
+        a.on_rx(FakeRx(ack, random.Random(0), 0.0, {}, {"mismatch": 0}), 1.0)
+        a.on_tx_end(a.poll(1.0), 1.5)
+        assert a.state == S.CONNECTED and a.station is not None
+        a.on_rx(_frame(bytes([99, 1, 2, 3]), 1, key=a.station.key), 2.0)
+        assert a.state == S.CONNECTED and a.poll(2.0) is None
     else:
-        body = bytes([F.CONNECT_ACK]) + nonce + (b"" if bad == "short ack" else b"\x07\x0a")
-        a.on_rx(_frame(body, 1), 1.0)
-        assert a.state == S.CONNECTING and a.station is None
+        if bad == "short ack":
+            body = bytes([F.CONNECT_ACK]) + a._nonce.to_bytes(2, "big")
+        elif bad == "ack cap":
+            body = F.ConnectAck(a._nonce, 7, 10).pack()
+        elif bad == "tsess connect bad callsign":
+            body = bytes([F.CONNECT]) + b"\xff" * (F.Connect.BYTES - 1)
+        elif bad == "tsess connect valid":
+            # version=0 + caller starting with G has byte 0 == 0x01 == F.CONNECT and valid base-40 calls to W1AW
+            body = F.Connect(0, "G4XYZ", "W1AW", 1, 2, 10).pack()
+            assert body[0] == F.CONNECT
+        elif bad == "tsess short connect":
+            body = bytes([F.CONNECT])
+        elif bad == "tsess unknown zero":
+            body = bytes([0])
+        else:
+            body = bytes([6, 1, 2, 3])
+        rx = _frame(body, 1)
+        measured = []
+        a.policy.measured = {"snr_est": 0.0}
+        rx.measure_data = lambda m: measured.append(m) or m
+        a.on_rx(rx, 1.0)
+        assert a.state == S.CONNECTING and a.station is None and a.poll(1.0) is None
+        assert measured == []
+
+
+@pytest.mark.parametrize("caller", ["", "K2 XYZ"])
+def test_a_connect_without_a_usable_caller_is_dropped(caller):
+    """A CONNECT whose caller is empty or has a space in it is malformed: the
+    host's CONNECTED line can't carry it (an empty one raised out of the
+    host, after the session stage's own handler)."""
+    from data2g.arq import policy as G
+
+    a = S.Session(caller, G.GearShifter(), rng=random.Random(1))
+    b = S.Session("K2XYZ", G.GearShifter(), rng=random.Random(2))
+    b.listen()
+    a.connect("K2XYZ", 2, 0.0)
+    b.on_rx(_rx(a.poll(0.0)), 1.0)
+    assert b.state == S.LISTEN and b.events == [] and b.poll(1.0) is None
 
 
 @pytest.mark.hf_only("ROBUST_CONNECT is CPM on HF only (FM's is n10-qpsk-r1/5, whose payload holds a full Connect)")

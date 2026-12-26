@@ -1,0 +1,115 @@
+% Chapter 7: Unconnected Frames, CW ID, and Broadcast Protocol
+\chapter{Unconnected Frames, CW ID, and Broadcast Protocol}
+\label{ch:bcast}
+
+Outside of an active ARQ session (or interspersed with one in the case of station identification), Data2G~1.0 supports three unconnected transmission mechanisms: single-burst \code{CQ} and digital \code{ID} frames, Morse Code (\emph{CW}) station identification, and multi-group FEC \textbf{Broadcast} framing over KISS.
+
+\section{Digital \code{CQ} and \code{ID} Bursts}
+\label{sec:cq-id}
+
+Digital \code{CQ} and \code{ID} transmissions are control-only ARQ-format bursts encoded with session key $\code{key} = 0$ and direction $d = 0$ (\code{ctl\_mask(0, i, 0)}, giving $\code{crc\_mask} = \hex{00000000}$), transmitted in the station's primary connect mode for bandwidth cap $c$ (\code{n10-qpsk-r1/3} for cap~\code{0}; \code{qpsk-r1/5} for caps~\code{1} and~\code{2}, or \code{fsk16r25-r1/2} if the station is restricted to constant-envelope transmission). Both carry the 4-byte \code{Core} word \hex{40000001} ($\code{Core.ftype} = \code{SESSION} = 1$, $\code{Core.n\_ctl} = 1$ since every connect mode has $P_{\text{ctl}} \ge 20\text{ B}$, and \code{Core}'s default $\code{size\_hint} = 1$, with all other fields $0$; receivers inspect only $\code{ftype} == \code{SESSION}$ and $\code{n\_ctl}$), followed by a single TLV:
+\begin{itemize}
+  \item \textbf{\code{CQ} Frame (\code{T\_CQ = 13}, length $9\text{ B}$):}
+  \begin{equation*}
+    \bigl[\,\code{type=13}\ (1\text{ B})\;\big|\;\code{len=9}\ (1\text{ B})\;\big|\;\code{pack\_call(caller)}\ (8\text{ B})\;\big|\;\code{cap}\ (1\text{ B},\ \in \{0,1,2\})\,\bigr].
+  \end{equation*}
+  Receivers \MUST{} reject a \code{T\_CQ} TLV with length $< 9$ or $\code{cap} > 2$.
+  \item \textbf{Digital Station \code{ID} Frame (\code{T\_ID = 16}, length $10\text{ B}$):}
+  \begin{equation*}
+    \bigl[\,\code{type=16}\ (1\text{ B})\;\big|\;\code{len=10}\ (1\text{ B})\;\big|\;\code{pack\_call(call)}\ (8\text{ B})\;\big|\;\code{session\_key}\ (2\text{ B big-endian})\,\bigr].
+  \end{equation*}
+  Transmitted periodically during a session (default every $10\text{ minutes}$ when digital ID is selected) and once upon session close, allowing regulatory identification and enabling third-party passive monitors that missed the initial \code{CONNECT} to associate \code{session\_key} with the participating callsigns.
+\end{itemize}
+
+\section{CW (Morse) Station Identification}
+\label{sec:cwid}
+
+Stations configured for Morse Code identification transmit a constant-envelope $1500.0\text{ Hz}$ audio tone (lying inside every Data2G band and CPM grid, including the $200\text{ Hz}$ \code{n4} band at $1450\text{--}1600\text{ Hz}$):
+\begin{enumerate}
+  \item \textbf{Text Formatting:} Strip any \code{-SSID} suffix from the station's callsign, uppercase, and prepend \code{"DE "} (e.g., \code{"W1AW-7"} $\mapsto$ \code{"DE W1AW"}).
+  \item \textbf{ITU Morse Timing:} Using standard PARIS timing at speed $W \in [15, 40]\text{ WPM}$ (default $W = 20\text{ WPM}$), one dot unit is $N_{\text{dot}} = \operatorname{round}\!\bigl(F_s \cdot 1.2 / W\bigr)$ samples ($480\text{ samples} = 60\text{ ms}$ at $20\text{ WPM}$). A dot is $1$ unit key-down, a dash is $3$ units key-down, intra-character element spacing is $1$ unit key-up, inter-character spacing is $3$ units key-up, and inter-word spacing (between \code{DE} and the callsign) is $7$ units key-up. Standard Morse definitions apply for \code{A--Z}, \code{0--9}, and \code{/} (\code{-..-.}); any other character is omitted.
+  \item \textbf{Raised-Cosine Keying Envelope:} Expand the run-length key sequence to rectangular samples $k[n] \in \{0.0, 1.0\}$, append $N_{\text{ramp}} = 40\text{ samples}$ ($5\text{ ms}$) of trailing zeros, and convolve with the normalized half-sine kernel $w[m] = \sin\!\bigl(\pi(m + 0.5)/40\bigr) \big/ \sum_{j=0}^{39}\sin\!\bigl(\pi(j + 0.5)/40\bigr)$ ($m = 0 \dots 39$), keeping the first $\operatorname{len}(k)$ samples $e[n]$ so each key transition follows a smooth $5\text{ ms}$ raised-cosine edge ($\sim 200\text{ Hz}$ bandwidth at $-40\text{ dB}$):
+  \begin{equation}
+    x_{\text{cw}}[n] = e[n]\,\sin\!\left(\frac{2\pi \cdot 1500.0 \cdot n}{F_s}\right).
+  \end{equation}
+\end{enumerate}
+
+\begin{infonote}{Polite Hold for Peer CW IDs During ARQ Sessions}
+In an active ARQ session, a station may append or prepend its periodic CW ID on the same PTT transmission as its burst. Data2G's receiver includes a narrowband $1500\text{ Hz}$ on/off keying detector (\code{cwid.CwSense}); while a peer's CW ID is detected on air, the waiting station extends its reply deadline (caller) or quiet wake timer (callee) by $\code{REPLY\_START\_S} = 2.5\text{ s}$ so it never keys over the peer's identification or subsequent burst.
+\end{infonote}
+
+\section{Broadcast Protocol (\code{kisslink})}
+\label{sec:broadcast}
+
+Data2G's Broadcast protocol transports unacknowledged, variable-length Layer-2 frames (such as AX.25 UI/APRS, connected AX.25, or custom application datagrams) addressed to named \textbf{broadcast groups} (up to 10 characters of \code{CALL\_ALPHABET}, e.g., \code{"APRS"}, \code{"CHAT"}, or default KISS Port~0's \code{"KISS 0"}) or to an individual destination callsign.
+
+\subsection{Self-Verifying Group Masks}
+Every codeword in a Broadcast burst uses the nonzero 16-bit \code{group\_key} $K_g = \code{group\_key}(\text{group})$ (Table~\ref{tab:hashes}; $K_g = \hex{701A}$ for \code{"KISS 0"}):
+\begin{itemize}
+  \item \textbf{Control codeword $i \in \{0, \dots, n_{\text{ctl}}-1\}$:} masked with $\code{ctl\_mask}(0, i, K_g)$ (slot $i$ when $\code{dup}=0$; slots $2i$ at RV~0 and $2i+1$ at RV~1 when $\code{dup}=1$).
+  \item \textbf{Data codeword at burst slot $s \ge S_{\text{data}}$:} masked with $\code{data\_start\_mask}(s, S_{\text{data}}, K_g)$, where $S_{\text{data}} = (1 + \mathbb{I}_{\text{dup}})\,n_{\text{ctl}}$ is the burst's first data slot index.
+\end{itemize}
+Because PN9 scrambling is unkeyed, a receiver decodes slot~$0$ \emph{once} with its CRC mask left open, parses the unverified bytes to read the group name from \code{T\_GROUP} or \code{T\_GROUP\_FROM} (defaulting to \code{"KISS 0"} if neither TLV is present), computes $K_g$, and verifies slot~$0$'s CRC against $\code{ctl\_mask}(0, 0, K_g)$ (trying each list path on Polar CPM controls, and combining slots~$0$ and~$1$ as RV~0 + RV~1 if slot~$0$ alone failed and the combined decode has the \code{dup} bit set). Subscribing to 16 groups simultaneously therefore requires only one FEC decode of slot~$0$.
+
+\subsection{Broadcast Control Header and TLVs}
+Byte~$0$ of the Broadcast control stream (replacing ARQ's 4-byte \code{Core}) is the 1-byte Broadcast Header (Figure~\ref{fig:bcast-hdr}):
+\begin{equation}
+  B_0 = (\code{version} \ll 4) \;\mid\; (\code{dup} \ll 3) \;\mid\; (\code{reserved} \ll 2) \;\mid\; (n_{\text{ctl}} - 1),
+\end{equation}
+where $\code{version} = 3$ in Data2G~1.0, $\code{dup} \in \{0, 1\}$ indicates that every control codeword is transmitted twice (RV~0 then RV~1, doubling the control span to $2 n_{\text{ctl}}$ slots), $\code{reserved}$ \MUST{} be set to \code{0} by senders and ignored by receivers, and $n_{\text{ctl}} \in \{1, 2, 3, 4\}$ ($n_{\text{ctl}} = 1$ on CPM).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    font=\footnotesize,
+    bitbox/.style={draw=navy!80, thick, minimum height=0.72cm, fill=navy!4, align=center}
+]
+  \node[bitbox, minimum width=3.2cm] (ver) at (1.6, 0) {\code{version = 3}\\(bits 7..4)};
+  \node[bitbox, minimum width=1.6cm] (dup) at (4.0, 0) {\code{dup}\\(bit 3)};
+  \node[bitbox, minimum width=1.6cm] (rsv) at (5.6, 0) {\code{rsv = 0}\\(bit 2)};
+  \node[bitbox, minimum width=2.4cm] (nct) at (7.6, 0) {$n_{\text{ctl}} - 1$\\(bits 1..0)};
+\end{tikzpicture}
+\caption{1-Byte Broadcast Control Header (Byte~0 of Broadcast Control Stream).}
+\label{fig:bcast-hdr}
+\end{figure}
+
+Immediately following byte~$0$ are TLVs obeying Section~\ref{sec:tlv-rules}, drawn from Table~\ref{tab:bcast-tlvs} and zero-padded to $n_{\text{ctl}} \cdot P_{\text{ctl}}$ bytes.
+
+\begin{table}[htbp]
+\centering
+\caption{Normative Broadcast Control TLV Types}
+\label{tab:bcast-tlvs}
+\small
+\begin{tabularx}{\textwidth}{@{}rlrX@{}}
+\toprule
+\textbf{Type} & \textbf{Name} & \textbf{Length} & \textbf{Value Layout and Semantics} \\
+\midrule
+\code{0} & \code{T\_PAD} & --- & Zero-padding terminator (remaining bytes \hex{00}). \\
+\code{1} & \code{T\_GROUP} & $8\text{ B}$ & \code{pack\_call(group)} (\S\ref{sec:pack-call-6}). Omitted on default group \code{"KISS 0"} when no sender callsign is attached. \\
+\code{2} & \code{T\_GROUP\_FROM} & $15\text{ B}$ & \code{pack\_pair(group, sender\_call)} (\S\ref{sec:pack-pair}), used in place of \code{T\_GROUP} when sender identification is enabled. \\
+\code{3} & \code{T\_REPORTS} & $2 + 3m\text{ B}$ & Opportunistic rate-shifting reports ($0 \le m \le 84$): 2-byte big-endian \code{station\_hash(sender)} followed by $m$ 3-byte entries \code{[peer\_hash (2 B BE) | ((rec\_code {<}{<} 2) | size\_hint) (1 B)]}, where \code{rec\_code} $\in 0..52$ is from Table~\ref{tab:hf-recommend} and \code{size\_hint} $\in 0..3$ ($m = 0$ when no recently measured peers exist yet). \\
+\code{128} & \code{T\_FRAMES} & $1\dots 255\text{ B}$ & \emph{Critical TLV (OFDM TX only; RX accepts on any mode):} Burst's trailing frame(s) carried inline inside spare control bytes when doing so eliminates a data codeword. Contains $\ge 1$ COBS+tag segments separated by single \hex{00} bytes, with \emph{no} leading or trailing \hex{00}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Broadcast Data Framing: COBS, Command Tags, and Codeword Boundary Guards}
+\label{sec:bcast-cobs}
+All non-inline frames in a Broadcast burst belong to the same group and are packed into data codewords of $P$ bytes each (\code{pack\_frames}) so that a mid-burst codeword CRC failure loses \emph{only} the frame(s) overlapping that codeword:
+\begin{enumerate}
+  \item \textbf{COBS Encoding (\code{cobs}):} Every raw frame $\mathbf{f}$ (length $\ge 1$) is encoded with Consistent Overhead Byte Stuffing to eliminate all \hex{00} bytes: each maximal run of $0 \le r \le 254$ non-zero bytes is preceded by code byte $(r + 1) \in \{\hex{01}, \dots, \hex{FF}\}$. A code byte $c < \hex{FF}$ implies a \hex{00} byte immediately after its $c - 1$ payload bytes (unless at the end of the segment), whereas a full block $c = \hex{FF}$ ($254$ non-zero bytes) implies \emph{no} trailing zero.
+  \item \textbf{Optional KISS Command-Nibble Tag:} Standard KISS data frames have command nibble $\text{cmd} = 0$ and add \textbf{$0\text{ bytes}$} after $\operatorname{COBS}(\mathbf{f})$. If $\text{cmd} \in \{1, \dots, 15\}$, a single tag byte $(\hex{F0} \mid \text{cmd}) \in \{\hex{F1}, \dots, \hex{FF}\}$ is appended immediately after $\operatorname{COBS}(\mathbf{f})$. Because walking chunk lengths of any valid COBS block lands at exact offset $i = L$, never at $i = L - 1$ with trailing byte $\ge \hex{F1}$, a trailing byte $\hex{F1}\dots\hex{FF}$ encountered at $i = L - 1$ after $\ge 1$ valid COBS chunk unambiguously identifies $\text{cmd} = \text{byte} \mathbin{\&} \hex{0F}$.
+  \item \textbf{Terminating \hex{00} and Codeword-Start Guard \hex{00}:} Every frame segment ends with a \hex{00} delimiter byte. Furthermore, if a frame would otherwise begin at byte offset $0$ of any data codeword ($\text{offset} \bmod P == 0$, \emph{including} byte~$0$ of the very first data codeword!), an extra leading \hex{00} byte is inserted before it. This ensures the \hex{00} delimiter marking the start of a codeword-aligned frame resides inside that codeword itself rather than at byte $P-1$ of the preceding codeword (so losing the preceding codeword does not corrupt the aligned frame). Empty segments between adjacent \hex{00} bytes are skipped as padding, and the final data codeword is right-padded with \hex{00} to $P$ bytes.
+\end{enumerate}
+\emph{Test vector:} Packing frames \code{b"HELLO\textbackslash x00WORLD"} ($\text{cmd}=0$) and \code{b"CMD2"} ($\text{cmd}=2$) into $P = 16\text{-byte}$ codewords produces:
+\begin{quote}\ttfamily\small
+CW 0: 00 06 48 45 4c 4c 4f 06 57 4f 52 4c 44 00 05 43\\
+CW 1: 4d 44 32 f2 00 00 00 00 00 00 00 00 00 00 00 00
+\end{quote}
+
+\subsection{Recovering Data When Control Is Lost}
+If slot~$0$ (and the slot~$0+1$ pair) fails to converge on OFDM (or fails CRC on CPM), the receiver probes slots $s \in \{1, \dots, \min(8, n_{\text{cw}}-1)\}$ once per slot and checks the CRC against $\code{data\_start\_mask}(s, S_{\text{data}}, K_g)$ across open ports' group keys $K_g$ and candidate starts $S_{\text{data}} \in \{1, 2, 3, 4, 6, 8\}$ (on CPM, $S_{\text{data}} = 1 + \mathbb{I}_{\text{dup}}$ is already fixed by the header). To prevent CRC-16 false accepts from delivering foreign bursts, a single passing data slot suffices \emph{only} when $S_{\text{data}} = 1$ at $s = 1$, when $n_{\text{cw}} - S_{\text{data}} = 1$, or on CPM; in all other cases, at least two data slots \MUST{} pass under the same $(K_g, S_{\text{data}})$, and probing stops immediately if any slot converges to an LDPC codeword belonging to neither an open port's data nor its remaining control codewords $1\dots 3$. If two open ports collide on the same 16-bit $K_g$ during control-lost recovery, the burst \MUST{} be dropped rather than misdelivered.
+
+\subsection{Frozen Broadcast Envelope Invariant and \code{NEWER} Bursts}
+\label{sec:bcast-newer}
+Every future Data2G~1.x Broadcast revision preserves four invariants on codeword~$0$: (1) byte~$0$'s layout \code{[version:4 | dup:1 | rsv:1 | n\_ctl-1:2]}, (2) TLV framing \code{[type][len][value]} terminated by \hex{00} padding, (3) group addressing via \code{T\_GROUP (1)} or \code{T\_GROUP\_FROM (2)} in codeword~$0$ (absent $=$ \code{"KISS 0"}), and (4) codeword~$0$'s CRC mask $\code{ctl\_mask}(0, 0, K_g)$ (plus RV~1 in slot~$1$ when $\code{dup}=1$). When a 1.0 receiver decodes a valid-CRC codeword~$0$ under $K_g$ with $\code{version} > 3$ or an unknown critical TLV ($\code{type} \ge 128$, $\code{type} \neq 128$), it identifies the burst as belonging to that group, suppresses control-lost data probing, delivers no frames, and reports \code{NEWER} to subscribed ports.
