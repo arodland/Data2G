@@ -4,8 +4,11 @@
 // host.py is tests/test_native_host.py's.
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
 #include <random>
+#include <stdexcept>
 
 #include "check.hpp"
 #include "arq/modes.hpp"
@@ -204,6 +207,101 @@ void cwid_command() {
     check::is_true(e.cw_id == "add" && e.cw_wpm == 25.0, "set");
 }
 
+struct FaultyPolicy : arq::GearPolicy {
+    std::shared_ptr<std::atomic<bool>> fail;
+    explicit FaultyPolicy(std::shared_ptr<std::atomic<bool>> f) : fail(std::move(f)) {}
+    std::optional<std::pair<std::string, double>> expected_reply() const override {
+        if (fail->exchange(false)) throw std::runtime_error("boom");
+        return arq::GearPolicy::expected_reply();
+    }
+};
+
+void process_safe_drop(bool worker) {
+    check::current_step = worker ? "process_safe (worker)" : "process_safe (sync)";
+    const std::vector<double> silence(BLOCK, 0.0);
+    auto make = [&](std::uint64_t seed, std::shared_ptr<std::atomic<bool>>& arm) {
+        arm = std::make_shared<std::atomic<bool>>(false);
+        arq::EngineConfig cfg = seeded(seed);
+        cfg.worker = worker;
+        arq::EngineHooks hooks;
+        hooks.policy = [arm] { return std::make_shared<FaultyPolicy>(arm); };
+        return std::make_unique<Engine>("W1AW", cfg, hooks);
+    };
+
+    // 1. Throw while LISTEN ON: stays in LISTEN, no DISCONNECTED, tx_abort reported once.
+    {
+        std::shared_ptr<std::atomic<bool>> arm;
+        auto e = make(41, arm);
+        host::Host h(*e);
+        if (worker) e->set_after_block([&](bool ptt) { h.after_step(ptt); });
+        auto drive = [&] {
+            auto o = e->step(silence);
+            if (!worker) h.after_step(o.ptt);
+            return o;
+        };
+        if (worker) {
+            std::atomic<bool> done{false};
+            e->post([&] {
+                h.command("LISTEN ON");
+                h.out_cmd.clear();
+                done = true;
+            });
+            while (!done) drive();
+        } else {
+            h.command("LISTEN ON");
+            h.out_cmd.clear();
+        }
+        *arm = true;
+        bool saw_abort = false;
+        for (int i = 0; i < 10 && !saw_abort; ++i) saw_abort = drive().tx_abort;
+        e->stop();
+        check::is_true(saw_abort, "tx_abort on drop");
+        check::is_true(e->session().state == arq::SessionState::LISTEN, "LISTEN preserved");
+        check::is_true(!has(h.out_cmd, "DISCONNECTED"), "no spurious DISCONNECTED while listening");
+    }
+
+    // 2. Throw while CONNECTED with LISTEN ON + DATA2G ON: emits DISCONNECTED ABORT and re-arms LISTEN.
+    if (!worker) {
+        std::shared_ptr<std::atomic<bool>> arm_b;
+        arq::EngineHooks hb;
+        arm_b = std::make_shared<std::atomic<bool>>(false);
+        hb.policy = [arm_b] { return std::make_shared<FaultyPolicy>(arm_b); };
+        Engine ea("NOCALL", seeded(51)), eb("NOCALL", seeded(52), hb);
+        host::Host a(ea), b(eb);
+        for (const char* line : {"MYCALL K2XYZ", "LISTEN ON", "DATA2G ON"}) b.command(line);
+        a.command("CONNECT W1AW K2XYZ");
+        a.out_cmd.clear();
+        b.out_cmd.clear();
+        std::mt19937 rng(7);
+        std::normal_distribution<double> noise(0.0, std::sqrt((config::FS / 2.0) / config::SNR_REF_BW_HZ / std::pow(10.0, 1.2)));
+        std::vector<double> ao(BLOCK), bo(BLOCK), x(BLOCK);
+        bool up = false;
+        for (int i = 0; i < 600 && !up; ++i) {
+            for (int j = 0; j < BLOCK; ++j) x[j] = LINK_G * bo[j] + noise(rng);
+            auto oa = ea.step(x);
+            a.after_step(oa.ptt);
+            ao = oa.audio;
+            for (int j = 0; j < BLOCK; ++j) x[j] = LINK_G * ao[j] + noise(rng);
+            auto ob = eb.step(x);
+            b.after_step(ob.ptt);
+            bo = ob.audio;
+            up = ea.session().state == arq::SessionState::CONNECTED && eb.session().state == arq::SessionState::CONNECTED;
+        }
+        check::is_true(up, "connected before drop");
+        for (int i = 0; i < 100 && eb.tx(); ++i) {
+            auto ob = eb.step(silence);
+            b.after_step(ob.ptt);
+        }
+        b.out_cmd.clear();
+        *arm_b = true;
+        auto ob = eb.step(silence);
+        b.after_step(ob.ptt);
+        check::is_true(ob.tx_abort && !ob.ptt, "tx_abort and PTT off");
+        check::is_true(has(b.out_cmd, "DISCONNECTED ABORT"), "client told DISCONNECTED ABORT");
+        check::is_true(eb.session().state == arq::SessionState::LISTEN, "callee re-armed LISTEN");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -215,5 +313,7 @@ int main() {
     operator_abort();
     txpower();
     cwid_command();
+    process_safe_drop(false);
+    process_safe_drop(true);
     return check::report("test_host");
 }

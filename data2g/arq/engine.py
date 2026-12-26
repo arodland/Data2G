@@ -430,6 +430,7 @@ class Engine:
             self._aborted = (old, self.now + S.LINK_LOST_S)
         self.tx = None
         self._tx_kiss = False  # a Hand or KISS burst cut short: the next burst's end is the session's
+        self._nod = self._inc_rx = self._span = None
         self.receiver.reset()
         self.cw.reset()
         self._new_session()
@@ -899,7 +900,30 @@ class Engine:
 
     def step(self, x: np.ndarray) -> tuple[np.ndarray, bool]:
         """One block heard (ignored while transmitting) -> the block to play
-        (a burst's peak at 1.0), PTT."""
+        (a burst's peak at 1.0), PTT. An unhandled exception drops the session
+        and plays silence (as native Engine::process_safe)."""
+        was = self.session.state
+        end_n = self.n + len(x)
+        try:
+            return self._process(x)
+        except AssertionError:
+            raise
+        except Exception as e:
+            log.error("session stage: %s: session dropped", e)
+            self.n = end_n
+            if was in (S.IDLE, S.LISTEN, S.CLOSED):
+                self.session.station = None
+            self.abort()
+            if self._pend is not None:
+                self._pend[1] = True
+            if was == S.LISTEN:
+                self.session.listen()
+            elif was in (S.CONNECTING, S.CONNECTED, S.DISCONNECTING):
+                self.session.state, self.session.close_reason = S.CLOSED, "ABORT"
+                self._events.append("DISCONNECTED ABORT")
+            return np.zeros(len(x)), False
+
+    def _process(self, x: np.ndarray) -> tuple[np.ndarray, bool]:
         k = len(x)
         t = self.now + k / FS  # the block's end: when anything in it is known
         self._arrived = time.monotonic()  # the block's end, on the clock DD's budget runs on

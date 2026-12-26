@@ -469,6 +469,9 @@ void Engine::abort() {
     tx_.reset();
     tx_kiss_ = false;  // a Hand or KISS burst cut short: the next burst's end is the session's
     transmitting_ = false;
+    nod_watch_.reset();
+    span_.reset();
+    heard_span_.reset();
     request_reset();
     new_session();
 }
@@ -891,7 +894,7 @@ Engine::Out Engine::step(std::span<const double> x) {
 // together hold in_'s bound plus a block or two.
 Engine::Out Engine::next_out(std::size_t k) {
     // catching up: silence the session stage made while it lagged is dropped
-    while (out_.size() > 1 && !out_.front().sound) out_.pop_front();
+    while (out_.size() > 1 && !out_.front().sound && !out_.front().out.tx_abort) out_.pop_front();
     if (out_.empty()) return silence(k);
     Out o = std::move(out_.front().out);
     out_.pop_front();
@@ -931,12 +934,28 @@ void Engine::work() {
 // A throw here would end the worker thread (std::terminate) or the station's engine loop with
 // the radio possibly keyed. Drop the session and the transmission instead, and keep listening.
 Engine::Done Engine::process_safe(Block& b) {
+    const SessionState was = session_->state;
+    const std::int64_t end_n = n_ + b.gap + static_cast<std::int64_t>(b.x.size());
     try {
         return process(b);
     } catch (const std::exception& e) {
         log_write(LOG, 40, format("session stage: %s: session dropped", e.what()));
+        n_ = end_n;
+        if (was == SessionState::IDLE || was == SessionState::LISTEN || was == SessionState::CLOSED)
+            session_->station.reset();
         abort();
-        return {silence(b.x.size()), false};
+        if (pend_) pend_->heard = true;
+        if (was == SessionState::LISTEN) {
+            session_->listen();
+        } else if (was == SessionState::CONNECTING || was == SessionState::CONNECTED ||
+                   was == SessionState::DISCONNECTING) {
+            session_->state = SessionState::CLOSED;
+            session_->close_reason = "ABORT";
+            events_.emplace_back("DISCONNECTED ABORT");
+        }
+        Done d{silence(b.x.size()), false};
+        d.out.tx_abort = abort_pending_.exchange(false);
+        return d;
     }
 }
 
