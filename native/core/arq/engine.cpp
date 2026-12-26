@@ -470,6 +470,7 @@ void Engine::abort() {
     tx_kiss_ = false;  // a Hand or KISS burst cut short: the next burst's end is the session's
     transmitting_ = false;
     nod_watch_.reset();
+    inc_.reset();  // header starts count from the reset: a later burst's could match
     span_.reset();
     heard_span_.reset();
     request_reset();

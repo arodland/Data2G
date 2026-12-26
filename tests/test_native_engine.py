@@ -8,8 +8,9 @@ import json
 import numpy as np
 import pytest
 
-from data2g import kisslink
+from data2g import config, kisslink
 from data2g.arq import engine as E
+from data2g.arq import phy as PHY
 from data2g.arq import session as S
 from test_engine import link
 from test_kiss import frame
@@ -189,3 +190,27 @@ def test_nods_between_cpp_and_python_engines(native, reference, cpp_calls, tmp_p
     assert bytes(got) == up
     sent, heard = b.session.station.stats["tx_nod"], a.session.station.stats["rx_nod"]
     assert sent >= 2 and heard >= sent - 1, (sent, heard)
+
+
+@pytest.mark.skipif(not config.SPREAD_WINDOW, reason="decoding while the burst arrives is FM's (config.SPREAD_WINDOW)")
+@pytest.mark.parametrize("cpp", [False, True], ids=["python", "cpp"])
+def test_abort_mid_burst_drops_its_half_decoded_codewords(native, reference, cpp):
+    """Header starts count from the receiver's reset, so a burst after abort() can start where the one it cut
+    short did: it must not go on with that one's decoder."""
+    engine, link_ = (native.engine.Engine, native.kisslink.KissLink) if cpp else (reference(E, "Engine"), kisslink.KissLink)
+    rx = engine("K2XYZ", seed=2, kiss=link_())
+    block, pad = E.FS // 10, np.zeros(E.FS // 2)
+    want = [bytes([65 + i]) * 200 for i in range(2)]
+    ys = []
+    for text in want:
+        tx = kisslink.KissLink()
+        tx.enqueue(frame("APRS", "W1AW", 0x03, text), 0)
+        ys.append(np.concatenate([pad, PHY.tx_audio(tx.next_burst()), pad, pad]))
+    rng = np.random.default_rng(0)
+    noise = rng.normal(0, 0.01, max(map(len, ys)))
+    for i in range(0, int(len(ys[0]) * 0.7) // block * block, block):
+        rx.step((ys[0] + noise[:len(ys[0])])[i:i + block])
+    rx.abort()
+    for i in range(0, len(ys[1]) // block * block, block):
+        rx.step((ys[1] + noise[:len(ys[1])])[i:i + block])
+    assert [f for _, f, _ in rx.take_kiss_rx()] == [frame("APRS", "W1AW", 0x03, want[1])]
