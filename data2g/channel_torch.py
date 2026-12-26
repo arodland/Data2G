@@ -258,11 +258,12 @@ class BurstChannel:
             # while data is demodulated differentiably at those shifts/steps/CFOs and unpacked in Dc order.
             y_np = y.detach().cpu().numpy().astype(np.float64)
             known = dict(start=LEADIN_SAMPLES, cfo=0.0, spec=self.spec, n_cw=self.n_f // self.spec.frames_per_cw)
-            cfos, shifts, steps_l, hs, vs = [], [], [], [], []
+            cfos, shifts, folds, steps_l, hs, vs = [], [], [], [], [], []
             for i in range(b):
                 r = modem.receive(y_np[i], known=known)
                 cfos.append(float(r["cfo"]))
                 shifts.append(int(r["shift"]))
+                folds.append(int(r["fold"]))
                 steps_l.append(np.asarray(r["steps"], dtype=np.int64))
                 hs.append(r["est"]["h"])
                 vs.append(modem._data_var(r, r["est"]))
@@ -270,7 +271,7 @@ class BurstChannel:
             cfo_t = torch.tensor(cfos, device=self.device, dtype=torch.float64)[:, None]
             het = self.het * torch.exp(-2j * torch.pi * (cfo_t * n[None, :]) / FS).to(self.cdtype)
             z = y.to(self.cdtype) * het
-            raw = self._demod(z, shifts, steps_l)[:, :-1].reshape(b, self.n_air, SYMS_PER_FRAME, self.nc)
+            raw = self._demod(z, shifts, steps_l, folds)[:, :-1].reshape(b, self.n_air, SYMS_PER_FRAME, self.nc)
             ph = torch.tensor(np.stack([equalizer.time_shift_phase(st[:-1], self.band.bb) for st in steps_l]),
                               dtype=self.cdtype, device=self.device)
             raw = (raw * ph[:, :, None, :]).reshape(b, self.n_air, -1)
@@ -291,10 +292,11 @@ class BurstChannel:
             seen = [equalizer.delay_support(h.astype(np.complex128), bb=bb) for h in hp0]
             support = [equalizer.delay_support(h.astype(np.complex128), bb=bb, n0=n) for h, n in
                        zip(hp0, self._preamble_noise(z)[0])]
-            shifts = [equalizer.window_shift(s) for s in seen]
+            shifts, folds = [equalizer.window_shift(s) for s in seen], [equalizer.window_fold(s, self.nc) for s in seen]
         else:
             shifts = [equalizer.window_shift(s) for s in support]
-        raw = self._demod(z, shifts)
+            folds = [equalizer.window_fold(s, self.nc) for s in support]
+        raw = self._demod(z, shifts, folds=folds)
         n0s, n0ks = self._preamble_noise(z)
         pilots = raw[:, ::SYMS_PER_FRAME] / torch.tensor(self.band.pilot, dtype=self.cdtype, device=self.device)
         frames = [f for f in range(self.n_air) if f != self.kc]
@@ -317,8 +319,9 @@ class BurstChannel:
         var = torch.tensor(np.stack(vs), dtype=self.dtype, device=self.device)
         return data, h, var
 
-    def _demod(self, z: torch.Tensor, shifts: list, steps: list | None = None) -> torch.Tensor:
-        """Every symbol of every burst, burst i's window `shifts[i]` later: (B, S, nc)."""
+    def _demod(self, z: torch.Tensor, shifts: list, steps: list | None = None, folds: list | None = None) -> torch.Tensor:
+        """Every symbol of every burst, burst i's window `shifts[i]` later, `folds[i]` prefix samples folded in
+        (ofdm.Band.demod_window): (B, S, nc)."""
         start = torch.tensor([self.frames0 + NCP - DEMOD_BACKOFF + s for s in shifts], device=self.device)
         sym_off = torch.arange(self.n_air * SYMS_PER_FRAME + 1, device=self.device)[None, :] * NSYM
         if steps is not None:
@@ -328,6 +331,12 @@ class BurstChannel:
             sym_off = sym_off + per_sym
         idx = start[:, None, None] + sym_off[:, :, None] + torch.arange(M, device=self.device)[None, None, :]
         win = torch.gather(z, 1, idx.reshape(len(shifts), -1)).reshape(idx.shape)  # (B, S, M)
+        for i, fold in enumerate(folds or ()):
+            if half := fold // 2:
+                at = idx[i, :, :1] + torch.arange(-half, half, device=self.device)  # the early copies
+                early, late = z[i][at], z[i][at + M]
+                mean = late + (early - late) * torch.tensor(ofdm.fold_weights(fold), dtype=self.dtype, device=self.device)
+                win[i] = torch.cat([mean[:, half:], win[i, :, half:M - half], mean[:, :half]], dim=1)
         return (2.0 / M) * torch.einsum("bsm,cm->bsc", win, self.demod)
 
     def _preamble_noise(self, z: torch.Tensor) -> tuple[list, list]:

@@ -93,6 +93,11 @@ int main() {
         if (hf) check::is_true(std::abs(sup.first - 3) <= 1 && std::abs(sup.second - 27) <= 1, "two-path support");
         check::equal(equalizer::window_shift({0, 33}), 0, "window_shift rounds half to even (0.5 -> 0)");
         check::equal(equalizer::window_shift({0, 35}), 2, "window_shift rounds half to even (1.5 -> 2)");
+        if (hf) {
+            check::equal(equalizer::window_fold({16, 16}, config::NC), 28, "window_fold: one path, the prefix less its guard");
+            check::equal(equalizer::window_fold({16, 16}, 10), 12, "window_fold: a narrow band's unresolved spread");
+        }
+        check::equal(equalizer::window_fold({0, 32}, config::NC), 0, "window_fold: paths fill the prefix");
         const auto est = equalizer::estimate(noisy, sup, w);
         check::is_true(std::abs(est.n0 - 0.01) < 0.003, "noise from the pilot residual");
         check::is_true(est.p_sig > 1.3 && est.p_sig < 1.7, "signal power 1 + 0.49");

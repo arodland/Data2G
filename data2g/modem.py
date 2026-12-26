@@ -22,7 +22,9 @@ Sections, in file order:
   preamble faded with find_copy (from the header copy), then hands
   receive() the head or the lock.
 - receive, frames: _demod_frames (sample-clock tracking from the pilots,
-  timing slips), receive() up to the channel estimate and raw symbols.
+  timing slips), receive() up to the channel estimate and raw symbols. The
+  prefix samples the measured delay support leaves free are averaged into
+  each symbol's window (equalizer.window_fold, HF): on AWGN 28 of the 32.
 - decode: data_channel, noise_var, soft_bits, burst_soft and slot_soft
   (arq/phy's, on its DD re-estimate too), snr_db, symbol_times,
   decode_received.
@@ -217,6 +219,7 @@ class Received(TypedDict):
     cfo: float  # Hz, the residual included
     p0: int  # the first frame's first sample
     shift: int  # samples the demod window was moved (equalizer.window_shift)
+    fold: int  # prefix samples folded into it (equalizer.window_fold)
     steps: np.ndarray  # (frames on air + 1,) the drift tracker's step total per frame
     slips: np.ndarray  # (frames on air + 1,) each frame's timing jump (_find_slip)
     phi_ref: float  # the preamble channel's phase step across carriers (_bin_phase_step)
@@ -859,10 +862,11 @@ def _find_slip(z: np.ndarray, p: int, n_left: int, prev: np.ndarray, b) -> int:
 def _demod_frames(
     z: np.ndarray, p: int, n_f: int, shift: int, phi_ref: float,
     steps_in: np.ndarray | None = None, band: str = "w", slips_in: np.ndarray | None = None,
-    pil: np.ndarray | None = None, close_at: int | None = None,
+    pil: np.ndarray | None = None, close_at: int | None = None, fold: int = 0,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Demodulate n_f frames and the closing pilot, window moved `shift`
-    samples later than nominal.
+    samples later than nominal, `fold` samples of spare prefix folded in
+    (Band.demod_window).
 
     Sample-clock drift is followed SSTVAE's way (pilot phase slope across
     carriers, slow EMA, +-2 sample steps), but each step's phase is then
@@ -904,7 +908,7 @@ def _demod_frames(
         if p + n_s * NSYM > len(z):
             raise SyncError("burst truncated")
         for s in range(n_s):
-            raw[f, s] = b.demod_window(z, p + s * NSYM + NCP, DEMOD_BACKOFF)
+            raw[f, s] = b.demod_window(z, p + s * NSYM + NCP, DEMOD_BACKOFF, fold)
         steps[f] = total
         if steps_in is not None:
             if f < n_f:
@@ -2050,24 +2054,26 @@ def receive(x: np.ndarray, bands=None, accept: Accept | None = None, head: int |
     support = equalizer.delay_support(hp, bb=ofdm.band(db).bb, n0=hd["n0_pre"])
     if sc:  # a handful of pilot symbols: the ungated support picks up noise
         seen = support
-    shift = equalizer.window_shift(seen)
-    raw, hp, steps, _ = _demod_frames(z, p0, n_air, shift, phi_ref, band=db, slips_in=slips, pil=pil, close_at=kc if scb else None)
+    shift, fold = equalizer.window_shift(seen), equalizer.window_fold(seen, BANDS[db].nc)
+    raw, hp, steps, _ = _demod_frames(z, p0, n_air, shift, phi_ref, band=db, slips_in=slips, pil=pil,
+                                      close_at=kc if scb else None, fold=fold)
     support = (support[0] - shift, support[1] - shift)
     seen = (seen[0] - shift, seen[1] - shift)
     if sc:
         # once more through the moved window: with a path outside the first one, a pilot symbol's profile
         # has lobes of its own (mpd, locked on the later path: one 32 samples before the earlier)
-        support = equalizer.delay_support(_sup_rows(_sc_full(z, hd, raw, hp, kc, shift, db)[0]), bb=ofdm.band(db).bb, n0=hd["n0_pre"])
-        more = equalizer.window_shift(support)
-        if more:
-            shift += more
-            raw, hp, steps, _ = _demod_frames(z, p0, n_air, shift, phi_ref, band=db, slips_in=slips, pil=pil, close_at=kc if scb else None)
+        support = equalizer.delay_support(_sup_rows(_sc_full(z, hd, raw, hp, kc, shift, db, fold)[0]), bb=ofdm.band(db).bb, n0=hd["n0_pre"])
+        more, spare = equalizer.window_shift(support), equalizer.window_fold(support, BANDS[db].nc)
+        if more or spare < fold:  # (a wider support than the first look's: its paths are in the fold)
+            shift, fold = shift + more, spare
+            raw, hp, steps, _ = _demod_frames(z, p0, n_air, shift, phi_ref, band=db, slips_in=slips, pil=pil,
+                                              close_at=kc if scb else None, fold=fold)
             support = (support[0] - more, support[1] - more)
         seen = support
-        raw, est, info = _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec)
+        raw, est, info = _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec, fold)
         return dict(
             spec=spec, n_cw=n_cw, raw=raw, est=est, acq=acq, band=db, hp=hp, kc=kc, sc=info, frames_in=n_in,
-            cfo=acq.freq_offset + cfo_res, p0=p0, shift=shift, steps=steps, slips=slips, phi_ref=phi_ref, support=support,
+            cfo=acq.freq_offset + cfo_res, p0=p0, shift=shift, fold=fold, steps=steps, slips=slips, phi_ref=phi_ref, support=support,
             seen_support=seen, preamble_start=hd["start"], score=hd["score"],
         )
     # the copy frame's pilot keeps the pilot grid regular for the channel
@@ -2081,7 +2087,7 @@ def receive(x: np.ndarray, bands=None, accept: Accept | None = None, head: int |
             est["n0_k"] = np.delete(est["n0_k"], kc, axis=0)
     return dict(
         spec=spec, n_cw=n_cw, raw=raw, est=est, acq=acq, band=db, hp=hp, kc=kc, frames_in=n_in,
-        cfo=acq.freq_offset + cfo_res, p0=p0, shift=shift, steps=steps, slips=slips, phi_ref=phi_ref, support=support, seen_support=seen,
+        cfo=acq.freq_offset + cfo_res, p0=p0, shift=shift, fold=fold, steps=steps, slips=slips, phi_ref=phi_ref, support=support, seen_support=seen,
         preamble_start=hd["start"], score=hd["score"],
     )
 
@@ -2140,7 +2146,8 @@ def _sc_residual_cfo(raw0: np.ndarray, hp: np.ndarray, kc: int | None, n_air: in
     return (float(np.angle(d) / (2 * np.pi * dt)) if np.abs(d) > 0 else 0.0), dt
 
 
-def _sc_full(z: np.ndarray, hd: HeaderRead, raw: np.ndarray, hp: np.ndarray, kc: int | None, shift: int, db: str) -> tuple:
+def _sc_full(z: np.ndarray, hd: HeaderRead, raw: np.ndarray, hp: np.ndarray, kc: int | None, shift: int, db: str,
+             fold: int = 0) -> tuple:
     """A scattered-pilot burst's whole pilot symbols, through the data's
     window: (LS (P, nc), their seconds from the first frame's start): the
     preamble's last REF_REPEATS repeats' mean, the header's closing pilot, the
@@ -2151,9 +2158,9 @@ def _sc_full(z: np.ndarray, hd: HeaderRead, raw: np.ndarray, hp: np.ndarray, kc:
     u = hd["start"] + PREAMBLE_CP + np.arange(R - ref, R) * M
     # (frames on a narrower band than their header's: n4 on n10's: its carriers of the sync band's symbols)
     col = BANDS[db].k0 - b.spec.k0 + np.arange(BANDS[db].nc)
-    rows = [(np.mean([b.demod_window(z, int(a) + shift, DEMOD_BACKOFF) for a in u], axis=0) / b.pilot)[col]]
+    rows = [(np.mean([b.demod_window(z, int(a) + shift, DEMOD_BACKOFF, fold) for a in u], axis=0) / b.pilot)[col]]
     t = [(u.mean() - NCP - p0) / FS]  # as symbol starts, like the frames'
-    rows.append((b.demod_window(z, p0 - NSYM + NCP + shift, DEMOD_BACKOFF) / b.pilot)[col])
+    rows.append((b.demod_window(z, p0 - NSYM + NCP + shift, DEMOD_BACKOFF, fold) / b.pilot)[col])
     t.append(-NSYM / FS)
     if kc is not None:
         rows += [hp[kc], raw[kc, SYMS_PER_FRAME - 1] / copy_close(b)]  # (a copy frame: data band = sync band)
@@ -2225,7 +2232,7 @@ def _sc_padded(ls: np.ndarray, norm: np.ndarray, nc: int, bb: np.ndarray, suppor
     return pad if n and gained > equalizer.PADDED_GAIN * max(n * n0, left) else equalizer.SUPPORT_SLACK
 
 
-def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
+def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec, fold=0) -> tuple:
     """receive()'s raw and estimate from scattered pilots, in the shapes the
     pilot-row frames give ((n_f, 6, nc) with a row of the frame's pilots first
     and its 5 nc data cells in sending order after; h and mse (n_f, 5, nc)),
@@ -2317,7 +2324,7 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec) -> tuple:
         spread = float(np.clip(SC_WIDEN * np.sqrt(-2 * np.log(min(rho, 0.99999))) / (np.pi * rho_dt), 0.05, SC_FAST_HZ))
     else:
         spread = None
-    full, t_full = _sc_full(z, hd, raw, hp, kc, shift, db)
+    full, t_full = _sc_full(z, hd, raw, hp, kc, shift, db, fold)
     # observations: (symbol from the first frame's start, carrier, kind 0 scattered | 1 whole | 2 the preamble's mean)
     sc_syms = np.empty((n_f, nc), dtype=float)
     sc_ks = np.empty((n_f, nc), dtype=int)

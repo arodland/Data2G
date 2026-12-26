@@ -207,6 +207,12 @@ int window_shift(Support s) {
     return static_cast<int>(std::nearbyint((s.first + s.second - NCP) / 2.0));
 }
 
+int window_fold(Support s, int nc) {
+    if (config::PROFILE != "hf") return 0;
+    const int spare = NCP - (s.second - s.first) - FOLD_GUARD - (nc < config::NC ? FOLD_NARROW : 0);
+    return std::max(0, spare / 2 * 2);
+}
+
 namespace {
 
 std::shared_ptr<const Basis> support_basis_0(std::span<const double> bb, int width) {

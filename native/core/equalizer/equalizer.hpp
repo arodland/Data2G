@@ -41,6 +41,7 @@ inline constexpr double HOT_PREAMBLE_NOISE = 4.0;  // equalizer.HOT_PREAMBLE_NOI
 inline constexpr double HOT_INNOV = 8.0;  // equalizer.HOT_INNOV
 inline constexpr int HOT_INNOV_MIN_PILOTS = 5;  // equalizer.HOT_INNOV_MIN_PILOTS
 inline constexpr double SUPPORT_NOISE_Z = 3.09;  // delay_support's noise gate, sigmas; 0: off
+inline constexpr int FOLD_GUARD = 4, FOLD_NARROW = 16;  // window_fold's
 inline constexpr int SUPPORT_SLACK = 4;  // _support_basis's
 inline constexpr int PADDED_SLACK = 20;  // support_slack's padded order
 inline constexpr double PADDED_GAIN = 2.0;
@@ -61,6 +62,8 @@ std::vector<double> delay_profile(const Mat<cd>& h_pilot, std::span<const double
 Support delay_support(const Mat<cd>& h_pilot, std::span<const double> bb, double floor_db = -15.0,
                       double n0 = INF);
 int window_shift(Support support);
+// Spare prefix samples to fold into that window (even), for a band of nc carriers.
+int window_fold(Support support, int nc);
 
 // _support_basis: an orthonormal basis U (nc x r) of the support's delays
 // across the carriers (the span of the SVD's leading r vectors; which basis

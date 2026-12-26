@@ -59,13 +59,22 @@ class Band:
         """(n_sym, nc) complex -> real waveform (n_sym * NSYM,)."""
         return np.real(self.mod @ symbols.T).T.reshape(-1)
 
-    def demod_window(self, z: np.ndarray, start: int, backoff: int = 0) -> np.ndarray:
+    def demod_window(self, z: np.ndarray, start: int, backoff: int = 0, fold: int = 0) -> np.ndarray:
         """Demodulate one useful window of baseband signal starting at
         `start` (nominal first useful sample), `backoff` earlier into the
         CP; the resulting phase slope is absorbed by pilot equalization.
-        Factor 2 undoes the real->analytic amplitude halving."""
+        Factor 2 undoes the real->analytic amplitude halving. `fold`
+        (even, equalizer.window_fold): the window grows by fold / 2 samples
+        each side, and each of those is averaged (fold_weights) with its
+        copy M away, which cuts noise and sidelobes and keeps the carriers
+        orthogonal; not where the longer window leaves `z`."""
         s = start - backoff
         win = z[s : s + M]
+        half = fold // 2
+        if half and s >= half and s + M + half <= len(z):
+            early, late = z[s - half : s + half], z[s - half + M : s + half + M]
+            mean = late + (early - late) * fold_weights(fold)
+            win = np.concatenate([mean[half:], z[s + half : s + M - half], mean[:half]])
         if len(win) < M:
             win = np.pad(win, (0, M - len(win)))
         return (2.0 / M) * (self.demod @ win)
@@ -115,6 +124,18 @@ _W = band("w")
 BASEBAND_FREQS = _W.bb
 modulate_symbols, demod_window = _W.modulate_symbols, _W.demod_window
 preamble_waveform, preamble_template = _W.preamble_waveform, _W.preamble_template
+
+
+@lru_cache(maxsize=None)
+def fold_weights(fold: int) -> np.ndarray:
+    """demod_window's weight for each early copy (its late one, M on, gets
+    1 - it): halfway between a flat average (least noise) and a raised
+    cosine (lowest sidelobes). Issue #580 (scripts/cp_window_study.py,
+    branch pulse-study): within 0.1 dB of the better one on QPSK, and on
+    dense modes on fading most of the raised cosine's lead over the flat."""
+    w = 0.5 - 0.25 * np.cos(np.pi * (np.arange(fold) + 0.5) / fold)
+    w.flags.writeable = False
+    return w
 
 
 def pilot_sequence() -> np.ndarray:

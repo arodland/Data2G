@@ -87,6 +87,8 @@ def test_pilot_path(native, py, band, n_p, kind, snr):
     assert ne.delay_support(h, bb=bb, n0=n0) == py.delay_support(h, bb=bb, n0=n0)
     shift = py.window_shift(sup)
     assert ne.window_shift(sup) == shift
+    for s in (sup, (0, 0), (-3, 14), (0, 29), (0, 60)):
+        assert ne.window_fold(s, len(bb)) == py.window_fold(s, len(bb))
     sup = (sup[0] - shift, sup[1] - shift)
     reps = pilots(bb.astype(float), 8, "awgn", seed=3, snr_db=snr)
     slacks = {py.SUPPORT_SLACK}

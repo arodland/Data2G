@@ -816,7 +816,7 @@ unsigned pilot_sym_mask(int f, int n_f, size_t nc, const Mat<int>* pil, std::opt
 Frames demod_frames(std::span<const cd> z, int64_t p, int n_f, int shift, double phi_ref,
                     std::span<const double> steps_in, std::string_view band, std::span<const std::int64_t> slips_in,
                     const Mat<int>* pil, std::optional<int> close_at, const Mat<int>* pil_k, bool pilots_only,
-                    bool need_copy_close) {
+                    bool need_copy_close, int fold) {
     const auto& b = waveform::band(band);
     const size_t nc = static_cast<size_t>(b.nc());
     phi_ref = phi_ref + 2 * PI * RS * shift / FS;  // the shift's own slope
@@ -882,7 +882,7 @@ Frames demod_frames(std::span<const cd> z, int64_t p, int n_f, int shift, double
             pilots_only ? pilot_sym_mask(f, n_f, nc, pil, close_at, need_copy_close) : ((1u << n_s) - 1u);
         for (int s = 0; s < n_s; ++s) {
             if (!((sym_mask >> s) & 1u)) continue;
-            const auto w = b.demod_window(z, p + s * NSYM + NCP, DEMOD_BACKOFF);
+            const auto w = b.demod_window(z, p + s * NSYM + NCP, DEMOD_BACKOFF, fold);
             std::copy(w.begin(), w.end(), raw[static_cast<size_t>(f * SYMS_PER_FRAME + s)]);
         }
         steps[static_cast<size_t>(f)] = total;
@@ -2642,9 +2642,9 @@ Received receive_from(HeaderRead hd, waveform::Acquisition acq, std::vector<cd> 
     const Mat<cd> hp0 = sc ? sup_rows(sc::full(z, hd, fr0.raw, fr0.hp, kc, 0, db).rows) : fr0.hp;
     auto support = equalizer::delay_support(hp0, bbd, -15.0, hd.n0_pre);
     auto seen = sc ? support : equalizer::delay_support(hp0, bbd);
-    int shift = equalizer::window_shift(seen);
+    int shift = equalizer::window_shift(seen), fold = equalizer::window_fold(seen, dbs.nc);
     Frames fr;
-    if (shift == 0) {
+    if (shift == 0 && fold == 0) {
         // Reuse pass 2's pilots, steps, and slips; demodulate only the skipped non-pilot symbols, with
         // demod_frames' phase for the tracker's steps (pass 2 applied it to its own symbols alone).
         const auto& db_band = waveform::band(db);
@@ -2664,20 +2664,22 @@ Received receive_from(HeaderRead hd, waveform::Acquisition acq, std::vector<cd> 
         }
         fr = std::move(fr0);
     } else {
-        fr = demod_frames(z, hd.p0, n_air, shift, phi_ref, {}, db, slips, pp, close_at, pk);
+        fr = demod_frames(z, hd.p0, n_air, shift, phi_ref, {}, db, slips, pp, close_at, pk, false, false, fold);
     }
     support = {support.first - shift, support.second - shift};
     seen = {seen.first - shift, seen.second - shift};
     const auto clip = clip_consts(spec);
     Received out;
     if (sc) {
-        support = equalizer::delay_support(sup_rows(sc::full(z, hd, fr.raw, fr.hp, kc, shift, db).rows), bbd, -15.0, hd.n0_pre);
-        if (const int more = equalizer::window_shift(support)) {
+        support = equalizer::delay_support(sup_rows(sc::full(z, hd, fr.raw, fr.hp, kc, shift, db, fold).rows), bbd, -15.0, hd.n0_pre);
+        const int more = equalizer::window_shift(support), spare = equalizer::window_fold(support, dbs.nc);
+        if (more || spare < fold) {  // (a wider support than the first look's: its paths are in the fold)
             shift += more;
-            fr = demod_frames(z, hd.p0, n_air, shift, phi_ref, {}, db, slips, pp, close_at, pk);
+            fold = spare;
+            fr = demod_frames(z, hd.p0, n_air, shift, phi_ref, {}, db, slips, pp, close_at, pk, false, false, fold);
             support = {support.first - more, support.second - more};
         }
-        auto e = sc::estimate(z, hd, fr.raw, fr.hp, kc, n_f, shift, support, spec);
+        auto e = sc::estimate(z, hd, fr.raw, fr.hp, kc, n_f, shift, support, spec, fold);
         out.raw = std::move(e.raw);
         out.est = std::move(e.est);
         out.sc = std::move(e.info);
@@ -2711,6 +2713,7 @@ Received receive_from(HeaderRead hd, waveform::Acquisition acq, std::vector<cd> 
     out.cfo = out.acq.freq_offset + cfo_res;
     out.p0 = hd.p0;
     out.shift = shift;
+    out.fold = fold;
     out.steps = std::move(fr.steps);
     out.slips = slips;
     out.phi_ref = phi_ref;

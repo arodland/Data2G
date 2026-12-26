@@ -28,7 +28,7 @@ from typing import TypedDict
 
 import numpy as np
 
-from .config import DEFAULT_SPREAD_HZ, FRAME_SAMPLES, FS, NCP, SYMS_PER_FRAME
+from .config import DEFAULT_SPREAD_HZ, FRAME_SAMPLES, FS, NC, NCP, PROFILE, SYMS_PER_FRAME
 from .waveform import ofdm
 
 FRAME_S = FRAME_SAMPLES / FS
@@ -173,6 +173,26 @@ def window_shift(support: tuple[int, int]) -> int:
     shift is clean, and the centre is still the least bad.
     """
     return int(round((support[0] + support[1] - NCP) / 2))
+
+
+# window_fold's: prefix samples kept clear of the paths (the drift tracker's
+# +-2 sample steps, the support's own error), and the delay a narrow band's
+# support can't resolve (PADDED_SLACK's 16 samples), which may hide that much
+# spread: without it n10-64l-r3/4 on mpp went from 5 failed codewords to 14
+# (of 128, #580).
+FOLD_GUARD = 4
+FOLD_NARROW = 16
+
+
+def window_fold(support: tuple[int, int], nc: int) -> int:
+    """Samples of the cyclic prefix that no path in `support` reaches, for
+    Band.demod_window to fold into the window `window_shift` centred (even;
+    0 where the paths fill the prefix). HF only: FM's prefix is 2 ms, and
+    the radios' filters ring into it. `nc`: the band's carriers."""
+    if PROFILE != "hf":
+        return 0
+    spare = NCP - (support[1] - support[0]) - FOLD_GUARD - (FOLD_NARROW if nc < NC else 0)
+    return max(0, spare // 2 * 2)
 
 
 # delay_support's noise gate: at a per-carrier SNR near 0 dB the profile's
