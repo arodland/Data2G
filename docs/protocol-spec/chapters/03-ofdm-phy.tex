@@ -1,0 +1,418 @@
+% Chapter 3: OFDM Physical Layer
+\chapter{OFDM Physical Layer}
+\label{ch:ofdm}
+
+\section{Carrier Grid and Symbol Timing}
+\label{sec:ofdm-grid}
+
+All Data2G~1.0 OFDM submodes share a single uniform frequency-division grid and symbol timing structure at $F_s = 8000\text{ Hz}$ (Table~\ref{tab:ofdm-timing}). Every carrier sits at an integer multiple of $R_s = 50\text{ Hz}$ indexed relative to \code{CARRIER0} $= 950\text{ Hz}$:
+\begin{equation}
+  f_k = \code{CARRIER0} + R_s\,(k_0 + k) = 950 + 50\,(k_0 + k)\text{ Hz}, \qquad k \in \{0, 1, \dots, n_c - 1\},
+  \label{eq:carrier-freq}
+\end{equation}
+where $k_0 \in \mathbb{Z}$ is the band's starting grid index and $n_c$ is the number of active carriers. Figure~\ref{fig:band-spectrum} illustrates all four OFDM bands alongside the CPM and Universal Front grids in the HF audio passband.
+
+\begin{table}[htbp]
+\centering
+\caption{Normative OFDM Symbol and Frame Timing Constants ($F_s = 8000\text{ Hz}$)}
+\label{tab:ofdm-timing}
+\begin{tabular}{@{}llrrl@{}}
+\toprule
+\textbf{Constant} & \textbf{Symbol} & \textbf{Samples} & \textbf{Duration} & \textbf{Description} \\
+\midrule
+Carrier spacing / baud & $R_s$ & --- & $50\text{ Hz}$ & Orthogonal useful-window reciprocal $F_s / M$ \\
+Useful symbol length & $M$ & $160$ & $20.0\text{ ms}$ & DFT orthogonality window \\
+Cyclic prefix & $N_{\text{CP}}$ & $32$ & $4.0\text{ ms}$ & Multipath guard interval \\
+Total OFDM symbol & $N_{\text{sym}}$ & $192$ & $24.0\text{ ms}$ & $M + N_{\text{CP}}$ \\
+Preamble cyclic prefix & \code{PREAMBLE\_CP} & $64$ & $8.0\text{ ms}$ & Double-length CP ($2 N_{\text{CP}}$) \\
+Preamble repeats & \code{PREAMBLE\_REPEATS} & $8 \times 160$ & $160.0\text{ ms}$ & Total preamble = $1344\text{ samples}$ ($168\text{ ms}$) \\
+Frame length & \code{SYMS\_PER\_FRAME} & $6 \times 192$ & $144.0\text{ ms}$ & $1152\text{ samples}$ ($5 n_c$ data cells + $n_c$ pilots) \\
+Lead-in / lead-out & \code{LEADIN}, \code{LEADOUT} & $160$ each & $20.0\text{ ms}$ each & Guard silence for 201-tap TX FIR filter tails \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.98\textwidth]{fig_band_spectrum.pdf}
+\caption{Data2G 1.0 HF audio passband frequency allocation showing the four OFDM bands, four CPM grids, Universal Front grids, and bandwidth caps.}
+\label{fig:band-spectrum}
+\end{figure}
+
+\subsection{Passband Symbol Synthesis}
+Given a vector of complex carrier amplitudes $\mathbf{X} = (X_0, X_1, \dots, X_{n_c - 1}) \in \mathbb{C}^{n_c}$ for one OFDM symbol, the real passband audio samples $x_{\text{sym}}[0 \dots N_{\text{sym}} - 1]$ are defined with zero-phase reference at the start of the useful window ($n = N_{\text{CP}}$):
+\begin{equation}
+  x_{\text{sym}}[n] = \operatorname{Re}\!\left\{\sum_{k=0}^{n_c - 1} X_k \exp\!\left(j \frac{2\pi\,\bigl(((n - N_{\text{CP}}) f_k) \bmod F_s\bigr)}{F_s}\right)\right\}, \qquad n \in \{0, 1, \dots, 191\}.
+  \label{eq:ofdm-modulate}
+\end{equation}
+Note that $(n - N_{\text{CP}}) \in \{-32, \dots, -1\}$ automatically synthesizes the $32$-sample cyclic prefix as the periodic continuation of the final $32$ samples of the $160$-sample useful window. Reducing $((n - N_{\text{CP}}) f_k) \bmod F_s$ in exact integer arithmetic prior to $\exp(\cdot)$ eliminates floating-point range-reduction drift across platforms.
+
+Correspondingly, given complex baseband samples $z[n] = x[n] e^{-j 2\pi f_c n / F_s}$ (with $f_k^{\text{bb}} = f_k - 1500\text{ Hz}$), demodulating one $M$-sample useful window starting at sample $s$ yields
+\begin{equation}
+  Y_k = \frac{2}{M} \sum_{m=0}^{M-1} z[s + m]\,\exp\!\left(-j \frac{2\pi f_k^{\text{bb}} m}{F_s}\right), \qquad k \in \{0, \dots, n_c - 1\},
+\end{equation}
+where the factor $2/M$ restores unit complex symbol scale from the real passband cosine projection. Because $(950 + 1500) \bmod 50 = 0$, the $M$-sample correlation places exact spectral zeros on every carrier's $-f_k - f_c$ heterodyne image without requiring a baseband low-pass filter.
+
+\section{OFDM Bands and Pilot Phase Sequences}
+\label{sec:ofdm-bands}
+
+Data2G~1.0 defines four HF OFDM bands (Table~\ref{tab:ofdm-bands}). Notably, the narrowest band \code{n4} ($200\text{ Hz}$, $4$ carriers) delegates its preamble, PHY header, and header submode index namespace to sync band \code{n10} (\code{sync\_band = "n10"}), because a $200\text{ Hz}$ span fades coherently as a single flat notch under multipath; syncing on \code{n10}'s $500\text{ Hz}$ preamble/header lowers \code{n4}'s fading acquisition floor by over $8\text{ dB}$ while keeping its data frames confined to $1450\text{--}1600\text{ Hz}$.
+
+\begin{table}[htbp]
+\centering
+\caption{HF OFDM Band Specifications}
+\label{tab:ofdm-bands}
+\footnotesize
+\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{@{}llrrrrrrl@{}}
+\toprule
+\textbf{Band} & \textbf{Sync} & $k_0$ & $n_c$ & \textbf{Carrier Range (Hz)} & \textbf{Nom.\ BW} & \code{hdr\_syms} & \textbf{Data cu/fr} & \textbf{TX Filter (Hz)} \\
+\midrule
+\code{w}   & \code{w}   & $0$   & $24$ & $950\text{--}2100$  & $1200\text{ Hz}$ & $4$  & $120$ & $850\text{--}2200$ \\
+\code{w48} & \code{w48} & $-12$ & $48$ & $350\text{--}2700$  & $2400\text{ Hz}$ & $4$  & $240$ & $275\text{--}2775$ \\
+\code{n10} & \code{n10} & $7$   & $10$ & $1300\text{--}1750$ & $500\text{ Hz}$  & $10$ & $50$  & $1225\text{--}1825$ \\
+\code{n4}  & \code{n10} & $10$  & $4$  & $1450\text{--}1600$ & $200\text{ Hz}$  & ($10$ on \code{n10}) & $20$ & $1225\text{--}1825$$^*$ \\
+\bottomrule
+\multicolumn{9}{@{}l@{}}{\footnotesize $^*$Post-clip TX filtering uses the sync band's filter so both the \code{n10} preamble/header and \code{n4} data frames pass unattenuated.}
+\end{tabular}
+\end{table}
+
+Each band has a fixed unit-magnitude pilot vector $\mathbf{P} = (P_0, \dots, P_{n_c - 1})$ selected to minimize time-domain envelope crest factor ($\le 0.99\text{ dB}$ PAPR on \code{w} and \code{w48}, $1.25\text{ dB}$ on \code{n10}, $1.83\text{ dB}$ on \code{n4}). Phases are defined as exact rational turns modulo $\code{PILOT\_PHASE\_DEN} = 1024$:
+\begin{equation}
+  P_k = \exp\!\left(j \frac{2\pi\,\nu_k}{1024}\right), \qquad k \in \{0, \dots, n_c - 1\},
+\end{equation}
+where the integer numerator sequences $\boldsymbol{\nu}$ for all four bands are:
+\begin{itemize}
+  \item \textbf{Band \code{w} ($24$ carriers):}
+  \begin{quote}\ttfamily\small
+  725, 497, 359, 322, 193, 849, 710, 345, 960, 628, 347, 570,\\
+  551, 678, 448, 713, 839, 90, 236, 545, 1020, 403, 985, 304
+  \end{quote}
+  \item \textbf{Band \code{w48} ($48$ carriers):}
+  \begin{quote}\ttfamily\small
+  1021, 910, 952, 927, 968, 883, 915, 730, 618, 666, 431, 53,\\
+  996, 1022, 815, 278, 77, 519, 263, 311, 918, 546, 399, 690,\\
+  927, 609, 100, 34, 390, 663, 873, 422, 1004, 904, 229, 366,\\
+  529, 880, 1012, 422, 611, 98, 709, 78, 423, 772, 293, 849
+  \end{quote}
+  \item \textbf{Band \code{n10} ($10$ carriers):}
+  \begin{quote}\ttfamily\small
+  480, 471, 862, 780, 503, 490, 593, 127, 601, 62
+  \end{quote}
+  \item \textbf{Band \code{n4} ($4$ carriers):}
+  \begin{quote}\ttfamily\small
+  518, 821, 829, 542
+  \end{quote}
+\end{itemize}
+
+\section{Preamble Waveform}
+\label{sec:ofdm-preamble}
+
+An OFDM burst's preamble is transmitted on the submode's \textbf{sync band} (\code{w}, \code{w48}, or \code{n10}). It consists of one continuous periodic pilot waveform of total length $\code{PREAMBLE\_CP} + 8 M = 64 + 1280 = 1344\text{ samples}$ ($168\text{ ms}$):
+\begin{equation}
+  x_{\text{pre}}[n] = \operatorname{Re}\!\left\{\sum_{k=0}^{n_{c,\text{sync}} - 1} P_k^{\text{sync}} \exp\!\left(j \frac{2\pi\,\bigl(((n - 64) f_k^{\text{sync}}) \bmod F_s\bigr)}{F_s}\right)\right\}, \qquad n \in \{0, 1, \dots, 1343\}.
+\end{equation}
+Because every carrier frequency $f_k^{\text{sync}}$ is a multiple of $50\text{ Hz}$, the summation is strictly periodic with period $M = 160\text{ samples}$, forming a $64$-sample ($8\text{ ms}$) cyclic prefix followed by $8$ identical $160$-sample pilot repeats with zero phase discontinuity at repeat boundaries.
+
+\section{OFDM PHY Header and Time-Diverse Header Copy}
+\label{sec:ofdm-header}
+
+\subsection{16-Bit Header Word and CRC-6}
+Immediately following the preamble, the sync band transmits a 16-bit PHY header word encoding a 10-bit payload $v \in \{0, \dots, 1023\}$ and a 6-bit CRC:
+\begin{equation}
+  W = (v \ll 6) \;\mid\; \operatorname{CRC6}(v) \in \{0, \dots, 65535\}.
+\end{equation}
+The 10-bit payload $v$ splits into the submode index and codeword count field according to the sync band's \code{CW\_BITS} width $b_{\text{cw}}$ ($b_{\text{cw}} = 6$ on \code{w} and \code{w48}; $b_{\text{cw}} = 5$ on \code{n10}, which shares its 32-index space across \code{n10} and \code{n4}):
+\begin{equation}
+  v = (\code{submode\_index} \ll b_{\text{cw}}) \;\mid\; (\code{n\_cw} - 1), \qquad
+  1 \le \code{n\_cw} \le 2^{b_{\text{cw}}}.
+\end{equation}
+Thus \code{w} and \code{w48} carry a 4-bit submode index ($0\dots 15$) and up to $64$ codewords ($1\dots 64$), while \code{n10} carries a 5-bit submode index ($0\dots 31$) and up to $32$ codewords ($1\dots 32$).
+
+\subsubsection{Dedicated \code{CONNECT} Pseudo-Submode Indices}
+\label{sec:ofdm-connect-header}
+To allow scanning receivers to raise \code{PENDING} notifications exclusively for incoming \code{CONNECT} bursts addressed to a local callsign, single-codeword \code{CONNECT} bursts transmitted in the standard OFDM connect submodes replace the submode's regular index with a dedicated pseudo-submode index and place a folded FNV-1a hash of the destination callsign (\code{connect\_hash(callee, b\_cw)}, Section~\ref{sec:hashes}) into the $(n_{\text{cw}} - 1)$ field:
+\begin{itemize}
+  \item On sync band \code{w}: pseudo-index \code{15} denotes a 1-codeword \code{CONNECT} burst modulated in \code{qpsk-r1/5} (regular index~\code{5}), with $v = (15 \ll 6) \mid \code{connect\_hash}(\text{callee}, 6)$.
+  \item On sync band \code{n10}: pseudo-index \code{31} denotes a 1-codeword \code{CONNECT} burst modulated in \code{n10-qpsk-r1/3} (regular index~\code{9}), with $v = (31 \ll 5) \mid \code{connect\_hash}(\text{callee}, 5)$.
+\end{itemize}
+Receivers decoding pseudo-index \code{15} on \code{w} or \code{31} on \code{n10} \MUST{} demodulate the burst body as a 1-codeword burst of \code{qpsk-r1/5} or \code{n10-qpsk-r1/3}, respectively.
+
+\subsubsection{CRC-6 Definition}
+$\operatorname{CRC6}(v)$ uses generator polynomial $g_{\text{CRC6}}(x) = x^6 + x + 1$ (\hex{03}) over the 10 bits of $v$ (MSB first, bit~9 down to bit~0), with the 6-bit register initialized to $(\code{PROTOCOL\_VERSION} \oplus \code{PROFILE\_TAG}) \mathbin{\&} \hex{3F} = 16$ (\hex{10}) on HF~1.0:
+\begin{verbatim}
+reg = 0x10
+for i in 9 down to 0:
+    fb  = ((reg >> 5) & 1) ^ ((v >> i) & 1)
+    reg = ((reg << 1) & 0x3F) ^ (0x03 if fb else 0)
+\end{verbatim}
+\emph{Test vector:} For $v = \hex{155}$ ($341$), $\operatorname{CRC6}(\hex{155}) = \hex{3A}$.
+
+\subsection{Linear Block Coding and Header Symbol Layout}
+Unpacking the 16-bit word $W$ MSB first into $\mathbf{m} = (m_0, \dots, m_{15}) \in \{0,1\}^{16}$ ($m_0 = (W \gg 15) \mathbin{\&} 1$), the sync band encodes $\mathbf{m}$ with its frozen $(16 \times N_{\text{hdr}})$ binary generator matrix $\mathbf{G}_{\text{hdr}}$ (\datafile{ofdm\_header\_codes.json}, minimum Hamming distance $d_{\min} = 70$ on \code{w}):
+\begin{equation}
+  \mathbf{c}_{\text{hdr}} = \mathbf{m}\,\mathbf{G}_{\text{hdr}} \bmod 2 \in \{0,1\}^{N_{\text{hdr}}}, \qquad N_{\text{hdr}} = 2 \cdot n_{c,\text{sync}} \cdot \code{header\_syms},
+\end{equation}
+yielding $192$ coded bits on \code{w} ($4$ data symbols $\times 24$ carriers), $384$ coded bits on \code{w48} ($4 \times 48$), and $200$ coded bits on \code{n10} ($10 \times 10$). Consecutive bit pairs $(c_{2i}, c_{2i+1})$ are modulated onto \code{gray-qam4} (Section~\ref{sec:constellations}) and reshaped row-major into $(\code{header\_syms}, n_{c,\text{sync}})$ complex QPSK symbols $\mathbf{H}_0, \dots, \mathbf{H}_{\code{header\_syms}-1}$.
+
+To track channel phase across multi-symbol headers and isolate the header from scattered-pilot or cross-band data frames, pilot rows $\mathbf{P}^{\text{sync}}$ are interleaved with the QPSK header rows according to \code{header\_layout}: a pilot row precedes every $5$ header rows after the first $5$ (which are fronted by the preamble), and every HF~1.0 sync band closes its header block with a dedicated pilot row:
+\begin{itemize}
+  \item \textbf{Sync bands \code{w} and \code{w48} ($5$ OFDM symbols = $960\text{ samples} = 120\text{ ms}$):}
+  \begin{equation*}
+    [\,\mathbf{H}_0,\ \mathbf{H}_1,\ \mathbf{H}_2,\ \mathbf{H}_3,\ \mathbf{P}^{\text{sync}}\,].
+  \end{equation*}
+  \item \textbf{Sync band \code{n10} ($12$ OFDM symbols = $2304\text{ samples} = 288\text{ ms}$):}
+  \begin{equation*}
+    [\,\mathbf{H}_0,\ \mathbf{H}_1,\ \mathbf{H}_2,\ \mathbf{H}_3,\ \mathbf{H}_4,\ \mathbf{P}^{\text{sync}},\ \mathbf{H}_5,\ \mathbf{H}_6,\ \mathbf{H}_7,\ \mathbf{H}_8,\ \mathbf{H}_9,\ \mathbf{P}^{\text{sync}}\,].
+  \end{equation*}
+\end{itemize}
+
+\subsection{Time-Diverse Header Copy Frame (\code{w} and \code{w48})}
+\label{sec:header-copy}
+On sync bands \code{w} and \code{w48} (\code{HEADER\_COPY\_BANDS}), every burst carries a \textbf{second copy} of its 4 QPSK header symbols inside a dedicated 6-symbol frame ($144\text{ ms}$) inserted at on-air frame index
+\begin{equation}
+  k_c = \min(\code{HEADER\_COPY\_AFTER},\ n_f) = \min(2,\ n_f), \qquad n_f = n_{\text{cw}} \cdot \code{frames\_per\_cw}.
+\end{equation}
+Thus a burst with $n_f \ge 2$ data frames places the header-copy frame immediately after its first two data frames (at on-air frame index $f_{\text{air}} = 2$), while a 1-frame burst (\code{ack-1f} with $n_{\text{cw}} = 1$) places it after its single data frame ($f_{\text{air}} = 1$). Sync band \code{n10} (covering \code{n10} and \code{n4}) carries \emph{no} second header copy ($k_c = \text{None}$).
+
+The 6 OFDM symbols of the header-copy frame on \code{w} or \code{w48} are
+\begin{equation}
+  \mathbf{F}_{\text{copy}} = \bigl[\,(\mathbf{P}^{\text{sync}})^*,\ \mathbf{H}_0,\ \mathbf{H}_1,\ \mathbf{H}_2,\ \mathbf{H}_3,\ (\mathbf{P}^{\text{sync}})^*\,\bigr],
+\end{equation}
+where $(\mathbf{P}^{\text{sync}})^*$ is the element-wise complex conjugate of the band's pilot vector. Using $\mathbf{P}^*$ rather than $\mathbf{P}$ at both ends of the copy frame preserves the $0.98\text{ dB}$ crest factor of $\mathbf{P}$ while decorrelating the copy frame from the opening preamble+header boundary ($\lvert\langle \mathbf{P}, \mathbf{P}^*\rangle\rvert / n_c \approx 1/\sqrt{n_c}$), preventing an early false-preamble trigger from locking onto the primary header as if it were a copy frame.
+
+\section{Scattered-Pilot Data Frames and Closing Pilot}
+\label{sec:scattered-pilots}
+
+Each codeword of an OFDM submode occupies \code{frames\_per\_cw} data frames, so an $n_{\text{cw}}$-codeword burst contains $n_f = n_{\text{cw}} \cdot \code{frames\_per\_cw}$ data frames on the submode's \textbf{data band} ($n_{\text{air}} = n_f + 1$ total frames on \code{w}/\code{w48}; $n_{\text{air}} = n_f$ on \code{n10}/\code{n4}). Every data frame consists of $6$ OFDM symbols $\times n_c$ carriers $= 6 n_c$ time--frequency cells, flattened in row-major (symbol-major) order $c = 6\text{-sym row } s \cdot n_c + k \in \{0, \dots, 6 n_c - 1\}$. Exactly $n_c$ cells ($1/6$ of the frame) carry known pilots $P_k$, and the remaining $5 n_c$ cells carry modulated data symbols in ascending flat-index order. Figure~\ref{fig:scattered-pilots} illustrates all three scattered-pilot geometries alongside their exact numeric definitions below.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.98\textwidth]{fig_scattered_pilots.pdf}
+\caption{HF OFDM 6-symbol scattered-pilot frame layouts: (a) rotating $K=3$ intra-frame combs on \code{w} and \code{w48} (showing data frames around the $f_{\text{air}}=2$ header-copy frame and closing pilot), (b) \code{n10} Gold-stride cells ($g=37$), and (c) \code{n4} Gold-stride cells ($g=17$).}
+\label{fig:scattered-pilots}
+\end{figure}
+
+\subsection{Wide-Band Rotating Comb Layout (\code{w} and \code{w48})}
+For wide bands ($n_c \in \{24, 48\}$), pilots are arranged in frame-staggered $K = 3$ frequency combs across even symbol rows $s \in \{0, 2, 4\}$. Let $f_{\text{air}} \in \{0, \dots, n_{\text{air}} - 1\} \setminus \{k_c\}$ be the data frame's \textbf{on-air frame index} (so for $n_f \ge 3$, the first three data frames sit at $f_{\text{air}} = 0, 1, 3$). Cell $(s, k)$ in on-air frame $f_{\text{air}}$ is a pilot cell if and only if
+\begin{equation}
+  s \in \{0, 2, 4\} \quad \text{and} \quad k \equiv f_{\text{air}} \pmod 3.
+  \label{eq:wide-comb}
+\end{equation}
+Each of the three pilot rows $s \in \{0, 2, 4\}$ thus contains $n_c / 3$ pilots ($3 \times (n_c / 3) = n_c$ pilots per frame), transmitting $P_k$ on carrier $k$, while rows $s \in \{1, 3, 5\}$ carry pure data. Notice that when $k_c = 2$, on-air frame~2 is occupied by the header-copy frame, so data frame $d = 2$ (at $f_{\text{air}} = 3$) takes comb $3 \bmod 3 = 0$.
+
+\subsection{Narrow-Band Gold-Stride Layout (\code{n10} and \code{n4})}
+For narrow bands ($n_c \in \{10, 4\}$), the pilot mask is identical in every data frame and places exactly one pilot on each carrier per 6-symbol frame using a modular stride $g$ over $N_{\text{cells}} = 6 n_c$:
+\begin{equation}
+  \mathcal{P} = \bigl\{\,(i \cdot g) \bmod (6 n_c) \;\big|\; i \in \{0, 1, \dots, n_c - 1\}\,\bigr\}, \qquad
+  g = \begin{cases} 37, & \code{n10}\ (6 n_c = 60), \\ 17, & \code{n4}\ (6 n_c = 24). \end{cases}
+\end{equation}
+Sorting $\mathcal{P}$ into ascending flat cell indices $p = s \cdot n_c + k$ yields the exact $(s, k)$ pilot coordinates in Table~\ref{tab:narrow-pilots}; each pilot cell $(s, k)$ transmits $P_k$, and the remaining $5 n_c$ cells ($p \notin \mathcal{P}$, in ascending order of $p$) carry the frame's $5 n_c$ data symbols.
+
+\begin{table}[htbp]
+\centering
+\caption{Exact Scattered-Pilot Coordinates $(s, k)$ for Narrow Bands \code{n10} and \code{n4}}
+\label{tab:narrow-pilots}
+\begin{tabular}{@{}lrl@{}}
+\toprule
+\textbf{Band} & \textbf{Flat Indices $\mathcal{P}$ (sorted)} & \textbf{Symbol--Carrier Pairs $(s, k)$ ($s \in 0..5,\ k \in 0..n_c-1$)} \\
+\midrule
+\code{n10} & \code{0, 5, 14, 19, 28, 33, 37, 42, 51, 56} & $(0,0),\ (0,5),\ (1,4),\ (1,9),\ (2,8),\ (3,3),\ (3,7),\ (4,2),\ (5,1),\ (5,6)$ \\
+\code{n4}  & \code{0, 3, 10, 17} & $(0,0),\ (0,3),\ (2,2),\ (4,1)$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Closing Pilot and Complete Burst Timeline}
+Immediately after the final on-air frame, one additional \textbf{closing pilot symbol} $\mathbf{P}^{\text{data}}$ ($192\text{ samples} = 24\text{ ms}$) is transmitted across all $n_c$ carriers of the data band so that the final data frame's channel is bounded by pilots on both sides. Figure~\ref{fig:ofdm-timeline} shows the complete sample-exact timeline of an HF~1.0 OFDM burst.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\scriptsize,
+    node distance=0pt,
+    blk/.style={draw=navy!80, thick, minimum height=0.86cm, align=center, inner xsep=4pt},
+]
+  \node[blk, fill=teal!12, minimum width=1.65cm]  (fr)  {\textbf{Front \code{F0/1/2}}\\$2560$ ($0.32\text{ s}$)};
+  \node[blk, fill=gray!15, minimum width=1.0cm, right=of fr]  (li)  {Lead-in\\$160$};
+  \node[blk, fill=blue!12, minimum width=1.85cm, right=of li] (pr)  {\textbf{Preamble}\\$1344$ ($168\text{ ms}$)};
+  \node[blk, fill=orange!15, minimum width=1.85cm, right=of pr] (hd) {\textbf{PHY Header}\\$960$ / $2304$};
+  \node[blk, fill=navy!6, minimum width=2.2cm, right=of hd]   (df1) {\textbf{Data Frames}\\$f=0, 1$ ($1152$/fr)};
+  \node[blk, fill=orange!20, minimum width=1.75cm, right=of df1] (cp) {\textbf{Hdr Copy}$^\dagger$\\$1152$ (\code{w/w48})};
+  \node[blk, fill=navy!6, minimum width=2.2cm, right=of cp]   (df2) {\textbf{Data Frames}\\$f=2 \dots n_f\!-\!1$};
+  \node[blk, fill=blue!18, minimum width=1.05cm, right=of df2] (cl) {Close $\mathbf{P}$\\$192$};
+  \node[blk, fill=gray!15, minimum width=1.0cm, right=of cl]  (lo)  {Lead-out\\$160$};
+
+  \draw[{Stealth}-{Stealth}, dashed, draw=teal!70!black] ([yshift=-3mm]fr.south west) -- ([yshift=-3mm]fr.south east) node[midway, below] {If no \code{CAP\_NOFRONT}};
+  \draw[{Stealth}-{Stealth}, draw=navy!70] ([yshift=-3mm]pr.south west) -- ([yshift=-3mm]hd.south east) node[midway, below] {Sync Band (\code{w}, \code{w48}, \code{n10})};
+  \draw[{Stealth}-{Stealth}, draw=navy!70] ([yshift=-3mm]df1.south west) -- ([yshift=-3mm]cl.south east) node[midway, below] {Data Band (\code{w}, \code{w48}, \code{n10}, \code{n4})};
+\end{tikzpicture}%
+}
+\caption{Complete HF OFDM Burst Sample Layout ($^\dagger$Header-copy frame present on \code{w} and \code{w48} at $k_c = \min(2, n_f)$).}
+\label{fig:ofdm-timeline}
+\end{figure}
+
+The exact on-air sample count (including lead-in and lead-out silence) of an $n_{\text{cw}}$-codeword OFDM burst is
+\begin{equation}
+  N_{\text{samples}} = 2560\,\mathbb{I}_{\text{front}} + 160 + 1344 + N_{\text{hdr,samp}} + \bigl(6\,n_{\text{air}} + 1\bigr)\cdot 192 + 160,
+\end{equation}
+where $N_{\text{hdr,samp}} = 960$ on \code{w}/\code{w48} and $2304$ on \code{n10} (including \code{n4}), and $n_{\text{air}} = n_{\text{cw}}\cdot\code{frames\_per\_cw} + \mathbb{I}[\text{sync\_band} \in \{\code{w}, \code{w48}\}]$.
+
+\section{Signal Constellations}
+\label{sec:constellations}
+
+Every constellation $\mathcal{X} = (x_0, x_1, \dots, x_{2^m - 1}) \in \mathbb{C}^{2^m}$ has unit average power ($\frac{1}{2^m}\sum_{i=0}^{2^m - 1} |x_i|^2 = 1$) and follows a universal bit-to-point rule: $m$ interleaved coded bits $(b_0, b_1, \dots, b_{m-1})$ select point $x_i$ with MSB-first index $i = \sum_{j=0}^{m-1} b_j\,2^{m - 1 - j}$.
+
+\subsection{Analytic Gray Square Constellations (\code{gray-qam4} and \code{gray-qam16})}
+For even $m \in \{2, 4\}$, \code{gray-qam4} (QPSK) and \code{gray-qam16} (16-QAM) assign the first $m/2$ bits to the In-Phase ($I$) axis and the remaining $m/2$ bits to the Quadrature ($Q$) axis via reflected Gray labeling over uniformly spaced odd integers $\{-(2^{m/2}-1), \dots, +(2^{m/2}-1)\}$, normalized to unit mean power (scale $1/\sqrt{2}$ for QPSK, $1/\sqrt{10}$ for 16-QAM). Figure~\ref{fig:constellations-gray} and Table~\ref{tab:gray-constellations} provide both the visual geometry (including 16-QAM's Active Constellation Extension cones) and the exact numeric coordinates.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_constellations_gray.pdf}
+\caption{Gray-labeled square QAM constellations: (a) \code{gray-qam4} (QPSK) and (b) \code{gray-qam16} showing outward Active Constellation Extension (ACE) rays and corner cones.}
+\label{fig:constellations-gray}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{Exact Coordinates of \code{gray-qam4} ($\pm a = \pm 1/\sqrt{2} \approx \pm 0.707107$) and \code{gray-qam16} ($u = 1/\sqrt{10} \approx 0.316228$, $3u \approx 0.948683$)}
+\label{tab:gray-constellations}
+\small
+\begin{tabular}{@{}rrl@{\hspace{1.8em}}rrll@{\hspace{1.8em}}rrll@{}}
+\toprule
+\multicolumn{3}{@{}l}{\textbf{\code{gray-qam4} ($m=2$)}} & \multicolumn{8}{l}{\textbf{\code{gray-qam16} ($m=4$, $x_i = I_i + j Q_i$)}} \\
+\cmidrule(r){1-3}\cmidrule(l){4-11}
+$i$ & \textbf{Bits} & $(I_i, Q_i)$ & $i$ & \textbf{Bits} & $(I_i, Q_i)$ & \textbf{ACE} & $i$ & \textbf{Bits} & $(I_i, Q_i)$ & \textbf{ACE} \\
+\midrule
+0 & \code{00} & $(-a, -a)$ & 0 & \code{0000} & $(-3u, -3u)$ & $-1,-j$ & 8  & \code{1000} & $(+3u, -3u)$ & $+1,-j$ \\
+1 & \code{01} & $(-a, +a)$ & 1 & \code{0001} & $(-3u, -u)$  & $-1$    & 9  & \code{1001} & $(+3u, -u)$  & $+1$ \\
+2 & \code{10} & $(+a, -a)$ & 2 & \code{0010} & $(-3u, +3u)$ & $-1,+j$ & 10 & \code{1010} & $(+3u, +3u)$ & $+1,+j$ \\
+3 & \code{11} & $(+a, +a)$ & 3 & \code{0011} & $(-3u, +u)$  & $-1$    & 11 & \code{1011} & $(+3u, +u)$  & $+1$ \\
+  &           &            & 4 & \code{0100} & $(-u, -3u)$  & $-j$    & 12 & \code{1100} & $(+u, -3u)$  & $-j$ \\
+  &           &            & 5 & \code{0101} & $(-u, -u)$   & none    & 13 & \code{1101} & $(+u, -u)$   & none \\
+  &           &            & 6 & \code{0110} & $(-u, +3u)$  & $+j$    & 14 & \code{1110} & $(+u, +3u)$  & $+j$ \\
+  &           &            & 7 & \code{0111} & $(-u, +u)$   & none    & 15 & \code{1111} & $(+u, +u)$   & none \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Clipper-Optimized Learned 64-Point and 256-Point Constellations}
+High-order OFDM submodes use five non-square constellations jointly optimized (point positions and bit-to-point labeling together) to maximize bit-wise mutual information (BMI) end-to-end through Data2G's iterative crest-factor clipper at each code rate's operating PEP-fair SNR:
+\begin{itemize}
+  \item \textbf{64-point ($m = 6$):} \code{c64-w48-r12}, \code{c64-w48-r712}, \code{c64-w48-r23}, and \code{c64-w48-r34}.
+  \item \textbf{256-point ($m = 8$):} \code{c256-w48-r58}.
+\end{itemize}
+Figure~\ref{fig:constellations-learned} illustrates all five point sets (showing their quasi-circular outer boundary, which eliminates the high-crest corner excursions of square 64/256-QAM, and their smooth bit-label quadrant partitions). Full IEEE-754 double-precision coordinates $(I_i, Q_i)$ for all constellations are incorporated by reference from \datafile{constellations.json} (and the 64-point coordinates are also tabulated in Appendix~\ref{app:const64}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.98\textwidth]{fig_constellations_learned.pdf}
+\caption{Learned 64-point and 256-point constellations (colored by the two most significant label bits $b_0 b_1$) and their radial amplitude CDF relative to \code{gray-qam16}.}
+\label{fig:constellations-learned}
+\end{figure}
+
+\section{Complete HF OFDM Submode Catalog}
+\label{sec:ofdm-submodes}
+
+Table~\ref{tab:ofdm-submodes} specifies all $44$ normative HF~1.0 OFDM submodes across the three header index spaces (\code{w}: indices $0\dots 10$; \code{n10} + \code{n4}: indices $0\dots 17$; \code{w48}: indices $0\dots 14$), including their FEC structure (Chapter~\ref{ch:fec}), payload byte capacity, transmitter clip headroom and ACE passes, and receiver Bussgang demapper constants.
+
+{\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\begin{longtable}{@{}llrlrrrrcrrrrr@{}}
+\caption{Normative HF 1.0 OFDM Submodes ($44$ Submodes Across \code{w}, \code{n10}/\code{n4}, and \code{w48})}
+\label{tab:ofdm-submodes} \\
+\toprule
+\textbf{Sync} & \textbf{Idx} & \textbf{Submode Name} & \textbf{Band} & \textbf{Constell.} & \textbf{FEC (Graph/$Z$ or $N$)} & \textbf{Fr} & $k$ & \textbf{CRC} & \textbf{Pay B} & $N_{\text{coded}}$ & \textbf{Clip} & \textbf{Gain $g$} & \textbf{SDR} \\
+\midrule
+\endfirsthead
+\multicolumn{14}{c}{\tablename\ \thetable\ -- \textit{Continued from previous page}} \\
+\toprule
+\textbf{Sync} & \textbf{Idx} & \textbf{Submode Name} & \textbf{Band} & \textbf{Constell.} & \textbf{FEC (Graph/$Z$ or $N$)} & \textbf{Fr} & $k$ & \textbf{CRC} & \textbf{Pay B} & $N_{\text{coded}}$ & \textbf{Clip} & \textbf{Gain $g$} & \textbf{SDR} \\
+\midrule
+\endhead
+\midrule
+\multicolumn{14}{r}{\textit{Continued on next page}} \\
+\endfoot
+\bottomrule
+\multicolumn{14}{@{}p{0.98\textwidth}@{}}{{\textbf{Clip}: headroom in dB (+ \code{ACE} when $2\times 1.0$ closing passes apply). \textbf{Gain $g$}: multi-frame Bussgang data/pilot ratio; \textbf{SDR}: clip distortion SDR (dB).}}
+\endlastfoot
+\code{w} & 0  & \code{ack-4f}         & \code{w}   & \code{gray-qam4}    & Polar ($N\!=\!1024$)   & 4  & 56   & 24 & 4   & 960  & 0\,dB      & 0.7739 & 11.91 \\
+\code{w} & 1  & \code{polar-k96-f8}   & \code{w}   & \code{gray-qam4}    & Polar ($N\!=\!2048$)   & 8  & 104  & 24 & 10  & 1920 & 0\,dB      & 0.7739 & 11.91 \\
+\code{w} & 2  & \code{polar-k96-f4}   & \code{w}   & \code{gray-qam4}    & Polar ($N\!=\!1024$)   & 4  & 104  & 24 & 10  & 960  & 0\,dB      & 0.7739 & 11.91 \\
+\code{w} & 3  & \code{polar-k192-f8}  & \code{w}   & \code{gray-qam4}    & Polar ($N\!=\!2048$)   & 8  & 200  & 24 & 22  & 1920 & 0\,dB      & 0.7739 & 11.91 \\
+\code{w} & 4  & \code{ack-1f}         & \code{w}   & \code{gray-qam4}    & Polar ($N\!=\!256$)    & 1  & 56   & 24 & 4   & 240  & 0\,dB      & 0.7739 & 11.91 \\
+\code{w} & 5  & \code{qpsk-r1/5}      & \code{w}   & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!48$)  & 8  & 384  & 16 & 46  & 1920 & 0\,dB      & 0.7739 & 11.91 \\
+\code{w} & 6  & \code{qpsk-r1/3}      & \code{w}   & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!72$)  & 8  & 640  & 32 & 76  & 1920 & 0\,dB      & 0.7739 & 11.91 \\
+\code{w} & 7  & \code{qpsk-r1/2}      & \code{w}   & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!96$)  & 8  & 960  & 32 & 116 & 1920 & 0\,dB      & 0.7739 & 11.91 \\
+\code{w} & 8  & \code{16qam-r1/3}     & \code{w}   & \code{gray-qam16}   & LDPC (BG2/$Z\!=\!72$)  & 4  & 640  & 32 & 76  & 1920 & 0\,dB      & 0.7739 & 11.91 \\
+\code{w} & 9  & \code{qpsk-r3/4}      & \code{w}   & \code{gray-qam4}    & LDPC (BG1/$Z\!=\!72$)  & 8  & 1440 & 32 & 176 & 1920 & 0\,dB      & 0.7739 & 11.91 \\
+\code{w} & 10 & \code{16qam-r1/2}     & \code{w}   & \code{gray-qam16}   & LDPC (BG2/$Z\!=\!192$) & 8  & 1920 & 32 & 236 & 3840 & 0\,dB      & 0.7739 & 11.91 \\
+\midrule
+\code{n10} & 0  & \code{n4-ack-8f}      & \code{n4}  & \code{gray-qam4}    & Polar ($N\!=\!512$)    & 8  & 56   & 24 & 4   & 320  & 0\,dB      & 0.8767 & 17.78 \\
+\code{n10} & 1  & \code{n4-qpsk-r1/5}   & \code{n4}  & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!32$)  & 24 & 192  & 16 & 22  & 960  & 0\,dB      & 0.8767 & 17.78 \\
+\code{n10} & 2  & \code{n10-ack-4f}     & \code{n10} & \code{gray-qam4}    & Polar ($N\!=\!512$)    & 4  & 56   & 24 & 4   & 400  & 0\,dB      & 0.8079 & 12.26 \\
+\code{n10} & 3  & \code{n4-qpsk-r1/3}   & \code{n4}  & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!40$)  & 24 & 320  & 16 & 38  & 960  & 0\,dB      & 0.8767 & 17.78 \\
+\code{n10} & 4  & \code{n4-ack-2f}      & \code{n4}  & \code{gray-qam4}    & Polar ($N\!=\!128$)    & 2  & 56   & 24 & 4   & 80   & 0\,dB      & 0.8767 & 17.78 \\
+\code{n10} & 5  & \code{n10-qpsk-r1/5}  & \code{n10} & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!26$)  & 10 & 200  & 16 & 23  & 1000 & 0\,dB      & 0.8079 & 12.26 \\
+\code{n10} & 6  & \code{n4-qpsk-r1/2}   & \code{n4}  & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!60$)  & 24 & 480  & 16 & 58  & 960  & 0\,dB      & 0.8767 & 17.78 \\
+\code{n10} & 7  & \code{n4-qpsk-r2/3}   & \code{n4}  & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!72$)  & 24 & 640  & 32 & 76  & 960  & 0\,dB      & 0.8767 & 17.78 \\
+\code{n10} & 8  & \code{n4-16qam-r1/3}  & \code{n4}  & \code{gray-qam16}   & LDPC (BG2/$Z\!=\!72$)  & 24 & 640  & 32 & 76  & 1920 & 0\,dB      & 0.8767 & 17.78 \\
+\code{n10} & 9  & \code{n10-qpsk-r1/3}  & \code{n10} & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!44$)  & 10 & 336  & 16 & 40  & 1000 & 0\,dB      & 0.8079 & 12.26 \\
+\code{n10} & 10 & \code{n10-qpsk-r1/2}  & \code{n10} & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!64$)  & 10 & 496  & 16 & 60  & 1000 & 0\,dB      & 0.8079 & 12.26 \\
+\code{n10} & 11 & \code{n10-16qam-r1/3} & \code{n10} & \code{gray-qam16}   & LDPC (BG2/$Z\!=\!72$)  & 10 & 664  & 32 & 79  & 2000 & 0\,dB      & 0.8079 & 12.26 \\
+\code{n10} & 12 & \code{n10-qpsk-r3/4}  & \code{n10} & \code{gray-qam4}    & LDPC (BG1/$Z\!=\!36$)  & 10 & 752  & 32 & 90  & 1000 & 0\,dB      & 0.8079 & 12.26 \\
+\code{n10} & 13 & \code{n10-16qam-r1/2} & \code{n10} & \code{gray-qam16}   & LDPC (BG2/$Z\!=\!104$) & 10 & 1000 & 32 & 121 & 2000 & 0\,dB      & 0.8079 & 12.26 \\
+\code{n10} & 14 & \code{n10-16qam-r2/3} & \code{n10} & \code{gray-qam16}   & LDPC (BG2/$Z\!=\!144$) & 10 & 1336 & 32 & 163 & 2000 & 2\,dB      & 0.8344 & 15.03 \\
+\code{n10} & 15 & \code{n10-16qam-r3/4} & \code{n10} & \code{gray-qam16}   & LDPC (BG1/$Z\!=\!72$)  & 10 & 1504 & 32 & 184 & 2000 & 3\,dB      & 0.8882 & 16.99 \\
+\code{n10} & 16 & \code{n10-64l-r3/4}   & \code{n10} & \code{c64-w48-r34}  & LDPC (BG1/$Z\!=\!104$) & 10 & 2256 & 32 & 278 & 3000 & 6\,dB      & 0.9846 & 26.34 \\
+\code{n10} & 17 & \code{n10-256l-r3/4}  & \code{n10} & \code{c256-w48-r58} & LDPC (BG1/$Z\!=\!144$) & 10 & 3008 & 32 & 372 & 4000 & 8\,dB      & 0.9978 & 31.61 \\
+\midrule
+\code{w48} & 0  & \code{w48-qpsk-r1/5}  & \code{w48} & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!48$)  & 4  & 384  & 16 & 46  & 1920 & 0\,dB      & 0.7707 & 11.09 \\
+\code{w48} & 1  & \code{w48-qpsk-r1/3}  & \code{w48} & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!72$)  & 4  & 640  & 32 & 76  & 1920 & 0\,dB      & 0.7707 & 11.09 \\
+\code{w48} & 2  & \code{w48-qpsk-r1/2}  & \code{w48} & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!96$)  & 4  & 960  & 32 & 116 & 1920 & 0\,dB      & 0.7707 & 11.09 \\
+\code{w48} & 3  & \code{w48-qpsk-r2/3}  & \code{w48} & \code{gray-qam4}    & LDPC (BG2/$Z\!=\!128$) & 4  & 1280 & 32 & 156 & 1920 & 0\,dB      & 0.7707 & 11.09 \\
+\code{w48} & 4  & \code{w48-16qam-r1/3} & \code{w48} & \code{gray-qam16}   & LDPC (BG2/$Z\!=\!128$) & 4  & 1280 & 32 & 156 & 3840 & 1\,dB      & 0.7740 & 12.30 \\
+\code{w48} & 5  & \code{w48-qpsk-r3/4}  & \code{w48} & \code{gray-qam4}    & LDPC (BG1/$Z\!=\!72$)  & 4  & 1440 & 32 & 176 & 1920 & 0\,dB      & 0.7707 & 11.09 \\
+\code{w48} & 6  & \code{w48-16qam-r1/2} & \code{w48} & \code{gray-qam16}   & LDPC (BG2/$Z\!=\!192$) & 4  & 1920 & 32 & 236 & 3840 & 1\,dB+ACE  & 0.7330 & 13.82 \\
+\code{w48} & 7  & \code{w48-16qam-r2/3} & \code{w48} & \code{gray-qam16}   & LDPC (BG2/$Z\!=\!256$) & 4  & 2560 & 32 & 316 & 3840 & 1\,dB+ACE  & 0.7330 & 13.82 \\
+\code{w48} & 8  & \code{w48-64l-r1/2}   & \code{w48} & \code{c64-w48-r12}  & LDPC (BG2/$Z\!=\!144$) & 2  & 1440 & 32 & 176 & 2880 & 4\,dB      & 0.9305 & 18.12 \\
+\code{w48} & 9  & \code{w48-16qam-r3/4} & \code{w48} & \code{gray-qam16}   & LDPC (BG1/$Z\!=\!144$) & 4  & 2880 & 32 & 356 & 3840 & 3\,dB+ACE  & 0.8692 & 16.13 \\
+\code{w48} & 10 & \code{w48-16qam-r5/6} & \code{w48} & \code{gray-qam16}   & LDPC (BG1/$Z\!=\!160$) & 4  & 3200 & 32 & 396 & 3840 & 5\,dB      & 0.9627 & 21.15 \\
+\code{w48} & 11 & \code{w48-64l-r7/12}  & \code{w48} & \code{c64-w48-r712} & LDPC (BG2/$Z\!=\!176$) & 2  & 1680 & 32 & 206 & 2880 & 5\,dB      & 0.9627 & 21.15 \\
+\code{w48} & 12 & \code{w48-64l-r2/3}   & \code{w48} & \code{c64-w48-r23}  & LDPC (BG2/$Z\!=\!192$) & 2  & 1920 & 32 & 236 & 2880 & 6\,dB      & 0.9830 & 24.93 \\
+\code{w48} & 13 & \code{w48-64l-r3/4}   & \code{w48} & \code{c64-w48-r34}  & LDPC (BG1/$Z\!=\!104$) & 2  & 2160 & 32 & 266 & 2880 & 5\,dB      & 0.9627 & 21.15 \\
+\code{w48} & 14 & \code{w48-256l-r5/8}  & \code{w48} & \code{c256-w48-r58} & LDPC (BG2/$Z\!=\!240$) & 2  & 2400 & 32 & 296 & 3840 & 6\,dB      & 0.9830 & 24.93 \\
+\end{longtable}
+}
+
+\section{Transmitter Conditioning and Receiver Equalization (Informative / Demapper Coupling)}
+\label{sec:ofdm-tx-rx}
+
+While an independent transmitter has latitude in how it controls crest factor and filters out-of-band emissions, its output \SHOULD{} confine spectral regrowth within the sync band's passband (Table~\ref{tab:ofdm-bands}) and match Data2G's pilot-to-data Bussgang amplitude ratio closely enough that a standard Data2G receiver's high-order QAM soft demapper is not biased.
+
+\subsection{Reference Transmitter Conditioning (\code{tx\_condition}, ACE, and Full-Scale Limiter)}
+Data2G's reference transmitter processes the unclipped waveform $x[n]$ (over active span $\mathcal{A}$ excluding the $160$-sample lead-in/lead-out silences, with input mean power $P_{\text{in}} = \frac{1}{|\mathcal{A}|}\sum_{n \in \mathcal{A}} x[n]^2$) as follows:
+\begin{enumerate}
+  \item \textbf{Clip Threshold:} $\tau = \sqrt{2 P_{\text{in}}}\,10^{\text{headroom}_{\text{dB}} / 20}$.
+  \item \textbf{Iterative Overshoot Clip-and-Filter:} Three passes with overshoot exponents $(k_0, k_1, k_2) = (1.0, 1.5, 2.0)$ are applied. In each pass, the analytic signal $x_a[n]$ (computed via overlap-save Hilbert blocks of $4096$ samples with $512$-sample margins) is scaled by $\min(1,\, \tau / |x_a[n]|)^k$, projected back to $\operatorname{Re}\{\cdot\}$, and convolved with a $201$-tap Hamming-windowed linear-phase FIR bandpass filter (\code{scipy.signal.firwin} over the sync band's \code{tx\_bandpass} in Table~\ref{tab:ofdm-bands}).
+  \item \textbf{Active Constellation Extension (ACE):} On the three submodes marked \code{+ACE} in Table~\ref{tab:ofdm-submodes} (\code{w48-16qam-r1/2}, \code{-r2/3}, \code{-r3/4}), after each of the three overshoot passes, every data symbol's useful window is demodulated, each data cell is projected back onto its allowed outward region around $g_{\text{ace}}\,X$ (Table~\ref{tab:gray-constellations} and \datafile{clip\_and\_levels.json}), scattered pilots are restored to $g_{\text{ace}}\,P_k$ (\code{SC\_RESTORE\_ACE = 1.0}), and two additional closing clip-and-filter passes with exponents $(1.0, 1.0)$ suppress envelope regrowth.
+  \item \textbf{Input-Referenced Level \& Smooth Look-Ahead Limiter:} Dividing by $\sqrt{P_{\text{in}}}$ fixes the clip threshold at $\sqrt{2}\,10^{\text{headroom}_{\text{dB}}/20}$. For sound-card output, the burst (and any prepended front) is divided by $\sqrt{2}\,10^{(\text{headroom}_{\text{dB}} + \text{tx\_regrowth\_db}) / 20}$ (where \code{tx\_regrowth\_db} is the 10th-percentile filter regrowth in \datafile{clip\_and\_levels.json}) and passed through a $1\text{ ms}$ ($8$-sample half-width) boxcar-smoothed look-ahead envelope limiter targeting $-0.05\text{ dB}$ FS ($\approx 0.99426$), gaining $0.5\text{--}0.75\text{ dB}$ of average transmitted power at equal PEP with distortion $\le -54\text{ dB}$.
+\end{enumerate}
+
+\subsection{Bussgang Pilot-to-Data Gain and Soft-Demapper Variance}
+Because the minimized-crest-factor pilots ($\approx 1\text{ dB}$ PAPR) clip much less than Gaussian-distributed OFDM data symbols, on wide-band whole-pilot-row bursts or relative to unclipped pilot levels the data symbols experience a deterministic Bussgang attenuation $g$ and additive uncorrelated clipping distortion of power $\rho_{\text{clip}} |H_{t,k}|^2$ ($\rho_{\text{clip}} = 10^{-\text{SDR}_{\text{dB}}/10}$, Table~\ref{tab:ofdm-submodes} and \datafile{clip\_and\_levels.json}, with separate 1-frame gains $g_{1\text{f}}$). Given pilot-referenced channel estimate $\hat{H}_{t,k}$ with estimation error variance $\sigma_{\text{est}, t, k}^2$ and Thermal/QRM noise variance $N_{0,k}$, an exact max-sum/log-MAP demapper models received data cell $Y_{t,k}$ as
+\begin{equation}
+  Y_{t,k} = H_{\text{eff}, t, k}\,X_{t,k} + w_{t,k}, \qquad
+  \sigma_{\text{eff}, t, k}^2 = N_{0,k} + \sigma_{\text{est}, t, k}^2 + \rho_{\text{clip}}\,|H_{\text{eff}, t, k}|^2,
+\end{equation}
+and computes exact bit LLRs $L(b_j) = \ln \sum_{x \in \mathcal{X}: b_j(x)=0} e^{-|Y - H_{\text{eff}} x|^2 / \sigma_{\text{eff}}^2} - \ln \sum_{x \in \mathcal{X}: b_j(x)=1} e^{-|Y - H_{\text{eff}} x|^2 / \sigma_{\text{eff}}^2}$, clamped to $[-16, +16]$ at the LDPC decoder input.
+
+\begin{infonote}{Informative Receiver Choices: 2-D Equalization, Neural Refinement, and DD}
+Data2G's reference OFDM receiver combines three techniques that are optional for interoperability:
+\begin{itemize}
+  \item \textbf{Wiener Header \& 2-D Slepian/LMMSE Frame Equalization:} Header symbols are equalized via a temporal Wiener filter across all 8 preamble repeats and the header pilot(s) (selecting Doppler spread by leave-one-out cross-validation). Data frames are equalized burst-wide by a separable 2-D LMMSE estimator over delay support and Doppler spread, while tracking sample-clock drift ($\pm 2$-sample steps from pilot phase slope) and buffer-underrun timing slips ($5\text{--}30\text{ ms}$).
+  \item \textbf{Optional Neural Channel Estimator:} A compact residual convolutional network (\code{lite} or \code{full}) can refine the 2-D LMMSE pilot estimate on HF scattered-pilot bursts under severe multipath/Doppler.
+  \item \textbf{Decision-Directed (DD) Re-Estimation:} When a codeword slot fails its CRC, decoded codewords in the same burst (hard symbols) and failed LDPC codewords' posterior symbol expectations become soft pilots to re-estimate the channel (up to $2$ passes within the turnaround budget). If a DD pass fails to decode more slots, soft bits are never overwritten into HARQ buffers.
+\end{itemize}
+\end{infonote}

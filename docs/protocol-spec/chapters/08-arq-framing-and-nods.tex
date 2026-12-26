@@ -1,0 +1,316 @@
+% Chapter 8: Connected ARQ Protocol -- Burst Framing, Compression, and Nods
+\chapter{Connected ARQ Protocol: Burst Framing, Compression, and Nods}
+\label{ch:arq-framing}
+
+Data2G's connected ARQ protocol is a symmetric, half-duplex, turn-based selective-repeat HARQ transport. Both directions---the caller (\textbf{ISS} / master, $\code{direction} = 0$) and the callee (\textbf{IRS}, $\code{direction} = 1$)---use a single unified burst slot layout, carry bidirectional stream data simultaneously when queued, and recommend the peer's next transmission mode and burst duration from real-time receiver measurements.
+
+\section{Turn-Based Burst Slot Layout}
+\label{sec:arq-burst-layout}
+
+Every in-session ARQ burst ($n_{\text{cw}}$ total slots announced by the PHY header) is partitioned sequentially into three contiguous regions:
+\begin{enumerate}
+  \item \textbf{Control Region ($S_{\text{ctl}} = \text{dup} \cdot n_{\text{ctl}}$ slots):}
+    \begin{itemize}
+      \item $n_{\text{ctl}} \in \{1, 2, 3, 4\}$ control codewords on OFDM ($n_{\text{ctl}} = 1$ on CPM, using the grid's 20-byte Polar control spec).
+      \item When $\code{Core.ftype} \neq \code{ARQ\_DUP}$ ($\text{dup} = 1$), slot $i \in \{0, \dots, n_{\text{ctl}}-1\}$ carries control codeword $i$ at RV~$0$ under $\code{ctl\_mask}(d, i, K_s)$.
+      \item When $\code{Core.ftype} = \code{ARQ\_DUP}$ ($\text{dup} = 2$, used only on data-bearing bursts when requested by the peer's \code{T\_DUPCTL}), each control codeword $i$ is transmitted twice in adjacent slots: slot $2i$ at RV~$0$ and slot $2i + 1$ at RV~$1$ (each scrambled by its own burst slot index!), both under $\code{ctl\_mask}(d, i, K_s)$.
+    \end{itemize}
+  \item \textbf{Resend Data Region ($K = \code{Core.k}$ slots, $0 \le K \le 63$):} The $K$ oldest unacknowledged data codewords reported missing by the peer's acted-on ACK snapshot, ordered by strictly ascending unwrapped sequence number, sent at the explicit Redundancy Versions listed in \code{T\_RV} under $\code{data\_mask}(d, \text{seq}, K_s, \text{comp}, \text{epoch})$.
+  \item \textbf{New Data Region ($N_{\text{new}} = n_{\text{cw}} - S_{\text{ctl}} - K$ slots):} Consecutive new data codewords starting at the 7-bit sequence number given by \code{T\_NEW}, all transmitted at RV~$0$ under $\code{data\_mask}(d, \text{seq}, K_s, \text{comp}, \text{epoch})$.
+\end{enumerate}
+A burst with $K = 0$ and $N_{\text{new}} = 0$ (and no \code{T\_INLINE} data) is a pure \textbf{control-only burst} (an ACK or a caller timeout poll). Note that on 4-byte Polar ACK submodes (\code{ack-4f}, \code{ack-1f}, \code{n10-ack-4f}, \code{n4-ack-8f}, \code{n4-ack-2f}), a basic ACK carrying only the 32-bit \code{Core} word occupies a single 4-byte codeword ($n_{\text{cw}} = n_{\text{ctl}} = 1$).
+
+\section{The 32-Bit \code{Core} Control Word}
+\label{sec:arq-core}
+
+Bytes $0\dots 3$ of the concatenated control payload stream form a big-endian 32-bit unsigned integer packing nine fixed bit-fields (Figure~\ref{fig:arq-core} and Table~\ref{tab:arq-core-fields}). (\emph{Test vector:} $\code{ftype}=0, n_{\text{ctl}}=1, \code{burst\_seq}=3, \code{acted\_on}=2, \code{cum}=17, \code{reply\_lost}=0, k=1, \code{recommend}=21\ (\code{w48-16qam-r1/2}), \code{size\_hint}=2 \mapsto \hex{06888156}$.)
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.98\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\scriptsize,
+    bitbox/.style={draw=navy!80, thick, minimum height=0.92cm, inner xsep=6.5pt, inner ysep=4pt, fill=navy!4, align=center}
+]
+  \node[bitbox, minimum width=1.30cm]                           (ft) {\code{ftype}\\(2 b)};
+  \node[bitbox, minimum width=1.50cm, right=-\pgflinewidth of ft] (nc) {$n_{\text{ctl}}\!-\!1$\\(2 b)};
+  \node[bitbox, minimum width=1.95cm, right=-\pgflinewidth of nc] (bs) {\code{burst\_seq}\\(3 b)};
+  \node[bitbox, minimum width=1.85cm, right=-\pgflinewidth of bs] (ao) {\code{acted\_on}\\(3 b)};
+  \node[bitbox, minimum width=1.65cm, right=-\pgflinewidth of ao] (cu) {\code{cum}\\(7 b)};
+  \node[bitbox, minimum width=1.30cm, right=-\pgflinewidth of cu] (rl) {\code{rlost}\\(1 b)};
+  \node[bitbox, minimum width=1.30cm, right=-\pgflinewidth of rl] (kk) {\code{k}\\(6 b)};
+  \node[bitbox, minimum width=2.05cm, right=-\pgflinewidth of kk] (rc) {\code{recommend}\\(6 b)};
+  \node[bitbox, minimum width=1.95cm, right=-\pgflinewidth of rc] (sh) {\code{size\_hint}\\(2 b)};
+
+  \node[above=1.5pt of ft.north, font=\tiny\ttfamily] {31..30};
+  \node[above=1.5pt of nc.north, font=\tiny\ttfamily] {29..28};
+  \node[above=1.5pt of bs.north, font=\tiny\ttfamily] {27..25};
+  \node[above=1.5pt of ao.north, font=\tiny\ttfamily] {24..22};
+  \node[above=1.5pt of cu.north, font=\tiny\ttfamily] {21..15};
+  \node[above=1.5pt of rl.north, font=\tiny\ttfamily] {14};
+  \node[above=1.5pt of kk.north, font=\tiny\ttfamily] {13..8};
+  \node[above=1.5pt of rc.north, font=\tiny\ttfamily] {7..2};
+  \node[above=1.5pt of sh.north, font=\tiny\ttfamily] {1..0};
+\end{tikzpicture}%
+}
+\caption{32-Bit ARQ \code{Core} Control Word (Bit~31 MSB down to Bit~0 LSB).}
+\label{fig:arq-core}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{ARQ \code{Core} Word Field Definitions}
+\label{tab:arq-core-fields}
+\small
+\begin{tabularx}{\textwidth}{@{}lrrX@{}}
+\toprule
+\textbf{Field} & \textbf{Bits} & \textbf{Range} & \textbf{Normative Meaning} \\
+\midrule
+\code{ftype} & 31..30 & $0\dots 3$ & \code{0 = ARQ} (normal fresh turn), \code{1 = SESSION} (session / CQ / ID control frame), \code{2 = PROBE} (non-fresh caller timeout poll; carries no data), \code{3 = ARQ\_DUP} (data burst with duplicated RV0+RV1 control slots). \\
+\code{n\_ctl - 1} & 29..28 & $0\dots 3$ & Number of distinct control codewords minus~1 ($n_{\text{ctl}} \in \{1,2,3,4\}$; must be $1$ on CPM). \\
+\code{burst\_seq} & 27..25 & $0\dots 7$ & Sender's monotonic turn counter modulo~8 (starts at $0$; identical timeout repeats reuse the same \code{burst\_seq}). \\
+\code{acted\_on} & 24..22 & $0\dots 7$ & The 3-bit \code{burst\_seq} of the most recent decoded peer burst whose ACK snapshot this burst acts upon (\code{7} before any peer burst has been decoded). \\
+\code{cum} & 21..15 & $0\dots 127$ & Next peer data sequence number expected ($\code{rx.cum} \bmod 128$); cumulatively acknowledges all sequence numbers strictly below it. \\
+\code{reply\_lost} & 14 & $0, 1$ & Set to \code{1} for one turn when the last peer burst handled repeated a \code{burst\_seq} this station had already answered (informing the peer that its previous reply was lost). \\
+\code{k} & 13..8 & $0\dots 63$ & Count $K$ of resent data codeword slots following the control slots. \\
+\code{recommend} & 7..2 & $0\dots 63$ & Recommended mode code ($0\dots 52$ in Table~\ref{tab:hf-recommend}) for the peer's next data burst, or sentinel \code{REC\_EXT = 63} deferring to TLV \code{T\_REC\_EXT}. \\
+\code{size\_hint} & 1..0 & $0\dots 3$ & Recommended target burst airtime class: \code{0} ($\sim 1.0\text{ s}$ OFDM / $4\text{ s}$ CPM), \code{1} ($\sim 3.0\text{ s}$ / $12\text{ s}$), \code{2} ($\sim 6.0\text{ s}$ / $24\text{ s}$), \code{3} ($\sim 12.05\text{ s}$ / $48\text{ s}$). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Mode Recommendation Code Table (\code{HF\_RECOMMEND}) and Advisory Semantics}
+\label{sec:hf-recommend}
+Table~\ref{tab:hf-recommend} defines the flat 6-bit mode recommendation table (\code{0..52}). Notice that indices are intentionally ordered so that $\pm 1$ and $\pm 2$ steps (used by codewordless Nods, Section~\ref{sec:nods}) step smoothly across adjacent rungs of the $500\text{ Hz}$ CPM floor, the wide CPM/OFDM crossover, and each band's data ladder. Codes \code{53..62} are unallocated in Data2G~1.0, and code \code{63} is \code{REC\_EXT}.
+
+\paragraph{Recommendations Are Advisory, Not Binding:}
+A station is \textbf{not required} to transmit in the peer's recommended mode or burst duration (\code{Core.recommend} / \code{T\_REC\_EXT}, \code{Core.size\_hint}, \code{T\_REPLY}, or \code{T\_DUPCTL}), even when it has decoded that peer burst and cites its \code{burst\_seq} in \code{Core.acted\_on}. Because every burst's PHY or Floor header self-describes its waveform and codeword count---and receivers search all bands and CPM grids at full cadence throughout a session---a sender \MAY{} choose any mode permitted by the session's agreed bandwidth cap (\code{agreed\_cap}) and mandatory transmitter constraints (\code{REQ\_TX\_CONST\_ENV}), subject only to keeping in-flight resends in their original mode unless re-sliced via \code{T\_ABANDON} (Section~\ref{sec:arq-abandon}).
+
+Nevertheless, following the peer's latest valid recommendation on fresh turns is \RECOMMENDED{} (\SHOULD{}): only the peer's receiver directly observes the forward propagation path, local QRM/QRN, and stored HARQ soft-buffer credit, and a peer employing primed control reception (Section~\ref{sec:arq-watchdog}) prioritizes its recommended reply mode when probing sub-threshold bursts. Common cases where a sender intentionally overrides a recommendation include finishing in-flight resends without re-slicing, stepping down during caller timeout escalation (Section~\ref{sec:arq-timers}), honoring local transmitter constraints, or sending an eligible codewordless Nod (Section~\ref{sec:nods}).
+
+\begin{infonote}{Design Note: Mode Recommendations in Place of Channel State Information}
+Unlike link-adaptation protocols that feed quantized Channel State Information (CSI)---such as scalar SNR or SINR reports---back to the transmitter, each Data2G station runs its own rate-selection policy on received bursts and sends a concrete \textbf{mode and burst-size recommendation} back to the peer. This division of responsibility has two deliberate architectural benefits:
+\begin{enumerate}
+  \item \textbf{Richer Real-Time Context Without Feedback Overhead:} Over an HF control channel where an entire ACK or CPM control codeword holds only $4$ to $20\text{ bytes}$, feeding raw channel measurements back in real time would collapse the receiver's view to one or two coarse scalars. Making the decision at the receiving end lets the gear shifter act directly on everything it observed while demodulating the burst---pilot SNR, multipath delay spread, Doppler spread, per-constellation mutual information across carriers, narrowband tone interference, accumulated HARQ soft-buffer credit on the peer's outstanding codewords, turnaround gap, and an online per-session calibration bias---compressing that entire state into a 6-bit mode code and 2-bit size hint.
+  \item \textbf{Implementation Freedom Over Measurements and Models:} Because only the recommended mode code crosses the wire, the protocol does not standardize \emph{what} channel metrics a receiver must measure or \emph{how} it maps them to expected throughput. A lightweight implementation using a simple SNR/Doppler threshold table and Data2G's neural outcome predictor (or future improved estimators) interoperate seamlessly without wire changes.
+\end{enumerate}
+\end{infonote}
+
+\begin{table}[htbp]
+\centering
+\caption{Normative HF 1.0 6-Bit Mode Recommendation Codes (\code{Core.recommend} and \code{T\_REPLY})}
+\label{tab:hf-recommend}
+\footnotesize
+\begin{tabular}{@{}rl@{\hspace{1.4em}}rl@{\hspace{1.4em}}rl@{\hspace{1.4em}}rl@{}}
+\toprule
+\textbf{Code} & \textbf{Mode Name} & \textbf{Code} & \textbf{Mode Name} & \textbf{Code} & \textbf{Mode Name} & \textbf{Code} & \textbf{Mode Name} \\
+\midrule
+0  & \code{fsk8w50-r1/3}   & 14 & \code{16qam-r1/3}      & 28 & \code{w48-64l-r3/4}    & 42 & \code{n4-qpsk-r1/2} \\
+1  & \code{fsk8w50-r1/2}   & 15 & \code{w48-qpsk-r1/2}   & 29 & \code{w48-256l-r58}$^*$& 43 & \code{n4-qpsk-r2/3} \\
+2  & \code{fsk16r25-r1/3}  & 16 & \code{qpsk-r3/4}       & 30 & \code{n10-qpsk-r1/5}   & 44 & \code{n4-16qam-r1/3} \\
+3  & \code{fsk16r25-r1/2}  & 17 & \code{w48-16qam-r1/3}  & 31 & \code{n10-qpsk-r1/3}   & 45 & \code{polar-k96-f8} \\
+4  & \code{fsk8r50-r1/3}   & 18 & \code{16qam-r1/2}      & 32 & \code{n10-qpsk-r1/2}   & 46 & \code{polar-k96-f4} \\
+5  & \code{fsk8r50-r1/2}   & 19 & \code{w48-qpsk-r2/3}   & 33 & \code{n10-16qam-r1/3}  & 47 & \code{polar-k192-f8} \\
+6  & \code{fsk32r62-r1/3}  & 20 & \code{w48-qpsk-r3/4}   & 34 & \code{n10-qpsk-r3/4}   & 48 & \code{ack-4f} \\
+7  & \code{fsk32r62-r1/2}  & 21 & \code{w48-16qam-r1/2}  & 35 & \code{n10-16qam-r1/2}  & 49 & \code{ack-1f} \\
+8  & \code{fsk32r62-r2/3}  & 22 & \code{w48-16qam-r2/3}  & 36 & \code{n10-16qam-r2/3}  & 50 & \code{n10-ack-4f} \\
+9  & \code{qpsk-r1/5}      & 23 & \code{w48-64l-r1/2}    & 37 & \code{n10-16qam-r3/4}  & 51 & \code{n4-ack-8f} \\
+10 & \code{qpsk-r1/3}      & 24 & \code{w48-16qam-r3/4}  & 38 & \code{n10-64l-r3/4}    & 52 & \code{n4-ack-2f} \\
+11 & \code{w48-qpsk-r1/5}  & 25 & \code{w48-64l-r7/12}   & 39 & \code{n10-256l-r3/4}   & 53..62 & \emph{Unallocated (1.x)} \\
+12 & \code{qpsk-r1/2}      & 26 & \code{w48-16qam-r5/6}  & 40 & \code{n4-qpsk-r1/5}    & 63 & \code{REC\_EXT} (\code{T\_REC\_EXT}) \\
+13 & \code{w48-qpsk-r1/3}  & 27 & \code{w48-64l-r2/3}    & 41 & \code{n4-qpsk-r1/3}    &    & \\
+\bottomrule
+\multicolumn{8}{@{}l@{}}{\scriptsize $^*$Code~29 is submode \code{w48-256l-r5/8}.}
+\end{tabular}
+\end{table}
+
+\section{ARQ Control Extension TLVs}
+\label{sec:arq-tlvs}
+
+Bytes $4 \dots n_{\text{ctl}} P_{\text{ctl}} - 1$ of the control stream carry TLVs sorted by ascending \code{type} according to Section~\ref{sec:tlv-rules}. Table~\ref{tab:arq-tlvs} specifies every TLV defined in Data2G~1.0. When building a burst on a constrained control codeword (such as CPM's single 20-byte control), optional hint/request TLVs are shed in order \code{T\_BUFFER}, \code{T\_CHAT}, \code{T\_REPLY} (first shortened to empty, then omitted), and \code{T\_DUPCTL} if needed to fit mandatory state TLVs.
+
+\begin{table}[htbp]
+\centering
+\caption{Normative ARQ Control Extension TLVs}
+\label{tab:arq-tlvs}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}rlrX@{}}
+\toprule
+\textbf{Type} & \textbf{Name} & \textbf{Len (B)} & \textbf{Binary Encoding and Normative Rules} \\
+\midrule
+\code{0}  & \code{T\_PAD}     & ---          & Zero-padding terminator (remaining control stream bytes are \hex{00}). \\
+\code{1}  & \code{T\_NEW}     & $1$          & \code{[start\_seq mod 128]}: 7-bit starting sequence number of this burst's $N_{\text{new}}$ new data slots. Mandatory whenever $N_{\text{new}} > 0$ (empty \code{T\_NEW} is malformed). \\
+\code{2}  & \code{T\_ABANDON} & $2$          & \code{[base\_seq mod 128 (1 B) | epoch (1 B)]}: notifies peer that sender re-sliced all unacknowledged data from \code{base\_seq} under new 8-bit \code{epoch}. Repeated on every burst until peer acts on a burst that carried it (\S\ref{sec:arq-abandon}). Length $< 2$ is malformed. \\
+\code{3}  & \code{T\_RV}      & $\lceil K/4\rceil$ & 2-bit Redundancy Version ($0..3$) for each of the $K$ resend slots, packed MSB first (4 RVs/byte, trailing bits zero). Mandatory whenever $K > 0$; length $< \lceil 2K/8\rceil$ is malformed. \\
+\code{4}  & \code{T\_BITMAP}  & $1\dots 8$   & Out-of-order selective-ACK bitmap up to 64 bits (trailing \hex{00} bytes stripped; omitted when empty). Bit $i \in 0..63$ (MSB of byte~$0$ is $i=0$) is $1$ iff sequence $(\code{cum} + 1 + i) \bmod 128$ is buffered at the sender. \\
+\code{6..8} & \code{T\_REPORT/SURVEY/SOUND} & var & Reserved ignorable telemetry TLVs (unused on air in HF~1.0). \\
+\code{9}  & \code{T\_BUFFER}  & $2$          & Big-endian unsigned integer $\min(\text{unsent\_bytes}, 65535)$; sent when either station has \code{CHAT ON} and $\text{unsent} > 200\text{ B}$. \\
+\code{10} & \code{T\_SESS}    & $1\dots 8$   & Session control payload for \code{Core.ftype == SESSION} (\S\ref{sec:connect-frames}). \\
+\code{11} & \code{T\_REPLY}   & $0$ or $1$   & Recommended mode code ($1\text{ B}$, Table~\ref{tab:hf-recommend}) for peer's control-only replies, or empty ($0\text{ B}$) to clear recommendation. \textbf{Persistent:} when \code{T\_REPLY} is omitted, the receiver retains the previously received reply recommendation across turns; senders transmit \code{T\_REPLY} only when changed (until acted on). \\
+\code{12} & \code{T\_CHAT}    & $0$          & Empty flag: sender host has \code{CHAT ON} (interactive latency priority). \\
+\code{13} & \code{T\_CQ}      & $9$          & Unconnected CQ frame body (\S\ref{sec:cq-id}). \\
+\code{14} & \code{T\_DUPCTL}  & $0$          & Empty flag: requests peer to duplicate its next data burst's control (\code{ARQ\_DUP}). \\
+\code{15} & \code{T\_COMP}    & $1\dots 8$   & 1 bit per data slot ($K$ resends followed by $N_{\text{new}}$ new slots, MSB first, trailing \hex{00} stripped; omitted if all $0$). Bit $= 1$ indicates raw-DEFLATE payload (\S\ref{sec:arq-deflate}). Once the peer acts on a burst that sent a new compressed codeword, the receiver remembers its compressed status and later resends of that \code{seq} set its \code{T\_COMP} bit to~$0$. \\
+\code{16} & \code{T\_ID}      & $10$         & Unconnected station ID frame body (\S\ref{sec:cq-id}). \\
+\code{17} & \code{T\_DRAINED} & $0$          & Empty advisory flag (added only if $2\text{ B}$ fit spare control padding): this burst's new/inline codewords finish the sender's queued stream data (\S\ref{sec:arq-timers}). \\
+\code{18} & \code{T\_INLINE}  & $3\dots 3\!+\!P$ & Carries the burst's final new data codeword inside spare control padding when doing so saves a data slot (max TLV value $255\text{ B}$): \code{[(comp {<}{<} 7) | (seq mod 128) (1 B) | payload.rstrip(0x00) | inline\_check (2 B)]}. Malformed if length $\notin [3,\ 3+P_{\text{data}}]$. \\
+\code{21} & \code{T\_PING}    & var          & Reserved on HF (VHF/UHF FM ping only). \\
+\code{22} & \code{T\_REC\_EXT}& $1$ or $2$   & Big-endian extended mode code when $\code{Core.recommend} == 63$. Malformed if length $\notin \{1, 2\}$. \\
+\code{23} & \code{T\_CAPS}    & var          & Reserved extended capability/constraint TLV when \code{CAP\_EXT} (bit~15 of \code{caps}) is set. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Inline Data Integrity Check (\code{T\_INLINE}):} Because \code{T\_INLINE} rides inside the control codeword rather than a data slot with its own masked CRC, a 1-in-$65536$ false control CRC accept could otherwise inject corrupt stream bytes. Therefore \code{T\_INLINE} appends a 2-byte big-endian \code{inline\_check} computed over the codeword's full $\code{data\_mask}$ tuple $(K_s, d_{\text{byte}}, \text{seq} \bmod 128)$ and its zero-restored $P_{\text{data}}$-byte payload $\mathbf{p}$:
+\begin{equation}
+  \code{inline\_check} = \operatorname{to\_be16}\!\Bigl(\operatorname{CRC32}_{\text{zlib}}\!\bigl([K_s \gg 8,\; K_s \mathbin{\&} \hex{FF},\; d_{\text{byte}},\; \text{seq} \bmod 128] \;\|\; \mathbf{p}\bigr) \mathbin{\&} \hex{FFFF}\Bigr).
+\end{equation}
+Note that an inlined codeword leaves no data-slot HARQ soft bits at the receiver; if the control is lost and the codeword is later resent in a regular data slot, its first data-slot transmission uses RV~$0$.
+
+\section{Session Control Frames (\code{CONNECT}, \code{ACK}, \code{NAK}, \code{DISC})}
+\label{sec:connect-frames}
+
+\subsection{Unified 20-Byte \code{CONNECT} Payload}
+Across \emph{all} modes (OFDM and CPM alike), a \code{CONNECT} burst is a 1-codeword burst ($n_{\text{cw}} = 1$, using the mode's dedicated \code{CONNECT} PHY/Floor header callee hash when applicable; Sections~\ref{sec:floor-header} and~\ref{sec:ofdm-connect-header}) encoded under $\code{COMPACT\_CONNECT} = (0, 0, 132)$ ($\code{crc\_mask} = \hex{00C0C0C0}$), with \textbf{no \code{Core} or \code{T\_SESS} wrapper}. Its first $20\text{ bytes}$ ($160\text{ bits}$, MSB first; right-padded with \hex{00} bytes to $P_{\text{ctl}}$ when $P_{\text{ctl}} > 20$) pack eight fields (Figure~\ref{fig:connect-bits}):
+\begin{center}
+\small
+\begin{tabular}{@{}lrrl@{}}
+\toprule
+\textbf{Field} & \textbf{Width} & \textbf{Bit Offset} & \textbf{Definition} \\
+\midrule
+\code{version}   & $4\text{ b}$  & $159..156$ & Wire major version: \code{1} for all Data2G~1.x stations. \\
+\code{caller}    & $54\text{ b}$ & $155..102$ & Caller callsign, base-40 packed (\S\ref{sec:pack-call-b40}). \\
+\code{callee}    & $54\text{ b}$ & $101..48$  & Destination callsign, base-40 packed (\S\ref{sec:pack-call-b40}). \\
+\code{nonce}     & $16\text{ b}$ & $47..32$   & Random 16-bit session nonce selected by caller. \\
+\code{cap}       & $2\text{ b}$  & $31..30$   & Caller bandwidth cap code ($\in \{0, 1, 2\}$, Table~\ref{tab:bw-caps}; $3$ invalid). \\
+\code{t\_turn10} & $6\text{ b}$  & $29..24$   & Caller turnaround budget in $0.1\text{ s}$ units ($\operatorname{round}(10\,t_{\text{turn}})$, e.g.\ $10 = 1.0\text{ s}$). \\
+\code{caps}      & $16\text{ b}$ & $23..8$    & Permissive capability bitmask (Table~\ref{tab:caps-req}; unknown bits ignored). \\
+\code{req}       & $8\text{ b}$  & $7..0$     & Mandatory peer-constraint bitmask (Table~\ref{tab:caps-req}; unknown bits rejected). \\
+\bottomrule
+\end{tabular}
+\end{center}
+\emph{Test vector:} $\code{Connect}(1, \code{"W1AW"}, \code{"K2XYZ-7"}, \hex{42AF}, \text{cap}=2, t_{\text{turn10}}=10, \text{caps}=\hex{0003}, \text{req}=\hex{00})$ packs to:
+\begin{quote}\ttfamily\small
+1584b05237 00000aef21 3822940042 af8a000300
+\end{quote}
+
+\begin{figure}[htbp]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\scriptsize,
+    bitbox/.style={draw=navy!80, thick, minimum height=0.88cm, inner xsep=6pt, inner ysep=4pt, fill=navy!4, align=center}
+]
+  \node[bitbox, minimum width=1.10cm]                           (v)  {\code{ver}\\4b};
+  \node[bitbox, minimum width=2.75cm, right=-\pgflinewidth of v]  (cr) {\code{caller} (base-40)\\54 bits};
+  \node[bitbox, minimum width=2.75cm, right=-\pgflinewidth of cr] (ce) {\code{callee} (base-40)\\54 bits};
+  \node[bitbox, minimum width=1.55cm, right=-\pgflinewidth of ce] (nn) {\code{nonce}\\16b};
+  \node[bitbox, minimum width=1.10cm, right=-\pgflinewidth of nn] (cp) {\code{cap}\\2b};
+  \node[bitbox, minimum width=1.65cm, right=-\pgflinewidth of cp] (tt) {\code{t\_turn10}\\6b};
+  \node[bitbox, minimum width=1.65cm, right=-\pgflinewidth of tt] (cs) {\code{caps}\\16b};
+  \node[bitbox, minimum width=1.40cm, right=-\pgflinewidth of cs] (rq) {\code{req}\\8b};
+\end{tikzpicture}%
+}
+\caption{Unified 160-Bit (20-Byte) \code{CONNECT} Payload Layout.}
+\label{fig:connect-bits}
+\end{figure}
+
+\begin{table}[htbp]
+\centering
+\caption{Data2G 1.0 Negotiated Capability (\code{caps}) and Peer-Constraint (\code{req}) Bits}
+\label{tab:caps-req}
+\small
+\begin{tabularx}{\textwidth}{@{}llrlX@{}}
+\toprule
+\textbf{Field} & \textbf{Constant} & \textbf{Mask} & \textbf{1.0 Default} & \textbf{Normative Meaning} \\
+\midrule
+\code{caps} & \code{CAP\_NODS}    & \hex{0001} & Set ($1$) & Receiver listens for codewordless ARQ Nods (\S\ref{sec:nods}); peer \MAY{} transmit Nods to this station. \\
+\code{caps} & \code{CAP\_NOFRONT} & \hex{0002} & Set ($1$) & Receiver runs full-band OFDM searches during the session; peer \MUST{} omit Universal Fronts on in-session OFDM bursts (\S\ref{sec:cap-nofront}). \\
+\code{caps} & \code{CAP\_EXT}     & \hex{8000} & Clear ($0$) & Reserved escape: extended \code{T\_CAPS (23)} TLV follows. \\
+\midrule
+\code{req}  & \code{REQ\_TX\_CONST\_ENV} & \hex{01} & Clear ($0$) & Sender's transmitter is non-linear (constant-envelope CPM/FSK only); peer \MUST{} recommend only CPM modes to this station and expect cross-mode CPM replies. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{\code{T\_SESS (10)} Frames: \code{CONNECT\_ACK}, \code{CONNECT\_NAK}, \code{DISC}, \code{DISC\_ACK}}
+All other session frames are control-only bursts carrying \code{Core(ftype=SESSION)} followed by \code{T\_SESS (10)} whose first value byte is the subtype. Specifically, the 32-bit \code{Core} word is $\hex{40000001} \mid ((n_{\text{ctl}} - 1) \ll 28)$---i.e.\ \hex{40000001} whenever $n_{\text{ctl}} = 1$ ($\code{ftype} = 1$, $n_{\text{ctl}} = 1$, default $\code{size\_hint} = 1$, all other fields $0$), which holds on every connect and robust CPM mode ($P_{\text{ctl}} \ge 20\text{ B}$), or \hex{50000001} ($n_{\text{ctl}} = 2$) if a $7\text{-byte}$ \code{DISC} / \code{DISC\_ACK} control stream is sent on a $4\text{-byte}$ Polar ACK submode. Note that setting $\code{Core} = \hex{40000001}$ on single-codeword \code{CONNECT\_ACK} bursts is \REQUIRED{} for interoperability with callers using primed \code{CONNECT\_ACK} reception (Section~\ref{sec:arq-watchdog}), which freezes those 32 \code{Core} bits; blind receivers check only $\code{Core.ftype} == \code{SESSION}$ and $\code{Core.n\_ctl}$.
+\begin{itemize}
+  \item \textbf{\code{CONNECT\_ACK} (subtype \code{2}, $8\text{ B}$ value, mask $\code{ctl\_mask}(1, 0, 0) \mapsto 0$):}
+  \begin{equation*}
+    \bigl[\,\code{2}\ (1\text{ B})\;\big|\;\code{nonce}\ (2\text{ B BE})\;\big|\;\code{agreed\_cap}\ (1\text{ B},\ \le 2)\;\big|\;\code{t\_turn10}\ (1\text{ B})\;\big|\;\code{caps}\ (2\text{ B BE})\;\big|\;\code{req}\ (1\text{ B})\,\bigr],
+  \end{equation*}
+  where $\code{agreed\_cap} = \min(\text{caller\_cap}, \text{callee\_cap})$.
+  \item \textbf{\code{CONNECT\_NAK} (subtype \code{3}, $5\text{ B}$ value, mask $\code{ctl\_mask}(1, 0, 0) \mapsto 0$):}
+  \begin{equation*}
+    \bigl[\,\code{3}\ (1\text{ B})\;\big|\;\code{nonce}\ (2\text{ B BE})\;\big|\;\code{reason}\ (1\text{ B})\;\big|\;\code{detail}\ (1\text{ B})\,\bigr],
+  \end{equation*}
+  where $\code{reason} \in \{1=\code{NAK\_VERSION}\ (\code{detail} = (\text{min\_ver}\ll 4)\mid\text{max\_ver} = \hex{11}),\ 2=\code{NAK\_NOT\_LISTENING},\ 3=\code{NAK\_BUSY},\ 4=\code{NAK\_REFUSED},\ 5=\code{NAK\_CAPS}\ (\code{detail} = \text{unsupported \code{req} bits})\}$.
+  \item \textbf{\code{DISC} (subtype \code{4}, $1\text{ B}$ value) and \code{DISC\_ACK} (subtype \code{5}, $1\text{ B}$ value):} Both are masked under the active session's key $\code{ctl\_mask}(d, 0, K_s)$ ($d = 0$ from caller, $d = 1$ from callee) and carry the single subtype byte \code{[4]} or \code{[5]}.
+\end{itemize}
+
+\section{Stream Record Framing and Transparent DEFLATE Compression}
+\label{sec:arq-deflate}
+
+\subsection{Length-Prefixed Stream Records}
+Host payload bytes written into an ARQ session are segmented into chunks of $1 \le L \le 255$ bytes, each preceded by its 1-byte length:
+\begin{equation}
+  \text{Record} = \bigl[\,L\ (1\text{ B},\ 1\dots 255)\;\big|\;\text{data}\ (L\text{ B})\,\bigr].
+\end{equation}
+When the final data codeword of a burst is partially filled, its remaining bytes are padded with \hex{00}. At the receiving \code{RecordReader}, any \hex{00} byte encountered where a record length byte $L$ is expected is skipped as padding, while $L \ge 1$ waits until $L$ subsequent stream bytes have been delivered in sequence order and emits them to the host.
+
+\subsection{Per-Codeword Raw DEFLATE with Static Dictionary and Sliding History}
+When building a new $P$-byte data codeword (and its \code{T\_COMP} bit fits within the control codeword's existing padding without adding a control codeword), the sender tests whether a prefix of $M > P$ unsent record-stream bytes ($P + 1 \le M \le \min(\text{unsent}, 16 P)$) compresses via raw RFC~1951 DEFLATE (\code{zlib} level~9, $\code{wbits} = -15$, flushed with \code{Z\_FINISH}, right-padded with \hex{00} to $P$ bytes) into $\le P$ bytes. If so, the longest fitting prefix $M$ is sent with $\text{comp} = 1$ (reflected in both \code{T\_COMP} and $\code{data\_mask}$); otherwise $\min(P, \text{unsent})$ raw record-stream bytes (zero-padded to $P$ bytes) are sent with $\text{comp} = 0$.
+
+Both compressor and decompressor prime raw DEFLATE's $32\text{ KiB}$ sliding window with the concatenation
+\begin{equation}
+  \code{zdict} = \code{ZDICT}\ (4096\text{ B}) \;\|\; \code{hist}\ (\le 4096\text{ B}),
+\end{equation}
+where \code{ZDICT} is the frozen 4096-byte English/protocol substring dictionary in \datafile{zdict.bin} (SHA-256 \code{f1bfcd2b...}) and \code{hist} holds the most recent $\code{HIST} = 4096$ bytes of the delivered stream.
+\begin{itemize}
+  \item \textbf{Exact \code{hist} Maintenance Rule:} Whenever sequence number $\text{seq}$ is sliced (at TX) or delivered in order at $\code{rx.cum}$ (at RX): if $\text{comp} = 0$, the full $P$-byte raw codeword payload (including any trailing \hex{00} padding bytes) is appended to \code{hist}; if $\text{comp} = 1$, the inflated stream byte vector $\mathbf{p}_{\text{inflated}}$ ($1 \le |\mathbf{p}_{\text{inflated}}| \le \code{MAX\_INFLATE} = 65536$, stopping at the DEFLATE \code{BFINAL} block end) is appended to \code{hist}. \code{hist} is then truncated to its last $4096$ bytes.
+\end{itemize}
+
+\section{Codewordless Control Replies: Nods (\code{CAP\_NODS})}
+\label{sec:nods}
+
+At the SNR floor, a full CPM control-only ACK costs $4.0\text{--}6.4\text{ s}$ of airtime. When the peer advertised \code{CAP\_NODS} (\hex{0001}), a fresh, un-duplicated, control-only CPM reply whose fields match one of $N_{\text{meanings}} = 20$ canonical transitions relative to mutually known turn anchors is transmitted instead as a \textbf{Nod}: a single $64$-symbol ($2.56\text{ s}$, $20480$-sample) continuous-phase sequence on \code{c16r25} synthesized with the session bandwidth cap's \code{c16r25} glide and \code{TX\_FILTERS} bandpass (Section~\ref{sec:cpm-synthesis}), with no front and no header.
+
+\subsection{SplitMix64 Keyed Tone Family}
+For session key $K_s$, sender direction $d \in \{0, 1\}$, sender burst number $b_8 = \text{bn} \bmod 8$, and acted-on peer burst $a_8 = \code{acted\_on} \bmod 8$, a family of $M_{\text{nod}} = 32$ sequences of $L_{\text{nod}} = 64$ tones $\mathbf{F} \in \{0, \dots, 15\}^{32 \times 64}$ is generated by initializing 64-bit unsigned state
+\begin{equation}
+  S_0 = (\hex{5167} \ll 48) \;\mid\; ((K_s \mathbin{\&} \hex{FFFFFFFF}) \ll 16) \;\mid\; ((d \mathbin{\&} 1) \ll 8) \;\mid\; ((b_8 \mathbin{\&} 7) \ll 4) \;\mid\; (a_8 \mathbin{\&} 7),
+\end{equation}
+and drawing $128$ SplitMix64 outputs ($i = 0 \dots 127$):
+\begin{verbatim}
+S = (S + 0x9E3779B97F4A7C15) & 0xFFFFFFFFFFFFFFFF
+z = S
+z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
+z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & 0xFFFFFFFFFFFFFFFF
+z = z ^ (z >> 31)
+tones[16*i + j] = (z >> (4 * j)) & 0xF    # for j = 0 .. 15 (low nibble first)
+\end{verbatim}
+Reshaping \code{tones[0..2047]} row-major into $(32, 64)$ gives sequence $\mathbf{F}[m]$ for meaning index $m \in \{0, \dots, 31\}$. Indices $20\dots 31$ are reserved (never transmitted in 1.0; a detection on $20\dots 31$ is rejected).
+
+\subsection{The 20-Entry Nod Codebook and Anchor Rules}
+Meaning index $m \in \{0, \dots, 19\}$ represents the Cartesian product $\text{CODEBOOK}[m] = (\text{ack},\ \text{step},\ \text{dup})$:
+\begin{equation}
+  m = 10 \cdot \mathbb{I}[\text{ack} = \code{"unchanged"}] + 2 \cdot \operatorname{idx}_{(0, +1, -1, +2, -2)}(\text{step}) + \text{dup},
+\end{equation}
+where $\text{ack} \in \{\code{"all"},\ \code{"unchanged"}\}$, $\text{step} \in \{0, +1, -1, +2, -2\}$, and $\text{dup} \in \{0, 1\}$.
+
+A control-only burst on sender turn $\text{bn}$ acting on peer burst $A$ qualifies for transmission as a Nod if and only if:
+\begin{enumerate}
+  \item \textbf{Direct Reply Only:} The transmission is an immediate direct reply to a just-decoded peer burst $A$ (including a direct reply held up to $\code{REPLY\_HOLD\_S} = 0.25\text{ s}$ after \code{T\_DRAINED}), \emph{never} a callee idle wake burst, a caller idle keepalive poll, or a timeout retry/poll;
+  \item \textbf{Turn Continuity:} Peer burst $A$ itself acted on the sender's immediately preceding burst $R = \text{bn} - 1$ (so both stations agree on anchor $R$ and expect $\text{bn} = R + 1$);
+  \item \textbf{Clean Control-Only Shape:} $\code{reply\_lost} = 0$, $K = 0$, $N_{\text{new}} = 0$, $\code{recommend} < 63$, no TLVs outside $\{\code{T\_REPLY}, \code{T\_CHAT}, \code{T\_DUPCTL}\}$ are present, and the sender's persistent fields $(\code{size\_hint},\ \text{held }\code{T\_REPLY},\ \code{T\_CHAT})$ equal those left by $R$;
+  \item \textbf{Canonical ACK Transition:} Either $A$ carried new data and $\code{rx.cum}$ equals $1 + \max\text{new\_seq}(A)$ ($\text{ack} = \code{"all"}$), or $\code{rx.cum}$ equals $R$'s cumulative ACK ($\text{ack} = \code{"unchanged"}$); and
+  \item \textbf{Bounded Mode Step:} $\text{step} = \code{recommend} - R.\code{recommend} \in \{0, +1, -1, +2, -2\}$, with $\text{dup} = \mathbb{I}[\code{T\_DUPCTL} \in \text{ext}]$.
+\end{enumerate}
+
+\paragraph{Expected Nod Reply Window (\code{ReplySlot.nod\_window}):}
+Because Nods carry no front or header, the listener searches for a Nod only inside a learned reply window immediately following the end $t_{\text{tx\_end}}$ of its own transmitted burst. Over the session, the listener records up to the last $\code{GAPS} = 8$ measured turnaround gaps $0 \le \Delta t < 3.0\text{ s}$ from $t_{\text{tx\_end}}$ to the start of the peer's reply burst (subtracting $\text{late} = \code{REPLY\_HOLD\_S} = 0.25\text{ s}$ when the listener's burst set \code{T\_DRAINED} and $\Delta t - \operatorname{median}(\text{gaps}) > \text{late}/2$), together with the peer's last measured CFO. Once at least one gap and CFO have been observed, let $g = \operatorname{median}(\text{gaps})$ and $\text{late} = 0.25\text{ s}$ if the just-sent burst carried \code{T\_DRAINED} (else $0$). The listener searches start offsets in
+\begin{equation}
+  \bigl[\max(0,\ g - \code{NOD\_HALF\_S}),\;\; g + \code{NOD\_HALF\_S} + \text{late}\bigr] \quad (\code{NOD\_HALF\_S} = 0.60\text{ s})
+\end{equation}
+after $t_{\text{tx\_end}}$ at the peer's last CFO across quarter-symbol phases ($T/4 = 80\text{ samples}$). Upon detecting meaning $m \in \{0, \dots, 19\}$ (on coherent score $\ge 38.44 + 2.08\ln\max(1, n_{\text{pos}}/8)$ or noncoherent square-law score $\ge 21.96 + 1.79\ln\max(1, n_{\text{pos}}/8)$ with runner-up below threshold), the listener reconstructs the exact equivalent 20-byte \code{fsk16r25-ctl} control payload from anchor $R$ and burst $A$ and processes it through normal control validation. If $n$ consecutive Nods sent by a station go unacknowledged by the peer, the sender suppresses Nods and sends full coded replies for $\min(2^{n-1}, 8)$ turns.

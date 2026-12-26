@@ -1,0 +1,68 @@
+% Appendix B: External Machine-Readable Reference Data Manifest and Schemas
+\chapter{External Reference Data Manifest and Schemas}
+\label{app:manifest}
+
+Large numeric arrays required for bit-exact encoding and decoding---binary and non-binary generator/parity-check matrices, learned constellation coordinates, per-submode frozen BICM interleavers, Polar frozen/information channel sets, and the 4096-byte raw-DEFLATE preset dictionary---are stored as standalone, language-neutral files in \code{docs/protocol-spec/data/} (generated deterministically from \code{data2g/} by \code{docs/protocol-spec/export\_spec\_data.py}) and are \textbf{normatively incorporated by reference} into this specification.
+
+\section{Normative File Manifest and SHA-256 Digests}
+\label{sec:data-digests}
+
+Table~\ref{tab:data-manifest} records the exact byte size and SHA-256 digest of every file in the Data2G~1.0 external reference data bundle (also machine-readable in \datafile{manifest.json}).
+
+\begin{table}[htbp]
+\centering
+\caption{Normative External Data Files Incorporated by Reference (\code{docs/protocol-spec/data/})}
+\label{tab:data-manifest}
+\footnotesize
+\begin{tabular}{@{}lrl@{}}
+\toprule
+\textbf{Filename} & \textbf{Size (Bytes)} & \textbf{SHA-256 Digest} \\
+\midrule
+\code{clip\_and\_levels.json}       & $38{,}593$    & \code{843cbbb17508917e877e4903dfecf0a680f78cb6f4ffb81c8b74701c6da57f11} \\
+\code{constellations.json}          & $111{,}818$   & \code{31875bc5d03785772e2e40cca32127dde9ec4c2406c96ba80334bf492ff2852f} \\
+\code{floor\_and\_cpm\_headers.json}& $59{,}220$    & \code{4a4c188593f20a4681a00912b56bb31fffdbe77b4a344b6f75ec382a30c86373} \\
+\code{gf\_codes.json}               & $840{,}630$   & \code{fb71ade49ef8fc81ba9e6077f38678ad3a644802df1bf0f008fb558e130a6adc} \\
+\code{hand\_formats.json}           & $63{,}560$    & \code{216042fe5b3fa113b9563020977751a3637dd044e4fd3b3cc7bf119870642fef} \\
+\code{ldpc\_shifts.json}            & $1{,}009{,}394$& \code{db4a3f3a22cbcc1d9800bbcded29606841755261a6d0055625af0d13dd5da38c} \\
+\code{ofdm\_header\_codes.json}     & $198{,}888$   & \code{e99b8c359f9d38b4682923b57d48621e5c1fd6312d7d08ab9aa49dc99036ad3c} \\
+\code{submode\_formats.json}        & $1{,}460{,}243$& \code{aac4d57f697f26288fff734784af007f8eba92b93e21e074d92758c6126d4abb} \\
+\code{test\_vectors.json}           & $10{,}181$    & \code{1e375ff58ae4ecf0e3ec70bee6b40400ce8fdc6d952090f3fb5f9f45ecd92de3} \\
+\code{zdict.bin}                    & $4{,}096$     & \code{f1bfcd2b987b9fc77de3b8230862213fe2e1f5aa47bc1d009ba6efecafb7ee64} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{File Schemas and Field Descriptions}
+\label{sec:data-schemas}
+
+\begin{description}[style=nextline, leftmargin=1.2em]
+  \item[\datafile{ofdm\_header\_codes.json} (Chapter~\ref{ch:ofdm}, \S\ref{sec:ofdm-header})]
+  Key \code{sync\_bands.<band>} (\code{"w"}, \code{"w48"}, \code{"n10"}) provides \code{generator\_matrix\_16xN} (a 16-element list of $N_{\text{hdr}}$-element \code{0/1} rows, where row~$0$ multiplies MSB bit~15 of the 16-bit header word), \code{header\_layout\_is\_pilot} (boolean per on-air header OFDM symbol), and \code{valid\_16bit\_words} (every valid 16-bit word including \code{CONNECT} pseudo-index words).
+
+  \item[\datafile{floor\_and\_cpm\_headers.json} (Chapters~\ref{ch:front} and~\ref{ch:cpm})]
+  Contains: (1) \code{f8r50\_family.patterns.F0..F7}; (2) \code{floor\_head.generator\_matrix\_20x96} ($20 \times 96$ binary matrix over $\text{GF}(2)$); (3) \code{narrow\_200hz\_head.generator\_matrix\_20x32\_mod7} ($20 \times 32$ integer matrix in $\{0..6\}$ over $\mathbb{Z}_7$); (4) \code{hold\_seconds\_table\_64}; and (5) \code{c32r62\_light\_front\_cpm.valid\_header\_words} (all $54$ valid 16-bit header words on \code{c32r62} together with their precomputed 16-symbol 32-ary \code{tones\_16sym} arrays, eliminating any dependency on NumPy's PCG64 PRNG).
+
+  \item[\datafile{constellations.json} (Chapter~\ref{ch:ofdm}, \S\ref{sec:constellations})]
+  Key \code{constellations.<name>.points} lists $2^m$ objects in index order $i = 0 \dots 2^m - 1$, each giving \code{bits\_msb\_first}, full IEEE-754 double-precision \code{I} and \code{Q}, and \code{ace\_unit\_dirs} (0, 1, or 2 unit 2-vectors $[d_I, d_Q]$ defining outward ACE projection cones).
+
+  \item[\datafile{clip\_and\_levels.json} (Chapter~\ref{ch:ofdm}, \S\ref{sec:ofdm-tx-rx}; Chapter~\ref{ch:front}, \S\ref{sec:light-front})]
+  Per OFDM submode and CPM mode: \code{bussgang\_gain}, \code{bussgang\_gain\_1frame}, \code{clip\_noise\_ratio}, \code{clip\_sdr\_db}, \code{tx\_regrowth\_db\_by\_cap}, \code{tx\_front\_db\_by\_cap}, \code{measured\_burst\_peak\_db}, and \code{ace\_pass\_carrier\_gains}.
+
+  \item[\datafile{ldpc\_shifts.json} (Chapter~\ref{ch:fec}, \S\ref{sec:qc-ldpc})]
+  Key \code{submode\_parameters.<submode>} maps each of the 36 binary LDPC submodes to its exact parameters $(\text{BG}, Z, k_b, k, n, m_b, \text{mother\_n})$ and \code{shift\_table\_key}. Key \code{shift\_tables.<bg\_z>.shifts} provides the $(46 \times 68)$ or $(42 \times 52)$ integer circulant shift matrix ($-1$ for zero block, $0 \dots Z-1$ for right-cyclic shift).
+
+  \item[\datafile{gf\_codes.json} (Chapter~\ref{ch:fec}, \S\ref{sec:gf-ldpc})]
+  Key \code{modes.<cpm\_mode>} maps each of the 9 CPM data modes to its code table (\code{fsk8w50-*} shares \code{fsk8r50-*}). Key \code{code\_tables.<table>} provides field parameters (\code{p}, \code{q}, \code{primitive\_poly\_int}), \code{mother\_n\_syms}, \code{core\_n0\_syms}, precomputed RREF \code{info\_symbol\_positions} and \code{core\_parity\_pivot\_positions}, and check-node adjacency tables \code{chk\_var} ($-1$ padded) and \code{chk\_h} ($0$ padded).
+
+  \item[\datafile{submode\_formats.json} (Chapter~\ref{ch:fec}, \S\ref{sec:polar}--\ref{sec:interleave-spread})]
+  Key \code{specs.<name>} covers all $44$ OFDM submodes, $9$ CPM data modes, and $4$ CPM control specs: provides \code{perm} (length $N_{\text{coded}}$ for binary codes or $N_{\text{sym}}$ for $\text{GF}(M)$ codes) and, for Polar specs, \code{polar.info\_pos}, \code{polar.punctured\_pos}, \code{polar.sent\_pos}, and \code{polar.polar\_order}.
+
+  \item[\datafile{hand\_formats.json} (Chapter~\ref{ch:hands})]
+  Key \code{hand\_forms} (\code{narrow\_40ch}, \code{wide\_20ch}) and \code{hand\_call\_forms} (\code{FAST}, \code{NORMAL}, \code{DUP}): provides Welch Costas-6 sync tones, exact symbol index maps, Polar \code{info\_pos}/\code{sent\_pos}, seed-0 \code{bit\_interleaver\_perm}, and exact per-channel $(f_{\text{center}}, f_0, f_{\max})$ frequencies.
+
+  \item[\datafile{zdict.bin} (Chapter~\ref{ch:arq-framing}, \S\ref{sec:arq-deflate})]
+  Raw 4096-byte binary preset dictionary prepended ahead of the 4096-byte delivered stream history \code{hist} when initializing raw DEFLATE ($\code{wbits} = -15$) compression and decompression.
+
+  \item[\datafile{test\_vectors.json} (Appendix~\ref{app:golden-summary})]
+  Complete machine-verifiable golden inputs and outputs across every CRC, hash, callsign packer, scrambler, header encoder, Polar/LDPC/GF-LDPC codeword encoder (at RV~0 and RV~1), ARQ \code{CONNECT}/\code{Core}/DEFLATE/Nod primitives, Broadcast COBS framing, Hand Call symbols, and CW ID keying runs.
+\end{description}

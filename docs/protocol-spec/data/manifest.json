@@ -1,0 +1,61 @@
+{
+  "specification": "Data2G 1.0 Wire Protocol Specification",
+  "reference_release": "1.0.0-beta4",
+  "profile": "hf",
+  "phy_protocol_version": 16,
+  "arq_major_version": 1,
+  "broadcast_version": 3,
+  "floor_header_version": 0,
+  "files": [
+    {
+      "filename": "clip_and_levels.json",
+      "bytes": 38593,
+      "sha256": "843cbbb17508917e877e4903dfecf0a680f78cb6f4ffb81c8b74701c6da57f11"
+    },
+    {
+      "filename": "constellations.json",
+      "bytes": 111818,
+      "sha256": "31875bc5d03785772e2e40cca32127dde9ec4c2406c96ba80334bf492ff2852f"
+    },
+    {
+      "filename": "floor_and_cpm_headers.json",
+      "bytes": 59220,
+      "sha256": "4a4c188593f20a4681a00912b56bb31fffdbe77b4a344b6f75ec382a30c86373"
+    },
+    {
+      "filename": "gf_codes.json",
+      "bytes": 840630,
+      "sha256": "fb71ade49ef8fc81ba9e6077f38678ad3a644802df1bf0f008fb558e130a6adc"
+    },
+    {
+      "filename": "hand_formats.json",
+      "bytes": 63560,
+      "sha256": "216042fe5b3fa113b9563020977751a3637dd044e4fd3b3cc7bf119870642fef"
+    },
+    {
+      "filename": "ldpc_shifts.json",
+      "bytes": 1009394,
+      "sha256": "db4a3f3a22cbcc1d9800bbcded29606841755261a6d0055625af0d13dd5da38c"
+    },
+    {
+      "filename": "ofdm_header_codes.json",
+      "bytes": 198888,
+      "sha256": "e99b8c359f9d38b4682923b57d48621e5c1fd6312d7d08ab9aa49dc99036ad3c"
+    },
+    {
+      "filename": "submode_formats.json",
+      "bytes": 1460243,
+      "sha256": "aac4d57f697f26288fff734784af007f8eba92b93e21e074d92758c6126d4abb"
+    },
+    {
+      "filename": "test_vectors.json",
+      "bytes": 10181,
+      "sha256": "1e375ff58ae4ecf0e3ec70bee6b40400ce8fdc6d952090f3fb5f9f45ecd92de3"
+    },
+    {
+      "filename": "zdict.bin",
+      "bytes": 4096,
+      "sha256": "f1bfcd2b987b9fc77de3b8230862213fe2e1f5aa47bc1d009ba6efecafb7ee64"
+    }
+  ]
+}
