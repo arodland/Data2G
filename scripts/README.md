@@ -19,6 +19,9 @@ Rerun to change the file; `data2g/codes_data/README.md` has the readers.
 | `clip_constants.py` | `codes_data/clip_constants.json` (what the clipper does, as the receiver sees it) |
 | `clip_study.py`, `pick_headroom.py` | each submode's clip headroom |
 | `ace_bb_gain.py` | `config.ACE_BB_GAIN` (baseband ACE's clip gain per pass), measured beside the table |
+| `pulse_shape_study.py` | Yadav 2019's TX pulse shaping checked: ICI, pulse length, PAPR, symbol-edge taper through ACE and the clipper |
+| `cp_window_study.py` | receive window folded over the spare cyclic prefix, and TX edge taper: dB of SNR through the modem |
+| `cp_window_ladder.py` | the receive windows end to end on `ladder_study.py`'s trial, paired (results in its docstring) |
 | `ace_study.py`, `pick_ace.py` | which submodes use ACE (`pick_ace.py --json` updates the clip constants) |
 | `train_constellation.py`, `retest_constellations.py` | `data2g/constellations/*.npy`, and whether a retrained set is kept |
 | `build_zdict.py` | `data2g/arq/zdict.bin` (the ARQ's deflate dictionary) |
