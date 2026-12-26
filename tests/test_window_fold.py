@@ -48,6 +48,9 @@ def test_window_fold_leaves_the_paths_alone():
     wide, narrow = config.NC, 10
     assert equalizer.window_fold((16, 16), wide) == NCP - equalizer.FOLD_GUARD
     assert equalizer.window_fold((16, 16), narrow) == NCP - equalizer.FOLD_GUARD - equalizer.FOLD_NARROW
+    loud = 10 ** (equalizer.FOLD_NARROW_SNR_DB / 10)  # a path n10 can't resolve costs more than the noise saved
+    assert equalizer.window_fold((16, 16), narrow, 2 * loud) == 0 < equalizer.window_fold((16, 16), narrow, loud / 2)
+    assert equalizer.window_fold((16, 16), wide, 2 * loud) == NCP - equalizer.FOLD_GUARD
     assert equalizer.window_fold((0, NCP), wide) == 0  # mpd: the paths fill the prefix
     assert equalizer.window_fold((0, NCP + 24), wide) == 0
     for span in range(NCP + 1):
@@ -62,14 +65,14 @@ def test_fm_folds_nothing(monkeypatch):
 
 
 @hf_only
-@pytest.mark.parametrize("mode,chan,want", [("w48-16qam-r3/4", None, 28), ("n10-qpsk-r1/2", None, 12),
-                                             ("w48-qpsk-r1/2", "mpd", 0)])
-def test_receive_folds_what_the_support_leaves(mode, chan, want):
+@pytest.mark.parametrize("mode,chan,snr,want", [("w48-16qam-r3/4", None, 25, 28), ("n10-qpsk-r1/2", None, 6, 12),
+                                                 ("n10-qpsk-r1/2", None, 25, 0), ("w48-qpsk-r1/2", "mpd", 25, 0)])
+def test_receive_folds_what_the_support_leaves(mode, chan, snr, want):
     spec = config.SUBMODES[mode]
     rng = np.random.default_rng(5)
     pay = [rng.bytes(codes.payload_bytes(spec)) for _ in range(3)]
     x = np.concatenate([np.zeros(2000), modem.modulate(pay, mode), np.zeros(2000)])
-    r = modem.receive(hfchannel.apply_channel(x, snr_db=25, fading_preset=chan, seed=4))
+    r = modem.receive(hfchannel.apply_channel(x, snr_db=snr, fading_preset=chan, seed=4))
     assert abs(r["fold"] - want) <= 2
     assert r["fold"] <= max(0, NCP - (r["support"][1] - r["support"][0]))
     # snr_est's noise is the unfolded window's, whatever this burst folded

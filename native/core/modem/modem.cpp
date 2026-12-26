@@ -2642,7 +2642,10 @@ Received receive_from(HeaderRead hd, waveform::Acquisition acq, std::vector<cd> 
     const Mat<cd> hp0 = sc ? sup_rows(sc::full(z, hd, fr0.raw, fr0.hp, kc, 0, db).rows) : fr0.hp;
     auto support = equalizer::delay_support(hp0, bbd, -15.0, hd.n0_pre);
     auto seen = sc ? support : equalizer::delay_support(hp0, bbd);
-    int shift = equalizer::window_shift(seen), fold = equalizer::window_fold(seen, dbs.nc);
+    double snr = 0.0;  // a carrier's
+    for (const cd v : hp0.data) snr += std::norm(v);
+    snr /= static_cast<double>(hp0.data.size()) * std::max(hd.n0_pre, 1e-30);
+    int shift = equalizer::window_shift(seen), fold = equalizer::window_fold(seen, dbs.nc, snr);
     Frames fr;
     if (shift == 0 && fold == 0) {
         // Reuse pass 2's pilots, steps, and slips; demodulate only the skipped non-pilot symbols, with
@@ -2672,7 +2675,7 @@ Received receive_from(HeaderRead hd, waveform::Acquisition acq, std::vector<cd> 
     Received out;
     if (sc) {
         support = equalizer::delay_support(sup_rows(sc::full(z, hd, fr.raw, fr.hp, kc, shift, db, fold).rows), bbd, -15.0, hd.n0_pre);
-        const int more = equalizer::window_shift(support), spare = equalizer::window_fold(support, dbs.nc);
+        const int more = equalizer::window_shift(support), spare = equalizer::window_fold(support, dbs.nc, snr);
         if (more || spare < fold) {  // (a wider support than the first look's: its paths are in the fold)
             shift += more;
             fold = spare;

@@ -182,14 +182,21 @@ def window_shift(support: tuple[int, int]) -> int:
 # (of 128, #580).
 FOLD_GUARD = 4
 FOLD_NARROW = 16
+# ... nor does a narrow band fold above this SNR a carrier (dB): a second path
+# it can't resolve, 2 ms off on mpp, is still inside the fold there, and its
+# interference then outweighs the noise saved. n10 on mpp at the 10% points:
+# 16qam gains 0.05-0.13 dB at 9-19 dB, 64l nothing at 23, and 256l lost
+# 1.8 dB at 30 (scripts/ladder_shift.py, seeds 90000-90799, #580).
+FOLD_NARROW_SNR_DB = 20.0
 
 
-def window_fold(support: tuple[int, int], nc: int) -> int:
+def window_fold(support: tuple[int, int], nc: int, snr: float = 0.0) -> int:
     """Samples of the cyclic prefix that no path in `support` reaches, for
     Band.demod_window to fold into the window `window_shift` centred (even;
     0 where the paths fill the prefix). HF only: FM's prefix is 2 ms, and
-    the radios' filters ring into it. `nc`: the band's carriers."""
-    if PROFILE != "hf":
+    the radios' filters ring into it. `nc`: the band's carriers; `snr`:
+    a carrier's, as a power ratio."""
+    if PROFILE != "hf" or (nc < NC and snr > 10 ** (FOLD_NARROW_SNR_DB / 10)):
         return 0
     spare = NCP - (support[1] - support[0]) - FOLD_GUARD - (FOLD_NARROW if nc < NC else 0)
     return max(0, spare // 2 * 2)

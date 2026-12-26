@@ -2054,7 +2054,8 @@ def receive(x: np.ndarray, bands=None, accept: Accept | None = None, head: int |
     support = equalizer.delay_support(hp, bb=ofdm.band(db).bb, n0=hd["n0_pre"])
     if sc:  # a handful of pilot symbols: the ungated support picks up noise
         seen = support
-    shift, fold = equalizer.window_shift(seen), equalizer.window_fold(seen, BANDS[db].nc)
+    snr = float(np.mean(np.abs(hp) ** 2)) / max(hd["n0_pre"], 1e-30)  # a carrier's
+    shift, fold = equalizer.window_shift(seen), equalizer.window_fold(seen, BANDS[db].nc, snr)
     raw, hp, steps, _ = _demod_frames(z, p0, n_air, shift, phi_ref, band=db, slips_in=slips, pil=pil,
                                       close_at=kc if scb else None, fold=fold)
     support = (support[0] - shift, support[1] - shift)
@@ -2063,7 +2064,7 @@ def receive(x: np.ndarray, bands=None, accept: Accept | None = None, head: int |
         # once more through the moved window: with a path outside the first one, a pilot symbol's profile
         # has lobes of its own (mpd, locked on the later path: one 32 samples before the earlier)
         support = equalizer.delay_support(_sup_rows(_sc_full(z, hd, raw, hp, kc, shift, db, fold)[0]), bb=ofdm.band(db).bb, n0=hd["n0_pre"])
-        more, spare = equalizer.window_shift(support), equalizer.window_fold(support, BANDS[db].nc)
+        more, spare = equalizer.window_shift(support), equalizer.window_fold(support, BANDS[db].nc, snr)
         if more or spare < fold:  # (a wider support than the first look's: its paths are in the fold)
             shift, fold = shift + more, spare
             raw, hp, steps, _ = _demod_frames(z, p0, n_air, shift, phi_ref, band=db, slips_in=slips, pil=pil,

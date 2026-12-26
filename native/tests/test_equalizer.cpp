@@ -95,6 +95,7 @@ int main() {
         check::equal(equalizer::window_shift({0, 35}), 2, "window_shift rounds half to even (1.5 -> 2)");
         if (hf) {
             check::equal(equalizer::window_fold({16, 16}, config::NC), 28, "window_fold: one path, the prefix less its guard");
+            check::equal(equalizer::window_fold({16, 16}, 10, 200.0), 0, "window_fold: a narrow band, loud");
             check::equal(equalizer::window_fold({16, 16}, 10), 12, "window_fold: a narrow band's unresolved spread");
         }
         check::equal(equalizer::window_fold({0, 32}, config::NC), 0, "window_fold: paths fill the prefix");

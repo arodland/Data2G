@@ -88,7 +88,8 @@ def test_pilot_path(native, py, band, n_p, kind, snr):
     shift = py.window_shift(sup)
     assert ne.window_shift(sup) == shift
     for s in (sup, (0, 0), (-3, 14), (0, 29), (0, 60)):
-        assert ne.window_fold(s, len(bb)) == py.window_fold(s, len(bb))
+        for loud in (0.0, 90.0, 110.0):
+            assert ne.window_fold(s, len(bb), loud) == py.window_fold(s, len(bb), loud)
     sup = (sup[0] - shift, sup[1] - shift)
     reps = pilots(bb.astype(float), 8, "awgn", seed=3, snr_db=snr)
     slacks = {py.SUPPORT_SLACK}

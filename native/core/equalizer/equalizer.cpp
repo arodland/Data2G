@@ -207,8 +207,8 @@ int window_shift(Support s) {
     return static_cast<int>(std::nearbyint((s.first + s.second - NCP) / 2.0));
 }
 
-int window_fold(Support s, int nc) {
-    if (config::PROFILE != "hf") return 0;
+int window_fold(Support s, int nc, double snr) {
+    if (config::PROFILE != "hf" || (nc < config::NC && snr > std::pow(10.0, FOLD_NARROW_SNR_DB / 10))) return 0;
     const int spare = NCP - (s.second - s.first) - FOLD_GUARD - (nc < config::NC ? FOLD_NARROW : 0);
     return std::max(0, spare / 2 * 2);
 }

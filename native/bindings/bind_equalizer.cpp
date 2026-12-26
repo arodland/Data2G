@@ -64,7 +64,7 @@ void bind_equalizer(py::module_& m) {
         return eq::delay_support(mat(h), bb_of(bb), floor_db, n0);
     }, py::arg("h_pilot"), py::arg("floor_db") = -15.0, no_bb, py::arg("n0") = eq::INF);
     e.def("window_shift", &eq::window_shift);
-    e.def("window_fold", &eq::window_fold);
+    e.def("window_fold", &eq::window_fold, py::arg("support"), py::arg("nc"), py::arg("snr") = 0.0);
     e.def("support_basis", [](const In<double>& bb, int d0, int d1, int slack) {
         const auto b = eq::support_basis(vec(bb), d0, d1, slack);
         return py::make_tuple(np(b->u), b->r, b->r_full, np(b->keep));
