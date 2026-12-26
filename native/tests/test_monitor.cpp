@@ -79,6 +79,35 @@ void nods() {
     check::is_true(h.head.find("unidentified") == std::string::npos, "heard: read as its control: " + h.head);
 }
 
+// T_SESS carries only CONNECT_ACK, CONNECT_NAK, DISC and DISC_ACK: CONNECT or an unknown subtype in T_SESS
+// is reported malformed and never teaches the monitor a session key or nonce.
+void malformed_session_frames() {
+    check::current_step = "malformed session frames";
+    monitor::Monitor m;
+    const std::string mode = "qpsk-r1/2";
+    const int cb = ctl_payload_bytes(mode_at(mode));
+    auto tsess = [&](Bytes body) {
+        Core core;
+        core.ftype = SESSION;
+        const auto p = Control{core, {{T_SESS, std::move(body)}}}.pack(cb);
+        TxBurst b;
+        b.submode = mode;
+        for (std::size_t i = 0; i < p.size(); ++i) b.slots.push_back({ctl_mask(0, static_cast<int>(i), 0), 0, p[i]});
+        return m.sent(b, "12:00:00");
+    };
+    const Bytes conn = Connect{VERSION, "W1AW", "K2XYZ", 0x4242, 2, 10, DEFAULT_CAPS, 0}.pack();
+    Bytes wrapped{static_cast<std::uint8_t>(CONNECT)};
+    wrapped.insert(wrapped.end(), conn.begin(), conn.end());
+    const Dump d_conn = tsess(wrapped);
+    check::is_true(d_conn.head.find("malformed: CONNECT in T_SESS\n") != std::string::npos, "CONNECT in T_SESS: " + d_conn.head);
+    const Dump d_short = tsess(Bytes{CONNECT});
+    check::is_true(d_short.head.find("malformed: CONNECT in T_SESS\n") != std::string::npos, "short CONNECT in T_SESS: " + d_short.head);
+    const Dump d_unk = tsess(Bytes{99, 1, 2});
+    check::is_true(d_unk.head.find("malformed: session frame 99\n") != std::string::npos, "unknown T_SESS subtype: " + d_unk.head);
+    const Dump d_ack = tsess(ConnectAck{0x4242, 2, 10, DEFAULT_CAPS, 0}.pack());
+    check::is_true(d_ack.head.find("CONNECT_ACK ?>? nonce 4242") != std::string::npos, "T_SESS CONNECT did not learn nonce: " + d_ack.head);
+}
+
 // Both engines step, each hearing the other, the monitor hearing both
 // (noise only while g_deaf), until until() or `seconds` pass.
 double g_snr_db = 12.0;
@@ -545,6 +574,7 @@ int main() {
     check::Watchdog dog(900, "test_monitor");
     units();
     nods();
+    malformed_session_frames();
     if (config::PROFILE == "hf") {  // FM has no Hand calls
         show_of_hands(false, false);
         show_of_hands(true, true);

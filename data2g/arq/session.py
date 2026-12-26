@@ -997,7 +997,8 @@ class Session:
 
 FRAME_NAMES = {F.CONNECT: "CONNECT", F.CONNECT_ACK: "CONNECT_ACK", F.CONNECT_NAK: "CONNECT_NAK",
                F.DISC: "DISC", F.DISC_ACK: "DISC_ACK"}
-FRAME_BYTES = {F.CONNECT_ACK: F.ConnectAck.BYTES, F.CONNECT_NAK: F.ConnectNak.BYTES}
+FRAME_BYTES = {F.CONNECT_ACK: F.ConnectAck.BYTES, F.CONNECT_NAK: F.ConnectNak.BYTES,
+               F.DISC: 1, F.DISC_ACK: 1}
 
 
 def _check_connect(body: bytes) -> str | None:
@@ -1016,10 +1017,14 @@ def _check_connect(body: bytes) -> str | None:
 
 
 def _check_frame(body: bytes) -> str | None:
-    """What is wrong with a CRC-valid T_SESS frame body, or None. A bad
-    one is dropped as if it had not decoded (the peer retries)."""
+    """What is wrong with a CRC-valid T_SESS frame body, or None. Only
+    CONNECT_ACK, CONNECT_NAK, DISC and DISC_ACK ride in T_SESS (CONNECT uses
+    COMPACT_CONNECT). A bad one is dropped as if it had not decoded."""
     name = FRAME_NAMES.get(body[0], f"session frame {body[0]}")
-    if len(body) < FRAME_BYTES.get(body[0], 1):
+    need = FRAME_BYTES.get(body[0])
+    if need is None:
+        return "CONNECT in T_SESS" if body[0] == F.CONNECT else name
+    if len(body) < need:
         return f"{name} of {len(body)} B"
     if body[0] == F.CONNECT_ACK and (cap := F.ConnectAck.unpack(body).cap) > 2:
         return f"{name}: cap code {cap}"

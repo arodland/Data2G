@@ -489,9 +489,10 @@ Where the rest comes from:
   read is dropped the same way, with a warning in the log naming the fault, before
   any state changes. Examples: `T_RV` shorter than K resends, an empty `T_NEW`,
   `T_ABANDON` under 2 bytes, K or C past the burst's codeword count, a truncated TLV.
-  Session frames likewise: shorter than their subtype's length, a CONNECT whose caller is
+  Session frames likewise: an unknown `T_SESS` subtype (`CONNECT` included, which rides only
+  under `COMPACT_CONNECT`), shorter than their subtype's length, a CONNECT whose caller is
   empty or has a space in it (the host's `CONNECTED` line can't carry one), callsign codes past
-  the alphabet, a CONNECT_ACK cap code above 2. CQ and ID frames (§7a) too: a `T_CQ`
+  the alphabet, a CONNECT or CONNECT_ACK cap code above 2. CQ and ID frames (§7a) too: a `T_CQ`
   under 9 B, with a cap code above 2 or whose callsign is empty or has a space in it
   (the host's `CQFRAME call bw` line has no way to say either), a `T_ID` under 10 B,
   callsign codes past the alphabet. No new recovery: repeats, the

@@ -342,9 +342,7 @@ bool Monitor::keyed(PlainRx& rx, Dump& d) {
     const Mode& m = mode_at(rx.submode());
     if (ctl_payload_bytes(m) >= COMPACT_BYTES)
         if (auto p = rx.decode_plain(0, COMPACT_CONNECT)) {
-            Bytes body{static_cast<std::uint8_t>(CONNECT)};
-            body.insert(body.end(), p->begin(), p->begin() + COMPACT_BYTES);
-            session_frame(body, 0, 0, d);
+            connect_frame(ByteView(*p).first(COMPACT_BYTES), d);
             return true;
         }
     std::vector<std::pair<int, int>> masks{{0, 0}, {1, 0}};  // (key, direction); key 0: CONNECT, CQ, ID
@@ -400,51 +398,50 @@ bool Monitor::keyed(PlainRx& rx, Dump& d) {
     return false;
 }
 
+void Monitor::connect_frame(ByteView body, Dump& d) {
+    if (const auto why = check_connect(body)) throw std::invalid_argument(*why);
+    const Connect c = Connect::unpack(body);
+    const std::string &caller = c.caller, &callee = c.callee;
+    const int nonce = static_cast<int>(c.nonce);
+    const int k = session_key(caller, callee, nonce);
+    connects_[nonce] = {caller, callee};
+    if (connects_.size() > MAX_KEYS) connects_.erase(connects_.begin());  // ponytail: by nonce, not age
+    learn(k, caller, callee);
+    for (int dir : {0, 1})  // a retry, or a late copy, leaves a stream under way alone
+        if (Side& x = sides_[{k, dir}]; !x.started) {
+            x.fresh = true;
+            x.epoch = 0;  // a new session's slicing: no abandon yet, so resends are read (and combined) from the first
+            x.epoch_known = true;
+        }
+    char t[128];
+    std::snprintf(t, sizeof t, " v%d nonce %04x cap %d t_turn %.1f s caps %04x req %02x -> key %04x\n", c.version, nonce,
+                  c.cap, c.t_turn10 / 10.0, c.caps, c.req, k);
+    d.head += "  CONNECT " + caller + ">" + callee + t;
+}
+
 void Monitor::session_frame(const Bytes& body, int key, int dir, Dump& d) {
-    const int sub = at(body, 0);
+    if (body.empty()) throw std::invalid_argument("T_SESS of 0 B");
+    if (const auto why = check_frame(body)) throw std::invalid_argument(*why);
+    const int sub = body[0];
     std::string s;
-    if (sub == CONNECT && body.size() < 1 + Connect::BYTES) {  // another VERSION's: not ours to decode
-        d.head += "  CONNECT of " + std::to_string(body.size()) + " B, not read\n";
-        return;
-    }
-    if (sub == CONNECT) {
-        const Connect c = Connect::unpack(ByteView(body).subspan(1));
-        const std::string &caller = c.caller, &callee = c.callee;
-        const int nonce = static_cast<int>(c.nonce);
-        const int k = session_key(caller, callee, nonce);
-        connects_[nonce] = {caller, callee};
-        if (connects_.size() > MAX_KEYS) connects_.erase(connects_.begin());  // ponytail: by nonce, not age
-        learn(k, caller, callee);
-        for (int dir : {0, 1})  // a retry, or a late copy, leaves a stream under way alone
-            if (Side& x = sides_[{k, dir}]; !x.started) {
-                x.fresh = true;
-                x.epoch = 0;  // a new session's slicing: no abandon yet, so resends are read (and combined) from the first
-                x.epoch_known = true;
-            }
-        char t[128];
-        std::snprintf(t, sizeof t, " v%d nonce %04x cap %d t_turn %.1f s caps %04x req %02x -> key %04x", c.version, nonce,
-                      c.cap, c.t_turn10 / 10.0, c.caps, c.req, k);
-        s = "CONNECT " + caller + ">" + callee + t;
-    } else if (sub == CONNECT_ACK || sub == CONNECT_NAK) {
+    if (sub == CONNECT_ACK || sub == CONNECT_NAK) {
         const int nonce = be16(body, 1);
         const auto it = connects_.find(nonce);
         s = std::string(sub == CONNECT_ACK ? "CONNECT_ACK " : "CONNECT_NAK ") +
             (it == connects_.end() ? "?>?" : it->second.second + ">" + it->second.first) + " nonce " + hex4(nonce) +
-            (sub == CONNECT_ACK ? " cap " : " reason ") + std::to_string(at(body, 3));
-        if (sub == CONNECT_ACK && body.size() >= ConnectAck::BYTES) {
+            (sub == CONNECT_ACK ? " cap " : " reason ") + std::to_string(body[3]);
+        if (sub == CONNECT_ACK) {
             const ConnectAck a = ConnectAck::unpack(body);
             char t[48];
             std::snprintf(t, sizeof t, " caps %04x req %02x", a.caps, a.req);
             s += t;
-        } else if (sub == CONNECT_NAK && body.size() >= ConnectNak::BYTES && body[4]) {
+        } else if (body[4]) {
             char t[24];
             std::snprintf(t, sizeof t, " detail %02x", body[4]);
             s += t;
         }
-    } else if (sub == DISC || sub == DISC_ACK) {
-        s = std::string(sub == DISC ? "DISC " : "DISC_ACK ") + who(key, dir) + " key " + hex4(key);
     } else {
-        s = "session frame " + std::to_string(sub);
+        s = std::string(sub == DISC ? "DISC " : "DISC_ACK ") + who(key, dir) + " key " + hex4(key);
     }
     d.head += "  " + s + "\n";
 }
