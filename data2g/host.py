@@ -414,7 +414,9 @@ class Host:
         st = self.engine.session.station
         if st is not None and (r := st.tx.end_limbo()) is not None and self.data2g:
             self.out_cmd.append(f"CLEANTXBUFFER SETTLED {r[0]} {r[1]} {r[2]} UNKNOWN")
-        self._held = left > 0
+        # no station: the session stage threw and the engine dropped the session (Engine.step), its count with it.
+        # The last one reported stands.
+        self._held = left > 0 or (st is None and bool(self._buffer))
         if left and left != self._buffer:
             self._buffer, self._buffer_t = left, self.engine.now
             self.out_cmd.append(f"BUFFER {left}")

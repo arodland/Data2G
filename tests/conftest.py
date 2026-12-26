@@ -27,6 +27,7 @@ one process), one BLAS thread each. LONG_FIRST's tests are handed out first,
 each to its own worker, so the longest don't start last.
 """
 
+import logging
 import os
 
 # before anything imports numpy: one BLAS thread per worker, as CI runs
@@ -130,6 +131,25 @@ def native():
 def reference():
     """reference(module, "name"): the Python function, substituted or not."""
     return native_subs.reference
+
+
+@pytest.fixture(autouse=True)
+def _no_dropped_session(request):
+    """Engine.step turns an exception in the session stage into a dropped session: here it is a bug, so the test
+    fails with its traceback. Not under @pytest.mark.drops_session."""
+    drops = []
+
+    class Drops(logging.Handler):
+        def emit(self, record):
+            if record.exc_info:
+                drops.append(self.format(record))
+
+    log, h = logging.getLogger("data2g.engine"), Drops(logging.ERROR)
+    log.addHandler(h)
+    yield
+    log.removeHandler(h)
+    if drops and not request.node.get_closest_marker("drops_session"):
+        pytest.fail("the session stage threw:\n" + drops[0], pytrace=False)
 
 
 def cpm_rx(y, grid: str):

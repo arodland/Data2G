@@ -6,6 +6,7 @@ import time
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from data2g import audio, host
 
@@ -335,3 +336,107 @@ def test_cwid_sets_the_cw_id_with_data2g_on():
         h.command(line)
     assert h.out_cmd[2:] == ["OK", "WRONG", "WRONG", "WRONG", "OK"]
     assert (e.cw_id, e.cw_wpm) == ("add", 25.0)
+
+
+@pytest.mark.drops_session
+def test_session_stage_exception_notifies_disconnected_and_keeps_listening():
+    """#583: an unhandled exception in the session stage drops the active dial
+    or session with DISCONNECTED, clears DATA2G's connected state, and leaves a
+    LISTEN ON / ACCEPT host listening for the next CONNECT."""
+    import numpy as np
+
+    from data2g.arq import session as S
+    from data2g.arq.engine import Engine
+    from test_engine import BLOCK, link
+
+    def boom():
+        raise RuntimeError("boom")
+
+    # 1. Drop while dialing (not listening -> CLOSED; listening -> LISTEN)
+    for listen_first in (False, True):
+        e = Engine("W1AW", seed=1)
+        h = host.Host(e)
+        if listen_first:
+            h.command("LISTEN ON")
+        h.command("CONNECT W1AW K2XYZ")
+        h.out_cmd.clear()
+        # Let the initial CONNECT burst finish transmitting so poll/carrier_hold runs next
+        for _ in range(100):
+            _, ptt = e.step(np.zeros(BLOCK))
+            h.after_step(ptt)
+            if not ptt and e.session._deadline is not None:
+                break
+        h.out_cmd.clear()
+        e.session.policy.expected_reply = boom
+        _, ptt = e.step(np.zeros(BLOCK))
+        h.after_step(ptt)
+        assert not ptt and "DISCONNECTED" in h.out_cmd
+        assert e.session.state == (S.LISTEN if listen_first else S.CLOSED)
+
+    # 2. Drop while LISTENing (ACCEPT callback throws on first try, succeeds on retry)
+    a, b = host.Host(Engine("NOCALL", seed=11)), host.Host(Engine("NOCALL", seed=12))
+    attempts = 0
+
+    def dial_once(_addr):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("dial boom")
+        return True
+
+    b.dial = dial_once
+    for line in ("MYCALL K2XYZ", "ACCEPT :8400", "DATA2G ON"):
+        b.command(line)
+    b.out_cmd.clear()
+    a.command("CONNECT W1AW K2XYZ")
+
+    def pump(until):
+        def f():
+            a.after_step(bool(a.engine.tx))
+            b.after_step(bool(b.engine.tx))
+            return until()
+        return f
+
+    assert link(a.engine, b.engine, 12, 60,
+                pump(lambda: a.engine.session.state == S.CONNECTED and b.engine.session.state == S.CONNECTED), seed=1)
+    assert attempts == 2
+    # First try raised PENDING on header, then threw -> CANCELPENDING, no DISCONNECTED, stayed in LISTEN for try 2
+    assert "CANCELPENDING" in b.out_cmd
+    assert not any(x.startswith("DISCONNECTED") for x in b.out_cmd)
+    assert any(x.startswith("CONNECTED W1AW K2XYZ") for x in b.out_cmd)
+
+    # 3. Drop while CONNECTED on a LISTEN ON + DATA2G ON host: emits DISCONNECTED ABORT, clears _up, re-arms LISTEN
+    b.command("LISTEN ON")
+    b.out_cmd.clear()
+    # Wait until neither engine is mid-TX so the next step runs carrier_hold on b
+    for _ in range(100):
+        if not a.engine.tx and not b.engine.tx:
+            break
+        _, pa = a.engine.step(np.zeros(BLOCK))
+        a.after_step(pa)
+        _, pb = b.engine.step(np.zeros(BLOCK))
+        b.after_step(pb)
+    b.data_in(b"x" * 5000)
+    b.after_step(False)
+    assert "BUFFER 5000" in b.out_cmd
+    b.out_cmd.clear()
+    b.engine.session.policy.expected_reply = boom
+    _, pb = b.engine.step(np.zeros(BLOCK))
+    b.after_step(pb)
+    assert "DISCONNECTED ABORT" in b.out_cmd
+    assert b.engine.session.state == S.LISTEN
+    for _ in range(3):  # the unacked count stands, as after ABORT: no BUFFER 0, as if it had gone (#492)
+        b.after_step(b.engine.step(np.zeros(BLOCK))[1])
+    assert not any(x.startswith("BUFFER") for x in b.out_cmd)
+    # DATA2G ON drops writes before CONNECTED: verifies _up was cleared
+    b.data_in(b"before reconnect")
+    assert b.engine.session.queued_bytes()[1] == 0
+
+    # A fresh caller connects to b without sending LISTEN ON again
+    c = host.Host(Engine("NOCALL", seed=13))
+    c.command("CONNECT N3ABC K2XYZ")
+    b.out_cmd.clear()
+    assert link(c.engine, b.engine, 12, 60,
+                lambda: (c.after_step(bool(c.engine.tx)), b.after_step(bool(b.engine.tx)),
+                         c.engine.session.state == S.CONNECTED and b.engine.session.state == S.CONNECTED)[2], seed=2)
+    assert any(x.startswith("CONNECTED N3ABC K2XYZ") for x in b.out_cmd)

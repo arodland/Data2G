@@ -420,10 +420,13 @@ void Host::session_over() {
     // bytes the peer never acked go as a last BUFFER line, held there: the
     // next, empty session would report 0, as if they had gone (#492)
     const std::int64_t left = queued(!data2g).unacked;
-    if (auto& st = engine.session().station; st)
+    auto& st = engine.session().station;
+    if (st)
         if (const auto r = st->tx.end_limbo(); r && data2g)
             out_cmd.push_back(settled(*r) + " UNKNOWN");
-    held_ = left > 0;
+    // no station: the session stage threw and the engine dropped the session (Engine::process_safe), its count
+    // with it. The last one reported stands.
+    held_ = left > 0 || (!st && buffer_ > 0);
     if (left && left != buffer_) {
         buffer_ = left;
         buffer_t_ = engine.now();
