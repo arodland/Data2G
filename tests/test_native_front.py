@@ -98,6 +98,33 @@ def test_unknown_head(native, reference):
     assert held
 
 
+def test_c32r62_mid_block_lock_matches(native, reference):
+    """#598: a c32r62 burst whose front faded, streamed through both receivers and offline: the same locks."""
+    from data2g import receiver
+
+    Py, spec, locks = reference(receiver, "Receiver"), cpm.SPECS["fsk32r62-r1/3"], 0
+    ctl = cpm.CTL[spec.grid]
+    for seed, (snr, dup) in enumerate(((0.0, False), (-6.0, True), (-9.0, False), (-20.0, False))):
+        rng = np.random.default_rng(seed)
+        coded = [codes.encode(ctl, rng.bytes(codes.payload_bytes(ctl)))] * (1 + dup)
+        x = cpm.modulate(spec, coded + [codes.encode(spec, rng.bytes(codes.payload_bytes(spec)))], dup)
+        x[:front.ofdm_samples()] = 0.0
+        y = hfchannel.apply_channel(np.concatenate([np.zeros(9001), x, np.zeros(9000)]), snr_db=snr, freq_offset_hz=-31.0,
+                                    seed=seed)
+        a = native.receiver.Receiver(modem.Accept.of(), list(cpm.GRIDS))
+        b = Py(modem.Accept.of(), tuple(cpm.GRIDS))
+        heads = [[h for i in range(0, len(y), 333) for k, h in r.feed(y[i:i + 333]) if k == "header"] for r in (a, b)]
+        assert len(heads[0]) == len(heads[1])
+        for p, q in zip(*heads):
+            assert (p["spec"], p["dup"], p["n_data"], p["start"], p["head"], p["end"]) \
+                == (q["spec"].name, q["dup"], q["n_data"], q["start"], q["head"], q["end"])
+            assert p["cfo"] == pytest.approx(q["cfo"], rel=1e-9)
+            locks += q["spec"] == spec
+        p, q = native.receiver.receive_any(y, 16000), reference(receiver, "receive_any")(y, 16000)
+        assert (p is None) == (q is None) and (q is None or p["preamble_start"] == q["preamble_start"])
+    assert locks >= 2
+
+
 def _same_narrow(a, b):
     if b is None:
         assert a is None
@@ -314,30 +341,3 @@ def test_front_receive_any(native, reference):
         same(got, want)
     noise = np.random.default_rng(9).normal(size=4 * FS)
     assert native.receiver.receive_any(noise, 0, None) is None and py_any(noise) is None
-
-
-def test_c32r62_mid_block_lock_matches(native, reference):
-    """#598: a c32r62 burst whose front faded, streamed through both receivers and offline: the same locks."""
-    from data2g import receiver
-
-    Py, spec, locks = reference(receiver, "Receiver"), cpm.SPECS["fsk32r62-r1/3"], 0
-    ctl = cpm.CTL[spec.grid]
-    for seed, (snr, dup) in enumerate(((0.0, False), (-6.0, True), (-9.0, False), (-20.0, False))):
-        rng = np.random.default_rng(seed)
-        coded = [codes.encode(ctl, rng.bytes(codes.payload_bytes(ctl)))] * (1 + dup)
-        x = cpm.modulate(spec, coded + [codes.encode(spec, rng.bytes(codes.payload_bytes(spec)))], dup)
-        x[:front.ofdm_samples()] = 0.0
-        y = hfchannel.apply_channel(np.concatenate([np.zeros(9001), x, np.zeros(9000)]), snr_db=snr, freq_offset_hz=-31.0,
-                                    seed=seed)
-        a = native.receiver.Receiver(modem.Accept.of(), list(cpm.GRIDS))
-        b = Py(modem.Accept.of(), tuple(cpm.GRIDS))
-        heads = [[h for i in range(0, len(y), 333) for k, h in r.feed(y[i:i + 333]) if k == "header"] for r in (a, b)]
-        assert len(heads[0]) == len(heads[1])
-        for p, q in zip(*heads):
-            assert (p["spec"], p["dup"], p["n_data"], p["start"], p["head"], p["end"]) \
-                == (q["spec"].name, q["dup"], q["n_data"], q["start"], q["head"], q["end"])
-            assert p["cfo"] == pytest.approx(q["cfo"], rel=1e-9)
-            locks += q["spec"] == spec
-        p, q = native.receiver.receive_any(y, 16000), reference(receiver, "receive_any")(y, 16000)
-        assert (p is None) == (q is None) and (q is None or p["preamble_start"] == q["preamble_start"])
-    assert locks >= 2
