@@ -518,7 +518,7 @@ class Station:
     _drained_at: int | None = None
     sent_drained: bool = False  # my latest built carried data toward my drained end: the peer may hold its reply
     peer_wants_dup: bool = False  # the peer asked for duplicated control (T_DUPCTL)
-    peer_reply_lost: bool = False  # the peer's last burst said its previous reply was lost
+    peer_reply_lost: bool = False  # the peer's last burst said its previous reply was lost, or may have crossed mine
     peer_abandon: bool = False  # the peer's last burst carried T_ABANDON: it holds re-sliced data
     peer_reply_recommend: int | None = None  # ... for my control-only bursts
     now: float | None = None  # the caller's clock, set by session.Session (None: the shifter's fixed gap_s)
@@ -556,7 +556,7 @@ class Station:
     _abandon_bursts: set = field(default_factory=set)  # my burst seqs that carried it
     _abandon_epoch: int = 0
     _peer_epoch: int = 0  # the last peer abandon epoch applied
-    _stale: bool = False  # the last burst handled repeated one already answered: its ACK may be stale
+    _stale: bool = False  # the peer may have received more of my data than the last burst handled ACKs (§4)
     # primed reception (§3a): the peer's last control stream per kind (False:
     # control only, True: with data) and its header (submode, n_cw), the seq
     # its next new codeword takes, and whether my latest burst went again
@@ -773,9 +773,11 @@ class Station:
         # CLEANTXBUFFER's limbo: the exact ACK says the rest never arrived (TxSide.abandon drops it)
         limbo = self.tx.limbo is not None
         if stale and (self.resync_due or reslice or limbo):
-            # answering a repeat of the peer burst I last answered: its ACK
-            # may predate my last burst, so it may not abandon (§4). Control
-            # only until a reply to this one; the resync waits for it too.
+            # the peer's ACK may predate data of mine it has since received (a
+            # repeat, or bursts that crossed), so this may not abandon (§4).
+            # Control only until a reply to this one; the resync waits for it too.
+            # `reply lost` has the caller answer at once: I hold data (§6)
+            self.reply_lost = True
             return False
         if self.resync_due:
             self.resync_due = False
@@ -786,7 +788,7 @@ class Station:
 
     def settle_limbo(self):
         """Call after handle(): CLEANTXBUFFER's limbo settles against its ACK
-        when that is exact (not a repeat's), so the host can report SETTLED
+        when that is exact (not `_stale`), so the host can report SETTLED
         before the reply is built; else the next fresh build settles it."""
         if self.tx.limbo is not None and not self._stale:
             self._start_abandon()
@@ -1180,7 +1182,8 @@ class Station:
         if log.isEnabledFor(logging.INFO):
             self._log_rx(rx, core, dup, slots, n_dec, n_old, before, was, repeat, abandoned)
         self.reply_lost = repeat
-        self._stale = repeat
+        # a repeat, or built before data of mine that crossed it (issue #591)
+        self._stale = repeat or any(self._sent_seqs.get(b) for b in range(acted + 1, self._latest + 1))
         self.peer_burst = core.burst_seq
         self._peer_ctl_core[core.burst_seq] = (core.cum, core.recommend, acted, self._rx_new_end)
         self._peer_ctl[bool(slots)] = self._last_stream
@@ -1378,7 +1381,8 @@ class Station:
             acted_on=(self._latest % F.BURST_MOD,
                       7 if (data or self.master) else 7 & ~(self._latest ^ (self._latest - 1))),
             cum=(self.tx.next % SEQ_MOD, 127),
-            reply_lost=(0, 0 if self._repeated else 1),
+            # my latest went again, or its poll's answer holds an abandon back (_data_allowed)
+            reply_lost=(0, 0 if self._repeated or (self.misses and not data) else 1),
             k=(0, 63),
             # the peer's recommendation for my next burst moves with every
             # measurement (and between OFDM and CPM near their crossover):

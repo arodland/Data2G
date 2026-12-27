@@ -148,7 +148,8 @@ for Data2G).
       OFDM control-only burst: its codeword count), burst seq (the peer's last + 1; unknown
       after my timeout or for a caller's poll), acted-on (my latest burst; a poll may act on
       the one before), `cum` (my `next` if nothing of mine is outstanding, else the bits all
-      of `[base, next]` agree on), reply-lost (0 unless my latest went again), K (data: from
+      of `[base, next]` agree on), reply-lost (0; unknown if my latest
+      went again, or for a control-only answer after my timeout), K (data: from
       what my latest ACK reported missing), recommend unknown, size hint as last time.
     - TLVs: the last control's `T_CHAT`, `T_DUPCTL`, and `T_BUFFER` (value unknown), with
       `T_REPLY` omitted as unchanged (kept unconditionally across bursts, §8a); data: `T_NEW`
@@ -366,7 +367,7 @@ everywhere (Python too) for A/B runs.
 | 3 | burst seq | this station's burst counter, mod 8 |
 | 3 | acted-on | the peer burst seq whose ACK this burst acts on |
 | 7 | peer cumulative | the next peer seq this station expects; all below received |
-| 1 | reply lost | the peer's last burst repeated one this station already had (§6) |
+| 1 | reply lost | the peer's last burst repeated one this station already had (§6), or its ACK holds my abandon back (§4) |
 | 6 | K | resends in this burst |
 | 6 | recommend | the submode the peer should use next: flat index in `modes.RECOMMEND_TABLE` (`0..52` on HF: `0..5` 500 Hz CPM floor, `6..8` 2300 Hz CPM, `9..19` `w` + low `w48` interleaved by threshold, `20..29` high `w48`, `30..39` `n10`, `40..44` `n4`, `45..52` polar & ACK-only; `0..47` on FM). Value `63` (`modes.REC_EXT`) is reserved as an escape: the actual mode code rides in `T_REC_EXT` (§5) |
 | 2 | size hint | peer burst length: shrink / hold / grow / max |
@@ -515,6 +516,13 @@ Where the rest comes from:
     ACK that may predate this station's last burst. Its answer may not abandon:
     if that would take an abandon (a mode change or a due resync), it is control
     only, and the abandon waits for the next reply.
+  - **Not on an ACK that data of mine may have crossed.** The same holds for a peer
+    burst that acts on one of my bursts older than the last with data in it. The peer
+    may have built it (a poll) before that data arrived, and have delivered past its
+    cumulative since. Abandoning there ended about 1% of mobile FM chat sessions with
+    the next rule's failure (issue #591). A burst that was really lost looks the
+    same, so a mode change after one waits a turn. The control-only burst says
+    `reply lost`, so the caller answers it at once (§6).
   - **Pre-abandon ACKs stop at A.** While an abandon is pending, a reply acting on
     a burst from before it describes the old slicing. A cumulative past A means
     the peer delivered old codewords there (a late burst); the sender can't map
