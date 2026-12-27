@@ -22,6 +22,7 @@ A trial's seed fixes its payload and channel in every arm.
 
 import argparse
 import csv
+import json
 import os
 import sys
 from collections import defaultdict
@@ -175,6 +176,12 @@ def run(a):
     for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "DATA2G_THREADS"):
         os.environ[v] = "1"
     os.environ["DATA2G_PROFILE"] = "fm"
+    calib = json.loads(a.predictor.read_text()) if a.predictor else None
+    if calib is not None:
+        # any gear study switch keeps the shifter in Python, whose constants can be set: C++ compiles its own in.
+        # 1 is the switch's default, so nothing else changes
+        os.environ["DATA2G_HARQ_CREDIT"] = "1"
+        os.environ["DATA2G_FM_MER_OFFSET"] = str(calib["FM_MER_OFFSET_DB"])  # read once, by Python and C++
     here = Path(__file__).resolve().parent
     sys.path[:] = [str(tree), str(tree / "tests"), str(tree / "scripts")] + [p for p in sys.path if p != str(here)]
     import data2g
@@ -182,6 +189,13 @@ def run(a):
 
     assert Path(data2g.__file__).resolve().is_relative_to(tree), data2g.__file__
     phy.DD_BUDGET_S = float("inf")
+    if calib is not None:
+        from data2g.arq import predictor
+
+        predictor._FM_THR = json.loads(Path(calib.pop("thresholds")).read_text())["modes"]
+        for k, v in calib.items():
+            assert hasattr(predictor, k), k
+            setattr(predictor, k, v)
     if not a.python:
         import native_subs
 
@@ -261,6 +275,8 @@ def main():
     r.add_argument("--seed0", type=int, default=58700)
     r.add_argument("--workers", type=int, default=6)
     r.add_argument("--python", action="store_true", help="no native substitution")
+    r.add_argument("--predictor", type=Path, help="JSON: thresholds (a mode_thresholds.json), FM_MER_OFFSET_DB and any "
+                   "other arq.predictor FM_* constant to run with, the shifter in Python")
     r.add_argument("--only", default="", help="cells whose fields, joined by |, contain this")
     p = sub.add_parser("report")
     p.add_argument("base", type=Path)
