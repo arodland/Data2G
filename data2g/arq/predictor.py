@@ -426,6 +426,10 @@ class OutcomeEnsemble:
 # reads about zero on FM audio. A reading on another band than the mode's is
 # moved by the bands' snr_est offsets on the same channel
 # (scripts/fm_band_offsets.py, static, median of mic and flat).
+# Refitted 2026-12-26 on 22960 bursts and not installed (issue #587, scripts/fm_compare.py
+# --predictor): split at FM_FADING_SPREAD_DB = 1.0 the fit puts mildly fading bursts with the steady
+# ones (slope 0.85, thresholds +1.3 dB) and sessions lost 1.0% (12 seeds, 26 cells); split at 0.7 (slope
+# 1.09, +0.6 dB, FM_MER_OFFSET_DB 3) they gained 1.6 +- 0.7% but flat static at CNR 16 lost 6.2% (0/24 seeds).
 # Studies: DATA2G_FM_PREDICTOR=prov, the first stand-in (static column, 2
 # logits per dB, a flat 6 dB for any other band); DATA2G_FM_REGIME=0, every
 # burst steady; DATA2G_FM_THRESHOLDS, another table.
