@@ -922,7 +922,7 @@ class NeuralRx(_ModemRx):
     only the time of a second try. No second try once DD's time is up (dd_budget): a slow machine's reply would be
     late, and the peer poll again. Whole bursts only (no advance()).
     None for a polar burst either (acks, broadcast controls): it would double a failed control's false-accept chance
-    (PRIMED_PATHS' budget) for 0.2% of codewords (the net alone lost 0.1%, gained 5-6%).
+    (PRIMED_PATHS' budget) for 0.2% of codewords (the net alone lost 0.1%, gained 5-7%).
 
     A codeword that fails both ways keeps the net's soft bits for its resend: on weak fading bursts sent twice (800
     codewords) that read as many as keeping each estimate's."""
