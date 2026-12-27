@@ -97,3 +97,24 @@ Notes:
 - Listening (FM engine bands, 120 s of noise): 1009 us per 20 ms feed, 5.05% of a core; p99 feed 14 ms, max 18 ms. (M2b's w48-era figure was 17.3% with every band searched.)
 - Decoding while the burst arrives shortens every decodable burst by 6-30 ms on f55 and 7-33 ms on f108, and failing f55 bursts by 0.2-0.3 s. On failing f108 bursts it is 0.02-0.16 s slower (the windows' DD on 108 carriers), with feeds up to 0.6 s on the worker thread (each under its 1.15 s window).
 - The worst failing burst ends 1.34 s late, near TURN_S (1.3 s): a failing f108 top-rung burst can delay the reply by a fraction of a second. The gear shifter keeps such bursts rare; worth watching on air.
+
+## Streaming transmit (#589, 2026-12-27)
+
+TLDR: with the first second built before keying (`tx_prebuffer_s` 1 s, the default), FM's top modes are ready in 64-113 ms, against 135-419 ms building the whole burst on master.
+
+Setup:
+- Raspberry Pi Compute Module 4 Rev 1.1 (`minstrel`), schedutil governor, not throttled, FM RelWithDebInfo, pool of 2 threads. Median of 9, the lower of two rounds.
+- `data2g-bench-tx --threads 2 --reps 9 --tx-path mic|flat`, master c84a8ae against fm-tx-stream.
+
+| burst | path | master, whole ms | whole ms | first second ms | streamed in all ms |
+|---|---|---|---|---|---|
+| f55-64l-r83 x59, 16.0 s | mic | 237 | 207 | 93 | 210 |
+| f55-256l-r88 x64, 8.9 s | mic | 135 | 116 | 64 | 124 |
+| f55-64l-r83 x59, 16.0 s | flat | 418 | 337 | 104 | 343 |
+| f55-256l-r88 x64, 8.9 s | flat | 235 | 191 | 76 | 199 |
+| f108-64l-r80 x64, 8.9 s | flat | 283 | 223 | 109 | 232 |
+| f108-256l-r87 x64, 8.9 s | flat | 285 | 226 | 113 | 235 |
+
+Notes:
+- 1 s of prebuffer suits FM: the rest of a burst builds in under 3% of its time on air.
+- What is left before the first second is mostly the whole burst's encoding and OFDM symbols, which TxStream takes whole.
