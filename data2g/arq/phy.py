@@ -960,13 +960,19 @@ class NeuralRx(_ModemRx):
         return got
 
     def raw(self, slot: int) -> list[bytes]:
-        return super().raw(slot) or ((o := self._without()) and o.raw(slot)) or []
+        return self._either(slot, super().raw(slot), "raw")
 
     def converged(self, slot: int, pair: bool = False) -> bool:
         return super().converged(slot, pair) or bool((o := self._without()) and o.converged(slot, pair))
 
     def raw_pair(self, slot: int) -> list[bytes]:
-        return super().raw_pair(slot) or ((o := self._without()) and o.raw_pair(slot)) or []
+        return self._either(slot, super().raw_pair(slot), "raw_pair")
+
+    def _either(self, slot: int, got: list[bytes], name: str) -> list[bytes]:
+        """raw()'s candidates with the net, then without it: always for polar, whose list is never empty."""
+        if (got and self._spec(slot).code != "polar") or slot >= self.n_cw or (o := self._without()) is None:
+            return got
+        return list(dict.fromkeys([*got, *getattr(o, name)(slot)]))
 
     def decode_pair(self, slot: int, mask_id: tuple) -> bytes | None:
         return super().decode_pair(slot, mask_id) or ((o := self._without()) and o.decode_pair(slot, mask_id))

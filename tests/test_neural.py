@@ -78,6 +78,35 @@ def test_what_the_net_spoils_is_read_without_it(monkeypatch):
     assert rx.decode(0, (KEY + 1, 0, 0), 0, None) is None  # still under its own mask alone
 
 
+def test_polar_modes_are_covered_and_keep_every_candidate_the_receiver_had():
+    """Acks and broadcast controls: a polar list is never empty, so raw() gives the net's candidates and those without it."""
+    pl, y, r = heard("ack-1f", 3, None, 10, 2)
+    q = neural.refine(r, y, "lite")
+    assert "lmmse" in q and reads(PHY.burst_rx(q, {}), pl) == [True] * 3
+    bad = dict(q, _soft=np.random.default_rng(0).normal(size=np.shape(q["_soft"])))
+    assert reads(PHY.burst_rx(dict(bad), {}), pl) == [True] * 3
+    rx = PHY.burst_rx(dict(bad), {})
+    assert rx.raw(1) and pl[1] in [p[:len(pl[1])] for p in rx.raw(1)]
+    alone = PHY.ModemRx({k: v for k, v in bad.items() if k != "lmmse"}, {})
+    assert alone.raw(1) and pl[1] not in [p[:len(pl[1])] for p in alone.raw(1)]
+
+
+@pytest.mark.parametrize("setting", ["lite", "full"])
+@pytest.mark.parametrize("mode", ["ack-1f", "n10-ack-4f"])
+def test_fast_fading_reads_more_acks(mode, setting):
+    without = with_ = 0
+    for seed in range(12):
+        try:
+            pl, y, r = heard(mode, 2, "lowlat-d", 3 if mode == "ack-1f" else 0, seed)
+        except modem.SyncError:
+            continue
+        if r["spec"].name != mode or r["n_cw"] != 2:
+            continue
+        without += sum(reads(PHY.ModemRx(dict(r), {}), pl))
+        with_ += sum(reads(PHY.burst_rx(neural.refine(r, y, setting), {}), pl))
+    assert with_ >= without + 3, (without, with_)
+
+
 def test_a_codeword_that_fails_both_ways_combines_with_its_resend():
     store, alone = {}, 0
     for seed in range(40):

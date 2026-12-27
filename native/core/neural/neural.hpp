@@ -15,7 +15,7 @@ namespace data2g::neural {
 inline constexpr std::string_view SETTINGS[] = {"off", "lite", "full"};  // neural.SETTINGS
 bool valid(std::string_view setting);
 
-// Whether the nets cover this burst: whole, scattered pilots, an LDPC mode (neural.refine's conditions).
+// Whether the nets cover this burst: whole, scattered pilots (neural.refine's conditions).
 bool covers(const modem::Received& r);
 // neural.estimate: the net's (h, mse), as est.h and est.mse. `audio`: what receive() was given. setting: lite or full.
 std::pair<Mat<modem::cd>, Mat<double>> estimate(const modem::Received& r, std::span<const double> audio, std::string_view setting);

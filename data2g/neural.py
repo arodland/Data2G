@@ -25,7 +25,7 @@ from .waveform import dsp, ofdm
 
 SETTINGS = ("off", "lite", "full")
 DEFAULT = os.environ.get("DATA2G_CHANNEL_ESTIMATOR", "off")  # studies; a station's is its Engine's
-MODES = {n for n, s in SUBMODES.items() if getattr(s, "band", None) in SC_BANDS and s.code == "ldpc"}
+MODES = {n for n, s in SUBMODES.items() if getattr(s, "band", None) in SC_BANDS}
 
 # lite's shape (scripts/nn_rx_train.py Student, on the nn-rx-study branch)
 DILATION = ((1, 1), (1, 4), (2, 8), (1, 2), (4, 4), (1, 1))  # each block's first layer, (rows, carriers)
@@ -178,7 +178,7 @@ def estimate(r: modem.Received, audio: np.ndarray, setting: str) -> tuple[np.nda
 def refine(r: modem.Received | None, audio: np.ndarray, setting: str) -> modem.Received | None:
     """A whole burst with the net's estimate, for phy.measure and phy.burst_rx: its soft bits in "_soft", the burst as
     it was in "lmmse" (a codeword the net's soft bits don't decode is tried on those). `audio`: what receive() was
-    given. `r` itself if `setting` is off or the nets don't cover the burst (CPM, polar, FM, a partial one)."""
+    given. `r` itself if `setting` is off or the nets don't cover the burst (CPM, FM, a partial one)."""
     if setting not in SETTINGS:
         raise ValueError(f"channel estimator {setting!r}: one of {', '.join(SETTINGS)}")
     if setting == "off" or r is None or r.get("family") == "cpm" or "sc" not in r or r["spec"].name not in MODES:

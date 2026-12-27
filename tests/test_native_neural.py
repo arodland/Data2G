@@ -13,7 +13,8 @@ pytestmark = pytest.mark.hf_only("the nets are for HF's scattered pilots")
 @pytest.mark.parametrize("setting", ["lite", "full"])
 @pytest.mark.parametrize("mode, n_cw, chan, snr", [("w48-qpsk-r1/2", 3, "hilat-m", 8), ("16qam-r1/2", 2, "mpd", 12),
                                                    ("n10-qpsk-r1/2", 2, "hilat-m", 10), ("n4-qpsk-r1/2", 1, "mpp", 10),
-                                                   ("w48-256l-r5/8", 1, "mpg", 28)])
+                                                   ("w48-256l-r5/8", 1, "mpg", 28),
+                                                   ("ack-1f", 2, "mpd", 10), ("n4-ack-2f", 2, "mpp", 12)])
 def test_estimate_matches(native, reference, mode, n_cw, chan, snr, setting):
     for seed in range(5):
         try:
@@ -43,6 +44,15 @@ def test_what_the_net_spoils_is_read_without_it(native):
     assert rx.decode(0, (KEY, 0, 0), 0, ("k",)) == pl[0] and not store
     alone = native.phy.ModemRx({k: v for k, v in bad.items() if k != "lmmse"}, {}, None, False)
     assert reads(alone, pl) == [False] * 3
+
+
+def test_polar_raw_gives_candidates_with_and_without_the_net(native, reference):
+    pl, y, r = heard("ack-1f", 3, None, 10, 2)
+    bad = neural.refine(r, y, "lite")
+    bad["_soft"] = np.random.default_rng(0).normal(size=np.shape(bad["_soft"]))
+    rx, py = native.phy.ModemRx(dict(bad), {}, None, False), reference(PHY, "NeuralRx")(dict(bad), {})
+    assert reads(rx, pl) == [True] * 3
+    assert pl[1] in [p[:len(pl[1])] for p in rx.raw(1)] and rx.raw(1) == py.raw(1)
 
 
 def test_the_two_read_the_same_codewords(native, reference):

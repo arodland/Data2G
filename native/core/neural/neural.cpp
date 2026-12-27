@@ -398,7 +398,7 @@ std::pair<Grid, float> features(const Cells& g, double n0, const constellation::
 
 bool valid(std::string_view setting) { return std::find(std::begin(SETTINGS), std::end(SETTINGS), setting) != std::end(SETTINGS); }
 
-bool covers(const modem::Received& r) { return r.sc && r.spec && r.spec->code == "ldpc" && !r.partial(); }
+bool covers(const modem::Received& r) { return r.sc && r.spec && !r.partial(); }
 
 std::pair<Mat<cd>, Mat<double>> estimate(const modem::Received& r, std::span<const double> audio, std::string_view setting) {
     const bool lite = setting == "lite";
