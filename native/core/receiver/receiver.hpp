@@ -258,6 +258,7 @@ private:
     // before it (supersede: a later burst's stays waiting)
     void find_narrow();
     std::optional<Pending> find_front(std::optional<std::int64_t> before = std::nullopt);
+    std::optional<Pending> find_light_mid();  // receiver.Receiver._find_light_mid (#598)
     std::optional<cpm::Lock> primed();  // expect()'s lock in its next grid, buffer indices, once its window is complete
     std::int64_t decided(std::string_view key) const;
     std::int64_t decided_mid(const cpm::Grid& g) const;

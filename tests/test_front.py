@@ -416,6 +416,42 @@ def test_c32r62_opens_with_its_light_front_and_keeps_its_own_copies():
     assert hit.light == "c32r62" and abs(hit.start - LEAD) <= front.OFDM_GRID.T // 4
 
 
+@pytest.mark.parametrize("dup", [False, True])
+def test_c32r62_locks_from_its_mid_block_when_its_front_faded(dup):
+    """#598: offline and streamed, the lock is the burst's own start and its transmission's head."""
+    spec = cpm.SPECS["fsk32r62-r1/2"]
+    ctl = cpm.CTL[spec.grid]
+    rng = np.random.default_rng(19)
+    pl, data = rng.bytes(codes.payload_bytes(ctl)), rng.bytes(codes.payload_bytes(spec))
+    x = cpm.modulate(spec, [codes.encode(ctl, pl)] * (1 + dup) + [codes.encode(spec, data)], dup)
+    x[:front.ofdm_samples()] = 0.0
+    y = _air(x, 0.0, 21.0, 20)
+    assert not any(h.light for h in front.scan(y))
+    r = receiver.receive_any(y, lead=FS)
+    assert r is not None and r["spec"] == spec and codes.decode(ctl, r["soft"][0]) == (pl, True)
+    rx = receiver.Receiver(modem.Accept.of(), cpm_grids=tuple(cpm.GRIDS))
+    got = [e for i in range(0, len(y), 160) for e in rx.feed(y[i:i + 160])]
+    assert [k for k, _ in got] == ["header", "burst"]
+    h = got[0][1]
+    assert h["spec"] == spec and h["dup"] == dup and abs(h["start"] - LEAD - front.ofdm_samples()) <= cpm.GRIDS["c32r62"].T // 4
+    assert h["head"] == h["start"] - front.ofdm_samples()
+    assert codes.decode(ctl, got[1][1]["rx"]["soft"][0]) == (pl, True)
+
+
+@pytest.mark.python_only("it counts cpm.find_mid's calls, which the C++ receiver never makes")
+def test_steady_noise_runs_no_mid_block_search(monkeypatch):
+    calls = []
+    monkeypatch.setattr(cpm, "find_mid", lambda *a, **k: calls.append(1))
+    rx = receiver.Receiver(modem.Accept.of(), cpm_grids=tuple(cpm.GRIDS), blank=False)
+    rng = np.random.default_rng(21)
+    for i in range(20 * 8):  # 20 s: the sense gate's floor needs 5
+        if i == 10 * 8:
+            assert calls  # (open until it has one)
+            calls.clear()
+        rx.feed(rng.normal(0, 0.1, FS // 8))
+    assert not calls
+
+
 def test_a_nofront_link_times_its_ofdm_bursts_without_the_front():
     """GearShifter.front (off once the peer advertised CAP_NOFRONT): my OFDM bursts' airtime and SIZE_S fit
     lose the front's 0.32 s; a CPM burst keeps its head either way."""

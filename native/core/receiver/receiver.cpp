@@ -120,6 +120,14 @@ std::optional<Rx> receive_any_front(std::span<const double> y, int64_t lead, std
             continue;
         }
     }
+    for (const auto name : front::LIGHT_GRIDS) {  // its front faded: the mid block and both header copies
+        if (!in(grids, name)) continue;
+        const auto& g = grid_named(name);
+        const int64_t last = lead + front::ofdm_samples();
+        const auto lock =
+            cpm::find_mid(g, y.first(static_cast<std::size_t>(std::min(len, last + cpm::hdr_span(g, 2) + g.T))));
+        if (lock && lock->start <= last) return Rx(cpm::receive(y, *lock));
+    }
     return std::nullopt;
 }
 
@@ -1015,6 +1023,24 @@ std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
     return std::nullopt;
 }
 
+// A LIGHT_GRIDS burst whose front faded (#598), by its mid block and both header copies, with nothing pending and
+// while energy stands over the floor (sense_gate).
+std::optional<Pending> Receiver::find_light_mid() {
+    if (!sense_gate()) return std::nullopt;
+    for (const auto* g : grids_) {
+        if (!front::is_light(g->name)) continue;
+        const int64_t n = (static_cast<int64_t>(g->mid_block.size()) + g->hdr_len) * g->T;
+        auto& track = coarse_.at(g->name);
+        track.feed(buf_, off_);
+        auto lock = cpm::find_mid(*g, buf_, std::max<int64_t>(0, decided_mid(*g) - off_), len() - n + g->T, &track, off_);
+        decided_mid_[g->name] = std::max(decided_mid(*g), off_ + len() - n - g->T);
+        if (!lock) continue;
+        lock->head = lock->start - front::ofdm_samples();
+        return Pending{*lock};
+    }
+    return std::nullopt;
+}
+
 bool Receiver::supersede(std::vector<Item>& out, bool whole) {
     fresh_ %= HOP;  // searches on the stream's HOP grid (receiver.py's fresh)
     const Pending p = *pending_;
@@ -1196,6 +1222,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             std::optional<Pending> p;
             if (front::enabled()) {
                 p = find_front();
+                if (!p) p = find_light_mid();
                 if (!p && band_search) {  // a session peer's OFDM bursts without their fronts
                     try {
                         const auto st = stats();
