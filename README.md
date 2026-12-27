@@ -62,7 +62,7 @@ Go to the [Releases page](https://github.com/arodland/Data2G/releases/latest) an
 
 Most 64-bit Intel and all Apple Silicon machines should have plenty of horsepower to run Data2G.
 
-A Raspberry Pi 4 can handle it if it isn't doing very much else, but it might be slightly slow in replying to long packets at the highest speeds, and it might lose a dB or two of sensitivity due to not having enough CPU for decision-directed decoding. A Raspberry Pi 5 or similar can run Data2G with room to spare. You must be running a 64-bit OS version.
+A Raspberry Pi 4 or 5 runs Data2G comfortably. A Raspberry Pi 3B may be able to run it with a lower decoder effort, a lower DD budget, and "Drop fronts in sessions" turned off; see the User's Guide. You must be running a 64-bit OS version.
 
 ## Developing
 
