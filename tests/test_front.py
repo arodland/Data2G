@@ -289,6 +289,38 @@ def test_floor_burst_round_trips_behind_the_head(mode, dup):
     assert codes.decode(ctl, r["soft"][0]) == (pl, True)
 
 
+@pytest.mark.parametrize("dup, connect_hash", [(False, None), (True, None), (False, 5)])
+def test_known_rows_are_the_tones_sent(dup, connect_hash):
+    spec, g = cpm.SPECS["fsk16r25-r1/2"], cpm.GRIDS["c16r25"]
+    ctl = cpm.CTL[spec.grid]
+    pl = np.random.default_rng(5).bytes(codes.payload_bytes(ctl))
+    x = cpm.modulate(spec, [codes.encode(ctl, pl)] * (1 + dup), dup, connect_hash=connect_hash)
+    s0 = front.floor_head_samples()
+    head = cpm.head_rows(g, s0)
+    rows, tones = cpm.known_rows(g, spec, 0, dup, connect_hash, head)
+    assert head == 40 and len(rows) == head * (1 + dup)
+    n = cpm.layout(g.name, cpm.stream_symbols(g.name, 0, dup)).n
+    E = np.abs(cpm.bins(g, x, 0, head + n, 0.0)) ** 2
+    np.testing.assert_array_equal(E[rows + head].argmax(axis=1), tones)
+    assert cpm.head_rows(g, s0 - 1) == 0  # not whole in the audio
+    assert cpm.head_rows(cpm.GRIDS["c8r50"], s0) == 0  # another grid's symbols
+
+
+def test_the_head_steadies_the_control_behind_it():
+    """#597: the control's coherent metric with the head's known rows favours the tones sent by more than without
+    them, on AWGN near the control's floor."""
+    spec, g = cpm.SPECS["fsk16r25-r1/2"], cpm.GRIDS["c16r25"]
+    ctl, gain = cpm.CTL[spec.grid], []
+    for seed in range(6):
+        coded = codes.encode(ctl, np.random.default_rng(seed).bytes(codes.payload_bytes(ctl)))
+        y = _air(cpm.modulate(spec, [coded], False), -13.5, 11.0, seed)
+        r = cpm.receive(y, dict(band=g.name, spec=spec, n_data=0, dup=False, start=LEAD + front.floor_head_samples(), cfo=11.0))
+        sent = cpm.to_tones(g, coded)
+        mean = lambda M: float(np.mean(M[np.arange(len(sent)), sent] - np.logaddexp.reduce(M, axis=1)))  # noqa: E731
+        gain.append(mean(cpm.dd_metric(r, {}, 0)) - mean(cpm.dd_metric({k: v for k, v in r.items() if k != "Z_head"}, {}, 0)))
+    assert np.mean(gain) > 0.05 and min(gain) > -0.05, gain
+
+
 def test_dup_burst_locks_from_its_mid_front_when_the_head_is_lost():
     spec = cpm.SPECS["fsk16r25-r1/2"]
     ctl = cpm.CTL[spec.grid]

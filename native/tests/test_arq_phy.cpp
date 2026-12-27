@@ -273,7 +273,9 @@ int main() {
         const int early = st.passes_made();
         const cpm::Received got = st.finish();
         check::is_true(early >= n_data - 1, "passes made before the end: " + std::to_string(early));
-        check::is_true(got.soft == whole.soft && got.E.data == whole.E.data && got.Z.data == whole.Z.data, "bitwise");
+        check::is_true(got.soft == whole.soft && got.E.data == whole.E.data && got.Z.data == whole.Z.data &&
+                           got.Z_head.data == whole.Z_head.data, "bitwise");
+        check::is_true((whole.Z_head.rows > 0) == (g.name == "c16r25"), "the head is read on its own grid");
         cpm::Posts earlier;
         for (const auto& [slot, p] : got.passes) {
             const cpm::Pass want = cpm_pass(whole, codes::spec(cs), whole.soft[static_cast<std::size_t>(slot)], earlier, slot);

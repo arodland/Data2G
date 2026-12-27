@@ -1752,21 +1752,42 @@ Measure measure(const Grid& g, const Mat<double>& E, int n_sym, const Mat<std::c
     return out;
 }
 
+int head_rows(const Grid& g, std::int64_t start) {
+    if (!front::enabled() || g.name != front::floor_grid().name || start < front::floor_head_samples()) return 0;
+    return static_cast<int>(front::floor_head_samples() / g.T);
+}
+
+std::vector<std::pair<int, int>> known_rows(const Spec& s, int n_data, bool dup, std::optional<int> connect_hash,
+                                            int head) {
+    const Grid& g = grid_of(s);
+    const Layout L = layout(g, stream_symbols(g, n_data, dup));
+    const auto h = header_symbols(g, header_value_for(s, n_data, dup, connect_hash));
+    std::vector<std::pair<int, int>> out;
+    for (std::size_t i = 0; i < L.sync_rows.size(); ++i) out.emplace_back(L.sync_rows[i], L.sync_tones[i]);
+    for (const auto& rows : L.hdr_rows)
+        for (std::size_t i = 0; i < rows.size(); ++i) out.emplace_back(rows[i], h[i]);
+    if (front::enabled() && g.name == front::floor_grid().name) {
+        const auto word = front::floor_header_for(s, n_data, dup, connect_hash);
+        const auto put = [&](int first, const std::vector<std::uint8_t>& t) {
+            for (std::size_t i = 0; i < t.size(); ++i) out.emplace_back(first + static_cast<int>(i), t[i]);
+        };
+        if (head) put(-head, front::floor_head_symbols(word));
+        if (dup) put(front::floor_copy_rows(g).first, front::floor_copy_symbols(word));
+    }
+    return out;
+}
+
 std::pair<std::int64_t, double> refine(const Grid& g, std::span<const double> x, std::int64_t s0, double cfo,
                                        const Spec& spec, int n_data, bool dup, std::optional<int> connect_hash) {
     const Layout L = layout(g, stream_symbols(g, n_data, dup));
-    const auto h = header_symbols(g, header_value_for(spec, n_data, dup, connect_hash));
-    const int n = std::min(L.n, tables::CPM.refine_symbols);
+    const int head = head_rows(g, s0), n = head + std::min(L.n, tables::CPM.refine_symbols);  // from the head's first
     std::vector<int> known(n, -1);
-    for (std::size_t i = 0; i < L.sync_rows.size(); ++i)
-        if (L.sync_rows[i] < n) known[L.sync_rows[i]] = L.sync_tones[i];
-    for (const auto& rows : L.hdr_rows)
-        for (std::size_t i = 0; i < rows.size(); ++i)
-            if (rows[i] < n) known[rows[i]] = h[i];
+    for (const auto& [row, tone] : known_rows(spec, n_data, dup, connect_hash, head))
+        if (row + head < n) known[row + head] = tone;
     std::vector<int> kr, ur;
     for (int r = 0; r < n; ++r) (known[r] >= 0 ? kr : ur).push_back(r);
     // the metric's weight fixed at the lock's placement: tone_metric(E0).sum() / E0.sum(), as Python reads it
-    const Mat<double> E0 = energies(g, x, s0, n, cfo);
+    const Mat<double> E0 = energies(g, x, s0 - static_cast<std::int64_t>(head) * g.T, n, cfo);
     const double tot = np_sum(E0.data.data(), E0.data.size());
     double w = 0.0;
     ToneGain tg;  // per-tone floors: the tones' own gains and offsets in place of w
@@ -1807,7 +1828,7 @@ std::pair<std::int64_t, double> refine(const Grid& g, std::span<const double> x,
                                                      {std::max(1, g.T / 64), g.rate / 64}};
     bool centre_known = false;
     for (const auto& [st, sf] : steps) {
-        const std::int64_t s = bs, a0 = s - 2 * st, M = 4 * st + N;
+        const std::int64_t s = bs, a0 = s - head * T - 2 * st, M = 4 * st + N;
         const double f = bc;
         // energies() mixes by absolute sample, so one mix per CFO serves every start. The stage mixes once
         // at its centre CFO; each other CFO is that times a rotation, e^(-2 pi i sf t / FS) to the power j,
@@ -1876,7 +1897,9 @@ Received receive_refined(std::span<const double> x, const Lock& lock, std::pair<
     const int n = static_cast<int>(s.slots.size());
     Received r{lock.spec, n, 1 + lock.dup, lock.dup, std::move(s.slots), std::move(s.E), lock.cfo, lock.start,
                lock.header_end, std::move(Z), {}, lock.connect_hash};
-    if (coh_ctl())  // the control slots on the coherent metric (sync and header rows known, the rest square-law decided)
+    if (const int head = head_rows(g, lock.start))
+        r.Z_head = bins(g, x, s0 - static_cast<std::int64_t>(head) * g.T, head, cfo);
+    if (coh_ctl())  // the control slots on the coherent metric (known_rows known, the rest square-law decided)
         for (int k = 0; k < r.n_ctl_slots; ++k)
             if (!ctl_square(g, r.E, k)) r.soft[k] = dd_soft(r, dd_metric(r, {}, k), k);
     return r;
@@ -1932,6 +1955,8 @@ void Stream::init_state() {
                               : Mat<cdouble>{},
                   {},
                   lock_.connect_hash};
+    if (const int head = coherent(g) ? head_rows(g, lock_.start) : 0)
+        r_.Z_head = bins(g, x_, at_->first - static_cast<std::int64_t>(head) * g.T, head, at_->second);
     slot_done_.assign(static_cast<std::size_t>(n_cw), false);
     ctl_coh_done_.assign(static_cast<std::size_t>(n_ctl), false);
     r_done_ = 0;
@@ -2565,9 +2590,12 @@ Mat<double> dd_metric(const Received& r, const Posts& post, int slot) {
     const auto rows = slot_rows(g, n_data, r.dup);
     const auto& sr = rows.at(slot);
     const int W = coh_w(g), ws = (W + g.L - 1) / g.L;  // the window in symbols
-    const int a = std::max(0, sr.front() - ws), b = std::min(L.n, sr.back() + 1 + ws);
+    const int first = std::max(0, sr.front() - ws), b = std::min(L.n, sr.back() + 1 + ws);
+    const int head = first == 0 ? static_cast<int>(r.Z_head.rows) : 0;  // (its grid's L is 1)
+    const int a = first - head;
     Mat<cdouble> Z((b - a) * g.L, g.m);  // a wide grid: the symbols' sub-windows
-    std::copy(r.Z[a * g.L], r.Z[b * g.L - 1] + g.m, Z.data.begin());
+    std::copy(r.Z_head.data.begin(), r.Z_head.data.begin() + head * g.m, Z.data.begin());
+    std::copy(r.Z[first * g.L], r.Z[b * g.L - 1] + g.m, Z.data.begin() + head * g.m);
     const Mat<double> Esub = power_of(Z);
     Mat<double> E(b - a, g.m);  // per symbol, its sub-windows' energies summed
     for (std::size_t i = 0; i < Esub.rows; ++i)
@@ -2581,15 +2609,11 @@ Mat<double> dd_metric(const Received& r, const Posts& post, int slot) {
         const double s = np_sum(P[i], g.m);
         for (int k = 0; k < g.m; ++k) P[i][k] /= s;
     }
-    const auto h = header_symbols(g, header_value_for(*r.spec, n_data, r.dup, r.connect_hash));
-    const auto known = [&](int row, int tone) {
-        if (row < a || row >= b) return;
+    for (const auto& [row, tone] : known_rows(*r.spec, n_data, r.dup, r.connect_hash, head)) {
+        if (row < a || row >= b) continue;
         std::fill(P[row - a], P[row - a] + g.m, 0.0);
         P[row - a][tone] = 1.0;
-    };
-    for (std::size_t i = 0; i < L.sync_rows.size(); ++i) known(L.sync_rows[i], L.sync_tones[i]);
-    for (const auto& hr : L.hdr_rows)
-        for (std::size_t i = 0; i < hr.size(); ++i) known(hr[i], h[i]);
+    }
     const auto gr = gray(g.m);
     for (const auto& [s, v] : post) {
         const auto& rr = rows.at(s);

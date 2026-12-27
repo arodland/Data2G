@@ -294,7 +294,8 @@ void bind_cpm(py::module_& m) {
     });
     // dd_metric / dd_soft on a burst given by its spec, dup, slots (control included) and bins
     const auto burst = [](const std::string& spec, bool dup, int n_cw, const In<std::complex<double>>& Z,
-                          std::optional<int> connect_hash = std::nullopt) {
+                          std::optional<int> connect_hash = std::nullopt,
+                          const std::optional<In<std::complex<double>>>& Z_head = std::nullopt) {
         cpm::Received r{};
         r.spec = &cspec(spec);
         r.dup = dup;
@@ -303,15 +304,17 @@ void bind_cpm(py::module_& m) {
         r.soft.resize(n_cw);
         r.Z = mat(Z);
         r.connect_hash = connect_hash;
+        if (Z_head) r.Z_head = mat(*Z_head);
         return r;
     };
     c.def("dd_metric", [burst](const std::string& spec, bool dup, int n_cw, const In<std::complex<double>>& Z,
-                               const std::map<int, In<double>>& post, int slot, std::optional<int> connect_hash) {
+                               const std::map<int, In<double>>& post, int slot, std::optional<int> connect_hash,
+                               const std::optional<In<std::complex<double>>>& Z_head) {
         cpm::Posts p;
         for (const auto& [s, v] : post) p[s] = vec(v);
-        return np(cpm::dd_metric(burst(spec, dup, n_cw, Z, connect_hash), p, slot));
+        return np(cpm::dd_metric(burst(spec, dup, n_cw, Z, connect_hash, Z_head), p, slot));
     }, py::arg("spec"), py::arg("dup"), py::arg("n_cw"), py::arg("Z"), py::arg("post"), py::arg("slot"),
-       py::arg("connect_hash") = py::none());
+       py::arg("connect_hash") = py::none(), py::arg("Z_head") = py::none());
     c.def("dd_soft", [burst](const std::string& spec, bool dup, int n_cw, const In<double>& metric, int slot) {
         In<std::complex<double>> none(std::vector<py::ssize_t>{0, 1});
         return np(cpm::dd_soft(burst(spec, dup, n_cw, none), mat(metric), slot));

@@ -1194,23 +1194,53 @@ def soft(g: Grid, spec: CpmSpec, x: np.ndarray, s0: int, cfo: float, n_data: int
 REFINE_SYMBOLS = 300  # refine's look: the burst's first symbols (the full burst gained nothing more, 2026-10-26)
 
 
+def head_rows(g: Grid, start: int) -> int:
+    """Rows of the universal front's head ahead of a burst of g at `start` that its decode reads as known tones: the
+    head's symbols are the burst's own on c16r25 alone (front.FLOOR_GRID); none where x doesn't hold it whole."""
+    from . import front
+
+    if not front.ENABLED or g.name != front.FLOOR_GRID.name or start < front.floor_head_samples():
+        return 0
+    return front.floor_head_samples() // g.T
+
+
+def known_rows(g: Grid, spec: CpmSpec, n_data: int, dup: bool, connect_hash: int | None = None, head: int = 0) -> tuple:
+    """(rows, tones) that a burst's header word fixes: its sync blocks and header copies; under the universal front, on
+    the head's own grid, a dup burst's second copy, and with `head` (head_rows) the head, on rows -head..-1."""
+    from . import front
+
+    lay = layout(g.name, stream_symbols(g.name, n_data, dup))
+    h = header_symbols(g.name, _header_word_for(spec, n_data, dup, connect_hash))
+    rows, tones_ = [lay.sync_rows, *lay.hdr_rows], [lay.sync_tones, *(h[:len(r)] for r in lay.hdr_rows)]
+    if front.ENABLED and g.name == front.FLOOR_GRID.name:
+        word = front.floor_header_for(spec, n_data, dup, connect_hash)
+        if head:
+            rows.append(np.arange(-head, 0))
+            tones_.append(front.floor_head_symbols(word))
+        if dup:
+            first, k = front.floor_copy_rows(g.name)
+            rows.append(np.arange(first, first + k))
+            tones_.append(front.floor_copy_symbols(word))
+    return np.concatenate(rows).astype(int), np.concatenate(tones_).astype(int)
+
+
 def refine(g: Grid, x: np.ndarray, s0: int, cfo: float, spec: CpmSpec, n_data: int, dup: bool,
            connect_hash: int | None = None) -> tuple:
     """A lock's (start, cfo) -> the noncoherent likelihood's best over the
-    burst's first REFINE_SYMBOLS symbols: known tones (sync blocks, header
-    copies of the word read) by llrs's metric, the rest (control, data) by
+    burst's first REFINE_SYMBOLS symbols and the head's (head_rows): known
+    tones (known_rows) by llrs's metric, the rest (control, data) by
     its log-sum over tones; 5 x 5 grids of T/16 x R/16, then T/64 x R/64.
     detect's fine stage reads the front alone, and its residual error cost
     the data 0.5 dB at the AWGN floor (c16r25; 2 Hz or T/32 off: 0.2 dB)."""
     lay = layout(g.name, stream_symbols(g.name, n_data, dup))
-    h = header_symbols(g.name, _header_word_for(spec, n_data, dup, connect_hash))
-    n = min(lay.n, REFINE_SYMBOLS)
+    head = head_rows(g, s0)
+    n = head + min(lay.n, REFINE_SYMBOLS)  # rows from the head's first
     known = np.full(n, -1)
-    for rows, t in [(lay.sync_rows, lay.sync_tones)] + [(r, h) for r in lay.hdr_rows]:
-        keep = rows < n
-        known[rows[keep]] = np.asarray(t)[keep]
+    rows, t = known_rows(g, spec, n_data, dup, connect_hash, head)
+    keep = rows + head < n
+    known[rows[keep] + head] = t[keep]
     kr, ur = np.flatnonzero(known >= 0), np.flatnonzero(known < 0)
-    E0 = _energies(g, x, s0, n, cfo)
+    E0 = _energies(g, x, s0 - head * g.T, n, cfo)
     tot = E0.sum()
     # the metric's weight fixed at the lock's placement (each candidate's own: 0.2 dB worse, c8r50 AWGN)
     gain, off = _tone_gain(E0, g.k) if tot > 0 else (0.0, None)  # per-tone floors: the tones' own gains and offsets
@@ -1227,7 +1257,7 @@ def refine(g: Grid, x: np.ndarray, s0: int, cfo: float, spec: CpmSpec, n_data: i
         # _energies mixes by absolute sample, so one mix per CFO serves every start. The stage mixes once at
         # its centre CFO; each other CFO is that times a rotation, exp(-2 pi i sf t / FS) to the power j,
         # whose phase repeats every FS / sf samples (native cpm::refine, the same arithmetic)
-        a0, M = s - 2 * st, 4 * st + N
+        a0, M = s - head * T - 2 * st, 4 * st + N
         seg = np.zeros(M)
         lo, hi = max(0, a0), min(len(x), a0 + M)
         if hi > lo:
@@ -1673,7 +1703,10 @@ def receive(x: np.ndarray, lock: dict) -> dict:
     if not coherent(g):  # the square law alone (no Z: arq.phy's DD stays off)
         return r
     r["Z"] = bins(g, x, s0, layout(g.name, stream_symbols(g.name, lock["n_data"], lock["dup"])).n, cfo)
-    if COH_CTL and g.name not in COH_CTL_OFF:  # the control slots on the coherent metric (sync and header rows known, the rest square-law decided)
+    head = head_rows(g, lock["start"])
+    if head:
+        r["Z_head"] = bins(g, x, s0 - head * g.T, head, cfo)
+    if COH_CTL and g.name not in COH_CTL_OFF:  # the control slots on the coherent metric (known_rows known, the rest square-law decided)
         for s in range(r["n_ctl_slots"]):
             if not ctl_square(g, E, s):
                 soft_[s] = dd_soft(r, dd_metric(r, {}, s), s)
@@ -2011,8 +2044,10 @@ def dd_metric(r: dict, post: dict, slot: int) -> np.ndarray:
     """cpm.receive's result, `post` {data slot: decode_posterior's GF
     log-probabilities, as sent} and a slot -> (its rows, m) coh_metric over
     the burst rows from its first less COH_W to its last plus COH_W (timing
-    ramp and CFO fitted there): sync and header rows known, those slots'
+    ramp and CFO fitted there): known_rows known, those slots'
     rows their posteriors, every other row its square-law probabilities.
+    A window that reaches the burst's first row takes the whole head too
+    (r["Z_head"], #597): its 40 known rows fit the ramp and CFO.
     Local to the slot, so a receiver can run it once the slot and COH_W
     rows more are in, while the burst's later codewords arrive."""
     g, spec = GRIDS[r["band"]], r["spec"]
@@ -2022,14 +2057,15 @@ def dd_metric(r: dict, post: dict, slot: int) -> np.ndarray:
     W = _coh_w(g)
     ws = -(-W // g.L)  # the window in symbols
     a, b = max(0, rows[slot][0] - ws), min(lay.n, rows[slot][-1] + 1 + ws)
-    Z = r["Z"][a:b]
+    Z, head = r["Z"][a:b], 0
+    if a == 0 and "Z_head" in r:
+        head = len(r["Z_head"])
+        Z, a = np.concatenate([r["Z_head"], Z]), -head
     E = _sq(Z) if g.L == 1 else _sq(Z).sum(axis=1)
     G = tone_metric(g, E, "dd")
     P = np.exp(G - G.max(axis=1, keepdims=True))
     P /= P.sum(axis=1, keepdims=True)
-    h = header_symbols(g.name, _header_word_for(spec, n_data, dup, r.get("connect_hash")))
-    known = np.concatenate([lay.sync_rows] + list(lay.hdr_rows))
-    kt = np.concatenate([lay.sync_tones] + [h] * len(lay.hdr_rows))
+    known, kt = known_rows(g, spec, n_data, dup, r.get("connect_hash"), head)
     keep = (known >= a) & (known < b)
     P[known[keep] - a] = 0.0
     P[known[keep] - a, kt[keep]] = 1.0
