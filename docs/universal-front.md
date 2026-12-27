@@ -164,6 +164,16 @@ burst's control and data rows with no sync or header rows of their own.
 Dup bursts add `C'` and the header again 2.5 s after the burst's start
 (1.6 s), inside the rows.
 
+On c16r25 the head is on the burst's own grid and its phase runs on into
+the burst, so once the header is read its 40 symbols are known tones
+(#597, `cpm.known_rows`). A dup burst's second copy is too.
+
+- `cpm.refine` scores them with the burst's first rows.
+- `cpm.dd_metric` takes the whole head ahead of a window that reaches the
+  burst's first row.
+- Neither applies when the head started before the audio held
+  (`cpm.head_rows`), nor to the other grids, whose symbols aren't the head's.
+
 Floor header, 12 info bits + CRC-8 on 24 symbols of the 16-tone grid:
 
 | Bits | Field |
