@@ -619,6 +619,35 @@ def late_burst_with_a_stale_ack(cls):
     assert got == data and a.state == b.state == L.ACTIVE
 
 
+def crossed_poll_holds_the_abandon(cls):
+    """a's P1 (seq 1) crosses b's poll, which acts on P0 with cum 1; b then
+    delivers seq 1. a's mode switch must wait: abandoning at 1 on the poll's
+    ACK met b's answer to P1 (cum 2) past the abandon point and failed the
+    link (issue #591)."""
+    a, b, data = _late_stations(cls, [("m22", 2), ("m22", 2), ("m46", 5), ("m46", 5)])
+    assert b.handle(clean(a.build())) and b.rx.cum == 1
+    a.answered()
+    r0 = b.build()
+    b.answered()
+    assert a.handle(clean(r0))
+    p1 = a.build()
+    a.answered()
+    poll = b.build(fresh=False)  # built before P1 is heard
+    assert b.handle(clean(p1)) and b.rx.cum == 2
+    got = b.read()
+    r1 = b.build()
+    b.answered()
+    assert a.handle(clean(poll))
+    assert not a.build().slots[1:]  # no abandon: control only
+    a.answered()
+    assert a.handle(clean(r1)) and a.state == L.ACTIVE and a.tx.base == 2
+    n = a.build()
+    a.answered()
+    assert n.submode == "m46" and n.slots[1:]  # now it switches
+    got += finish(a, b, n)
+    assert got == data and a.state == b.state == L.ACTIVE
+
+
 def clean_settles_limbo(cls):
     """CLEANTXBUFFER with 5 codewords on air (m22, 22 B each) over 31 B
     records: never-sent records drop at once, the one the sent bytes end in
@@ -800,6 +829,10 @@ def test_clean_with_everything_acked():
 
 def test_late_burst_from_before_an_abandon():
     late_burst_from_before_an_abandon(L.Station)
+
+
+def test_crossed_poll_holds_the_abandon():
+    crossed_poll_holds_the_abandon(L.Station)
 
 
 def test_late_burst_with_a_stale_ack():

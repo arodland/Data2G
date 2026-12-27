@@ -1,6 +1,6 @@
 # Data2G User's Guide
 
-For Data2G 1.0.0-beta4.
+For Data2G 1.0.0.
 
 Data2G is a data modem for HF amateur radio. It turns the audio going in and out of your SSB transceiver into a reliable data link, so that other programs can chat, send email, or move files over the air. It is free, open source, and has no speed restrictions.
 
@@ -41,7 +41,7 @@ So getting on the air takes three things:
 Two things to know before you start:
 
 - Both ends of a contact need Data2G. It speaks the same application interface as the VARA HF modem, so many programs written for VARA work with it, but the signal on the air is its own. A Data2G station can't connect to a VARA station.
-- Data2G is beta software. It has been tested on the air and works, but the on-air protocol can still change between releases. If you can't connect to someone, check that you are both running the same version. Don't rely on it for anything safety-related.
+- Data2G is beta-quality software, but it has proved fairly reliable. As of version 1.0 the on-air protocol is stable, and isn't expected to change for some time. Versions before 1.0 may not be able to talk to it. If you can't connect to someone, check that you are both running 1.0 or later. Don't rely on it for anything safety-related.
 
 ### Applications known to work
 
@@ -61,15 +61,15 @@ Downloads are on the [Releases page](https://github.com/arodland/Data2G/releases
 ### What you need
 
 - A 64-bit computer. Most Intel or AMD PCs and every Apple Silicon Mac have plenty of power.
-- A Raspberry Pi 5 runs Data2G comfortably. A Raspberry Pi 4 works if it isn't doing much else, with a small loss of sensitivity and slightly slower replies at the highest speeds. Use a 64-bit OS on the Pi if you can. A 32-bit build exists for older Pis and 32-bit installs (section 10).
+- A Raspberry Pi 4 or 5 runs Data2G comfortably. A Pi 3B may be able to run it with some settings turned down (section 10). Use a 64-bit OS on the Pi if you can. A 32-bit build exists for older Pis and 32-bit installs (section 10).
 - An SSB transceiver, a sound interface between it and the computer (built into many modern radios), and a way to key it: CAT control, a serial control line, or VOX.
 
 ### Windows
 
 Download one of:
 
-- `data2g-1.0.0-beta4-windows-x64-setup.exe`: the installer. It installs to `C:\Program Files\Data2G`, adds a Start Menu entry, and can add a desktop shortcut. It needs administrator rights.
-- `data2g-1.0.0-beta4-windows-x64-portable.zip`: no installation. Unzip it anywhere and run `data2g-gui.exe`.
+- `data2g-1.0.0-windows-x64-setup.exe`: the installer. It installs to `C:\Program Files\Data2G`, adds a Start Menu entry, and can add a desktop shortcut. It needs administrator rights.
+- `data2g-1.0.0-windows-x64-portable.zip`: no installation. Unzip it anywhere and run `data2g-gui.exe`.
 
 The Start Menu entry opens the GUI. The other programs (`data2g-host.exe`, `data2g-web.exe`) are in the same folder and are run from a Command Prompt or PowerShell window.
 
@@ -77,8 +77,8 @@ The Start Menu entry opens the GUI. The other programs (`data2g-host.exe`, `data
 
 Download the `.dmg` for your Mac:
 
-- `data2g-1.0.0-beta4-macos-arm64.dmg` for Apple Silicon (M1 and later).
-- `data2g-1.0.0-beta4-macos-x86_64.dmg` for Intel Macs.
+- `data2g-1.0.0-macos-arm64.dmg` for Apple Silicon (M1 and later).
+- `data2g-1.0.0-macos-x86_64.dmg` for Intel Macs.
 
 Open it and drag Data2G to Applications. The first time Data2G opens the sound card, macOS asks for permission to use the microphone. Say yes: that is how Data2G hears your radio.
 
@@ -93,22 +93,22 @@ The command-line programs live inside the app bundle:
 
 Download the AppImage for your machine:
 
-- `data2g-1.0.0-beta4-linux-x86_64.AppImage` for Intel and AMD PCs.
-- `data2g-1.0.0-beta4-linux-aarch64.AppImage` for 64-bit ARM, including the Raspberry Pi 4 and 5.
-- `data2g-1.0.0-beta4-linux-armhf.AppImage` for 32-bit ARM: a Raspberry Pi running a 32-bit OS (section 10).
+- `data2g-1.0.0-linux-x86_64.AppImage` for Intel and AMD PCs.
+- `data2g-1.0.0-linux-aarch64.AppImage` for 64-bit ARM, including the Raspberry Pi 4 and 5.
+- `data2g-1.0.0-linux-armhf.AppImage` for 32-bit ARM: a Raspberry Pi running a 32-bit OS (section 10).
 
 Make it executable and run it:
 
 ```
-chmod +x data2g-1.0.0-beta4-linux-x86_64.AppImage
-./data2g-1.0.0-beta4-linux-x86_64.AppImage
+chmod +x data2g-1.0.0-linux-x86_64.AppImage
+./data2g-1.0.0-linux-x86_64.AppImage
 ```
 
 With no arguments the AppImage opens the GUI. Put `host` or `web` first to run one of the other front ends:
 
 ```
-./data2g-1.0.0-beta4-linux-x86_64.AppImage host --help
-./data2g-1.0.0-beta4-linux-x86_64.AppImage web
+./data2g-1.0.0-linux-x86_64.AppImage host --help
+./data2g-1.0.0-linux-x86_64.AppImage web
 ```
 
 There is also a `.tar.gz` for each architecture. Unpack it and run the `data2g` launcher inside, which takes the same `host` and `web` arguments.
@@ -569,13 +569,13 @@ The web UI's Settings tab has the same fields on one page, under the same three 
 
 - **Noise rule**: how cautious the gear shifter is about using parts of the passband where your receiver has recently heard interference. At 1.00, the default, a mode whose band has been noisy is treated as if the signal were weaker there. Slide it to 0 to turn the rule off. Most stations should leave it alone.
 - **Nods**: on the slowest modes, lets a station answer with a nod, a very short reply, in place of a full acknowledgment burst (section 6). Leave it on. Turn it off if the log shows nods repeatedly going unheard, which unsteady audio timing at either station can cause. Turning it off at either station stops nods in both directions. A change takes effect at the next session.
-- **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send its OFDM bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
+- **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send its OFDM bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi 3B, or if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
 - **Constant-envelope TX only (QDX / QMX DIGI)** (`--tx-const-env`): restricts your station's transmissions to constant-envelope FSK/CPM modes, for Class-E or direct-synthesis transceivers such as the QDX or a QMX in DIGI mode. Your station still receives OFDM from linear-rig peers, and tells the other station at connect time to recommend only FSK/CPM modes to you. HF only. A change takes effect at the next session.
 
 ### Decoding
 
 - **Decode on a worker thread**: leave on. It lets Data2G keep listening for new signals while it decodes a long burst.
-- **Decoder effort**: how hard the error-correction decoder works on each burst before giving up. Higher values recover slightly more in deep fades and take longer on bursts that fail anyway. The default is 25. On a slow machine such as a Raspberry Pi 4, try 15 or 20.
+- **Decoder effort**: how hard the error-correction decoder works on each burst before giving up. Higher values recover slightly more in deep fades and take longer on bursts that fail anyway. The default is 25. On a slow machine such as a Raspberry Pi 3B, try 15 or 20.
 
 ### Main window
 
@@ -644,10 +644,10 @@ Here is the start of a session, as W1AW's own monitor showed it:
 
 ```
 17:50:01  TX fsk16r25-r1/2 x1
-  CONNECT W1AW>K2XYZ v5 nonce a91a cap 2 t_turn 1.0 s -> key 17e1
+  CONNECT W1AW>K2XYZ v1 nonce a91a cap 2 t_turn 1.0 s caps 0003 req 00 -> key 17e1
 
 17:50:12  fsk16r25-r1/2 x1  SNR 17.0 dB
-  CONNECT_ACK K2XYZ>W1AW nonce a91a cap 2
+  CONNECT_ACK K2XYZ>W1AW nonce a91a cap 2 caps 0003 req 00
 
 17:50:18  w48-16qam-r2/3 x5  SNR 10.3 dB
   ARQ (dup ctl) K2XYZ>W1AW key 17e1  b0 acted 0 cum 0 K 0 rec w48-64l-r1/2 max
@@ -732,10 +732,10 @@ A Raspberry Pi makes a good small station computer, and a Pi at the radio with t
 
 ### What to expect
 
-- **Pi 5**: runs everything, including the GUI, with room to spare.
-- **Pi 4**: works well if Data2G is its main job. It is the slowest machine Data2G is regularly tested on. Expect slightly less sensitivity in fast fading, and slower replies on the very fastest modes.
+- **Pi 4 and Pi 5**: run Data2G comfortably. The Pi 4 is the slowest machine Data2G is regularly tested on.
+- **Pi 3B**: may be able to run Data2G with a lower decoder effort, a lower DD budget, and **Drop fronts in sessions** turned off (see "Tuning a Pi 3B" below). It isn't regularly tested. Use a 64-bit OS on it.
 
-Listening is not the problem. On a Pi 4, searching for signals takes about half of one of its four cores. The hard part is decoding. When a long burst in one of the fastest modes ends, the Pi has about a second to decode it and start its reply. The largest bursts can take longer than that. When the reply is late the other station asks again, and throughput suffers. The settings below all trade a little decoding strength for time.
+Listening is not the problem. On a Pi 4, searching for signals takes a few percent of one of its four cores. The hard part is decoding. When a long burst in one of the fastest modes ends, the Pi has about a second to decode it and start its reply. On a slower board the largest bursts can take longer than that. When the reply is late the other station asks again, and throughput suffers.
 
 ### Installing
 
@@ -748,21 +748,22 @@ Listening is not the problem. On a Pi 4, searching for signals takes about half 
 For a Pi with no screen, run the web UI and do everything else from a browser:
 
 ```
-./data2g-1.0.0-beta4-linux-aarch64.AppImage web --web-listen 0.0.0.0
+./data2g-1.0.0-linux-aarch64.AppImage web --web-listen 0.0.0.0
 ```
 
 The first run asks for a password. Then open `http://<the Pi's address>:8400/` from another computer and set up the radio on the Settings tab. Once it is configured you can keep using the web UI, or switch to `host` for the lowest overhead.
 
 To let applications on other computers use the Pi's modem, also set the listen address to `0.0.0.0` (section 5).
 
-### Tuning a Pi 4
+### Tuning a Pi 3B
 
-Try these in order, and stop when the audio counters stay at zero and fast links stop stalling. A Pi 5 shouldn't need any of them.
+Start with the first three changes. If the audio counters still climb or fast links stall, go on to the others. A Pi 4 or 5 shouldn't need any of them.
 
-1. **Run headless.** Use `web` or `host` instead of the GUI. If you do run the GUI, right-click the waterfall and choose 1 or 2 fps, and turn off **Live constellation**.
-2. **Lower Decoder effort** to 20, then 15.
-3. **Lower the DD budget.** In a session this pass already stops when your reply is due, so try this only for broadcast (KISS) traffic or if links still stall. Start Data2G with `--dd-budget 0.5`, then `--dd-budget 0` if that isn't enough. This limits an extra decoding pass that helps in fast fading. At 0 you give up a decibel or two of sensitivity on fading signals.
-4. **Try fewer threads.** Data2G decodes on all four cores of a Pi 4. If the Pi also runs other programs, `--threads 2` leaves them room, at the cost of slower decodes.
+1. **Turn off Drop fronts in sessions** (Settings, Station), or start Data2G with `--no-drop-fronts`. With it on, the Pi searches every band for the whole of a session, which costs far more CPU than listening does otherwise. With it off, the other station's bursts are 0.32 s longer.
+2. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades.
+3. **Lower the DD budget.** Start Data2G with `--dd-budget 0.5`, then `--dd-budget 0` if that isn't enough. This limits an extra decoding pass that helps in fast fading. In a session the pass already stops when your reply is due, so a lower budget helps most with broadcast (KISS) traffic. At 0 you give up a decibel or two of sensitivity on fading signals.
+4. **Run headless.** Use `web` or `host` instead of the GUI. If you do run the GUI, right-click the waterfall and choose 1 or 2 fps, and turn off **Live constellation**.
+5. **Try fewer threads.** Data2G decodes on all four cores. If the Pi also runs other programs, `--threads 2` leaves them room, at the cost of slower decodes.
 
 Other things that matter on a Pi:
 

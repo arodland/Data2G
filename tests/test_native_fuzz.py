@@ -50,7 +50,8 @@ from data2g.config import SNR_REF_BW_HZ
 
 from test_arq import (FakeRx, RandomPolicy, Script, clean, clean_not_settled_by_a_repeat, clean_settles_at_the_ack,
                       clean_settles_limbo, clean_then_session_end, clean_upto,
-                      clean_with_everything_acked, finish, tx_queued_host_bytes, late_burst_from_before_an_abandon,
+                      clean_with_everything_acked, crossed_poll_holds_the_abandon, finish, tx_queued_host_bytes,
+                      late_burst_from_before_an_abandon,
                       late_burst_with_a_stale_ack, inline_capped_at_a_tlv, inline_lost_then_resent_in_a_slot, payload,
                       resend_rv_after_a_lost_reply,
                       short_writes)
@@ -467,6 +468,11 @@ def test_late_burst_from_before_an_abandon(native, pure, which):
 @pytest.mark.parametrize("which", ["py", "cpp"])
 def test_late_burst_with_a_stale_ack(native, pure, which):
     late_burst_with_a_stale_ack(impl(native, which)[0])
+
+
+@pytest.mark.parametrize("which", ["py", "cpp"])
+def test_crossed_poll_holds_the_abandon(native, pure, which):
+    crossed_poll_holds_the_abandon(impl(native, which)[0])
 
 
 @pytest.mark.parametrize("which", ["py", "cpp"])
