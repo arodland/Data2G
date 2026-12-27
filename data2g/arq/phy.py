@@ -921,6 +921,8 @@ class NeuralRx(_ModemRx):
     ModemRx reads the burst without it (r["lmmse"]), DD included: the CRC decides, so the net can't lose a codeword,
     only the time of a second try. No second try once DD's time is up (dd_budget): a slow machine's reply would be
     late, and the peer poll again. Whole bursts only (no advance()).
+    None for a polar burst either (acks, broadcast controls): it would double a failed control's false-accept chance
+    (PRIMED_PATHS' budget) for 0.2% of codewords (the net alone lost 0.1%, gained 5-6%).
 
     A codeword that fails both ways keeps the net's soft bits for its resend: on weak fading bursts sent twice (800
     codewords) that read as many as keeping each estimate's."""
@@ -931,7 +933,7 @@ class NeuralRx(_ModemRx):
         self._learned = []  # _learn's calls until then
 
     def _without(self) -> _ModemRx | None:
-        if self._late():
+        if self._late() or self.r["spec"].code == "polar":
             return None
         if self._lmmse is None:
             left = None if self.dd_until is None else max(0.0, self.dd_until - time.monotonic())
@@ -960,19 +962,13 @@ class NeuralRx(_ModemRx):
         return got
 
     def raw(self, slot: int) -> list[bytes]:
-        return self._either(slot, super().raw(slot), "raw")
+        return super().raw(slot) or ((o := self._without()) and o.raw(slot)) or []
 
     def converged(self, slot: int, pair: bool = False) -> bool:
         return super().converged(slot, pair) or bool((o := self._without()) and o.converged(slot, pair))
 
     def raw_pair(self, slot: int) -> list[bytes]:
-        return self._either(slot, super().raw_pair(slot), "raw_pair")
-
-    def _either(self, slot: int, got: list[bytes], name: str) -> list[bytes]:
-        """raw()'s candidates with the net, then without it: always for polar, whose list is never empty."""
-        if (got and self._spec(slot).code != "polar") or slot >= self.n_cw or (o := self._without()) is None:
-            return got
-        return list(dict.fromkeys([*got, *getattr(o, name)(slot)]))
+        return super().raw_pair(slot) or ((o := self._without()) and o.raw_pair(slot)) or []
 
     def decode_pair(self, slot: int, mask_id: tuple) -> bytes | None:
         return super().decode_pair(slot, mask_id) or ((o := self._without()) and o.decode_pair(slot, mask_id))

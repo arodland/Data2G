@@ -612,7 +612,7 @@ ModemRx::ModemRx(Heard r, SoftStore* store, std::optional<double> dd_budget, std
 }
 
 ModemRx* ModemRx::without() {
-    if (!r_.lmmse || late()) return nullptr;
+    if (!r_.lmmse || data_spec_->polar || late()) return nullptr;
     if (!without_) {
         Heard h;
         h.ofdm = r_.lmmse;
@@ -784,9 +784,8 @@ std::vector<Bytes> ModemRx::raw(int slot) {
     // empty). A broadcast control is one codeword per slot (CPM: one, twice at most).
     if (out.empty() || s.polar)
         for (int off : offsets(s, n_ctl_slots_ ? 0 : slot)) add_payloads(s, pinned(slot, s, off), out);
-    if (out.empty() || s.polar)  // without the net too (phy.NeuralRx._either)
-        if (auto* o = without())
-            for (auto& p : o->raw(slot)) out.push_back(std::move(p));
+    if (out.empty())
+        if (auto* o = without()) return o->raw(slot);
     return unique(std::move(out));
 }
 
@@ -826,9 +825,8 @@ std::vector<Bytes> ModemRx::raw_pair(int slot) {
     add_payloads(s, paired(slot, s, -1), out);
     if (out.empty() || s.polar)
         for (int off : offsets(s, slot / 2)) add_payloads(s, paired(slot, s, off), out);
-    if (out.empty() || s.polar)
-        if (auto* o = without())
-            for (auto& p : o->raw_pair(slot)) out.push_back(std::move(p));
+    if (out.empty())
+        if (auto* o = without()) return o->raw_pair(slot);
     return unique(std::move(out));
 }
 

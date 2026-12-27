@@ -46,13 +46,13 @@ def test_what_the_net_spoils_is_read_without_it(native):
     assert reads(alone, pl) == [False] * 3
 
 
-def test_polar_raw_gives_candidates_with_and_without_the_net(native, reference):
+def test_polar_has_no_second_try(native, reference):
     pl, y, r = heard("ack-1f", 3, None, 10, 2)
     bad = neural.refine(r, y, "lite")
+    assert reads(native.phy.ModemRx(dict(bad), {}, None, False), pl) == [True] * 3
     bad["_soft"] = np.random.default_rng(0).normal(size=np.shape(bad["_soft"]))
     rx, py = native.phy.ModemRx(dict(bad), {}, None, False), reference(PHY, "NeuralRx")(dict(bad), {})
-    assert reads(rx, pl) == [True] * 3
-    assert pl[1] in [p[:len(pl[1])] for p in rx.raw(1)] and rx.raw(1) == py.raw(1)
+    assert reads(rx, pl) == [False] * 3 and rx.raw(1) == py.raw(1)
 
 
 def test_the_two_read_the_same_codewords(native, reference):

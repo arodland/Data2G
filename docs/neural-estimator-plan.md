@@ -379,6 +379,13 @@ carriers +1.0%, 500 Hz +12.8%, ahead by 2 SE in 18 of 54 cells and behind in non
 (3.9-4.0 s for a 12 s burst). An outcome model retrained for it was mixed (docs/outcome-training-data.md, nn3s_lcb05),
 so nn2s_lcb05 stays.
 
+**Polar modes, 2026-12-27.** The nets cover the acks and the broadcast controls too, with no retrain. Same received
+bursts, 40 seeds a point, SNR at 10% codeword loss, lite / full: ack-1f mpd -1.1 / -1.1 dB, hilat-m -1.3 / -1.4, lowlat-d
+-4.5 / -5.6; ack-4f -1.6 / -1.9, -0.6 / -1.4, -1.2 / -3.2; AWGN level. A polar codeword that fails is not tried again
+without the net: that would double a failed control's CRC checks (docs/arq.md, False accepts) for 0.2% of codewords. The
+gear shifter reads the net's estimate on them, as on LDPC bursts; reading the LMMSE's instead made no difference in
+sessions. CM4: lite adds 3-15 ms to an ack, full 10-80 ms (161 ms with two ack-4f codewords).
+
 ## Phase 5: on air, then on by default
 
 - Replay recordings through both receivers: the OE1EKG soundings and the volunteer stations' corpus. Use them to find

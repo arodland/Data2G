@@ -78,17 +78,15 @@ def test_what_the_net_spoils_is_read_without_it(monkeypatch):
     assert rx.decode(0, (KEY + 1, 0, 0), 0, None) is None  # still under its own mask alone
 
 
-def test_polar_modes_are_covered_and_keep_every_candidate_the_receiver_had():
-    """Acks and broadcast controls: a polar list is never empty, so raw() gives the net's candidates and those without it."""
+def test_polar_modes_are_covered_with_no_second_try():
+    """Acks and broadcast controls: the net's soft bits alone, so a failed control gets no more CRC checks than before."""
     pl, y, r = heard("ack-1f", 3, None, 10, 2)
     q = neural.refine(r, y, "lite")
     assert "lmmse" in q and reads(PHY.burst_rx(q, {}), pl) == [True] * 3
     bad = dict(q, _soft=np.random.default_rng(0).normal(size=np.shape(q["_soft"])))
-    assert reads(PHY.burst_rx(dict(bad), {}), pl) == [True] * 3
     rx = PHY.burst_rx(dict(bad), {})
-    assert rx.raw(1) and pl[1] in [p[:len(pl[1])] for p in rx.raw(1)]
     alone = PHY.ModemRx({k: v for k, v in bad.items() if k != "lmmse"}, {})
-    assert alone.raw(1) and pl[1] not in [p[:len(pl[1])] for p in alone.raw(1)]
+    assert reads(rx, pl) == [False] * 3 and rx.raw(1) == alone.raw(1)
 
 
 @pytest.mark.parametrize("setting", ["lite", "full"])

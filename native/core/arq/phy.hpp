@@ -166,7 +166,7 @@ struct DecodePass {
 //
 // After refined() (Heard::lmmse) it is phy.NeuralRx: a codeword the net's soft bits don't decode is tried again as the
 // burst reads without the net, DD included. The CRC decides, so the net can't lose a codeword, only the time of a
-// second try; none once DD's time is up (dd_budget). A codeword that fails both ways keeps the net's soft bits for its resend.
+// second try; none once DD's time is up (dd_budget), nor for a polar burst (its false-accept budget: phy.NeuralRx). A codeword that fails both ways keeps the net's soft bits for its resend.
 class ModemRx : public RxBurst, public PlainRx {
 public:
     // store: this station's soft bits across bursts (nullptr: decode() with
