@@ -592,6 +592,24 @@ The web UI's Settings tab has the same fields on one page, under the same three 
 
 - **Record every burst heard and sent**: saves the received audio and a log of every burst to a timestamped folder under the folder you choose. Recordings are the most useful thing you can attach to a bug report. They grow steadily, so turn recording off when you don't need it.
 
+### Log
+
+- **Save the log to files**: keeps the program's messages on disk, so they are there when you need to report a problem. On by default. Each day starts a new file, named like `data2g-20261227-001.log`.
+- **Size limit**: the most space the log files may use, 1024 KB by default and 64 KB at least. The oldest files are deleted to stay under it. With two programs logging to one folder, it can go somewhat over.
+- **Folder**: where they go. Empty means the usual place:
+
+| Copy of Data2G | Folder |
+|---|---|
+| Windows, installed | `%LOCALAPPDATA%\Data2G\logs` |
+| Windows portable `.zip`, Linux `.tar.gz` | `logs` in the Data2G folder |
+| macOS | `~/Library/Logs/Data2G` |
+| Linux AppImage | `~/.local/state/Data2G` |
+| Any copy but macOS's with its own `data2g.conf` beside the program (section 3) | `logs` beside the program |
+
+If the `logs` folder of a portable copy can't be written, the installed copy's folder is used. The first line of the log names the file.
+
+On the command line: `--log-dir`, `--log-max-kb`, and `--no-log` for no files.
+
 ### Web UI password
 
 Sets the password `data2g-web` asks for. It is never displayed. Typing a new one replaces it.
@@ -805,7 +823,7 @@ The receive audio is too hot. Lower the radio's data output level or the sound c
 - With **DTR** or **RTS** on a port of its own, "could not set DTR" (or RTS) means the port has no control lines, such as a Bluetooth or virtual port.
 - On Linux, "permission denied" on the serial port means your user isn't in the `dialout` group (section 2).
 - If the rig is still set to **Hamlib NET rigctl**, the default, Data2G expects `rigctld` to be running. Choose your actual radio instead.
-- Rig errors are written to the log as lines starting `rig:`. Run Data2G from a terminal to see them. Ticking **Hamlib's trace in the log** adds the full conversation with the radio.
+- Rig errors are written to the log as lines starting `rig:`. They are in the log files (section 8). Ticking **Hamlib's trace in the log** adds the full conversation with the radio.
 
 ### The radio keys but puts out little or no power
 
@@ -866,7 +884,7 @@ A good report includes:
 
 - The Data2G version (Help, About Data2G in the GUI) and your operating system.
 - What you did, what you expected, and what happened.
-- The log. Run from a terminal with `--log-level DEBUG` to capture one.
+- The log file from the day it happened. Section 8 says where the log files are. If you can make it happen again, run Data2G with `--log-level DEBUG` first for more detail.
 - For anything that happened on the air, a recording: turn on **Record every burst heard and sent**, reproduce the problem, and attach the folder it creates.
 
 ## 13. Glossary

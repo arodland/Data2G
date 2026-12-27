@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <utility>
 
+#include "app/log_dir.hpp"
 #include "app/settings.hpp"
 #include "app/station.hpp"
 #include "generated/config.hpp"
@@ -39,7 +40,6 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "data2g-host: built without Hamlib: no rig models\n");
         return 1;
     }
-    if (const auto bad = check(a)) usage_error(*bad);
     const auto level = parse_level(a.log_level);
     if (!level) {
         std::fprintf(stderr, "data2g-host: Unknown level: '%s'\n", a.log_level.c_str());
@@ -47,6 +47,8 @@ int main(int argc, char** argv) {
     }
     g_level = *level;
     install_arq_log();
+    if (!a.list_audio_devices) open_log(a);
+    if (const auto bad = check(a)) usage_error(*bad);
 
     if (a.list_audio_devices) {
 #ifdef DATA2G_HAVE_AUDIO
@@ -69,7 +71,7 @@ int main(int argc, char** argv) {
         } catch (const UsageError& e) {
             usage_error(e.what());
         } catch (const std::invalid_argument& e) {
-            std::fprintf(stderr, "data2g-host: %s (see --list-audio-devices)\n", e.what());
+            logf(CRITICAL, "%s (see --list-audio-devices)", e.what());
             return 1;
         }
         QTimer quit_check;

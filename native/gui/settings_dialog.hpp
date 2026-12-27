@@ -113,6 +113,9 @@ private:
     QSpinBox *cmd_port_, *kiss_port_;
     QCheckBox* record_;
     QLineEdit* record_dir_;
+    QCheckBox* log_files_;
+    QSpinBox* log_max_;  // KB
+    QLineEdit* log_dir_;
     QCheckBox* worker_;
     QCheckBox* live_;
     QCheckBox* busy_sense_;

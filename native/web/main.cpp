@@ -44,6 +44,7 @@ __declspec(dllimport) int __stdcall SetConsoleMode(void* console, unsigned long 
 #include <csignal>
 #endif
 
+#include "app/log_dir.hpp"
 #include "app/settings.hpp"
 #include "app/web_password.hpp"
 #include "web_ui.hpp"
@@ -196,6 +197,7 @@ int main(int argc, char** argv) {
     }
     app::g_level = *level;
     app::install_arq_log();
+    app::open_log(a);
 
     if (!app::has_web_password(store)) {
         if (on_terminal()) {

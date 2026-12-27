@@ -89,7 +89,8 @@ Section "Data2G (required)" SecMain
   SectionIn RO
   SetOutPath "$INSTDIR"
   ; `\*`, not `\*.*`: the latter skips files without an extension.
-  File /r "${SRCDIR}\*"
+  ; The marker makes a portable copy keep its logs beside the program (app/log_dir.cpp).
+  File /r /x data2g-portable "${SRCDIR}\*"
 
   WriteRegStr HKLM "Software\Data2G" "InstallDir" "$INSTDIR"
 
