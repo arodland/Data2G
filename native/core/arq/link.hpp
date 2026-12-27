@@ -260,7 +260,7 @@ public:
     bool peer_drained() const { return peer_drained_at && rx.cum >= *peer_drained_at; }
     bool sent_drained = false;  // my latest built carried data toward my drained end: the peer may hold its reply
     bool peer_wants_dup = false;
-    bool peer_reply_lost = false;  // the peer's last burst said its previous reply was lost
+    bool peer_reply_lost = false;  // the peer's last burst said its previous reply was lost, or may have crossed mine
     bool peer_abandon = false;  // the peer's last burst carried T_ABANDON: it holds re-sliced data
     std::optional<int> peer_reply_recommend;
     std::optional<double> now;     // the caller's clock, set by Session (nullopt: the shifter's fixed gap_s)
@@ -298,7 +298,7 @@ public:
     std::set<std::int64_t> abandon_bursts;
     int abandon_epoch = 0, peer_epoch = 0;
     bool answered_ = false;
-    bool stale_ = false;  // the last burst handled repeated one already answered: its ACK may be stale
+    bool stale_ = false;  // the peer may have received more of my data than the last burst handled ACKs (§4)
     // link.PRIME (DATA2G_PRIME=0 turns it off at construction): a peer control that fails blind is retried
     // primed (docs/arq.md §3a)
     bool prime;
@@ -379,7 +379,7 @@ public:
     TxBurstPtr on_timeout(bool allow_repeat = true);  // nullptr: link lost
     bool handle(RxBurst& rx);
     // After handle(): CLEANTXBUFFER's limbo settles against its ACK when that
-    // is exact (not a repeat's), so the host can report SETTLED before the
+    // is exact (not stale_), so the host can report SETTLED before the
     // reply is built; else the next fresh build settles it.
     void settle_limbo() {
         if (tx.limbo && !stale_) start_abandon();

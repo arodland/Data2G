@@ -918,23 +918,22 @@ def test_reply_lost_is_answered_at_once():
     assert a.station.peer_reply_lost and a.next_event() < t + 1  # answered now, not at a keepalive
 
 
-def test_abandon_is_answered_at_once(monkeypatch):
-    """The callee's data burst is lost; the caller polls (not a repeat), and
-    the callee's escalated answer abandons (a submode change) in a
-    control-only burst. The caller must answer at once: the callee holds
-    re-sliced data, and idling left it to a wake ~5 s later (on air,
-    2026-10-15: b3 abandon, then the b4 wake, both control only)."""
-    class OneCwEscalation(Policy):
-        def choose(self, station, escalation):
-            return ("m46", 1) if escalation else ("m22", 6)
+class OneCwEscalation(Policy):
+    """Data in `mode`; an escalated burst is one m46 codeword, all control."""
+    mode = "m22"
 
-    monkeypatch.setattr(S, "REPEAT_MAX_S", 0.0)  # every timeout polls
+    def choose(self, station, escalation):
+        return ("m46", 1) if escalation else (self.mode, 6)
+
+
+def _started_pair(write=True):
+    """-> (caller, callee, send): connected, the callee's 500 B written as the caller's last burst ends."""
     a = S.Session("W1AW", OneCwEscalation(random.Random(1), change=0.0), rng=random.Random(2))
     b = S.Session("K2XYZ-7", OneCwEscalation(random.Random(3), change=0.0), rng=random.Random(4))
     b.listen()
     a.connect("K2XYZ-7", 2, 0.0)
 
-    def send(me, other, t, drop=False, before_rx=None):
+    def send(me, other, drop=False, before_rx=None, lost=()):
         burst = None
         while burst is None:
             t = me.next_event()
@@ -944,21 +943,66 @@ def test_abandon_is_answered_at_once(monkeypatch):
         if before_rx:
             before_rx()
         if not drop:
-            other.on_rx(FakeRx(burst, random.Random(0), 0.0, {}, {"mismatch": 0}), end + DECODE_S)
+            rx = FakeRx(burst, random.Random(0), 0.0, {}, {"mismatch": 0})
+            for i in lost:
+                rx.good[i] = False
+            other.on_rx(rx, end + DECODE_S)
         return burst, end + DECODE_S
 
-    t = 0.0
     for _ in range(3):  # CONNECT, its ACK, and the caller's first ARQ burst
-        _, t = send(a, b, t)
-        _, t = send(b, a, t)
-    _, t = send(a, b, t, before_rx=lambda: b.write(bytes(500)))
-    data, t = send(b, a, t, drop=True)
-    assert data.slots and b.station.tx.pending()
-    poll, t = send(a, b, t)  # the caller's timeout poll
+        send(a, b)
+        send(b, a)
+    send(a, b, before_rx=(lambda: b.write(bytes(500))) if write else None)
+    return a, b, send
+
+
+def test_abandon_is_answered_at_once(monkeypatch):
+    """The callee's data burst loses a codeword, and the caller's reply is
+    lost; the caller polls (not a repeat), and the callee's escalated answer
+    abandons (a submode change) in a control-only burst. The caller must
+    answer at once: the callee holds re-sliced data, and idling left it to a
+    wake ~5 s later (on air, 2026-10-15: b3 abandon, then the b4 wake, both
+    control only)."""
+    monkeypatch.setattr(S, "REPEAT_MAX_S", 0.0)  # every timeout polls
+    a, b, send = _started_pair()
+    data, _ = send(b, a, lost=(1,))
+    assert len(data.slots) > 1 and b.station.tx.pending()
+    send(a, b, drop=True)
+    poll, _ = send(a, b)  # the caller's timeout poll, acting on the data burst
     assert len(poll.slots) == 1
-    reply, t = send(b, a, t)
+    reply, t = send(b, a)
     assert len(reply.slots) == 1 and a.station.peer_abandon and not a.station.peer_reply_lost
     assert a.next_event() < t + 1  # answered now, not at a keepalive
+
+
+@pytest.mark.parametrize("idle", [False, True])
+def test_a_held_abandon_is_answered_at_once(monkeypatch, idle):
+    """The callee's data burst is lost whole. The caller's poll acts on an
+    older burst, so the callee may not abandon yet (issue #591): its answer
+    is control only, and says `reply lost`. The caller must answer it at
+    once, also when its poll was an idle one, not a timeout's (`idle`: the
+    lost burst was a wake, and the callee has changed its data mode since);
+    the abandon goes on that answer."""
+    monkeypatch.setattr(S, "REPEAT_MAX_S", 0.0)
+    a, b, send = _started_pair(write=not idle)
+    if idle:
+        send(b, a)  # neither has data: the caller idles
+        b.write(bytes(500))
+    data, _ = send(b, a, drop=True)
+    assert len(data.slots) > 1 and b.station.tx.pending()
+    if idle:
+        b.policy.mode = "m46"
+    send(a, b)
+    assert a.station.recovering != idle
+    reply, t = send(b, a)
+    assert len(reply.slots) == 1 and a.station.peer_reply_lost and not a.station.peer_abandon
+    assert a.next_event() < t + 1  # answered now, not at a keepalive
+    for _ in range(20):
+        send(a, b)
+        send(b, a)
+        if not b.station.tx.pending():
+            break
+    assert a.read() == bytes(500) and a.state == b.state == S.CONNECTED
 
 
 def test_a_recovery_is_answered_at_once(monkeypatch):

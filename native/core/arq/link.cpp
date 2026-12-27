@@ -541,9 +541,12 @@ bool Station::data_allowed(bool fresh, const std::string& submode) {
         std::any_of(tx.cws.begin(), tx.cws.end(), [&](const auto& kv) { return kv.second.submode != submode; });
     // CLEANTXBUFFER's limbo: the exact ACK says the rest never arrived (TxSide::abandon drops it)
     const bool in_limbo = tx.limbo.has_value();
-    // answering a repeat of the peer burst I last answered: its ACK may
-    // predate my last burst, so it may not abandon (§4)
-    if (stale && (resync_due || other_mode || in_limbo)) return false;
+    // the peer's ACK may predate data of mine it has since received (a
+    // repeat, or bursts that crossed), so this may not abandon (§4)
+    if (stale && (resync_due || other_mode || in_limbo)) {
+        reply_lost = true;  // the caller answers at once: I hold data (§6)
+        return false;
+    }
     if (resync_due) {
         resync_due = false;
         start_abandon();
@@ -910,7 +913,9 @@ bool Station::handle_inner(RxBurst& rxb) {
     note_harq(rxb.submode(), !data.slots.empty() || ext.count(T_INLINE));
     if (log_enabled(LOG, INFO)) log_rx(rxb, core, dup, data, base0, next0, cum0, was, repeat, abandoned);
     reply_lost = repeat;
-    stale_ = repeat;
+    // a repeat, or built before data of mine that crossed it (issue #591)
+    stale_ = repeat || std::any_of(sent_seqs.upper_bound(acted), sent_seqs.end(),
+                                   [](const auto& kv) { return !kv.second.empty(); });
     peer_burst = core.burst_seq;
     peer_ctl_core_[core.burst_seq] = {core.cum, core.recommend, acted, rx_new_end_};
     peer_ctl_[!data.slots.empty()] = last_stream_;
@@ -1158,7 +1163,8 @@ std::vector<Station::Way> Station::variants(bool data, int n_cw, int ctl_slots, 
     c[F_ACTED] = {static_cast<int>(pmod(latest, BURST_MOD)),
                   (data || master) ? 7 : static_cast<int>(7 & ~(latest ^ (latest - 1)))};
     c[F_CUM] = {static_cast<int>(pmod(tx.next, SEQ_MOD)), 127};
-    c[F_LOST] = {0, repeated_ ? 0 : 1};
+    // my latest went again, or its poll's answer holds an abandon back (data_allowed)
+    c[F_LOST] = {0, repeated_ || (misses && !data) ? 0 : 1};
     c[F_K] = {0, 63};
     c[F_REC] = {0, 0};  // the peer's recommendation moves with every measurement: unknown
     c[F_HINT] = {peer_size_hint, base ? 3 : 0};
