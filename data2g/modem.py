@@ -656,7 +656,8 @@ def modulate_bits(bits: np.ndarray, spec: SubmodeSpec, tx_path: str | None = Non
                   connect_hash: int | None = None) -> np.ndarray:
     """Coded bits in burst order (whole codewords, after `codes.spread`)
     -> audio: HF at unit RMS before the clipper (~2.5 dB under after it and the TX filter;
-    its clip level fixed: full_level), FM unit RMS. The codec-free half of `modulate`, for
+    its clip level fixed: full_level), FM unit RMS by a gain known before it is built
+    (config.fm_tx_gain, within 0.2 dB). The codec-free half of `modulate`, for
     measurements that send raw bits."""
     b = ofdm.band(spec.band)
     pts = constellation.load(spec.constellation)
@@ -675,19 +676,20 @@ def modulate_bits(bits: np.ndarray, spec: SubmodeSpec, tx_path: str | None = Non
     m = constellation.bits_per_symbol(pts)
     # FM flat path: sent unclipped from 16-QAM up (a headroom no burst reaches)
     headroom = 40.0 if fm and path == "flat" and m >= config.FM_FLAT_NOCLIP_BITS else spec.headroom
+    act = slice(LEADIN_SAMPLES, len(x) - LEADOUT_SAMPLES)
+    # FM: the mode's measured gain; a study's own spec, or one with other clip settings, by its output's RMS
+    gain = config.fm_tx_gain(spec.name, path, (act.stop - act.start) / FS) if SUBMODES.get(spec.name) == spec else None
     # the sync band's filter: it contains the data band (BandSpec.sync)
     y = dsp.tx_condition(
-        x, headroom, b.spec.clip_overshoot,
-        active=slice(LEADIN_SAMPLES, len(x) - LEADOUT_SAMPLES), bandpass=BANDS[spec.sync_band].tx_bandpass,
-        project=project, closing=closing, by_input=not fm,  # HF: the clip level fixed (full_level)
+        x, headroom, b.spec.clip_overshoot, active=act, bandpass=BANDS[spec.sync_band].tx_bandpass,
+        project=project, closing=closing, by_input=True,  # the clip level fixed (HF: full_level)
     )
     if not fm:
         return y
-    if path == "mic":
-        return y * config.FM_MIC_GAIN[m]
-    act = slice(LEADIN_SAMPLES, len(y) - LEADOUT_SAMPLES)
-    t = np.convolve(y, tx_tilt_fir(spec.sync_band), "same")
-    return t * np.sqrt(np.mean(y[act] ** 2) / np.mean(t[act] ** 2))  # rms kept (the tilt studies')
+    if path == "flat":
+        y = np.convolve(y, tx_tilt_fir(spec.sync_band), "same")
+    y = y * (gain if gain is not None else np.mean(y[act] ** 2) ** -0.5)
+    return y * config.FM_MIC_GAIN[m] if path == "mic" else y
 
 
 def ace_cells(spec: SubmodeSpec, n_f: int) -> tuple[np.ndarray, np.ndarray]:

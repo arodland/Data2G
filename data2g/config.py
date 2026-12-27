@@ -486,6 +486,32 @@ def _load_tx_regrowth() -> tuple[dict, dict]:
 _TX_REGROWTH, _TX_FRONT = _load_tx_regrowth()
 
 
+# FM TX gain (modem.modulate_bits, streaming TX #589): what the clipper, the TX filter and the flat
+# path's tilt do to a burst's power, per mode and TX path, so a burst goes out at unit RMS by a gain
+# known before it is built, not by its own output's RMS. Power over the input's: a + c / seconds, the
+# burst's active length (its preamble and header lose less to the clipper than its data, so a short
+# burst keeps more: up to 0.5 dB on ack-1f). codes_data/fm/tx_power.json, scripts/fm_tx_power.py --write.
+def _load_fm_tx_power() -> dict:
+    import json
+
+    if PROFILE != "fm":
+        return {}
+    return json.loads(data_path("tx_power.json").read_text())["power"]
+
+
+_FM_TX_POWER = _load_fm_tx_power()
+
+
+def fm_tx_gain(mode: str, tx_path: str, seconds: float) -> float | None:
+    """FM: the gain that takes a burst of `mode`, `seconds` long (lead-in and lead-out aside), from the
+    clipper's input scale to unit RMS on this TX path; None for a mode not measured."""
+    p = _FM_TX_POWER.get(mode)
+    if p is None:
+        return None
+    a, c = p[tx_path]
+    return (a + c / seconds) ** -0.5
+
+
 # ACE's clip gain (modem.ace_projector, streaming TX #412): per mode, per projection pass (one per
 # clip overshoot factor) and carrier, the mean of the per-burst estimate over long bursts, so each
 # symbol's projection reads only that symbol. codes_data/ace_gain.json, scripts/ace_gain.py --write;

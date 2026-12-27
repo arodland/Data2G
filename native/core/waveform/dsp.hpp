@@ -42,7 +42,7 @@ double envelope_peak(std::span<const double> x);
 // runs after each of those passes, then the `closing` passes. Power, and
 // the final unit-RMS level, over x[active_lo, active_hi) only; with
 // `by_input`, scaled by the input's RMS instead, the clip threshold then at
-// clip_level(clip_headroom_db) whatever the burst (HF, streaming TX #412).
+// clip_level(clip_headroom_db) whatever the burst (streaming TX, #412).
 std::vector<double> tx_condition(std::span<const double> x, double clip_headroom_db,
                                  std::span<const double> overshoot = config::CLIP_OVERSHOOT,
                                  std::size_t active_lo = 0,
@@ -51,9 +51,15 @@ std::vector<double> tx_condition(std::span<const double> x, double clip_headroom
                                  const Projector& project = {}, std::span<const double> closing = {},
                                  bool by_input = false);
 
+// np.convolve(x, h, "same")[lo:hi] into out[lo:hi], for an odd h (centred). Reads x up to hi + (len(h) - 1) / 2.
+void fir_same(std::span<const double> h, std::span<const double> x, std::size_t lo, std::size_t hi, std::span<double> out);
 // dsp.clip_level: tx_condition(by_input)'s clip threshold, an envelope level in its output's units.
 double clip_level(double clip_headroom_db);
 
+// config.fm_tx_gain: FM, the gain that takes a burst of `mode`, `seconds` long (lead-in and lead-out aside),
+// from the clipper's input scale to unit RMS on this TX path (codes_data/fm/tx_power.json); nullopt for a
+// mode not measured.
+std::optional<double> fm_tx_gain(std::string_view mode, std::string_view tx_path, double seconds);
 // config.tx_regrowth_db: the mode's TX envelope regrowth past its clip threshold at this bandwidth
 // cap (codes_data/tx_regrowth.json); nullopt for a mode not measured. tx_regrowth_db_of: required.
 std::optional<double> tx_regrowth_db(std::string_view mode, int cap = 0);

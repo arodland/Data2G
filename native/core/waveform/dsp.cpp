@@ -167,7 +167,26 @@ std::vector<double> tx_condition(std::span<const double> x, double clip_headroom
     return out;
 }
 
+void fir_same(std::span<const double> h, std::span<const double> x, std::size_t lo, std::size_t hi, std::span<double> out) {
+    const auto n = static_cast<std::ptrdiff_t>(x.size()), L = static_cast<std::ptrdiff_t>(h.size()), c = (L - 1) / 2;
+    for (auto i = static_cast<std::ptrdiff_t>(lo); i < static_cast<std::ptrdiff_t>(hi); ++i) {
+        double acc = 0.0;
+        for (auto j = std::max<std::ptrdiff_t>(0, i + c - n + 1); j < std::min(L, i + c + 1); ++j)
+            acc += h[static_cast<std::size_t>(j)] * x[static_cast<std::size_t>(i + c - j)];
+        out[static_cast<std::size_t>(i)] = acc;
+    }
+}
+
 double clip_level(double clip_headroom_db) { return std::sqrt(2.0) * std::pow(10.0, clip_headroom_db / 20); }
+
+std::optional<double> fm_tx_gain(std::string_view mode, std::string_view tx_path, double seconds) {
+    for (const auto& r : tables::FM_TX_POWER)
+        if (r.mode == mode) {
+            const auto& p = tx_path == "mic" ? r.mic : r.flat;
+            return 1.0 / std::sqrt(p[0] + p[1] / seconds);
+        }
+    return std::nullopt;
+}
 
 std::optional<double> tx_regrowth_db(std::string_view mode, int cap) {
     if (cap < 0 || cap > 2) throw std::out_of_range("no bandwidth cap " + std::to_string(cap));

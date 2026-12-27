@@ -55,6 +55,12 @@ Band make_band(const config::Band& s) {
     b.mod = Mat<cdouble>(NSYM, nc);
     for (int n = 0; n < NSYM; ++n)
         for (std::size_t k = 0; k < nc; ++k) b.mod[static_cast<std::size_t>(n)][k] = phasor((n - NCP) * b.freqs[k]);
+    b.mod_re = b.mod_im = Mat<double>(nc, NSYM);
+    for (std::size_t k = 0; k < nc; ++k)
+        for (std::size_t n = 0; n < static_cast<std::size_t>(NSYM); ++n) {
+            b.mod_re[k][n] = b.mod[n][k].real();
+            b.mod_im[k][n] = b.mod[n][k].imag();
+        }
     b.demod = Mat<cdouble>(nc, M);
     for (std::size_t k = 0; k < nc; ++k)
         for (int n = 0; n < M; ++n) b.demod[k][static_cast<std::size_t>(n)] = phasor(n * b.bb[k], -1);
@@ -118,12 +124,16 @@ std::vector<double> Band::modulate_symbols(const Mat<cdouble>& symbols) const {
     const auto nc = static_cast<std::size_t>(spec->nc);
     if (symbols.cols != nc) throw std::invalid_argument("modulate_symbols: need (n_sym, nc) symbols");
     std::vector<double> out(symbols.rows * NSYM);
-    for (std::size_t s = 0; s < symbols.rows; ++s)
-        for (std::size_t n = 0; n < static_cast<std::size_t>(NSYM); ++n) {
-            cdouble acc{};
-            for (std::size_t k = 0; k < nc; ++k) acc += mod[n][k] * symbols[s][k];
-            out[s * NSYM + n] = acc.real();
+    // each sample's sum over the carriers in order, its real part alone, a carrier at a time so that it vectorizes:
+    // the complex sum's own doubles
+    for (std::size_t s = 0; s < symbols.rows; ++s) {
+        double* o = out.data() + s * NSYM;
+        for (std::size_t k = 0; k < nc; ++k) {
+            const double re = symbols[s][k].real(), im = symbols[s][k].imag();
+            const double *mr = mod_re[k], *mi = mod_im[k];
+            for (std::size_t n = 0; n < static_cast<std::size_t>(NSYM); ++n) o[n] += mr[n] * re - mi[n] * im;
         }
+    }
     return out;
 }
 

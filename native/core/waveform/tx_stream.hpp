@@ -8,7 +8,8 @@
 //
 // The input before the clipper (OFDM symbols, CPM tones, a universal front inside it) is cheap and is
 // given whole: its active power sets the clip threshold. Long signals only (>= config::ANALYTIC_MIN
-// samples, where analytic is blocked); FM's output-RMS scale needs the whole burst. ACE (tx_condition's
+// samples, where analytic is blocked). FM ends in its flat path's tilt, a fixed scale and a clip in the
+// limiter's place (`fixed`, #589). ACE (tx_condition's
 // `project`) streams where its gain is measured (modem::ace_gain): each symbol's projection then reads
 // that symbol alone, so a pass's symbol is projected once its samples are filtered.
 
@@ -40,9 +41,12 @@ public:
     // to go ahead of the conditioned burst, in the same units (front::tones_ahead). gain: full_scale's,
     // 1 / full_level. The output is front then burst, times gain, through the limiter (arq::full_scale's).
     // project: with `closing`, tx_condition's (ACE), the closing passes after the overshoot ones.
+    // fixed: FM's end, in the limiter's place: this FIR (odd length, centred; empty: none), times gain, clipped
+    // at full scale. No front goes with it.
     TxStream(std::vector<double> x, double clip_headroom_db, std::vector<double> overshoot, std::size_t active_lo,
              std::size_t active_hi, std::pair<double, double> bandpass, std::vector<double> front, double gain,
-             std::vector<double> closing = {}, std::shared_ptr<const Projection> project = nullptr);
+             std::vector<double> closing = {}, std::shared_ptr<const Projection> project = nullptr,
+             std::optional<std::vector<double>> fixed = std::nullopt);
 
     std::size_t size() const { return out_.size(); }
     std::size_t ready() const { return ready_; }
@@ -64,7 +68,8 @@ private:
     std::size_t ready(const Pass& s) const;  // its samples final: filtered, and projected where it projects
     double in(std::size_t pass, std::size_t i) const;  // pass `pass`'s input sample i
     std::size_t in_ready(std::size_t pass) const;
-    bool advance(std::size_t pass);  // one more chunk of pass `pass` (passes_.size(): the limiter)
+    bool advance(std::size_t pass);  // one more chunk of pass `pass` (passes_.size(): the limiter, or advance_fixed)
+    bool advance_fixed();
     double limiter_in(std::size_t i) const;
 
     std::vector<double> x_, front_;
@@ -75,6 +80,7 @@ private:
     std::vector<std::size_t> order_;  // the projection's symbols by start
     std::vector<double> out_;
     std::optional<LimiterGain> lim_;  // over out_: front and burst
+    std::optional<std::vector<double>> fixed_;
     std::vector<double> env_;         // a block's envelope (scratch)
     std::size_t n_, taps_, limiter_blocks_ = 0, ready_ = 0;
     double thresh_ = 0.0, scale_ = 1.0;  // the clip threshold; 1 / sqrt(input power) times gain

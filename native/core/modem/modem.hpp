@@ -117,9 +117,9 @@ double full_level(const Spec& spec);
 const tables::AceGain* ace_gain(const Spec& spec);
 // modem.front_level: a front's envelope peak in the same units, a typical burst's peak.
 double front_level(const Spec& spec);
-// The sound card's audio of modulate_bits (HF, mic path) with its front, scaled by `gain` (arq::full_scale's)
-// and built a piece at a time (waveform::TxStream, streaming TX #412); nullptr where it can't stream (FM,
-// ACE without a measured gain (ace_gain), a short burst): build it whole.
+// The sound card's audio of modulate_bits (FM: on tx_path()) with its front, scaled by `gain` (arq::full_scale's)
+// and built a piece at a time (waveform::TxStream, streaming TX #412); nullptr where it can't stream (an FM
+// mode without a measured gain (waveform::fm_tx_gain), ACE without a measured gain (ace_gain), a short burst): build it whole.
 std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits, const Spec& spec,
                                               std::optional<int> connect_hash, bool front, double gain);
 // Coded bits in burst order (codes::spread) -> unit-RMS audio.

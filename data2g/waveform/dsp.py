@@ -107,8 +107,8 @@ def tx_condition(
 
     Returns unit RMS (over `active`); with `by_input`, scaled by the input's
     RMS instead, so the clip threshold lands at sqrt(2) * 10^(headroom/20)
-    whatever the burst (clip_level): HF's full_scale sets its gain from that
-    before the burst is built (streaming TX, #412). The output then sits
+    whatever the burst (clip_level): the gain is then known before the burst is
+    built (streaming TX: HF's full_scale, FM's config.fm_tx_gain). The output then sits
     under unit RMS by what the clipper and filter remove (16qam-r1/2: 2.5 dB).
     """
     # Data2G: power (and the final level) over `active` only, so the

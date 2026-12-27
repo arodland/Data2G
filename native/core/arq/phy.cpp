@@ -186,8 +186,8 @@ std::vector<double> full_scale(std::vector<double> x, const TxBurst* burst) {
 }
 
 std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
-    if (config::PROFILE != "hf" || burst.nod || burst.probe || burst.level != 1.0 ||
-        !waveform::tx_regrowth_db(burst.submode, burst.cap))
+    constexpr bool fm = config::PROFILE == "fm";
+    if (burst.nod || burst.probe || burst.level != 1.0 || (!fm && !waveform::tx_regrowth_db(burst.submode, burst.cap)))
         return nullptr;
     const Mode& md = mode_at(burst.submode);
     const std::size_t n = burst.slots.size();
@@ -196,7 +196,7 @@ std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
     if ((!md.is_cpm() && !md.ofdm->ace.empty() && !modem::ace_gain(*md.ofdm)) ||
         !waveform::TxStream::fits(static_cast<std::size_t>(burst_seconds(md, static_cast<int>(n), false, false) * config::FS)))
         return nullptr;
-    const double gain = 1.0 / full_level(burst);
+    const double gain = 1.0 / (fm ? config::FM_TX_PEAK : full_level(burst));  // full_scale's
     if (md.is_cpm()) {  // as tx_audio
         const auto n_ctl = std::count_if(burst.slots.begin(), burst.slots.end(),
                                          [](const Slot& s) { return s.mask_id.seq >= SEQ_MOD; });

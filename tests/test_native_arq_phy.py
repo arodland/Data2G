@@ -15,7 +15,7 @@ from data2g import codes, config, cpm, hfchannel, modem
 from data2g import kisslink as KL
 from data2g.arq import phy as PHY
 from data2g.arq.link import Slot, TxBurst, ctl_mask, data_mask
-from data2g.config import FS, SUBMODES
+from data2g.config import FS, PROFILE, SUBMODES
 from data2g.hfchannel import FadingPreset
 from conftest import cpm_rx
 
@@ -90,7 +90,7 @@ def test_tx_audio(native, pure):
             assert native.arq.peak_db(name, cap) == PHY.peak_db(name, cap)
 
 
-@pytest.mark.hf_only("FM builds every burst whole (one fixed scale over its output RMS)")
+@pytest.mark.hf_only("HF modes, fronts and the limiter; FM: test_fm_tx_stream_is_full_scale_of_tx_audio")
 def test_tx_stream_is_full_scale_of_tx_audio(native, pure):
     """Streaming TX (#412): the sound card's audio built a chunk at a time equals full_scale(tx_audio), and a
     long burst's first second is ready before the rest is built."""
@@ -114,6 +114,30 @@ def test_tx_stream_is_full_scale_of_tx_audio(native, pure):
         close(got, PHY.full_scale(PHY.tx_audio(b), b))
         assert readies[0] < len(got)
 
+
+
+@pytest.mark.skipif(PROFILE != "fm", reason="FM: its TX paths")
+@pytest.mark.parametrize("path", ["mic", "flat"])
+def test_fm_tx_stream_is_full_scale_of_tx_audio(native, pure, monkeypatch, path):
+    """FM streaming TX (#589): the tilt, the fixed gain and the clip a chunk at a time, equal to the whole burst."""
+    from data2g import modem
+    from data2g.arq.modes import SELECTABLE
+
+    was = native.modem.tx_path()
+    monkeypatch.setattr(modem, "TX_PATH", path)
+    native.modem.set_tx_path(path)
+    try:
+        for name in PHY.MODES:
+            if name not in SELECTABLE:
+                continue
+            for n in (1, 7):
+                b, _ = ofdm_burst(name, n)
+                got, readies = native.phy.tx_stream(b, 8000)
+                close(got, PHY.full_scale(PHY.tx_audio(b), b))
+                assert readies[-1] == len(got)
+                assert n == 1 or readies[0] < len(got)
+    finally:
+        native.modem.set_tx_path(was)
 
 
 def test_soft_bits_and_measure(native, pure):

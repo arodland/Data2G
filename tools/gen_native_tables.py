@@ -517,6 +517,11 @@ def mode_peaks_cpp() -> str:
                      f"constexpr double ace_g_{i}[] = {{{nums(flat)}}};\n")
         ace_rows.append(f"    {{{cxx(m)}, {repr(float(e['headroom']))}, ace_ov_{i}, ace_cl_{i}, {len(e['g'])}, "
                         f"{len(e['g'][0])}, ace_g_{i}}}")
+    # config.fm_tx_gain (codes_data/fm/tx_power.json; HF has none)
+    fm = ",\n".join(f"    {{{cxx(m)}, {{{', '.join(repr(float(v)) for v in p['mic'])}}}, "
+                    f"{{{', '.join(repr(float(v)) for v in p['flat'])}}}}}" for m, p in config._FM_TX_POWER.items())
+    if fm:
+        regrowth += f"constexpr FmTxPower fm_tx_power[] = {{\n{fm}}};\n"
     if ace_rows:
         regrowth += "const AceGain ace_gain[] = {\n" + ",\n".join(ace_rows) + "};\n"
     return (HEADER.format(src="data2g/arq/phy.py, data2g/codes_data/tx_regrowth.json") +
@@ -525,7 +530,8 @@ def mode_peaks_cpp() -> str:
             "const std::span<const ModePeak> MODE_PEAK_DB = peaks;\n"
             f"const std::span<const ModePeak> TX_REGROWTH_DB{' = regrowth' if reg else ''};\n"
             f"const std::span<const ModePeak> TX_FRONT_DB{' = front' if reg else ''};\n"
-            f"const std::span<const AceGain> ACE_GAIN{' = ace_gain' if ace_rows else ''};\n\n"
+            f"const std::span<const AceGain> ACE_GAIN{' = ace_gain' if ace_rows else ''};\n"
+            f"const std::span<const FmTxPower> FM_TX_POWER{' = fm_tx_power' if fm else ''};\n\n"
             "}  // namespace data2g::tables\n")
 
 

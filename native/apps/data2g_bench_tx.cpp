@@ -4,7 +4,7 @@
 // (full_scale), and streamed (tx_stream: until the first second is ready, and in all). Two arms: every data codeword at RV 0, and
 // every second one at RV 1 (modes whose rv_cycle > 1). "enc" is codes::encode of the slots alone. Median of --reps.
 //
-//   data2g-bench-tx [--reps N] [--threads N] [--mode NAME]...
+//   data2g-bench-tx [--reps N] [--threads N] [--mode NAME]... [--tx-path mic|flat]
 
 #include <algorithm>
 #include <chrono>
@@ -18,6 +18,7 @@
 #include "arq/phy.hpp"
 #include "codes/codes.hpp"
 #include "cpm/cpm.hpp"
+#include "modem/modem.hpp"
 #include "util/pool.hpp"
 
 using namespace data2g;
@@ -50,8 +51,9 @@ int main(int argc, char** argv) {
         if (i + 1 < argc && a == "--reps") reps = std::atoi(argv[++i]);
         else if (i + 1 < argc && a == "--threads") threads = std::atoi(argv[++i]);
         else if (i + 1 < argc && a == "--mode") only.emplace_back(argv[++i]);
+        else if (i + 1 < argc && a == "--tx-path") modem::set_tx_path(argv[++i]);  // FM's; default mic
         else {
-            std::fprintf(stderr, "usage: data2g-bench-tx [--reps N] [--threads N] [--mode NAME]...\n");
+            std::fprintf(stderr, "usage: data2g-bench-tx [--reps N] [--threads N] [--mode NAME]... [--tx-path mic|flat]\n");
             return 2;
         }
     }

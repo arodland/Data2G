@@ -69,6 +69,12 @@ struct AceGain {
     std::span<const double> g;
 };
 extern const std::span<const AceGain> ACE_GAIN;
+// config.fm_tx_gain's {a, c} per mode and TX path (generated/mode_peaks.cpp; empty on HF)
+struct FmTxPower {
+    std::string_view mode;
+    double mic[2], flat[2];
+};
+extern const std::span<const FmTxPower> FM_TX_POWER;
 extern const std::span<const std::string_view> OUTCOME_MODES, OUTCOME_BANDS;
 // The data ladder's robustness order (data2g/arq/policy.py MODE_THRESHOLDS):
 // per mode, its 10% codeword failure SNR (dB) on awgn, mpg, mpp, mpd.

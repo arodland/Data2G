@@ -206,7 +206,8 @@ class BurstChannel:
             x = self._filter(x)
             if self.ace and i < len(self.overshoot):
                 x = self._ace(x, i)
-        # HF: by the input's power (dsp.tx_condition by_input, as modem.modulate_bits), FM: the output's
+        # HF: by the input's power (dsp.tx_condition by_input, as modem.modulate_bits). FM: the output's, unit
+        # RMS exactly, where modulate_bits' fixed gain (config.fm_tx_gain) is within 0.2 dB of it
         return x / (power if config.PROFILE != "fm" else x[:, act].pow(2).mean(dim=1, keepdim=True)).sqrt()
 
     # --- channel --------------------------------------------------------

@@ -601,12 +601,37 @@ void set_tx_path(std::string_view path) {
     tx_path_ = std::string(path);
 }
 
+namespace {
+
+// FM flat path: sent unclipped from 16-QAM up (a headroom no burst reaches)
+double tx_headroom(const Spec& spec, int bits, std::string_view path) {
+    return config::PROFILE == "fm" && path == "flat" && bits >= config::FM_FLAT_NOCLIP_BITS ? 40.0 : spec.headroom;
+}
+
+double mic_gain(int bits, std::string_view path) {
+    return path == "mic" ? config::FM_MIC_GAIN[static_cast<size_t>(bits)] : 1.0;
+}
+
+// FM: a burst's gain from the clipper's input scale to its level on air, known before it is built
+// (`active` samples without lead-in and lead-out); nullopt for a mode not measured
+std::optional<double> fm_gain(const Spec& spec, int bits, std::string_view path, std::size_t active) {
+    const auto g = waveform::fm_tx_gain(spec.name, path, static_cast<double>(active) / config::FS);
+    return g ? std::optional(*g * mic_gain(bits, path)) : std::nullopt;
+}
+
+std::span<const double> tx_tilt(const Spec& spec) {
+    for (const auto& [name, taps] : TX_TILT)
+        if (name == spec.sync_band) return taps;
+    throw std::logic_error("no TX tilt for band " + std::string(spec.sync_band));
+}
+
+}  // namespace
+
 std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec& spec, std::string_view path,
                                   std::optional<int> connect_hash) {
     if (path.empty()) path = tx_path();
     if (path != "mic" && path != "flat")
         throw std::invalid_argument("tx_path: '" + std::string(path) + "', not mic or flat");
-    const bool fm = config::PROFILE == "fm";
     const auto& b = waveform::band(spec.band);
     const auto& pts = points_of(spec);
     const size_t nc = static_cast<size_t>(b.nc());
@@ -627,37 +652,26 @@ std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec
         }
         project = ace_projector(spec, data, std::move(dirs));
     }
-    // FM flat path: sent unclipped from 16-QAM up (a headroom no burst reaches)
-    const double headroom = fm && path == "flat" && pts.m >= config::FM_FLAT_NOCLIP_BITS ? 40.0 : spec.headroom;
-    auto y = waveform::tx_condition(x, headroom, b.spec->clip_overshoot, LEADIN_SAMPLES, x.size() - LEADOUT_SAMPLES,
+    const std::size_t hi = x.size() - LEADOUT_SAMPLES;
+    auto y = waveform::tx_condition(x, tx_headroom(spec, pts.m, path), b.spec->clip_overshoot, LEADIN_SAMPLES, hi,
                                     waveform::band(spec.sync_band).tx_bandpass(), project, spec.ace,
-                                    !fm);  // HF: the clip level fixed (full_level)
-    if (!fm) return y;
-    if (path == "mic") {
-        const double g = config::FM_MIC_GAIN[static_cast<size_t>(pts.m)];
-        for (auto& v : y) v *= g;
-        return y;
+                                    true);  // the clip level fixed (HF: full_level)
+    if (config::PROFILE != "fm") return y;
+    if (path == "flat") {  // the tilt: np.convolve(y, h, "same") (odd h: centred)
+        std::vector<double> t(y.size());
+        waveform::fir_same(tx_tilt(spec), y, 0, y.size(), t);
+        y = std::move(t);
     }
-    // the tilt: np.convolve(y, h, "same") (odd h: centred), then the rms over the burst kept
-    std::span<const double> h;
-    for (const auto& [name, taps] : TX_TILT)
-        if (name == spec.sync_band) h = taps;
-    if (h.empty()) throw std::logic_error("modulate_bits: no TX tilt for band " + std::string(spec.sync_band));
-    const auto n = static_cast<std::ptrdiff_t>(y.size()), L = static_cast<std::ptrdiff_t>(h.size()), c = (L - 1) / 2;
-    std::vector<double> t(y.size(), 0.0);
-    for (std::ptrdiff_t i = 0; i < n; ++i) {
-        double acc = 0.0;
-        for (std::ptrdiff_t j = 0; j < L; ++j) {
-            const std::ptrdiff_t k = i + c - j;
-            if (k >= 0 && k < n) acc += h[static_cast<size_t>(j)] * y[static_cast<size_t>(k)];
-        }
-        t[static_cast<size_t>(i)] = acc;
+    double g;
+    if (const auto known = fm_gain(spec, pts.m, path, hi - LEADIN_SAMPLES)) {
+        g = *known;
+    } else {  // a mode not measured: by its own output's RMS
+        double p = 0.0;
+        for (size_t i = LEADIN_SAMPLES; i < hi; ++i) p += y[i] * y[i];
+        g = mic_gain(pts.m, path) / std::sqrt(p / static_cast<double>(hi - LEADIN_SAMPLES));
     }
-    double py = 0.0, pt = 0.0;
-    for (size_t i = LEADIN_SAMPLES; i < y.size() - LEADOUT_SAMPLES; ++i) py += y[i] * y[i], pt += t[i] * t[i];
-    const double g = std::sqrt(py / pt);
-    for (auto& v : t) v *= g;
-    return t;
+    for (auto& v : y) v *= g;
+    return y;
 }
 
 std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads, const Spec& spec,
@@ -691,7 +705,8 @@ double full_level(const Spec& spec) {
 
 std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits, const Spec& spec,
                                               std::optional<int> connect_hash, bool with, double gain) {
-    if (config::PROFILE != "hf") return nullptr;  // FM's output RMS: whole
+    const bool fm = config::PROFILE == "fm";
+    const std::string path(tx_path());
     const tables::AceGain* table = spec.ace.empty() ? nullptr : ace_gain(spec);
     if (!spec.ace.empty() && !table) return nullptr;  // ACE estimating its gain from the whole burst: whole
     const auto& b = waveform::band(spec.band);
@@ -722,14 +737,22 @@ std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits
         };
     }
     std::vector<double> f;
-    if (with && front::enabled())
+    if (with && front::enabled() && !fm)
         f = front::tones_ahead(front::OFDM_GRID, front::FAMILY[front::band_front(spec.sync_band)], front_level(spec));
     const auto o = b.spec->clip_overshoot;
     const std::size_t hi = x.size() - LEADOUT_SAMPLES;
-    return std::make_unique<waveform::TxStream>(std::move(x), spec.headroom, std::vector<double>(o.begin(), o.end()),
+    std::optional<std::vector<double>> fixed;
+    if (fm) {  // the tilt, a fixed scale and a clip in the limiter's place (modulate_bits, arq::full_scale)
+        const auto g = fm_gain(spec, pts.m, path, hi - LEADIN_SAMPLES);
+        if (!g) return nullptr;
+        gain *= *g;
+        const auto h = path == "flat" ? tx_tilt(spec) : std::span<const double>();
+        fixed.emplace(h.begin(), h.end());
+    }
+    return std::make_unique<waveform::TxStream>(std::move(x), tx_headroom(spec, pts.m, path), std::vector<double>(o.begin(), o.end()),
                                                 LEADIN_SAMPLES, hi, waveform::band(spec.sync_band).tx_bandpass(),
                                                 std::move(f), gain, std::vector<double>(spec.ace.begin(), spec.ace.end()),
-                                                std::move(project));
+                                                std::move(project), std::move(fixed));
 }
 
 double front_level(const Spec& spec) {

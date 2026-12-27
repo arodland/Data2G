@@ -30,6 +30,7 @@ struct Band {
     std::vector<std::int64_t> freqs;  // passband carrier frequencies, Hz
     std::vector<std::int64_t> bb;     // the same at baseband
     Mat<cdouble> mod;                 // (NSYM, nc), phase reference at n = NCP
+    Mat<double> mod_re, mod_im;       // mod transposed, (nc, NSYM), split (modulate_symbols' layout)
     Mat<cdouble> demod;               // (nc, M), one useful window
     Mat<double> demod_re, demod_im;   // demod transposed, (M, nc), split (demod_window's layout)
     std::vector<std::size_t> fft_bins;  // non-empty when nc >= 24 and every bb[k] is an exact M-point FFT bin

@@ -30,8 +30,10 @@ bool TxStream::fits(std::size_t n) { return n >= static_cast<std::size_t>(config
 
 TxStream::TxStream(std::vector<double> x, double clip_headroom_db, std::vector<double> overshoot, std::size_t active_lo,
                    std::size_t active_hi, std::pair<double, double> bandpass, std::vector<double> front, double gain,
-                   std::vector<double> closing, std::shared_ptr<const Projection> project)
-    : x_(std::move(x)), front_(std::move(front)), project_(std::move(project)), n_(x_.size()), taps_(0) {
+                   std::vector<double> closing, std::shared_ptr<const Projection> project,
+                   std::optional<std::vector<double>> fixed)
+    : x_(std::move(x)), front_(std::move(front)), project_(std::move(project)), fixed_(std::move(fixed)), n_(x_.size()), taps_(0) {
+    if (fixed_ && !front_.empty()) throw std::invalid_argument("TxStream: a front with a fixed scale");
     for (double& v : front_) v *= gain;
     out_.assign(front_.size() + n_, 0.0);
     lim_.emplace(out_.size());
@@ -80,7 +82,21 @@ double TxStream::limiter_in(std::size_t i) const {
     return (passes_.empty() ? x_[i] : passes_.back().out[i]) * scale_;
 }
 
+bool TxStream::advance_fixed() {
+    if (ready_ >= n_) return false;
+    const std::size_t b = std::min(n_, ready_ + KEEP), need = std::min(n_, b + fixed_->size() / 2);
+    while (!passes_.empty() && ready(passes_.back()) < need) advance(passes_.size() - 1);
+    const auto& y = passes_.empty() ? x_ : passes_.back().out;
+    if (fixed_->empty()) std::copy(y.begin() + static_cast<std::ptrdiff_t>(ready_), y.begin() + static_cast<std::ptrdiff_t>(b),
+                                   out_.begin() + static_cast<std::ptrdiff_t>(ready_));
+    else fir_same(*fixed_, y, ready_, b, out_);
+    for (std::size_t i = ready_; i < b; ++i) out_[i] = std::clamp(out_[i] * scale_, -1.0, 1.0);
+    ready_ = b;
+    return true;
+}
+
 bool TxStream::advance(std::size_t pass) {
+    if (fixed_ && pass == passes_.size()) return advance_fixed();
     // seg_ and buf_ are shared by every stage: each fills one only after its recursive advance() calls return
     auto& seg = seg_;
     if (pass == passes_.size()) {  // the limiter, over front and burst: a block's envelope into LimiterGain, out what it finished

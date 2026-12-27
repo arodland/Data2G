@@ -18,6 +18,7 @@ it, then `--check`, after changing one).
 | `outcome_predictor.npz` | `scripts/train_outcome.py` (data: `scripts/outcome_data.py`) | `arq/predictor.py`, `arq/policy.py` | `predictor.cpp` |
 | `outcome_predictor_gate.npz` | `scripts/train_outcome.py` (`runs/n10f_round.sh`'s n10qf) | `arq/predictor.GATE_MODEL` | `predictor.cpp` |
 | `capacity_tables.npz` | `scripts/rx_audit.py` | `arq/predictor.py` | `predictor.cpp` |
+| `fm/tx_power.json` | `scripts/fm_tx_power.py --write` | `config.fm_tx_gain` (FM) | FM's `mode_peaks.cpp` (`tables::FM_TX_POWER`) |
 | `mode_thresholds.json` | `scripts/ladder_study.py` results (`runs/ladder_dd_*.csv`) | `arq/policy.MODE_THRESHOLDS` | `predictor.cpp` |
 | `link_abstraction.json` | `scripts/link_abstraction.py --write` | `arq/predictor.abstraction` (`scripts/linksim.py`) | none |
 

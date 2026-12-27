@@ -185,5 +185,6 @@ const std::span<const ModePeak> MODE_PEAK_DB = peaks;
 const std::span<const ModePeak> TX_REGROWTH_DB = regrowth;
 const std::span<const ModePeak> TX_FRONT_DB = front;
 const std::span<const AceGain> ACE_GAIN = ace_gain;
+const std::span<const FmTxPower> FM_TX_POWER;
 
 }  // namespace data2g::tables
