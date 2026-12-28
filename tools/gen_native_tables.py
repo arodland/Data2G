@@ -672,6 +672,37 @@ def front_hpp() -> str:
 FILES["front.hpp"] = front_hpp
 
 
+def singlecarrier_cpp() -> str:
+    """data2g/singlecarrier.py's bands and modes, the known word, the header code's generator (its symbols' I and Q
+    bits, a row per bit of a header's value) and what each mode's clipper leaves of a symbol (clipper)."""
+    from data2g import singlecarrier as sc
+
+    out = [HEADER.format(src="data2g/singlecarrier.py"), '#include "tables/singlecarrier.hpp"\n\n',
+           "namespace data2g::tables {\nnamespace {\n\n"]
+    rows = []
+    for i, s in enumerate(sc.MODES.values()):
+        perm = codes.interleaver(s)
+        assert sorted(perm) == list(range(s.coded_bits))
+        out.append(f"constexpr std::uint16_t perm_{i}[] = {{{ints(perm)}}};\n")
+        gain, var = sc.clipper(s)
+        rows.append(f'    {{"{s.name}", "{s.constellation}", "{s.code}", {list(sc.BANDS).index(s.band)}, {s.index}, {s.k}, '
+                    f"{s.coded_bits}, {s.bits_per_cu}, {s.copies}, {cxx(float(s.headroom))}, {cxx(float(s.regrowth))}, "
+                    f"{cxx(gain)}, {cxx(var)}, perm_{i}}},\n")
+    I, Q = sc._header_columns()
+    bands = [f'    {{"{b.name}", {b.front}, {cxx(float(b.rolloff))}, {cxx(float(b.fc))}, {b.up}, {b.down}, {b.resample[0]}, '
+             f"{b.resample[1]}}},\n" for b in sc.BANDS.values()]
+    out.append(f"\nconstexpr ScBand bands[] = {{\n{''.join(bands)}}};\nconstexpr ScMode modes[] = {{\n{''.join(rows)}}};\n")
+    out.append(f"constexpr double word_phases[] = {{{', '.join(cxx(float(x)) for x in sc.WORD_PHASES)}}};\n")
+    out.append(f"constexpr std::uint16_t hdr_i[] = {{{ints(I)}}};\nconstexpr std::uint16_t hdr_q[] = {{{ints(Q)}}};\n")
+    out.append("\n}  // namespace\n\nconst std::span<const ScBand> SC_BANDS = bands;\n"
+               "const std::span<const ScMode> SC_MODES = modes;\nconst std::span<const double> SC_WORD_PHASES = word_phases;\n"
+               "const std::span<const std::uint16_t> SC_HDR_I = hdr_i, SC_HDR_Q = hdr_q;\n\n}  // namespace data2g::tables\n")
+    return "".join(out)
+
+
+FILES["singlecarrier.cpp"] = singlecarrier_cpp
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="compare, write nothing")

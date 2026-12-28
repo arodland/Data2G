@@ -71,4 +71,9 @@ void forward_solve(const double* l, int n, double* b, int nrhs);
 // eigenvalue j. Unsorted. Accurate to a few ulps of the largest eigenvalue.
 std::vector<double> hermitian_eigen(std::vector<cd>& a, std::vector<cd>& v, int n);
 
+// The same by Householder tridiagonalization and implicit QL (EISPACK's htridi / tql2), for sizes where Jacobi's
+// sweeps cost too much: about a tenth of its work at n = 30. Eigenvalues to a few ulps of the largest. T: cd or double.
+template <typename T>
+std::vector<double> eigh_ql(std::vector<T>& a, std::vector<T>& v, int n);
+
 }  // namespace data2g::linalg

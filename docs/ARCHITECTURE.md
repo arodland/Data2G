@@ -122,7 +122,7 @@ The exceptions:
 | `config.py` | `core/generated/config.hpp` (generated) and `core/config` (lookups) |
 | `arq/policy.py` | `GearShifter` (the model) and `GearPolicy` (its link.Policy) in `core/arq/policy` |
 | `bulk.py` | none (experimental, Python only) |
-| `singlecarrier.py` | none (prototype, off unless `DATA2G_SINGLE_CARRIER=1`; Python only) |
+| `singlecarrier.py` | `core/singlecarrier`: transmitter, header, turbo decoder. A prototype (off unless `DATA2G_SINGLE_CARRIER=1`) that only the tests' binding calls: `core/receiver` and `core/arq/phy` don't know it yet |
 | none | `core/rig`, `core/monitor`, `core/util`, `gui/` |
 
 `native/README.md` has the full table, with each area's binding, parity
