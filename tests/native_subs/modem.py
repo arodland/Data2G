@@ -129,10 +129,11 @@ def substitutions(native):
         return full[:, config.NCP:], full
 
     @guarded("_demod_frames")
-    def _demod_frames(z, p, n_f, shift, phi_ref, steps_in=None, band="w", slips_in=None, pil=None, close_at=None):
+    def _demod_frames(z, p, n_f, shift, phi_ref, steps_in=None, band="w", slips_in=None, pil=None, close_at=None,
+                      fold=0):
         return N.demod_frames(z, int(p), int(n_f), int(shift), float(phi_ref), steps_in, band, slips_in,
                               None if pil is None else np.asarray(pil, dtype=np.int64),
-                              None if close_at is None else int(close_at))
+                              None if close_at is None else int(close_at), int(fold))
 
     @guarded("_read_header")
     def _read_header(z, start, band="w", accept=None):

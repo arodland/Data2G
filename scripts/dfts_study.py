@@ -280,7 +280,7 @@ def true_channel(r, spec, x, lead: int, kw: dict) -> np.ndarray:
     def cells(v):
         z = dsp.freq_correct(dsp.to_baseband(hfchannel.apply_channel(pad(v), **kw)), r["cfo"])
         raw = modem._demod_frames(z, r["p0"], n_air, r["shift"], r["phi_ref"], r["steps"], band=spec.band,
-                                  slips_in=r["slips"])[0]
+                                  slips_in=r["slips"], fold=r["fold"])[0]
         return np.delete(raw, r["kc"], axis=0) if n_air > n_f else raw
 
     ht, clean = cells(twin) / b.pilot, cells(x)

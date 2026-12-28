@@ -47,13 +47,19 @@ struct Band {
     // One useful window from `start - backoff`, (2/M) demod @ window. A
     // window past the end is zero-padded and a negative start slices as
     // Python's z[s:s+M] does (wrapping), so the two agree everywhere.
-    std::vector<cdouble> demod_window(std::span<const cdouble> z, std::int64_t start, std::int64_t backoff = 0) const;
+    // fold (even, equalizer::window_fold): fold / 2 more samples each side,
+    // averaged by fold_weights with their copies M away.
+    std::vector<cdouble> demod_window(std::span<const cdouble> z, std::int64_t start, std::int64_t backoff = 0,
+                                      int fold = 0) const;
     // Real passband preamble: the pilot symbol, M-periodic over the block.
     std::vector<double> preamble_waveform() const;
 };
 
 // The band named `name` (config::BANDS); throws std::out_of_range.
 // Built once, then read-only.
+// White noise power in a folded demod_window, over an unfolded one's (ofdm.fold_noise).
+double fold_noise(int fold);
+
 const Band& band(std::string_view name);
 
 }  // namespace data2g::waveform
