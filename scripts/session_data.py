@@ -296,10 +296,15 @@ def main():
     ap.add_argument("--wander", type=float, default=0.0, help="each station's floor wanders by this (dB)")
     ap.add_argument("--agc", action="store_true", help="each station's receiver AGC drawn from data2g.agc.draw()")
     ap.add_argument("--cells", default="", help="channel:snr,... sessions held at these loss-study cells (CELLS)")
+    ap.add_argument("--single-spread", type=float, help="the single-carrier stand-in's spread limit (Hz), so its modes are "
+                    "also seen where they fail; the Python shifter only (with_native --skip gear)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--average-snr", action="store_true",
                     help="allow SNR against each burst's average power (without DATA2G_PEP_REF_DB)")
     a = ap.parse_args()
+    if a.single_spread is not None:
+        assert Explorer.__mro__[1].__module__ == "data2g.arq.policy", "--single-spread needs with_native --skip gear"
+        G.SINGLE_MAX_SPREAD_HZ = a.single_spread
     if PS.PEP_REF_DB is None and not a.average_snr:
         ap.error("DATA2G_PEP_REF_DB is unset: set it (5: noise against each burst's peak, as data2g-host "
                  "transmits) or pass --average-snr")

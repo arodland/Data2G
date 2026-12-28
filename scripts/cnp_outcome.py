@@ -22,6 +22,7 @@ import torch
 from data2g import codes, constellation, cpm
 from data2g.arq import policy as G
 from data2g.arq import predictor as P
+from data2g.arq.modes import SINGLE
 from data2g.config import BANDS, SUBMODES
 
 from . import train_outcome as T
@@ -55,16 +56,18 @@ def descriptor(name: str, bands=None) -> list:
     s = SD.MODES[name]
     th = G.MODE_THRESHOLDS[name]
     d = [min(t, NEVER_DB) / 10 for t in th] + [float(t >= 90) for t in th]
-    is_cpm = name not in SUBMODES
+    is_cpm = name in cpm.SPECS
     if is_cpm:
         g = cpm.GRIDS[s.grid]
         tones, rate = g.m, g.baud
         bits, nc = np.log2(tones), 0.0
         band = s.grid
+    elif name in SINGLE:  # nc: as wide as w48; copies: a lower rate
+        bits, nc, tones, rate, band = s.bits_per_cu, 48, 0, 0.0, s.band
     else:
         bits, nc = constellation.bits_per_symbol(constellation.load(s.constellation)), BANDS[s.band].nc
         tones, rate, band = 0, 0.0, s.band
-    d += [s.k / s.coded_bits, bits / 8, np.log2(codes.payload_bytes(s)), s.frames_per_cw / 16, nc / 48, float(is_cpm),
+    d += [s.k / getattr(s, "sent_bits", s.coded_bits), bits / 8, np.log2(codes.payload_bytes(s)), s.frames_per_cw / 16, nc / 48, float(is_cpm),
           np.log2(1 + tones) / 6, rate / 100, float("ack" in name or "polar" in name)]
     d += [float(band == b) for b in (T.BANDS if bands is None else bands)]
     return d
@@ -204,11 +207,48 @@ def redescribe(src: str, out: str, add=()):
     np.savez(out, **dict(d, desc=new))
 
 
+def extend(src: str, out: str, modes: bool):
+    """`src`'s CNP with an input and a descriptor column for the band "s24", and with `modes` the
+    single-carrier modes' rows. The new weights are w48's, so nothing it says of the old modes changes and a burst
+    heard in s24 reads as one heard in w48: where training starts from (--init)."""
+    def one(d: dict) -> dict:
+        bands = [str(b) for b in d["bands"]]
+        assert str(d["kind"]) == "cnp" and "s24" not in bands
+        nb, w48 = len(bands), bands.index("w48")
+        # inputs: the band one-hot's place, from two inputs that differ in it alone
+        m = dict({k: 0.0 for k in T.MEAS}, frames=16.0)
+        at = np.flatnonzero(P.outcome_inputs(m, "w48", 0.0, 1.0, (m, "", 0.0), bands, energy=True)
+                            != P.outcome_inputs(m, "", 0.0, 1.0, (m, "", 0.0), bands, energy=True))
+        at = int(at[0]) - w48
+        d = dict(d)
+
+        def grow(weight, mean, std, col, new):
+            w = d[weight]
+            d[weight] = np.insert(w, new, w[:, col] / d[std][col], axis=1).astype(np.float32)
+            d[mean], d[std] = np.insert(d[mean], new, 0.0), np.insert(d[std], new, 1.0)
+
+        assert int(d["secs_col"]) > at + nb
+        grow("p_enc.0.weight", "p_mean", "p_std", at + w48, at + nb)
+        d["secs_col"] = np.array(int(d["secs_col"]) + 1)
+        z, nd = d["p_enc.4.weight"].shape[0], d["desc"].shape[1]
+        w = d["p_head.0.weight"]
+        d["p_head.0.weight"] = np.insert(w, z + nd, w[:, z + nd - nb + w48] / d["dstd"][nd - nb + w48], axis=1).astype(np.float32)
+        d["dmean"], d["dstd"] = np.append(d["dmean"], 0.0), np.append(d["dstd"], 1.0)
+        d["desc"], d["bands"] = np.insert(d["desc"], nd, 0.0, axis=1), np.array([*bands, "s24"])
+        if modes:
+            d["desc"] = np.concatenate([d["desc"], [descriptor(m, [*bands, "s24"]) for m in SINGLE]])
+            d["modes"] = np.array([*map(str, d["modes"]), *SINGLE])
+        return d
+
+    np.savez(out, **one(dict(np.load(src))))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("data", nargs="?")
     ap.add_argument("--redescribe", metavar="NPZ", help="rewrite NPZ's descriptors (no training) into --out")
     ap.add_argument("--add", default="", help="--redescribe: modes to append a descriptor row for (zero-shot)")
+    ap.add_argument("--extend", metavar="NPZ", help="NPZ with the band s24 (extend), and the modes with --add single, into --out")
     ap.add_argument("--teacher", default=str(P.DATA / "outcome_predictor.npz"))
     ap.add_argument("--teacher-cpm", default="", help="the CPM modes' targets from this model instead")
     ap.add_argument("--teacher-polar", action="store_true",
@@ -241,6 +281,8 @@ def main():
         torch.cuda.set_per_process_memory_fraction(0.12)
     if a.redescribe:
         return redescribe(a.redescribe, a.out, [m for m in a.add.split(",") if m])
+    if a.extend:
+        return extend(a.extend, a.out, a.add == "single")
     if a.labels:
         return train_labels(a)
     x, *_, rows, _ = T.load(a.data, energy=True)

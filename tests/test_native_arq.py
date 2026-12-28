@@ -284,8 +284,6 @@ def test_noise_rule_helpers_match(A, pure):
         assert all(got[f"mi_{c}"] == pytest.approx(want[f"mi_{c}"], abs=1e-12) for c in P.CONSTS)
     assert A.noise_shift_db(None, "w", "w48") == 0.0
     for name, s in modes.MODES.items():
-        if name in modes.SINGLE:  # never a HARQ candidate: the outcome model has no single carrier
-            continue
         for n_tx in (2, 5):  # 5 wraps the 4-RV LDPC cycle
             txs = [(r % 4, float(rng.uniform(0.01, 0.9))) for r in range(n_tx)]
             cur_mi = float(rng.uniform(0.01, 0.9))

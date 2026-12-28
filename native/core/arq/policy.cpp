@@ -46,7 +46,7 @@ double get(const GearShifter::Map& m, std::string_view k) {
 
 int cdiv(std::int64_t a, std::int64_t b) { return static_cast<int>((a + b - 1) / b); }  // a >= 0, b > 0
 
-// the mode the measurements of a burst in `submode` are kept as (SINGLE_AS)
+// the mode whose scale the measurements of a burst in `submode` are kept in (SINGLE_AS)
 std::string_view measured_as(std::string_view submode) { return mode_at(submode).is_single() ? SINGLE_AS : submode; }
 
 }  // namespace
@@ -171,7 +171,7 @@ void GearShifter::observe(const Measured& m_in, std::string_view submode, double
         m.spread_est = *last_spread;
     if (measured) prev = Heard{*measured, measured_band, measured_at};
     measured = m;
-    measured_band = std::string(mode_at(measured_as(submode)).band);
+    measured_band = std::string(mode_at(submode).band);
     measured_at = now;
     heard = std::string(submode);
     nod_run = 0, probe_next = NOD_PROBE_AFTER;
@@ -321,6 +321,8 @@ void GearShifter::outcome(std::string_view submode, int decoded, int sent, std::
 std::optional<std::pair<const Mode*, int>> GearShifter::single_pick(const StationView& st) const {
     if (!single || start_bound || peer_const_env || !last_delay || measured->spread_est > SINGLE_MAX_SPREAD_HZ)
         return std::nullopt;
+    for (const Mode* s : allowed(st.cap))
+        if (s->is_single() && outcome_knows(s->name)) return std::nullopt;
     const double pep = measured->snr_est + pep_db(measured_as(*heard), st.cap);
     if (pep < SINGLE_MIN_DB) return std::nullopt;
     const bool holding = st.held || std::any_of(st.harq.begin(), st.harq.end(), [](const auto& h) { return !h.empty(); });
@@ -354,7 +356,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     }
     std::vector<const Mode*> cands;
     for (const Mode* s : allowed(st.cap))
-        if (outcome_knows(s->name) && (pce ? s->is_cpm() : (!s->is_cpm() || use_cpm))) cands.push_back(s);  // a mode added since: not until a model knows it
+        if (outcome_knows(s->name) && (single || !s->is_single()) && (pce ? s->is_cpm() : (!s->is_cpm() || use_cpm))) cands.push_back(s);  // a mode added since: not until a model knows it
     std::optional<Prev> pv;
     // older history is used as PREV_MAX_S old, not dropped (policy.py)
     if (prev) pv = Prev{prev->m, prev->band, std::min(measured_at - prev->at, PREV_MAX_S)};

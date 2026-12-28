@@ -95,7 +95,7 @@ def test_single_reading_is_the_same_signal_in_ofdm():
     """The same burst at the same peak reads the same PEP SNR whichever family it was heard in."""
     sh = G.GearShifter(single=True)
     sh.observe(_reading(10.0), "sc24-16-r2/3", 0.0)
-    assert sh.measured_band == "w48"
+    assert sh.measured_band == "s24"  # (what the outcome model is told)
     assert sh.measured["snr_est"] + G.pep_db(G.SINGLE_AS) == pytest.approx(10.0 + G.pep_db("sc24-16-r2/3"), abs=0.01)
 
 

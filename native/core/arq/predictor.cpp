@@ -53,6 +53,8 @@ double sigmoid(double z) { return 1 / (1 + std::exp(-z)); }
 }  // namespace
 
 std::string_view const_family(std::string_view name) {
+    if (name.starts_with("c8-") || name.starts_with("c16-")) return "gray-qam16";  // single carrier's
+    if (name.starts_with("c32-")) return "c64-snr18";
     if (name.starts_with("c64")) return "c64-snr18";
     if (name.starts_with("c256")) return "c256-snr26";
     return name;

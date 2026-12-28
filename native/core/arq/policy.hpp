@@ -86,7 +86,7 @@ inline constexpr double SINGLE_MIN_DB = 3.0;  // PEP SNR in 2500 Hz
 inline constexpr double SINGLE_MAX_SPREAD_HZ = 4.0;
 inline constexpr double SINGLE_STEP_DB = 1.0, SINGLE_FAIL = 0.1;
 inline constexpr std::array<double, 2> SINGLE_MARGIN_DB = {-2.0, 10.0};
-inline constexpr std::string_view SINGLE_AS = "w48-16qam-r1/2";  // the outcome model is given a single-carrier burst as this
+inline constexpr std::string_view SINGLE_AS = "w48-16qam-r1/2";  // a single-carrier burst's readings are kept in this mode's scale
 
 std::string_view fallback(int cap);
 std::string_view connect_mode(int cap, int tries = 0, bool last = false, bool const_env = false);

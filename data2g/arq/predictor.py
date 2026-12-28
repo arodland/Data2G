@@ -70,7 +70,12 @@ def band_bw_db(band: str) -> float:
 
 def const_family(name: str) -> str:
     """A submode's constellation -> the capacity table standing in for it
-    (learned 64/256-point sets use the design ones' tables)."""
+    (learned 64/256-point sets use the design ones' tables; single carrier's
+    8 to 64 points the nearest one with as many or more)."""
+    if name.startswith(("c8-", "c16-")):
+        return "gray-qam16"
+    if name.startswith("c32-"):
+        return "c64-snr18"
     if name.startswith("c64"):
         return "c64-snr18"
     if name.startswith("c256"):

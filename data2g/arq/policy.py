@@ -197,7 +197,8 @@ SINGLE_MAX_SPREAD_HZ = 4.0
 SINGLE_STEP_DB = 1.0
 SINGLE_FAIL = 0.1
 SINGLE_MARGIN_DB = (-2.0, 10.0)  # its bounds
-# The outcome model has not seen a single-carrier burst either: one is given to it as this mode, sent at the same peak
+# A single-carrier burst's readings are kept as this mode's, sent at the same peak, would be: one scale for the shifter's
+# rules. The outcome model is told the band they came from (measured_band)
 SINGLE_AS = "w48-16qam-r1/2"
 
 # --- study toggles (Python only; native has the defaults) --------------------
@@ -597,7 +598,7 @@ class GearShifter(L.Policy):
             measured = dict(measured, spread_est=self.last_spread)
         if self.measured is not None:
             self.prev = (self.measured, self.measured_band, self.measured_at)
-        self.measured, self.measured_band, self.measured_at = measured, MODES[self._as(submode)].band, now
+        self.measured, self.measured_band, self.measured_at = measured, MODES[submode].band, now
         self.heard = submode
         self.nod_run, self.probe_next = 0, NOD_PROBE_AFTER
         self.spreads = (self.spreads + [float(measured.get("spread_est", 0.0))])[-P.GATE_HIST:]
@@ -764,14 +765,14 @@ class GearShifter(L.Policy):
 
     @staticmethod
     def _as(submode: str) -> str:
-        """The mode the measurements of a burst in `submode` are kept as (SINGLE_AS)."""
+        """The mode whose scale the measurements of a burst in `submode` are kept in (SINGLE_AS)."""
         return SINGLE_AS if MD.is_single(MODES[submode]) else submode
 
     def single_pick(self, st: StationView) -> tuple[str, int] | None:
         """The stand-in's data mode and size hint for the peer's next burst; None: the path or the peer is not one for
-        single carrier."""
+        single carrier, or the outcome model knows those modes."""
         if (not self.single or self.start_bound or self.peer_const_env or self.last_delay is None
-                or self.measured["spread_est"] > SINGLE_MAX_SPREAD_HZ):
+                or self.measured["spread_est"] > SINGLE_MAX_SPREAD_HZ or any(map(P.outcome_knows, MD.SINGLE))):
             return None
         pep = self.measured["snr_est"] + pep_db(self._as(self.heard), st.cap)
         if pep < SINGLE_MIN_DB:
@@ -800,7 +801,7 @@ class GearShifter(L.Policy):
             return encode(fb), 1, encode(fb)
         # only modes the outcome model has learned (a mode added since is
         # left out until a model trained with it ships)
-        cands = [s for s in allowed(st.cap) if P.outcome_knows(s.name)
+        cands = [s for s in allowed(st.cap) if P.outcome_knows(s.name) and (self.single or not MD.is_single(s))
                  and (is_cpm(s) if pce else (not is_cpm(s) or self.use_cpm))]
         m = dict(self.measured, link=self.link_now, energy=self.energy_features(), hist=self.hist_features())
         prev = None
