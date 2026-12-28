@@ -163,7 +163,7 @@ def _receive_any_front(y: np.ndarray, lead: int, cpm_grids) -> dict | None:
                 if lock is not None and lock["band"] in grids:
                     return cpm.receive(y, lock)
                 continue
-            if singlecarrier.ENABLED and hit.kind == "ofdm" and hit.index == singlecarrier.FRONT and hit.start <= lead:
+            if singlecarrier.ENABLED and hit.kind == "ofdm" and hit.index in singlecarrier.BY_FRONT and hit.start <= lead:
                 r = singlecarrier.receive(y, hit)
                 if r is not None:
                     return r

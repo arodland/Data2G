@@ -200,7 +200,7 @@ def table(a) -> None:
     for f in files:
         for key, v in f.items():
             m, c, snr, _ = key.split("|")
-            d = cells[not m.startswith("sc-")].setdefault(c, {}).setdefault(m, {}).setdefault(float(snr), [0, 0, v])
+            d = cells[not m.startswith("sc")].setdefault(c, {}).setdefault(m, {}).setdefault(float(snr), [0, 0, v])
             d[0] += sum(v["got"])
             d[1] += v["n"] * len(v["got"])
     rate = lambda d: d[0] / d[1] * d[2]["n"] * d[2]["bits"] / d[2]["sec"]

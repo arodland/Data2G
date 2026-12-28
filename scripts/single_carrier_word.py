@@ -17,7 +17,7 @@ def main() -> None:
     torch.manual_seed(1)
     n = sc.NU
     ph = (torch.rand(STARTS, n) * 2 * np.pi).requires_grad_()
-    g = torch.tensor(sc._rrc(np.arange(-sc.SPAN * OS, sc.SPAN * OS + 1) / OS), dtype=torch.float32)
+    g = torch.tensor(sc._rrc(np.arange(-sc.SPAN * OS, sc.SPAN * OS + 1) / OS, sc.BANDS["s28"].rolloff), dtype=torch.float32)
     pulses = torch.stack([torch.nn.functional.pad(g, (OS * i, OS * (n - 1 - i))) for i in range(n)]).to(torch.complex64)
 
     def look():

@@ -51,12 +51,13 @@ def test_the_equalizer_wins_back_equal_fading_paths(switched_on):
 
 
 def test_occupied_bandwidth_and_peak(switched_on):
-    """2800 Hz (FCC 97.307(f)): what is outside is 26 dB under the mean power, here by a wide margin."""
+    """2800 Hz (FCC 97.307(f)) and 2400: what is outside is 26 dB under the mean power, here by a wide margin."""
+    assert [round(b.width) for b in sc.BANDS.values()] == [2800, 2400]
     for spec in sc.MODES.values():
         _, x = _burst(spec.name, 8)
         P = np.abs(np.fft.rfft(x)) ** 2
         f = np.fft.rfftfreq(len(x), 1 / FS)
-        assert P[np.abs(f - sc.FC) > sc.RATE * (1 + sc.ROLLOFF) / 2].sum() / P.sum() < 1e-5
+        assert P[np.abs(f - spec.air.fc) > spec.air.width / 2].sum() / P.sum() < 1e-5
         body = x[-sc.body_samples(spec, 8) :]
         peak = np.max(dsp.envelope(body)) ** 2 / 2 / np.mean(body**2)
         assert 10 * np.log10(peak) < max(spec.headroom + 1.5, 2.5)
@@ -64,7 +65,7 @@ def test_occupied_bandwidth_and_peak(switched_on):
 
 def test_off_by_default_a_station_hears_an_unknown_front(monkeypatch):
     assert not sc.ENABLED
-    assert sc.FRONT >= len(front.FAMILY_NAMES)  # reserved: no other burst opens with it
+    assert min(sc.BY_FRONT) >= len(front.FAMILY_NAMES)  # reserved: no other burst opens with it
     with pytest.raises(KeyError):
         modem.modulate([b""], "sc-64-r3/4")
     monkeypatch.setattr(sc, "ENABLED", True)
@@ -78,10 +79,10 @@ def test_header_round_trip():
     for spec in sc.MODES.values():
         for n in (1, 17, sc.MAX_CODEWORDS):
             v = sc.header_value(spec, n)
-            assert sc.header_of(v) == (spec, n)
-            seen.add(v)
+            assert sc.header_of(v, spec.band) == (spec, n)
+            seen.add((spec.band, v))
     assert len(seen) == 3 * len(sc.MODES)
-    assert sc.header_of(1 << sc.MODE_BITS + sc.COUNT_BITS) is None  # another version's
+    assert sc.header_of(1 << sc.MODE_BITS + sc.COUNT_BITS, "s28") is None  # another version's
 
 
 def test_header_copy_carries_a_burst_whose_first_faded(switched_on):
@@ -89,14 +90,14 @@ def test_header_copy_carries_a_burst_whose_first_faded(switched_on):
     payloads, x = _burst(spec.name, 8)
     y = _heard(x, spec, 25)
     start = FS // 2 + front.ofdm_samples()
-    y[start : start + round((sc.SPAN + 2 * sc.NU + sc.HDR) * sc.UP / sc.DOWN)] *= 0.03
-    got = sc.read_header(y, start + round(sc.SPAN * sc.UP / sc.DOWN), 17.0)
+    y[start : start + spec.air.samples(sc.SPAN + 2 * sc.NU + sc.HDR)] *= 0.03
+    got = sc.read_header(y, start + spec.air.samples(sc.SPAN), 17.0, spec.air)
     assert got is not None and got[:2] == (spec, 8)
 
 
 def test_no_header_in_noise(switched_on):
     y = np.random.default_rng(0).normal(size=4 * FS)
-    assert all(sc.read_header(y, FS + 997 * i, 0.0) is None for i in range(8))
+    assert all(sc.read_header(y, FS + 997 * i, 0.0, b) is None for b in sc.BANDS.values() for i in range(8))
 
 
 def test_trust_discounts_a_decoder_that_is_surer_than_it_is_right():

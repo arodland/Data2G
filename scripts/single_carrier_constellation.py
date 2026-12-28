@@ -21,6 +21,7 @@ from data2g import singlecarrier as sc
 N, OS, BATCH = 2048, 4, 12
 CLIP_ITERS = 8
 LEARN_RATE = 0.004
+AIR = sc.BANDS["s28"]
 GPU_SHARE = 0.3  # of its memory, at most
 PEP_QUANTILE = 0.9995  # the envelope level that goes out at full scale
 SNR_BW_HZ = 2500
@@ -56,13 +57,13 @@ def main() -> None:
     dev, m = "cuda" if torch.cuda.is_available() else "cpu", a.bits
     if dev == "cuda":
         torch.cuda.set_per_process_memory_fraction(GPU_SHARE)
-    f = np.abs(np.fft.fftfreq(N * OS, 1 / (OS * sc.RATE)))
-    lo, hi = (1 - sc.ROLLOFF) * sc.RATE / 2, (1 + sc.ROLLOFF) * sc.RATE / 2
+    f = np.abs(np.fft.fftfreq(N * OS, 1 / (OS * AIR.rate)))
+    lo, hi = (1 - AIR.rolloff) * AIR.rate / 2, AIR.width / 2
     pulse = torch.tensor(np.cos(np.pi / 2 * np.clip((f - lo) / (hi - lo), 0, 1)), device=dev, dtype=torch.float32)
     band = torch.tensor(f <= hi, device=dev, dtype=torch.float32)
     labels = torch.tensor(constellation.label_bits(m).astype(np.float32), device=dev)
     # the carrier's power at full scale is that of its envelope, 1, here where the audio's is 1/2
-    noise = math.sqrt(10 ** (-a.pep_db / 10) * OS * sc.RATE / SNR_BW_HZ)
+    noise = math.sqrt(10 ** (-a.pep_db / 10) * OS * AIR.rate / SNR_BW_HZ)
 
     def rate(pts):
         idx = torch.randint(1 << m, (BATCH, N), device=dev)

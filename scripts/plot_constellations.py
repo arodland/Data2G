@@ -65,7 +65,7 @@ def main():
         if not s.constellation.startswith("gray-qam"):
             bps = (s.k - codes.crc_bits(s)) / (s.frames_per_cw * 0.144)
             users.setdefault(s.constellation, []).append(f"{s.name} ({bps:.0f} bps)")
-    for s in singlecarrier.MODES.values():
+    for s in (s for s in singlecarrier.MODES.values() if s.band == "s28"):  # the bands share their constellations
         bps = 8 * codes.payload_bytes(s) * singlecarrier.MAX_CODEWORDS / singlecarrier.burst_seconds(s, singlecarrier.MAX_CODEWORDS)
         users.setdefault(s.constellation, []).append(f"{s.name} ({bps:.0f} bps net)")
     for name, u in sorted(users.items()):
