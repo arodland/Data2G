@@ -7,7 +7,7 @@
 > is there only if it beats every narrower one, and below about 2400 bps none does.
 > They lose in two cases: 10 Hz of Doppler (hilat-m) leaves them 250 bps, and a CW carrier 20 dB down holds them near
 > 5 kbps. Behind an ordinary SSB filter the 2400 Hz modes are the better ones from 24 dB up.
-> They are a prototype: Python only, off by default, unknown to the ARQ, on air once.
+> They are a prototype: Python only, off by default, unknown to the ARQ, on air twice.
 
 The code is `data2g/singlecarrier.py`, whose docstring has the design. The study is `scripts/single_carrier_study.py`.
 
@@ -136,18 +136,25 @@ Fast fading, hilat-m (3 ms, 10 Hz), 24 fades, 2400 Hz modes to 8-r2/3 / the best
 
 ## On the air
 
-One recording so far, 2026-12-28, 40 m over about 70 km (`scripts/single_carrier_air.py`): one burst a mode in each of three rounds at 0, -10 and
--20 dB, all modes at one peak, w48 decoded with its decision-directed refinement. The fastest that read, net bps:
+Two recordings, 2026-12-28, 40 m over about 70 km (`scripts/single_carrier_air.py`): one burst a mode in each of three
+rounds, each round weaker than the last, all modes at one peak. w48 is decoded with its decision-directed refinement but
+not the neural estimator, which this branch lacks. The fastest that read, net bps:
 
-| Round | Single carrier | w48 |
-|---|---|---|
-| 0 dB | sc24-32-r3/4, 6000 | w48-64l-r2/3, 5213 |
-| -10 dB | sc28-16-r2/3, 5063 (sc24: 8-r1/2, 2401) | w48-qpsk-r1/2, 1255 |
-| -20 dB | sc24-8-r1/2, 2401 | w48-qpsk-r1/3, 823 |
+| Recording | Round | Single carrier | w48 |
+|---|---|---|---|
+| 1, audio, receiver AGC | 0 dB | sc24-32-r3/4, 6000 | w48-64l-r2/3, 5213 |
+| | -10 dB | sc28-16-r2/3, 5063 | w48-qpsk-r1/2, 1255 |
+| | -20 dB | sc24-8-r1/2, 2401 | w48-qpsk-r1/3, 823 |
+| 2, I/Q | first | sc24-64-r5/6, 8056 | w48-64l-r2/3, 5213 |
+| | second | sc28-64-r5/6, 9517 | w48-64l-r3/4, 5341 (10 of 11) |
+| | third | sc24-32-r3/4, 6000 | w48-16qam-r2/3, 3420 |
 
-Every burst's header was read. It is one burst a cell: the level moved 5 to 10 dB within and between bursts (fading, the
-receiver's AGC, or both), and the two sc28 bursts that beat sc24 at -10 dB came 3 to 5 dB stronger than the sc24 ones
-beside them. The path cut 2700-2800 Hz by about 10 dB and 125-300 Hz by about 8. No 64-point mode read.
+- Every burst's header was read, 144 of 144. It is still one burst a cell, on a fading path.
+- The path in recording 2, by the receiver's channel estimates: a second echo 1.6 to 2.1 ms after the main path, 5 to 22 dB
+  under it, and the total power moving 4 to 14 dB within a 4 s burst. The delay is what a second hop off an F layer near
+  290 km would give.
+- The median signal over noise in 400 to 2600 Hz went 26, 23, 19 dB over the three rounds.
+- The spread the receiver picks (1.2 Hz on nearly every burst) is one of six it tries, so it is coarse.
 
 ## What the receiver needs
 
@@ -169,7 +176,7 @@ What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 a
 
 ## Not done, in the order it matters
 
-1. More on the air: several recordings, AGC off, longer paths. The comparisons above are simulated fading and white noise.
+1. More on the air: repeats, longer paths. The comparisons above are simulated fading and white noise.
 2. The ARQ: soft combining across resends, control words, recommendation codes, the gear shifter's outcome model, the
    2800 Hz cap. Its bursts are often shorter than 4 s, and these modes' fixed costs weigh more there.
 3. Reception is of whole bursts (`receive_any`); the streaming receiver does not know the modes.
