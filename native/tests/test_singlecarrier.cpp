@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "check.hpp"
+#include "generated/config.hpp"
 #include "util/linalg.hpp"
 #include "util/pool.hpp"
 
@@ -44,6 +45,7 @@ int main() {
         check::is_true(off < 1e-12, "eigh_ql: A = V lam V^H, V unitary");
     }
 
+    if (config::PROFILE != "hf") return check::report("test_singlecarrier");  // the modes are HF's: symbols at 8 kHz
     const auto* mode = sc::mode("sc24-16-r3/4");
     check::is_true(mode != nullptr, "a mode by its name");
     check::is_true(sc::mode("w48-16qam-r3/4") == nullptr, "no other mode");
