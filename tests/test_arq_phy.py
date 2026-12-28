@@ -229,16 +229,12 @@ def test_a_repeated_control_combines_but_never_reads_as_the_burst_before():
     assert PHY.ModemRx(other, dict(kept)).decode_repeat(0, (7, 0, 0), key) is None
 
 
-def test_a_listener_connects_on_two_weak_tries_of_one_connect(monkeypatch):
+def test_a_listener_connects_on_two_weak_tries_of_one_connect():
     """A CONNECT's robust tries are one compact codeword (same nonce). Two
-    at -15.0 dB, neither decoding alone or primed, connect a listener once
-    the second is combined with the first (Session._repeated_frame).
-    Square-law control soft bits (cpm.COH_CTL off): coherent ones decode a try alone."""
+    at -15.75 dB, neither decoding alone or primed, connect a listener once
+    the second is combined with the first (Session._repeated_frame)."""
     import random
 
-    from data2g import cpm
-
-    monkeypatch.setattr(cpm, "COH_CTL", False)
     from data2g.arq import burst as B
     from data2g.arq import frames as F
     from data2g.arq import session as S
@@ -249,11 +245,16 @@ def test_a_listener_connects_on_two_weak_tries_of_one_connect(monkeypatch):
     body = F.Connect(S.VERSION, "W1AW", "K2XYZ", 0x1234, 2, 10, F.DEFAULT_CAPS, 0).pack()
     x = PHY.tx_audio(B.TxBurst(mode, [B.Slot(B.COMPACT_CONNECT, 0, body + bytes(GearShifter().ctl_payload_bytes(mode) - len(body)))], 0))
     heard = []
-    for seed in (2, 4):
-        y = hfchannel.awgn(np.concatenate([np.zeros(FS // 2), x, np.zeros(FS // 2)]), -15.0, seed=seed,
+    for seed in (10, 24):  # weak on both the HF and FM profiles
+        y = hfchannel.awgn(np.concatenate([np.zeros(FS // 2), x, np.zeros(FS // 2)]), -15.75, seed=seed,
                            s_power=hfchannel.active_power(x))
         heard.append(cpm_rx(y, "c16r25"))
     assert all(PHY.ModemRx(r, {}).decode(0, B.COMPACT_CONNECT, 0, None) is None for r in heard)
+    for r in heard:  # neither try alone, primed as a listener reads it
+        b = S.Session("K2XYZ", GearShifter(), rng=random.Random(2))
+        b.listen()
+        b.on_rx(PHY.ModemRx(r, {}), 0.0)
+        assert b.state == S.LISTEN
     b = S.Session("K2XYZ", GearShifter(), rng=random.Random(2))
     b.listen()
     store = {}

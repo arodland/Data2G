@@ -83,6 +83,7 @@ py::dict rx_dict(const receiver::Rx& rx) {
                            static_cast<py::ssize_t>(g.m)});
         d["Z"] = z;
     }
+    if (r.Z_head.rows) d["Z_head"] = np(r.Z_head);
     d["cfo"] = r.cfo;
     d["preamble_start"] = r.preamble_start;
     d["header_end"] = r.header_end;

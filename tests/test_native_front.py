@@ -6,7 +6,7 @@ CFOs in noise, and the primed floor score."""
 import numpy as np
 import pytest
 
-from data2g import cpm, front, hfchannel, modem
+from data2g import codes, cpm, front, hfchannel, modem
 from data2g import config
 
 pytestmark = pytest.mark.skipif(config.PROFILE != "hf", reason="FM omits the universal front (data2g.front)")
@@ -314,3 +314,26 @@ def test_front_receive_any(native, reference):
         same(got, want)
     noise = np.random.default_rng(9).normal(size=4 * FS)
     assert native.receiver.receive_any(noise, 0, None) is None and py_any(noise) is None
+
+
+@pytest.mark.parametrize("dup, connect_hash", [(False, None), (True, None), (False, 5)])
+def test_the_heads_known_rows_match(native, reference, dup, connect_hash):
+    """#597: refine and the control's metric with the head (and a dup burst's second copy) as known tones."""
+    spec, g = cpm.SPECS["fsk16r25-r1/2"], cpm.GRIDS["c16r25"]
+    ctl, rng = cpm.CTL[g.name], np.random.default_rng(31)
+    coded = [codes.encode(ctl, rng.bytes(codes.payload_bytes(ctl)))] * (1 + dup)
+    x = cpm.modulate(spec, coded, dup, connect_hash=connect_hash)
+    y = np.concatenate([np.zeros(900), x, np.zeros(900)])
+    y = y + rng.normal(0, 3.0, len(y))
+    s0 = 900 + front.floor_head_samples() + 7
+    s1, f1 = reference(cpm, "refine")(g, y, s0, 0.7, spec, 0, dup, connect_hash=connect_hash)
+    a = native.cpm.refine(g.name, y, s0, 0.7, spec.name, 0, dup, connect_hash)
+    assert a[0] == s1 and a[1] == pytest.approx(f1, rel=1e-12, abs=1e-12)
+    bins = reference(cpm, "bins")
+    n = cpm.layout(g.name, cpm.stream_symbols(g.name, 0, dup)).n
+    r = dict(spec=spec, band=g.name, n_cw=1 + dup, n_ctl_slots=1 + dup, dup=dup, Z=bins(g, y, s1, n, f1),
+             Z_head=bins(g, y, s1 - 40 * g.T, 40, f1), connect_hash=connect_hash)
+    for slot in range(1 + dup):
+        want = reference(cpm, "dd_metric")(r, {}, slot)
+        got = native.cpm.dd_metric(spec.name, dup, 1 + dup, r["Z"], {}, slot, connect_hash, r["Z_head"])
+        np.testing.assert_allclose(got, want, rtol=1e-9, atol=1e-9)
