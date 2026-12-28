@@ -136,3 +136,24 @@ def test_air_script_reads_its_own_bursts(switched_on):
         x = np.concatenate([np.zeros(FS), air.audio(n, mode), np.zeros(FS)])
         [(t, r)] = air.listen(x + np.random.default_rng(n).normal(scale=0.01, size=len(x)))
         assert abs(t - 1) < 0.01 and (r["mode"], r["n"], r["good"]) == (mode, n, r["sent"])
+
+
+@pytest.mark.parametrize("tuned, swap", [(0.0, False), (1500.0, True)])
+def test_air_script_reads_iq(switched_on, tmp_path, tuned, swap):
+    """12 kHz I/Q, a station on the other sideband 10 dB up."""
+    from scipy import signal
+    from scipy.io import wavfile
+
+    from scripts import single_carrier_air as air
+
+    x = np.concatenate([np.zeros(FS), air.audio(7, "sc28-16-r2/3"), np.zeros(FS)])
+    z = signal.hilbert(signal.resample_poly(x, 3, 2))
+    t = np.arange(len(z)) / 12000
+    rng = np.random.default_rng(0)
+    lower = np.conj(signal.hilbert(signal.lfilter(*signal.butter(4, (500, 2500), "band", fs=12000), rng.normal(size=len(z)))))
+    z = 0.1 * (z + 3 * lower) * np.exp(-2j * np.pi * tuned * t)
+    iq = np.stack([z.imag, z.real] if swap else [z.real, z.imag], 1)
+    wavfile.write(tmp_path / "iq.wav", 12000, np.clip(iq * 32767, -32768, 32767).astype(np.int16))
+    y, fs = air.read_iq(tmp_path / "iq.wav", tuned, swap)
+    [(_, r)] = air.listen(air.to_fs(y, fs))
+    assert (r["mode"], r["n"], r["good"]) == ("sc28-16-r2/3", 7, r["sent"])

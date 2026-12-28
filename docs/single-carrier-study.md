@@ -136,7 +136,7 @@ Fast fading, hilat-m (3 ms, 10 Hz), 24 fades, 2400 Hz modes to 8-r2/3 / the best
 
 ## On the air
 
-One recording so far, 2026-12-28 (`scripts/single_carrier_air.py`): one burst a mode in each of three rounds at 0, -10 and
+One recording so far, 2026-12-28, 40 m over about 70 km (`scripts/single_carrier_air.py`): one burst a mode in each of three rounds at 0, -10 and
 -20 dB, all modes at one peak, w48 decoded with its decision-directed refinement. The fastest that read, net bps:
 
 | Round | Single carrier | w48 |

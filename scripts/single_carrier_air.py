@@ -7,6 +7,7 @@ decode: every front in a recording, its burst read (whole, not streamed) and che
 
     python -m scripts.single_carrier_air make seq.wav --call W1AW
     python -m scripts.single_carrier_air decode rec.wav
+    python -m scripts.single_carrier_air decode iq.wav --iq     # stereo I/Q, the receiver tuned to the USB dial frequency
 
 A 2.4 kHz SSB filter passes the sc24 modes; the sc28 ones want 125-2925 Hz. Turn the compressor, equalizer and noise
 reduction off at both ends and the receiver's AGC slow or off, and set the drive so that ALC does not move."""
@@ -31,6 +32,7 @@ from scripts.sounding import GAP_S, ID_EVERY_S, PTT_S, read_wav, to_fs  # noqa: 
 RATE = 48000
 W48 = ("w48-qpsk-r1/3", "w48-qpsk-r1/2", "w48-16qam-r1/2", "w48-16qam-r2/3", "w48-64l-r7/12", "w48-64l-r2/3",
        "w48-64l-r3/4", "w48-256l-r5/8")
+IQ_HZ, IQ_TAPS = (50.0, 3400.0), 1023  # Hz kept of an I/Q recording
 HEAD_S, CHUNK_S = 0.5, 20.0  # audio kept ahead of a front; scanned at a time
 MAGIC = 0xD3  # a payload's first byte, then the burst's number and the slot
 
@@ -128,6 +130,21 @@ def listen(y: np.ndarray, jobs: int = 1):
                     yield at / FS, r
 
 
+def read_iq(path, tuned: float = 0.0, swap: bool = False) -> tuple[np.ndarray, int]:
+    """A stereo I/Q recording -> (the audio a USB receiver at the transmitter's dial frequency gives, sample rate).
+    tuned: how far above that dial frequency the recording's centre is, Hz; swap: Q is the left channel."""
+    fs, x = wavfile.read(path)
+    if x.ndim != 2 or x.shape[1] != 2:
+        raise SystemExit(f"{path}: not stereo, so not I/Q")
+    if np.issubdtype(x.dtype, np.integer):
+        x = x / -float(np.iinfo(x.dtype).min)
+    z = (x[:, 1] + 1j * x[:, 0]) if swap else (x[:, 0] + 1j * x[:, 1])
+    z = z * np.exp(2j * np.pi * tuned * np.arange(len(z)) / fs)
+    half = (IQ_HZ[1] - IQ_HZ[0]) / 2  # the upper sideband alone, before the real part folds the lower one onto it
+    h = signal.firwin(IQ_TAPS, half, fs=fs) * np.exp(2j * np.pi * sum(IQ_HZ) / 2 * (np.arange(IQ_TAPS) - IQ_TAPS // 2) / fs)
+    return np.real(signal.oaconvolve(z, h, mode="same")), fs
+
+
 def make(a) -> None:
     x = sequence(a.call, a.levels)
     x = signal.resample_poly(x, RATE // FS, 1)
@@ -136,7 +153,7 @@ def make(a) -> None:
 
 
 def decode(a) -> None:
-    x, fs = read_wav(a.wav)
+    x, fs = read_iq(a.wav, a.tuned, a.swap) if a.iq else read_wav(a.wav)
     names, got = order(), {}
     print("  time  mode            codewords  front over noise   CFO  spread")
     for t, r in listen(to_fs(x, fs), a.jobs):
@@ -162,5 +179,8 @@ if __name__ == "__main__":
     s = sub.add_parser("decode")
     s.add_argument("wav")
     s.add_argument("--jobs", type=int, default=4)
+    s.add_argument("--iq", action="store_true", help="a stereo I/Q recording")
+    s.add_argument("--tuned", type=float, default=0.0, help="--iq: its centre, Hz above the transmitter's USB dial frequency")
+    s.add_argument("--swap", action="store_true", help="--iq: Q is the left channel (nothing is heard without this)")
     a = p.parse_args()
     dict(make=make, decode=decode)[a.cmd](a)
