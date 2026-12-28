@@ -27,7 +27,7 @@ from multiprocessing import Pool
 import numpy as np
 from scipy import signal
 
-from data2g import codes, config, hfchannel, modem
+from data2g import codes, config, cpm, hfchannel, modem
 from data2g.config import FS
 from data2g.receiver import receive_any
 from data2g.waveform import dsp
@@ -42,6 +42,7 @@ except ImportError:
     neural = None
 
 SECONDS = 4.0
+FSK_SECONDS = 10.0  # the FSK modes', whose codewords last seconds (the ARQ allows them policy.CPM_MAX_S, 24 s)
 HOPELESS = 0.05  # of codewords: a mode under it on a channel is not tried at lower SNRs
 LEAD_S = (0.3, 1.0)  # silence ahead of the burst, uniform
 CFO_HZ, PPM = 50.0, 10.0
@@ -54,19 +55,33 @@ CHANNELS = {"awgn": None}
 
 
 def spec_of(mode: str):
-    return singlecarrier.MODES[mode] if singlecarrier and mode in singlecarrier.MODES else config.SUBMODES[mode]
+    return singlecarrier.MODES[mode] if singlecarrier and mode in singlecarrier.MODES else {**config.SUBMODES, **cpm.SPECS}[mode]
 
 
 def is_sc(mode: str) -> bool:
     return bool(singlecarrier) and mode in singlecarrier.MODES
 
 
+def is_fsk(mode: str) -> bool:
+    return mode.startswith("fsk")
+
+
+def fsk_burst(mode: str, n: int, rng):
+    import outcome_data
+
+    return outcome_data.burst(mode, n, rng)
+
+
 def seconds(mode: str, n: int) -> float:
+    if is_fsk(mode):
+        return cpm.burst_seconds(cpm.SPECS[mode], n)
     return (singlecarrier if is_sc(mode) else modem).burst_seconds(spec_of(mode), n)
 
 
 def codewords(mode: str) -> int:
     top = singlecarrier.MAX_CODEWORDS if is_sc(mode) else config.MAX_CODEWORDS
+    if is_fsk(mode):  # its control codeword counts as one
+        return max(n for n in range(2, cpm.MAX_DATA + 2) if n == 2 or seconds(mode, n) <= FSK_SECONDS)
     return max(n for n in range(1, top + 1) if n == 1 or seconds(mode, n) <= SECONDS)
 
 
@@ -91,10 +106,17 @@ def trial(job) -> tuple[int, float]:
     mode, channel, snr, seed, estimator, how = job
     spec, n = spec_of(mode), codewords(mode)
     sent = np.random.default_rng(seed)
-    payloads = [sent.bytes(codes.payload_bytes(spec)) for _ in range(n)]
+    if is_fsk(mode):
+        from data2g.arq import phy
+
+        b = fsk_burst(mode, n, sent)
+        audio = phy.full_scale(phy.tx_audio(b), b)
+    else:
+        payloads = [sent.bytes(codes.payload_bytes(spec)) for _ in range(n)]
+        audio = on_air(modem.modulate(payloads, mode), mode)
     path = np.random.default_rng((seed, 1))  # the same path for every mode
     lead, cfo = int(path.uniform(*LEAD_S) * FS), float(path.uniform(-CFO_HZ, CFO_HZ))
-    x = np.concatenate([np.zeros(lead), impair_tx(on_air(modem.modulate(payloads, mode), mode), how), np.zeros(FS // 2)])
+    x = np.concatenate([np.zeros(lead), impair_tx(audio, how), np.zeros(FS // 2)])
     y = hfchannel.apply_channel(x, snr_db=None, freq_offset_hz=cfo, ppm=CLOCK_PPM if how == "clock" else PPM, seed=seed, fading_window_s=32,
                                 fading_preset=CHANNELS.get(channel, hfchannel.ITU_PRESETS.get(channel, channel)))
     noise = 0.5 * 10 ** (-snr / 10) * (FS / 2) / SNR_BW_HZ  # a full-scale sine's power is 0.5
@@ -111,6 +133,10 @@ def trial(job) -> tuple[int, float]:
     if is_sc(mode):
         got = singlecarrier.decode(r)
         good = sum(g == (p, True) for g, p in zip(got, payloads))
+    elif is_fsk(mode):  # in data codewords: the control's bytes count too
+        rx = phy.ModemRx(r, {})
+        good = sum(len(s.payload) for i, s in enumerate(b.slots) if rx.decode(i, s.mask_id, 0, None) == s.payload)
+        good /= codes.payload_bytes(spec)
     else:
         from data2g.arq import phy
 
@@ -133,10 +159,14 @@ def sweep(a) -> None:
             for m, c in cells:
                 got = [next(it) for _ in range(n)]
                 cw = codewords(m)
+                n_cw = cw
+                if is_fsk(m):
+                    slots = fsk_burst(m, cw, np.random.default_rng(0)).slots
+                    n_cw = sum(len(s.payload) for s in slots) / codes.payload_bytes(spec_of(m))
                 out[f"{m}|{c}|{snr:g}|{s0}"] = dict(
-                    got=[g for g, _ in got], n=cw, bits=8 * codes.payload_bytes(spec_of(m)), sec=seconds(m, cw),
+                    got=[g for g, _ in got], n=n_cw, bits=8 * codes.payload_bytes(spec_of(m)), sec=seconds(m, cw),
                     cpu=float(np.mean([t for _, t in got])))
-                if sum(g for g, _ in got) < HOPELESS * cw * n:
+                if sum(g for g, _ in got) < HOPELESS * n_cw * n:
                     live.discard((m, c))
             json.dump(out, open(a.out, "w"))
             print(f"{snr:g} dB: {len(cells)} cells, {time.strftime('%H:%M:%S')}", flush=True)
@@ -175,7 +205,7 @@ def table(a) -> None:
             d[1] += v["n"] * len(v["got"])
     rate = lambda d: d[0] / d[1] * d[2]["n"] * d[2]["bits"] / d[2]["sec"]
     for c in {**cells[0], **cells[1]}:
-        print(f"\n{c}\n  PEP dB | best single carrier           | best w48")
+        print(f"\n{c}\n  PEP dB | best single carrier           | best other")
         for snr in sorted({s for arm in cells for m in arm.get(c, {}).values() for s in m}):
             row = []
             for arm in cells:
