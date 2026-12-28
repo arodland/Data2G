@@ -401,11 +401,16 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     web_pw_->setEchoMode(QLineEdit::Password);
     web_pw_->setPlaceholderText(app::has_web_password(*app::settings_store()) ? tr("(set; type to change)") : tr("(not set)"));
     web_pw_->setToolTip(tr("The password data2g-web's page asks for. Setting a new one logs every browser out."));
-    web->addRow(tr("New password"), web_pw_);
+    web_pw_->setAccessibleName(tr("New password"));
     web_pw2_ = new QLineEdit;
     web_pw2_->setObjectName(QStringLiteral("web_password_again"));
     web_pw2_->setEchoMode(QLineEdit::Password);
-    web->addRow(tr("Again"), web_pw2_);
+    web_pw2_->setAccessibleName(tr("New password again"));
+    auto* web_row = new QHBoxLayout;  // one row, as the log's: this tab may not outgrow the Radio tab
+    web_row->addWidget(web_pw_, 1);
+    web_row->addWidget(new QLabel(tr("Again")));
+    web_row->addWidget(web_pw2_, 1);
+    web->addRow(tr("New password"), web_row);
     top->addStretch();
     machine_top->addStretch();
 
