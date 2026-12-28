@@ -1044,18 +1044,34 @@ As built (data2g/arq/policy.py):
     +0.0% (no cell negative).
 
 - **Single carrier (`GearShifter.single_pick`, issue #609): a stand-in until an outcome model knows those modes.** In a
-  session where both ends have them (`CAP_SINGLE`, §7), on a path that reads steady, the peer's data mode is not the
+  session where both ends have them (`CAP_SINGLE`, §7), on a path that does not read as fast fading, the peer's data mode is not the
   model's pick but the fastest `sc24` mode whose AWGN 10% threshold the last reading clears. The reply mode stays the
   model's.
-  - Every one of these must hold, or the model's pick stands: a 2400 Hz cap; spread at most 0.75 Hz and delay at most
-    1.95 ms (AWGN and MPG in, MPP out); SNR at least 3 dB PEP; no robust start in progress; the data ladder's ceiling.
-    A CPM burst measures no delay, so the last one another burst measured counts.
+  - Every one of these must hold, or the model's pick stands: a 2400 Hz cap; measured spread at
+    most 4 Hz; SNR at least 3 dB PEP; no robust start in progress; the data ladder's ceiling.
+    At least one non-CPM burst must have been measured.
   - The comparison is at equal peak power. `policy.pep_db` is what a mode's reading lacks to its PEP SNR.
   - An outer loop moves the margin asked over the thresholds: up 1 dB times the share of codewords lost (all, if the
     control was), down 0.1 dB a clean burst, within -2..10 dB. It settles near 10% lost.
   - Loss that does not depend on the mode winds the margin up, to slower modes than the path needs.
   - While codewords of the last mode are held it stays in it, if that mode still qualifies.
   - The outcome model has not seen a single-carrier burst: one is given to it as w48-16qam-r1/2, sent at the same peak.
+  - Measured (`scripts/loss_study.py`, native, `DATA2G_PEP_REF_DB=5`, `--dd-budget inf`, 12 paired seeds 0..11 x 600 s,
+    delivered bps with the switch on against off, standard error in brackets):
+
+    | Channel | Gain by cell SNR |
+    |---|---|
+    | awgn | -2: +98% (5), +4: +94% (1), +12: +54% (0.4), +20: +28% (0.2) |
+    | mpg | +4: +58% (4), +12: +23% (3), +20: +18% (1) |
+    | mps | +4: +56% (5), +12: +22% (3) |
+    | mpp | +2: +54% (1), +8: +43% (0.7), +16: +30% (2) |
+    | mpd | +8: +0.4% (2), +16: +26% (9; 8 seeds better, 3 worse) |
+    | nvis-d | +4: +134% (8), +12: +167% (7) |
+    | hilat-m | +4: +2% (2), +12: +3% (3), +20: -3% (3) |
+    | lowlat-d | +12: 0% (2), +20: -7% (6) |
+  - The spread limit is what keeps the last two level. Without it single carrier is tried there and fails: -92% to -97%
+    on hilat-m, -79% and -82% on lowlat-d. It costs MPD, which without it gains +48% (2) at +8 and +69% (3) at +16. On
+    3 ms paths of 3, 4 and 6 Hz, no limit gives +97%, +44% and -78% at +4, and -1%, -26% and -91% at +12.
 - **Nod probe (`NOD_PROBE_AFTER`, issue #460).** A CPM reply recommendation the peer nods
   in brings back no measurement to revisit it. Measured in a CPM band, the shifter recommends
   the fsk32r62 reply where the same reading in an OFDM band gives ack-4f. One CPM data burst

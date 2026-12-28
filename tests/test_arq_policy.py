@@ -9,7 +9,7 @@ import pytest
 
 from data2g.arq import policy as G
 from data2g.arq import predictor as P
-from data2g.arq.modes import MODES
+from data2g.arq.modes import MODES, SINGLE
 from data2g.config import SUBMODES
 
 
@@ -479,7 +479,7 @@ def test_robust_mode_follows_measured_spread():
 
 
 @pytest.mark.hf_only("an HF channel (mpp) against the HF predictor's training rows")
-def test_live_gap_is_the_training_rows_gap():
+def test_live_gap_is_the_training_rows_gap(monkeypatch):
     """The shifter's gap input live (GearShifter.gap) against the one its
     training rows get (scripts/session_data.py: t0 - snap["t"], from the
     measured peer burst to the start of the burst predicted), in a 120 s
@@ -497,6 +497,9 @@ def test_live_gap_is_the_training_rows_gap():
     import phy_session as PS
     import session_data as SD
 
+    # The model's rows have no single carrier (DATA2G_SINGLE_CARRIER=1), and exploring it at 0 dB loses bursts to polls
+    allowed = G.allowed
+    monkeypatch.setattr(G, "allowed", lambda cap: [s for s in allowed(cap) if s.name not in SINGLE])
     pairs = []
 
     class Shifter(SD.Explorer):

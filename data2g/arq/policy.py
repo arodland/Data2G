@@ -186,12 +186,12 @@ HARQ_BOOST_STEP_DB = 0.25
 
 # The stand-in for single carrier (data2g.singlecarrier), until an outcome model knows those modes: data goes in the
 # fastest whose steady-channel 10% threshold (MODE_THRESHOLDS' first column) the peer's last reading clears, at equal
-# peak power, while the reading is over SINGLE_MIN_DB and the path steady; else as the model says.
+# peak power, while the reading is over SINGLE_MIN_DB and SINGLE_MAX_SPREAD_HZ or less; else as the model says.
 SINGLE_MIN_DB = 3.0  # PEP SNR in 2500 Hz
-# Steady: AWGN and MPG (0.1 Hz, 0.5 ms) in, MPP (1 Hz, 2 ms) out. Over 8 dB the receiver reads at most 0.5 Hz on the
-# first two and at least 1.0 on MPP, and 1.9 ms or less against 2.0 or more
-SINGLE_MAX_SPREAD_HZ = 0.75
-SINGLE_MAX_DELAY_MS = 1.95
+# These modes fail at 10 Hz of Doppler (hilat-m, lowlat-d: 79-97% of the bps lost with no limit) and lose from about 4.
+# ponytail: one limit on a reading that often runs over the truth, so MPD (2 Hz) is mostly kept out too, where they gain
+# 48-69% (arq.md section 8); a trained outcome model replaces it
+SINGLE_MAX_SPREAD_HZ = 4.0
 # Its thresholds are a steady channel's and a reading can be a dB off, so what is asked over them moves with what comes
 # back, toward SINGLE_FAIL of the codewords lost: up by the share lost, down by SINGLE_FAIL of a step a clean burst
 SINGLE_STEP_DB = 1.0
@@ -423,7 +423,7 @@ class GearShifter(L.Policy):
     # been usable yet: ROBUST_START_DATA_MARGIN_DB bounds what I ask for (robust_started)
     start_bound: bool = False
     single: bool = False  # the peer and I both have the single-carrier modes (frames.CAP_SINGLE; the session sets it)
-    last_delay: float | None = None  # the peer's last delay_est_ms that measured one (CPM's says 0)
+    last_delay: float | None = None  # the peer's last delay_est_ms that measured one (CPM's says 0); None: no such burst yet
     single_margin: float = 0.0  # dB over their thresholds asked for now (SINGLE_STEP_DB)
     log: list = field(default_factory=list)
 
@@ -771,7 +771,7 @@ class GearShifter(L.Policy):
         """The stand-in's data mode and size hint for the peer's next burst; None: the path or the peer is not one for
         single carrier."""
         if (not self.single or self.start_bound or self.peer_const_env or self.last_delay is None
-                or self.measured["spread_est"] > SINGLE_MAX_SPREAD_HZ or self.last_delay > SINGLE_MAX_DELAY_MS):
+                or self.measured["spread_est"] > SINGLE_MAX_SPREAD_HZ):
             return None
         pep = self.measured["snr_est"] + pep_db(self._as(self.heard), st.cap)
         if pep < SINGLE_MIN_DB:

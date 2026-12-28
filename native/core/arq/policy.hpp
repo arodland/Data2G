@@ -83,7 +83,7 @@ inline constexpr double ROBUST_START_DATA_MARGIN_DB = 2.0;
 inline constexpr double HARQ_BOOST_STEP_DB = 0.25;
 // policy.py: the stand-in for single carrier, until an outcome model knows those modes (GearShifter::single_pick)
 inline constexpr double SINGLE_MIN_DB = 3.0;  // PEP SNR in 2500 Hz
-inline constexpr double SINGLE_MAX_SPREAD_HZ = 0.75, SINGLE_MAX_DELAY_MS = 1.95;
+inline constexpr double SINGLE_MAX_SPREAD_HZ = 4.0;
 inline constexpr double SINGLE_STEP_DB = 1.0, SINGLE_FAIL = 0.1;
 inline constexpr std::array<double, 2> SINGLE_MARGIN_DB = {-2.0, 10.0};
 inline constexpr std::string_view SINGLE_AS = "w48-16qam-r1/2";  // the outcome model is given a single-carrier burst as this

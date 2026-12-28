@@ -65,8 +65,8 @@ def test_single_pick_follows_the_threshold():
 
 def test_single_pick_falls_back():
     good = _reading(12)
-    for reading, view in ((good, dict(cap=1)), (good, dict(cap=0)), (dict(good, spread_est=1.0), {}),
-                          (dict(good, delay_est_ms=2.0), {}), (_reading(0.5), {})):
+    for reading, view in ((good, dict(cap=1)), (good, dict(cap=0)), (dict(good, spread_est=4.5), {}),
+                          (_reading(0.5), {})):
         sh, mode, _, _ = _single(reading, **view)
         plain = G.GearShifter()
         plain.observe(reading, "ack-4f", 0.0)
@@ -194,7 +194,31 @@ def test_on_air_and_back(name, preset, pep):
     assert [rx.decode(i, s.mask_id, 0, None) for i, s in enumerate(burst.slots)] == [s.payload for s in burst.slots]
     m = PHY.measure(r)
     assert set(m) >= {"snr_est", "spread_est", "delay_est_ms", "headroom", "frames", *(f"mi_{c}" for c in P.CONSTS)}
-    steady = m["spread_est"] <= G.SINGLE_MAX_SPREAD_HZ and m["delay_est_ms"] <= G.SINGLE_MAX_DELAY_MS
-    assert steady == (preset != "mpp")
+    assert m["spread_est"] <= G.SINGLE_MAX_SPREAD_HZ
     if preset is None:
         assert m["snr_est"] + G.pep_db(name) == pytest.approx(pep, abs=1.5)
+
+
+def test_engines_stream_a_transfer(tmp_path):
+    """Two stations sample by sample (engine, streaming receiver, the turnaround's decode budget)."""
+    import json
+
+    from data2g.arq import session as S
+    from data2g.arq.engine import Engine
+    from test_engine import link
+
+    a, b = Engine("W1AW", record_dir=tmp_path / "a", seed=1), Engine("K2XYZ", record_dir=tmp_path / "b", seed=2)
+    b.listen()
+    a.connect("K2XYZ", 2)
+    assert link(a, b, 12, 30, lambda: a.session.state == b.session.state == S.CONNECTED, seed=1)
+    data, got = np.random.default_rng(3).bytes(12000), bytearray()
+    a.session.write(data)
+
+    def done():
+        got.extend(b.session.read())
+        return len(got) >= len(data)
+
+    assert link(a, b, 12, 90, done, seed=2) and bytes(got) == data
+    heard = [json.loads(line) for line in open(tmp_path / "b" / "events.jsonl") if '"kind": "rx"' in line]
+    single = [e for e in heard if e["submode"].startswith("sc24")]
+    assert single and not any(e["lost"] for e in single) and {e["lock"] if isinstance(e["lock"], str) else e["lock"]["kind"] for e in single} == {"single"}

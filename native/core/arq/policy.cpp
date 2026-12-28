@@ -319,8 +319,7 @@ void GearShifter::outcome(std::string_view submode, int decoded, int sent, std::
 }
 
 std::optional<std::pair<const Mode*, int>> GearShifter::single_pick(const StationView& st) const {
-    if (!single || start_bound || peer_const_env || !last_delay || measured->spread_est > SINGLE_MAX_SPREAD_HZ ||
-        *last_delay > SINGLE_MAX_DELAY_MS)
+    if (!single || start_bound || peer_const_env || !last_delay || measured->spread_est > SINGLE_MAX_SPREAD_HZ)
         return std::nullopt;
     const double pep = measured->snr_est + pep_db(measured_as(*heard), st.cap);
     if (pep < SINGLE_MIN_DB) return std::nullopt;
