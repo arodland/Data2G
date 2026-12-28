@@ -18,7 +18,7 @@ Two bands, alike but for the pulse:
 | Band | Modes | Symbols/s | Roll-off | Span |
 |---|---|---:|---:|---|
 | s24 | sc24-* | 2133 | 0.125 | 300 to 2700 Hz |
-| s28 | sc-* | 2500 | 0.12 | 125 to 2925 Hz |
+| s28 | sc28-* | 2500 | 0.12 | 125 to 2925 Hz |
 
 - Each band opens with its own front, two that 1.0 reserved (`front.FAMILY` 4 and 5): a 1.0 station hears an unknown
   front. Then 32 known symbols, a header, and 224 data symbols and 32 known ones in turn. No cyclic prefix, no pilots.
@@ -58,7 +58,7 @@ Best single carrier of either band / best 2400 Hz one / best OFDM or FSK mode, b
 | 32 | 9517 / 8056 / 6538 | 8803 / 7452 / 5368 | 9517 / 8056 / 6390 | 9497 / 8056 / 5189 | 9517 / 8056 / 1673 |
 
 Points at 10% / 1% codeword loss, dB PEP. "-" was not reached in the range tried, "≤" is that range's lowest SNR. 1% of 40
-fades is coarse. sc-16-r2/3 was tried only to 18 dB here; its case rests on the second run below.
+fades is coarse. sc28-16-r2/3 was tried only to 18 dB here; its case rests on the second run below.
 
 | Mode | Net bps | awgn | mpg | mpp | mpd | nvis-d |
 |---|---:|---:|---:|---:|---:|---:|
@@ -74,10 +74,10 @@ fades is coarse. sc-16-r2/3 was tried only to 18 dB here; its case rests on the 
 | sc24-32-r3/4 | 6000 | 15.5 / 18.9 | 25.4 / 30.6 | 20.9 / 22.6 | 22.0 / 23.0 | 20.9 / 22.6 |
 | sc24-64-r3/4 | 7242 | 18.7 / 19.3 | 29.2 / - | 24.5 / 26.6 | 26.0 / 27.0 | 24.5 / 26.6 |
 | sc24-64-r5/6 | 8056 | 20.9 / 21.7 | 31.4 / - | 26.8 / 28.6 | 28.6 / 30.6 | 26.7 / 28.6 |
-| sc-8-r2/3 | 3797 | 8.7 / 9.3 | 16.9 / - | 12.7 / 14.6 | 13.3 / 14.8 | 12.6 / 14.6 |
-| sc-16-r2/3 | 5063 | 10.7 / 11.3 | - / - | 16.5 / - | 17.3 / - | 16.6 / - |
-| sc-32-r3/4 | 7130 | 16.6 / 17.3 | 25.5 / 30.6 | 21.8 / 24.6 | 22.4 / 23.6 | 21.3 / 24.6 |
-| sc-64-r5/6 | 9517 | 21.4 / 22.7 | 31.4 / - | 27.3 / 30.6 | 28.6 / 30.4 | 26.7 / 28.6 |
+| sc28-8-r2/3 | 3797 | 8.7 / 9.3 | 16.9 / - | 12.7 / 14.6 | 13.3 / 14.8 | 12.6 / 14.6 |
+| sc28-16-r2/3 | 5063 | 10.7 / 11.3 | - / - | 16.5 / - | 17.3 / - | 16.6 / - |
+| sc28-32-r3/4 | 7130 | 16.6 / 17.3 | 25.5 / 30.6 | 21.8 / 24.6 | 22.4 / 23.6 | 21.3 / 24.6 |
+| sc28-64-r5/6 | 9517 | 21.4 / 22.7 | 31.4 / - | 27.3 / 30.6 | 28.6 / 30.4 | 26.7 / 28.6 |
 | w48-16qam-r1/3 | 1688 | 8.7 / 9.3 | 16.5 / 20.6 | 11.7 / 14.6 | 12.7 / 14.6 | - / - |
 | w48-16qam-r2/3 | 3420 | 14.7 / 15.3 | 23.6 / 28.6 | 19.7 / 20.9 | 21.1 / 23.4 | - / - |
 | w48-64l-r2/3 | 5213 | 20.7 / 21.3 | 29.5 / - | 25.1 / 27.3 | 27.1 / 31.0 | - / - |
@@ -154,10 +154,14 @@ What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 a
 
 ## Not done, in the order it matters
 
-1. On the air. Everything here is simulated fading and white noise.
+1. On the air (`scripts/single_carrier_air.py` makes the test and reads it). Everything here is simulated fading and
+   white noise.
 2. The ARQ: soft combining across resends, control words, recommendation codes, the gear shifter's outcome model, the
    2800 Hz cap. Its bursts are often shorter than 4 s, and these modes' fixed costs weigh more there.
 3. Reception is of whole bursts (`receive_any`); the streaming receiver does not know the modes.
-4. Decoding a failing burst takes longer than a turnaround: it needs an early stop.
+4. Decoding while the burst arrives. The first pass (channel from the words, equalizer) is per block and could be done
+   by the burst's end; on a strong path it is the only pass. Later passes need every codeword, as each is spread over the
+   whole burst: `codes.spread`'s `group` would let them run by windows, for some time diversity. The equalizer is over 80% of
+   the time and its blocks are independent, so it also splits over cores. A failing burst needs an early stop besides.
 5. A CW carrier, and fast fading.
 6. A native port. A protocol bump is due when the modes are first sent.

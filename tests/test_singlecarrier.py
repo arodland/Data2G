@@ -7,11 +7,12 @@ import pytest
 
 from data2g import codes, front, hfchannel, modem
 from data2g import singlecarrier as sc
-from data2g.config import FS
+from data2g.config import FS, PROFILE
 from data2g.receiver import receive_any
 from data2g.waveform import dsp
 
-pytestmark = pytest.mark.python_only("single-carrier modes: a prototype, not ported")
+pytestmark = [pytest.mark.python_only("single-carrier modes: a prototype, not ported"),
+              pytest.mark.skipif(PROFILE != "hf", reason="HF only: FM has no universal front")]
 
 
 @pytest.fixture
@@ -44,7 +45,7 @@ def test_every_mode_reads_back_through_front_and_header(switched_on, name):
 def test_the_equalizer_wins_back_equal_fading_paths(switched_on):
     """Two equal paths 2 ms apart, 1 Hz of Doppler (MPP): notches 500 Hz apart, moving. The first pass alone leaves
     codewords undecoded; the iterations read them."""
-    spec = sc.MODES["sc-64-r5/6"]
+    spec = sc.MODES["sc28-64-r5/6"]
     payloads, x = _burst(spec.name, 8, seed=1)
     r = receive_any(_heard(x, spec, 28, "mpp", seed=3), lead=FS)
     trace = []
@@ -70,9 +71,9 @@ def test_off_by_default_a_station_hears_an_unknown_front(monkeypatch):
     monkeypatch.setattr(sc, "ENABLED", False)
     assert min(sc.BY_FRONT) >= len(front.FAMILY_NAMES)  # reserved: no other burst opens with it
     with pytest.raises(KeyError):
-        modem.modulate([b""], "sc-64-r5/6")
+        modem.modulate([b""], "sc28-64-r5/6")
     monkeypatch.setattr(sc, "ENABLED", True)
-    x = _heard(_burst("sc-16-r2/3", 2)[1], sc.MODES["sc-16-r2/3"], 30)
+    x = _heard(_burst("sc28-16-r2/3", 2)[1], sc.MODES["sc28-16-r2/3"], 30)
     monkeypatch.setattr(sc, "ENABLED", False)
     assert receive_any(x, lead=FS) is None
 
@@ -89,7 +90,7 @@ def test_header_round_trip():
 
 
 def test_header_copy_carries_a_burst_whose_first_faded(switched_on):
-    spec = sc.MODES["sc-16-r2/3"]
+    spec = sc.MODES["sc28-16-r2/3"]
     payloads, x = _burst(spec.name, 8)
     y = _heard(x, spec, 25)
     start = FS // 2 + front.ofdm_samples()
@@ -126,3 +127,12 @@ def test_trust_discounts_a_decoder_that_is_surer_than_it_is_right():
     v = np.full(n, var)
     assert np.all(sc.trust(x, v, llr, pts, 2) <= 0.2)
     assert np.all(sc.trust(x, v, right, pts, 2) == 1.0)
+
+
+def test_air_script_reads_its_own_bursts(switched_on):
+    from scripts import single_carrier_air as air
+
+    for n, mode in ((300, "sc24-8-r2/3"), (301, "w48-16qam-r1/2")):
+        x = np.concatenate([np.zeros(FS), air.audio(n, mode), np.zeros(FS)])
+        [(t, r)] = air.listen(x + np.random.default_rng(n).normal(scale=0.01, size=len(x)))
+        assert abs(t - 1) < 0.01 and (r["mode"], r["n"], r["good"]) == (mode, n, r["sent"])

@@ -150,7 +150,7 @@ _MODES = (
     ("64-r3/4", "c64-sc-r34", 2880, 3840, 3.3, {"s24": 0.11}),
     ("64-r5/6", "c64-sc-r34", 3200, 3840, 3.3, {"s28": 0.05, "s24": 0.1}),
 )
-MODES = {s.name: s for band, prefix in (("s28", "sc-"), ("s24", "sc24-"))
+MODES = {s.name: s for band, prefix in (("s28", "sc28-"), ("s24", "sc24-"))
          for i, (name, points, k, n, headroom, regrowth, *copies) in enumerate(_MODES)
          if band in regrowth
          for s in [Spec(i, prefix + name, points, k, headroom, regrowth[band], n, band=band, copies=(copies or [1])[0])]}

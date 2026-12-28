@@ -1,0 +1,140 @@
+"""The single-carrier modes on the air (#555): one WAV to transmit, and what a recording of it read.
+
+make: a CW ID, then rounds of numbered bursts, about 4 s each, every single-carrier mode with w48's among them, all at
+the same peak. Each round is sent at the next of --levels, so that a short path too strong to fail anything still finds
+where each mode stops. An ID opens a round where 10 minutes would pass without one, and closes the file.
+decode: every front in a recording, its burst read (whole, not streamed) and checked against what was sent.
+
+    python -m scripts.single_carrier_air make seq.wav --call W1AW
+    python -m scripts.single_carrier_air decode rec.wav
+
+A 2.4 kHz SSB filter passes the sc24 modes; the sc28 ones want 125-2925 Hz. Turn the compressor, equalizer and noise
+reduction off at both ends and the receiver's AGC slow or off, and set the drive so that ALC does not move."""
+
+import argparse
+import os
+
+os.environ["DATA2G_SINGLE_CARRIER"] = "1"  # before data2g loads
+
+from scripts import single_carrier_study as study  # noqa: E402  (caps numpy's threads: first)
+
+import numpy as np  # noqa: E402
+from scipy import signal  # noqa: E402
+from scipy.io import wavfile  # noqa: E402
+
+from data2g import codes, cwid, front, modem, singlecarrier  # noqa: E402
+from data2g.config import FS  # noqa: E402
+from scripts.sounding import GAP_S, ID_EVERY_S, PTT_S, read_wav, to_fs  # noqa: E402
+
+RATE = 48000
+W48 = ("w48-qpsk-r1/3", "w48-qpsk-r1/2", "w48-16qam-r1/2", "w48-16qam-r2/3", "w48-64l-r7/12", "w48-64l-r2/3",
+       "w48-64l-r3/4", "w48-256l-r5/8")
+HEAD_S, CHUNK_S = 0.5, 20.0  # audio kept ahead of a front; scanned at a time
+MAGIC = 0xD3  # a payload's first byte, then the burst's number and the slot
+
+
+def rate(mode: str) -> float:
+    n = study.codewords(mode)
+    return n * 8 * codes.payload_bytes(study.spec_of(mode)) / study.seconds(mode, n)
+
+
+def order() -> list[str]:
+    """One round: slowest first, so that modes of a like rate share a fade."""
+    return sorted([*singlecarrier.MODES, *W48], key=rate)
+
+
+def payload(n: int, slot: int, size: int) -> bytes:
+    return bytes([MAGIC, n >> 8, n & 255, slot]) + np.random.default_rng((MAGIC, n, slot)).bytes(size - 4)
+
+
+def audio(n: int, mode: str) -> np.ndarray:
+    size = codes.payload_bytes(study.spec_of(mode))
+    return study.on_air(modem.modulate([payload(n, i, size) for i in range(study.codewords(mode))], mode), mode)
+
+
+def sequence(call: str, levels: list[float]) -> np.ndarray:
+    gap, ident = np.zeros(int(GAP_S * FS)), cwid.audio(cwid.id_text(call))
+    out, t, id_t, n = [ident, gap], len(ident) + len(gap), 0, 0
+    for level in levels:
+        bursts = []
+        for mode in order():
+            bursts += [np.zeros(int(PTT_S * FS)), 10 ** (level / 20) * audio(n, mode), gap]
+            n += 1
+        length = sum(map(len, bursts))
+        if t + length + 2 * len(ident) > id_t + ID_EVERY_S * FS:
+            out += [ident, gap]
+            id_t, t = t, t + len(ident) + len(gap)
+        out += bursts
+        t += length
+    return np.concatenate([*out, cwid.audio(cwid.id_text(call) + " SK")])
+
+
+def read(y: np.ndarray, hit) -> dict | None:
+    """The burst behind a front: its mode, codewords sent and right, the burst's number (None: no codeword right)."""
+    a = max(0, hit.start - int(HEAD_S * FS))
+    part = y[a : hit.start + int((study.SECONDS + 2) * FS)]
+    hit = front.Hit(hit.kind, hit.index, hit.start - a, hit.cfo, hit.score, hit.lam)
+    if hit.index in singlecarrier.BY_FRONT:
+        r = singlecarrier.receive(part, hit)
+    else:
+        try:
+            r = modem.receive_front(part, front.ofdm_end(hit), hit.cfo, hit.band)
+        except modem.SyncError:
+            r = None
+    if r is None:
+        return None
+    got = modem.decode_received(r)
+    good = [p for p, ok in zip(got.payloads, got.crc_ok) if ok and p[0] == MAGIC and p == payload(p[1] << 8 | p[2], p[3], len(p))]
+    noise = np.mean(part[: hit.start - int(0.1 * FS)] ** 2) if hit.start > 0.2 * FS else np.nan
+    level = np.mean(part[hit.start : hit.start + front.ofdm_samples()] ** 2)  # the front: at full peak, in any mode
+    return dict(mode=r["spec"].name, sent=r["n_cw"], good=len(good), cfo=got.freq_offset, spread=r.get("spread_hz"),
+                n=good[0][1] << 8 | good[0][2] if good else None, over=10 * np.log10(max(level / noise - 1, 1e-3)))
+
+
+def listen(y: np.ndarray):
+    """(second, read's result) of every OFDM-band or single-carrier front in y."""
+    last = -FS
+    for lo in range(0, len(y), int(CHUNK_S * FS)):
+        for hit in sorted(front.scan(y, lo, min(len(y), lo + int(CHUNK_S * FS))), key=lambda h: h.start):
+            if hit.kind != "ofdm" or hit.index not in singlecarrier.BY_FRONT and hit.band is None or hit.start < last:
+                continue
+            r = read(y, hit)
+            if r is not None:
+                last = hit.start + int(0.9 * study.seconds(r["mode"], r["sent"]) * FS)
+                yield hit.start / FS, r
+
+
+def make(a) -> None:
+    x = sequence(a.call, a.levels)
+    x = signal.resample_poly(x, RATE // FS, 1)
+    wavfile.write(a.wav, RATE, np.round(x * 32767 * 0.99 / np.abs(x).max()).astype(np.int16))
+    print(f"{a.wav}: {len(x) / RATE / 60:.1f} min, {len(a.levels)} rounds of {len(order())} bursts, levels {a.levels} dB")
+
+
+def decode(a) -> None:
+    x, fs = read_wav(a.wav)
+    names, got = order(), {}
+    print("  time  mode            codewords  front over noise   CFO  spread")
+    for t, r in listen(to_fs(x, fs)):
+        lvl = None if r["n"] is None else r["n"] // len(names)
+        got.setdefault((r["mode"], lvl), []).append(r)
+        spread = "" if r["spread"] is None else f"{r['spread']:6.2f}"
+        print(f"{t:6.1f}  {r['mode']:15s} {r['good']:3d} / {r['sent']:<3d}  {r['over']:10.1f} dB   {r['cfo']:6.1f}  {spread}", flush=True)
+    rounds = sorted({k[1] for k in got if k[1] is not None})
+    print("\nNet bps read, by round (- : no codeword; a burst with none read cannot say its round)\n" + " " * 24
+          + "".join(f"{'round ' + str(k + 1):>10s}" for k in rounds))
+    for m in names:
+        cells = [got.get((m, k)) for k in rounds]
+        print(f"{m:15s} {rate(m):6.0f}  " + "".join(f"{rate(m) * c[0]['good'] / c[0]['sent']:10.0f}" if c else f"{'-':>10s}" for c in cells))
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("make")
+    s.add_argument("wav")
+    s.add_argument("--call", required=True)
+    s.add_argument("--levels", type=float, nargs="+", default=[0, -10, -20], help="each round's level, dB under full scale")
+    sub.add_parser("decode").add_argument("wav")
+    a = p.parse_args()
+    dict(make=make, decode=decode)[a.cmd](a)
