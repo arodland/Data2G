@@ -12,7 +12,7 @@ codeword that decoded over the burst's air, front to lead-out.
     python scripts/single_carrier_study.py table SC.json OFDM.json     # best net rate per SNR; PEP dB at 10% and 1% loss
 
 --estimator needs a checkout with the neural channel estimator (data2g.neural); the script runs there too, w48 only.
---impair adds one fault of a real station or band (one per file). Seeds: S:N is N of them from S. Run SNRs high to low: a mode is dropped on a channel once nothing decodes."""
+--impair adds one fault of a real station or band (one per file). Seeds: S:N is N of them from S. Run SNRs high to low: a mode is dropped on a channel once almost nothing decodes."""
 
 from data2g import threads
 
@@ -42,6 +42,7 @@ except ImportError:
     neural = None
 
 SECONDS = 4.0
+HOPELESS = 0.05  # of codewords: a mode under it on a channel is not tried at lower SNRs
 LEAD_S = (0.3, 1.0)  # silence ahead of the burst, uniform
 CFO_HZ, PPM = 50.0, 10.0
 SNR_BW_HZ = 2500
@@ -135,10 +136,19 @@ def sweep(a) -> None:
                 out[f"{m}|{c}|{snr:g}|{s0}"] = dict(
                     got=[g for g, _ in got], n=cw, bits=8 * codes.payload_bytes(spec_of(m)), sec=seconds(m, cw),
                     cpu=float(np.mean([t for _, t in got])))
-                if not any(g for g, _ in got):
+                if sum(g for g, _ in got) < HOPELESS * cw * n:
                     live.discard((m, c))
             json.dump(out, open(a.out, "w"))
             print(f"{snr:g} dB: {len(cells)} cells, {time.strftime('%H:%M:%S')}", flush=True)
+
+
+def levels(_) -> None:
+    """Spec.regrowth: the 10th percentile over 30 bursts of 6 codewords."""
+    rng = np.random.default_rng(7)
+    for m, spec in singlecarrier.MODES.items():
+        bits = [codes.spread(rng.integers(0, 2, (6, spec.coded_bits)), spec.bits_per_cu) for _ in range(30)]
+        top = [np.max(dsp.envelope(singlecarrier.body(b, spec))) for b in bits]
+        print(f"{m:12s} {20 * np.log10(np.quantile(top, 0.1) / dsp.clip_level(spec.headroom)):.2f} dB")
 
 
 def crossing(snrs, loss, target: float) -> float:
@@ -193,5 +203,6 @@ if __name__ == "__main__":
     s.add_argument("--jobs", type=int, default=8)
     t = sub.add_parser("table")
     t.add_argument("files", nargs="+")
+    sub.add_parser("levels")
     a = p.parse_args()
-    dict(sweep=sweep, table=table)[a.cmd](a)
+    dict(sweep=sweep, table=table, levels=levels)[a.cmd](a)

@@ -24,12 +24,14 @@ LEARN_RATE = 0.004
 GPU_SHARE = 0.3  # of its memory, at most
 PEP_QUANTILE = 0.9995  # the envelope level that goes out at full scale
 SNR_BW_HZ = 2500
-LIMIT_DB = {4: 2.0, 5: 2.5, 6: 3.5, 8: 4.0}  # the starting set's best headroom
+LIMIT_DB = {2: 0.5, 3: 1.0, 4: 2.0, 5: 2.5, 6: 3.5, 8: 4.0}  # the starting set's best headroom
 
 
 def classical(m: int) -> np.ndarray:
     if m % 2 == 0:
         return constellation.gray_qam(m)
+    if m == 3:
+        return np.exp(2j * np.pi * (np.array([_ungray(i) for i in range(8)]) + 0.5) / 8)
     ring = np.array([1.0, 1.7])  # 2 rings of 2^(m-1) phases, Gray labelled
     phases = 1 << (m - 1)
     p = np.array([ring[i >> (m - 1)] * np.exp(2j * np.pi * (_ungray(i & (phases - 1)) + 0.5) / phases) for i in range(1 << m)])

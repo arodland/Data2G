@@ -153,7 +153,7 @@ def _ofdm_search(y: np.ndarray, lead: int, bands=None) -> dict | None:
 def _receive_any_front(y: np.ndarray, lead: int, cpm_grids) -> dict | None:
     """receive_any under the universal front (data2g.front): the fronts starting within `lead` samples (a mid
     front within lead + front.FLOOR_MID_AT), earliest first; the first whose burst reads wins."""
-    from . import cpm, front
+    from . import cpm, front, singlecarrier
 
     grids = tuple(cpm.GRIDS) if cpm_grids is None else tuple(cpm_grids)
     for hit in front.scan(y, 0, min(len(y), lead + front.FLOOR_MID_AT + 1)):
@@ -162,6 +162,11 @@ def _receive_any_front(y: np.ndarray, lead: int, cpm_grids) -> dict | None:
                 lock = front.light_lock(y, hit, 1) or front.light_lock(y, hit, 2)
                 if lock is not None and lock["band"] in grids:
                     return cpm.receive(y, lock)
+                continue
+            if singlecarrier.ENABLED and hit.kind == "ofdm" and hit.index == singlecarrier.FRONT and hit.start <= lead:
+                r = singlecarrier.receive(y, hit)
+                if r is not None:
+                    return r
                 continue
             if hit.band is not None and hit.start <= lead:
                 try:

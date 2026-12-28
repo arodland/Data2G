@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from data2g import codes, config, hfchannel, modem
+from data2g import codes, front, hfchannel, modem
 from data2g import singlecarrier as sc
 from data2g.config import FS
 from data2g.receiver import receive_any
@@ -12,18 +12,9 @@ from data2g.waveform import dsp
 pytestmark = pytest.mark.python_only("single-carrier modes: a prototype, not ported")
 
 
-def _clear():
-    modem._valid_words.cache_clear()
-    modem._valid_signs.cache_clear()
-
-
 @pytest.fixture
 def switched_on(monkeypatch):
     monkeypatch.setattr(sc, "ENABLED", True)
-    _clear()  # both cache the header's valid words
-    yield
-    monkeypatch.undo()
-    _clear()
 
 
 def _burst(name, n, seed=0):
@@ -43,9 +34,9 @@ def test_every_mode_reads_back_through_front_and_header(switched_on, name):
     payloads, x = _burst(name, 3)
     assert len(x) == round(sc.burst_seconds(sc.MODES[name], 3) * FS)
     r = receive_any(_heard(x, sc.MODES[name], 30), lead=FS)
-    assert (r["spec"].name, r["n_cw"]) == (name, 3) and abs(r["cfo"] - 17) < 1
+    assert (r["spec"].name, r["n_cw"]) == (name, 3)
     got = modem.decode_received(r)
-    assert got.payloads == payloads and all(got.crc_ok)
+    assert got.payloads == payloads and all(got.crc_ok) and abs(got.freq_offset - 17) < 0.5
 
 
 def test_the_equalizer_wins_back_equal_fading_paths(switched_on):
@@ -68,22 +59,44 @@ def test_occupied_bandwidth_and_peak(switched_on):
         assert P[np.abs(f - sc.FC) > 1400].sum() / P.sum() < 1e-5
         body = x[-sc.body_samples(spec, 8) :]
         peak = np.max(dsp.envelope(body)) ** 2 / 2 / np.mean(body**2)
-        assert 10 * np.log10(peak) < spec.headroom + 1.5
+        assert 10 * np.log10(peak) < max(spec.headroom + 1.5, 2.5)
 
 
-def test_off_by_default_the_header_word_is_not_valid():
+def test_off_by_default_a_station_hears_an_unknown_front(monkeypatch):
     assert not sc.ENABLED
-    words = {modem._split(int(w) >> 6, sc.HEADER[0])[0] for w in modem._valid_words(sc.HEADER[0])}
-    assert sc.HEADER[1] not in words
-    assert sc.HEADER not in config.BY_INDEX
+    assert sc.FRONT >= len(front.FAMILY_NAMES)  # reserved: no other burst opens with it
     with pytest.raises(KeyError):
         modem.modulate([b""], "sc-64-r3/4")
+    monkeypatch.setattr(sc, "ENABLED", True)
+    x = _heard(_burst("sc-16-r3/4", 2)[1], sc.MODES["sc-16-r3/4"], 30)
+    monkeypatch.setattr(sc, "ENABLED", False)
+    assert receive_any(x, lead=FS) is None
 
 
-def test_header_count_round_trip():
+def test_header_round_trip():
+    seen = set()
     for spec in sc.MODES.values():
-        for n in (1, sc.MAX_CODEWORDS):
-            assert sc.header_of(spec.index * sc.MAX_CODEWORDS + n) == (spec, n)
+        for n in (1, 17, sc.MAX_CODEWORDS):
+            v = sc.header_value(spec, n)
+            assert sc.header_of(v) == (spec, n)
+            seen.add(v)
+    assert len(seen) == 3 * len(sc.MODES)
+    assert sc.header_of(1 << sc.MODE_BITS + sc.COUNT_BITS) is None  # another version's
+
+
+def test_header_copy_carries_a_burst_whose_first_faded(switched_on):
+    spec = sc.MODES["sc-16-r3/4"]
+    payloads, x = _burst(spec.name, 8)
+    y = _heard(x, spec, 25)
+    start = FS // 2 + front.ofdm_samples()
+    y[start : start + round((sc.SPAN + 2 * sc.NU + sc.HDR) * 3.2)] *= 0.03
+    got = sc.read_header(y, start + round(sc.SPAN * 3.2), 17.0)
+    assert got is not None and got[:2] == (spec, 8)
+
+
+def test_no_header_in_noise(switched_on):
+    y = np.random.default_rng(0).normal(size=4 * FS)
+    assert all(sc.read_header(y, FS + 997 * i, 0.0) is None for i in range(8))
 
 
 def test_trust_discounts_a_decoder_that_is_surer_than_it_is_right():

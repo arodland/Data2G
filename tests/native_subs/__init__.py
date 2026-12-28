@@ -72,12 +72,8 @@ _sc0 = {}
 
 
 def sc_same() -> bool:
-    """Whether modem's scattered-pilot globals are what native has (see SC_NAMES), and the single-carrier modes,
-    which it lacks, are off."""
-    from data2g import modem, singlecarrier
-
-    if singlecarrier.ENABLED:
-        return False
+    """Whether modem's scattered-pilot globals are what native has (see SC_NAMES)."""
+    from data2g import modem
 
     if not _sc0:
         _sc0.update({n: getattr(modem, n) for n in SC_NAMES})
