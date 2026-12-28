@@ -73,6 +73,15 @@ Two grids, both inside the 500 Hz core around 1500 Hz:
   kept), not the floor head. Its own sync and headers are 1.25 s against
   the head's 1.6 s; up to +17% on floor and severe loss-study cells
   (section 8a).
+  - When `F3` fades, the receiver finds the burst by its mid block and both
+    header copies (`cpm.find_mid`, #598), about 3.6 s after its start. It
+    looks only with nothing pending and while energy stands over the noise
+    floor (`Receiver._find_light_mid`).
+  - `scripts/light_mid_study.py` (2026-12-28, streamed, 1000 fsk32r62-r1/3
+    bursts a cell at its 10% point, missed without -> with): mpg 46 -> 2,
+    mpp 17 -> 0, mpd 3 -> 0, awgn 0 -> 0; dup on mpg, 4 dB lower, 139 -> 25.
+  - No false c32r62 lock in 80 h of noise, OFDM bursts, other grids' bursts,
+    carriers and CW.
 - Why 8 x 50 Hz for OFDM: at 0.32 s it found bursts 1.2-5.9 dB lower than
   today's OFDM acquisition. 4 tones at 100 Hz lost at equal length.
 - Why 16 x 25 Hz for floor: at equal length the 8 x 50 Hz grid was about
@@ -339,7 +348,7 @@ then, counted from the head's first sample. It never sends such a head.
 Goes:
 - per-band preamble search (`sync.StreamDetector` per band)
 - CPM front and mid searches per grid (`cpm.find`, `find_mid` and their
-  coarse tracks)
+  coarse tracks), but for c32r62's mid search (section 2)
 - the floor bursts' own fronts, header copies and mid blocks
 
 Stays, unchanged unless measured otherwise:
