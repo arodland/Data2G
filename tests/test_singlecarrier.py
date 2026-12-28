@@ -13,8 +13,7 @@ from data2g.arq import phy
 from data2g.receiver import Receiver, receive_any
 from data2g.waveform import dsp
 
-pytestmark = [pytest.mark.python_only("single-carrier modes: a prototype, not ported"),
-              pytest.mark.skipif(PROFILE != "hf", reason="HF only: FM has no universal front")]
+pytestmark = pytest.mark.skipif(PROFILE != "hf", reason="HF only: FM has no universal front")
 
 
 @pytest.fixture
@@ -185,6 +184,16 @@ def test_a_receiver_reads_a_burst_as_it_arrives(switched_on):
     assert held.looked == 24  # of the 33 blocks in 4 s
 
 
+@pytest.mark.parametrize("off", [568, 584, 592, 600])
+def test_a_scan_that_ends_on_the_front(switched_on, off):
+    """The search hop that ends on a front's rising edge found it there, 6 Hz off, and the burst was lost."""
+    payloads, x = _burst("sc24-16-r2/3", 3)
+    y = np.concatenate([np.zeros(FS + off), x / sc.full_level(sc.MODES["sc24-16-r2/3"]), np.zeros(FS // 2)])
+    [(_, h, _), (_, ev, _)], _ = _stream(y + np.random.default_rng(off).normal(scale=0.02, size=len(y)), 1000)
+    assert abs(h["cfo"]) < 1 and abs(h["start"] - FS - off) < 8
+    assert modem.decode_received(ev["rx"]).payloads == payloads
+
+
 def test_a_burst_that_stops_is_let_go(switched_on):
     spec = sc.MODES["sc24-16-r2/3"]
     _, x = _burst(spec.name, 28)
@@ -274,4 +283,4 @@ def test_a_sound_card_dropout_costs_only_its_own_stretch():
         z = y.copy()
         z[a:b] = 0
         r = dict(spec=spec, n_cw=20, cfo=0.0, audio=z, at=at)
-        assert len(sc.decode(r, passes=2)) == 20 and np.isfinite(r["turbo"].ext).all()
+        assert len(sc.decode(r, passes=2)) == 20 and np.isfinite(r["turbo"].soft()).all()

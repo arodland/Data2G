@@ -12,7 +12,7 @@ def substitutions(native):
 
     import numpy as np
 
-    from data2g import codes, config, cpm
+    from data2g import codes, config, cpm, singlecarrier
 
     n = native.codes
     n.set_ldpc_iters(codes.LDPC_ITERS)  # the C++ decodes' cap, as Python's stands now
@@ -29,7 +29,8 @@ def substitutions(native):
         grid = getattr(spec, "grid", None)
         return (config.SUBMODES.get(spec.name) == spec
                 or cpm.SPECS.get(spec.name) == spec
-                or cpm.CTL.get(grid) == spec)
+                or cpm.CTL.get(grid) == spec
+                or singlecarrier.MODES.get(spec.name) == spec)
 
     def by_name(attr):
         f, p = getattr(n, attr), py[attr]

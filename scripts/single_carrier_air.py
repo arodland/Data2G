@@ -14,6 +14,7 @@ reduction off at both ends and the receiver's AGC slow or off, and set the drive
 
 import argparse
 import os
+from contextlib import nullcontext
 from multiprocessing import Pool
 
 os.environ["DATA2G_SINGLE_CARRIER"] = "1"  # before data2g loads
@@ -122,8 +123,8 @@ def listen(y: np.ndarray, jobs: int = 1):
         part = y[a : lo + step + tail]
         chunks.append((part, lo - a, min(len(part), lo - a + step), a))
     last = -1.0
-    with Pool(jobs) as pool:
-        for found in pool.imap(scan, chunks):
+    with Pool(jobs) if jobs > 1 else nullcontext() as pool:
+        for found in (pool.imap if pool else map)(scan, chunks):
             for at, r in found:
                 if at / FS > last:  # (a burst's data can pass for a front in the next chunk)
                     last = at / FS + 0.9 * study.seconds(r["mode"], r["sent"])

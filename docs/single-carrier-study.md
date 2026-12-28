@@ -224,11 +224,18 @@ the first pass can run during the burst without them. Longer bursts were not mea
 
 - The lock: a front, then the header's first copy if it scores `HDR_SURE`, else both. In 432 bursts at their modes' limits (seeds
   830000) no header read wrong. Noise and OFDM data scored up to 0.23 on one copy.
+- The lock measures the front again. A stream's search step can end on the front's rising edge and place it there, about 50
+  samples early and up to 6 Hz off: 4 of 250 start positions, now none.
 - The first look runs `CHUNK` (8) data blocks at a time, about 0.9 s, on the known words from 8 blocks before to one after
   (`Turbo.first`). Against the same pass over the whole burst: 88.6% of codewords read either way (30 cells, 8 fades, seeds
   820000).
 - A burst whose known words have not been there for `Receiver.RELEASE_S` (3 s) is let go.
 - `arq.phy.ModemRx` runs the later passes when a slot fails, within its budget, and combines resends.
+- The native receiver and `ModemRx` do the same. On 120 bursts and a resend of each (10 cells, seeds 910000) they read
+  41.2% and 56.2% of codewords, Python's 41.6% and 55.9% (paired standard error 0.4%).
+- On a Compute Module 4 (Rev 1.1), the native receiver fed 0.1 s at a time: the first look at a burst takes 5-8% of its
+  length in one thread, 3-5% in four, and at worst 154 ms (92 in four) of one feed. After the last feed, a 10.8 s burst that needs no
+  extra pass is decoded in 57-74 ms, one that needs one in 0.5-0.8 s with four threads (1.1-1.5 in one).
 
 What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 and 710000, codeword failure):
 
@@ -246,5 +253,4 @@ What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 a
 2. The ARQ: control words, recommendation codes, the gear shifter's outcome model, the
    2800 Hz cap. Its bursts are often shorter than 4 s, and these modes' fixed costs weigh more there.
 3. A CW carrier, and fast fading.
-4. The rest of the native port: `core/receiver` and `core/arq/phy` (`ModemRx`) don't know the modes yet. A protocol bump is due
-   when they are first sent.
+4. A protocol bump, due when the modes are first sent.

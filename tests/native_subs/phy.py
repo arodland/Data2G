@@ -9,7 +9,7 @@ def substitutions(native):
     phy.DD when made, and its store stays the caller's dict."""
     import time
 
-    from data2g import codes, config, kisslink, modem
+    from data2g import codes, config, kisslink, modem, singlecarrier
     from data2g.arq import modes
     from data2g.arq import phy as PHY
 
@@ -26,6 +26,10 @@ def substitutions(native):
     def own(spec):
         return modes.MODES.get(spec.name) == spec and config.CELL_ROTATE == rotate0
 
+    def native_turbo(r):
+        """A single-carrier burst's C++ decoder, every symbol looked at once; None if it has none."""
+        return getattr(singlecarrier.turbo(r), "n", None) if r.get("family") == "single" else None
+
     def substituted(f):  # the codes provider's, not a test's patch
         return getattr(f, "__module__", None) == f"{__package__}.codes"
 
@@ -36,17 +40,19 @@ def substitutions(native):
         __doc__ = py_rx.__doc__
 
         def __new__(cls, r, store, dd_budget=None):
-            if (not own(r["spec"]) or not all(substituted(getattr(codes, f)) for f in watched)
+            if (not (own(r["spec"]) or native_turbo(r)) or not all(substituted(getattr(codes, f)) for f in watched)
                     or ("sc" in r and not sc_same())):
                 return py_rx(r, store, dd_budget)
             return super().__new__(cls)
 
         def __init__(self, r, store, dd_budget=None):
-            self._n = P.ModemRx(r, store, dd_budget, bool(PHY.DD))
+            t = native_turbo(r)
+            self._n = P.ModemRx(dict(r, turbo=t, _soft=soft_bits(r)) if t else r, store, dd_budget, bool(PHY.DD))
             self.spec, self.n_cw, self.submode = r["spec"], r["n_cw"], r["spec"].name
             self.n_ctl_slots, self.store, self.r = r.get("n_ctl_slots", 0), store, r
 
         _spec = py_rx._spec
+        _passes = property(lambda s: s._n.dd_refines)  # a single-carrier burst's
 
         def decode(self, slot, mask_id, rv, key):
             return self._n.decode(slot, mask_id, rv, key)

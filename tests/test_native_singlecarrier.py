@@ -1,11 +1,15 @@
 """native/core/singlecarrier against data2g/singlecarrier.py: known symbols, the header's read, and the turbo decoder pass
-by pass on the same audio and the same decoder's feedback. To tolerances: the port's samples are floats."""
+by pass on the same audio and the same decoder's feedback; then receiver::Receiver and arq::ModemRx on such bursts. To
+tolerances: the port's samples are floats."""
+
+import dataclasses
 
 import numpy as np
 import pytest
 
-from data2g import codes, constellation, front, hfchannel
+from data2g import codes, constellation, front, hfchannel, modem, receiver
 from data2g import singlecarrier as sc
+from data2g.arq import phy
 from data2g.config import FS, PROFILE
 
 pytestmark = pytest.mark.skipif(PROFILE != "hf", reason="HF only: FM has no universal front")
@@ -30,13 +34,13 @@ def test_known_symbols_and_lengths(native):
 
 
 @pytest.mark.parametrize("name", sc.MODES)
-def test_transmitted_audio(native, name):
+def test_transmitted_audio(native, reference, name):
     """Sample for sample, to 90 dB under the burst: the clipper's passes run in floats."""
     spec = sc.MODES[name]
     assert native.singlecarrier.full_level(name) == pytest.approx(sc.full_level(spec), rel=1e-12)
     for n in (1, 11):
         coded = np.random.default_rng(n).integers(0, 2, (n, spec.coded_bits)).astype(np.uint8)
-        want, got = sc.modulate_coded(coded, spec), native.singlecarrier.modulate_coded(coded, name)
+        want, got = reference(sc, "modulate_coded")(coded, spec), native.singlecarrier.modulate_coded(coded, name)
         assert got.shape == want.shape
         assert np.max(np.abs(got - want)) < 3e-5 * np.sqrt(np.mean(want**2))
     with pytest.raises(ValueError):
@@ -45,10 +49,10 @@ def test_transmitted_audio(native, name):
 
 @pytest.mark.parametrize("name,n_cw,pep,fading", [("sc24-4-r1/12", 1, 2, "mpp"), ("sc24-16-r3/4", 9, 20, "mpp"),
                                                   ("sc28-64-r5/6", 14, 30, "mpg"), ("sc24-8-r2/3", 3, 40, None)])
-def test_read_header(native, name, n_cw, pep, fading):
+def test_read_header(native, reference, name, n_cw, pep, fading):
     _, y, at = _heard(name, n_cw, pep, fading, 11)
     band = sc.MODES[name].air
-    want = sc.read_header(y, at, 0.0, band)
+    want = reference(sc, "read_header")(y, at, 0.0, band)
     got = native.singlecarrier.read_header(y, at, 0.0, band.front)
     assert want is not None and got[:3] == (want[0].name, *want[1:3]) and got[3] == pytest.approx(want[3], rel=1e-3)
     assert native.singlecarrier.read_header(y[: at + 100], at, 0.0, band.front) is None  # (not in yet)
@@ -57,11 +61,11 @@ def test_read_header(native, name, n_cw, pep, fading):
 @pytest.mark.parametrize("name,n_cw,pep,fading", [
     ("sc24-4-r1/12", 2, 3, "mpp"), ("sc24-4-r1/2", 5, 10, "mpp"), ("sc24-8-r2/3", 11, 18, "mpd"), ("sc24-16-r3/4", 9, 24, "mpp"),
     ("sc24-64-r3/4", 40, 30, "mpg"), ("sc28-32-r3/4", 12, 40, None)])
-def test_turbo_passes(native, name, n_cw, pep, fading):
+def test_turbo_passes(native, reference, name, n_cw, pep, fading):
     """The first look and three more passes: the same estimates and LLRs, whatever is decoded."""
     spec = sc.MODES[name]
     coded, y, at = _heard(name, n_cw, pep, fading, 5)
-    ours, port = sc.Turbo(dict(spec=spec, n_cw=n_cw, cfo=2.0)), native.singlecarrier.Turbo(name, n_cw, 2.0)
+    ours, port = reference(sc, "Turbo")(dict(spec=spec, n_cw=n_cw, cfo=2.0)), native.singlecarrier.Turbo(name, n_cw, 2.0)
     ours.first(y, at), port.first(y, at)
     assert port.looked == ours.looked and port.spread == ours.seen[-1].spread
     assert port.cfo == pytest.approx(ours.cfo, abs=1e-3) and port.n0 == pytest.approx(ours.seen[-1].n0, rel=0.02)
@@ -102,11 +106,11 @@ def test_any_pool_size_gives_the_same_bits(native):
 
 
 @pytest.mark.parametrize("a,b", [(0, None), (3 * FS, None), (3 * FS, 7 * FS), (3 * FS, 3 * FS + 2400)])
-def test_dropouts(native, a, b):
+def test_dropouts(native, reference, a, b):
     """A sound card's silence, up to all of a burst: both decoders come through, and lose no more than it covers."""
     coded, y, at = _heard("sc24-16-r3/4", 20, 24, None, 5)
     y[a:b] = 0
-    ours, port = sc.Turbo(dict(spec=sc.MODES["sc24-16-r3/4"], n_cw=20, cfo=2.0)), native.singlecarrier.Turbo("sc24-16-r3/4", 20, 2.0)
+    ours, port = reference(sc, "Turbo")(dict(spec=sc.MODES["sc24-16-r3/4"], n_cw=20, cfo=2.0)), native.singlecarrier.Turbo("sc24-16-r3/4", 20, 2.0)
     for t in ours, port:
         t.first(y, at)
         t.again(y, at, t.soft(), np.zeros(20, bool))
@@ -114,3 +118,56 @@ def test_dropouts(native, a, b):
         if b == 3 * FS + 2400:
             assert np.mean((t.soft() > 0) != (coded == 0)) < 0.05
     assert port.dark_s == pytest.approx(ours.dark_s) and (port.dark_s > 3) == (b is None)
+
+
+def _events(rx, y, feed):
+    return [(kind, ev, at + feed) for at in range(0, len(y), feed) for kind, ev in rx.feed(y[at : at + feed])]
+
+
+@pytest.mark.parametrize("feed", [800, 1777])
+def test_receiver(native, reference, feed):
+    """Bursts of both bands, one that stops halfway, noise: the same events at the same feeds, a let-go one's a feed later
+    (the look that finds it dark runs after the feed's search), and the same LLRs."""
+    parts = [_heard("sc24-16-r3/4", 9, 24, "mpp", 3)[1], _heard("sc28-32-r3/4", 6, 30, "mpg", 4)[1],
+             _heard("sc24-4-r1/2", 12, 15, None, 5)[1][: 3 * FS],
+             np.random.default_rng(0).normal(scale=0.05, size=6 * FS), _heard("sc24-8-r2/3", 5, 25, "mpd", 6)[1]]
+    y = np.concatenate(parts)
+    accept = dataclasses.replace(modem.Accept.of(), single_s=16.0)
+    want = _events(reference(receiver, "Receiver")(accept), y, feed)
+    got = _events(native.receiver.Receiver(accept), y, feed)
+    assert [k for k, _, _ in want] == ["header", "burst"] * 4
+    assert [e["rx"] is None for k, e, _ in want if k == "burst"] == [False, False, True, False]
+    assert len(got) == len(want)
+    for (kind, a, t), (k, b, u) in zip(want, got):
+        lost = kind == "burst" and a["rx"] is None
+        assert k == kind and 0 <= u - t <= (receiver.Receiver.HOP + feed if lost else 0)
+        h, g = (a, b) if kind == "header" else (a["header"], b["header"])
+        assert g["spec"] == h["spec"].name and g["score"] == pytest.approx(h["score"], rel=1e-3)
+        assert all(g[f] == h[f] for f in ("family", "n_cw", "band", "at", "start", "head", "end")) and g["cfo"] == h["cfo"]
+        if kind == "burst" and not lost:
+            np.testing.assert_array_equal(b["rx"]["audio"], a["rx"]["audio"])
+            assert all(b["rx"][f] == a["rx"][f] for f in ("at", "preamble_start", "n_cw"))
+            assert np.corrcoef(b["rx"]["turbo"].soft().ravel(), sc.turbo(a["rx"]).soft().ravel())[0, 1] > 0.99
+
+
+def test_modem_rx(native, reference):
+    """A burst that no pass reads, and a resend that reads with what was kept of the first."""
+    spec, rng = sc.MODES["sc24-16-r3/4"], np.random.default_rng(5)
+    payloads = [rng.bytes(codes.payload_bytes(spec)) for _ in range(12)]
+    masks = [(7, 0, seq) for seq in range(12)]
+    stores, passes, read = ({}, {}), 0, []
+    for rv, seed in ((0, 1), (1, 11)):
+        coded = np.stack([codes.encode(spec, payloads[i], rv, phy.mask_value(masks[i]), i) for i in range(12)])
+        y = np.concatenate([np.zeros(FS // 2), sc.modulate_coded(coded, spec) / sc.full_level(spec), np.zeros(FS // 2)])
+        y = hfchannel.apply_channel(y, snr_db=None, freq_offset_hz=3.0, fading_preset="mpp", seed=seed)
+        y += np.random.default_rng(seed).normal(scale=np.sqrt(0.25 * FS / 2500 / 10 ** 1.1), size=len(y))
+        r = native.receiver.receive_any(y, FS, None, False, True)
+        ours = dict(r, spec=spec)
+        ours["turbo"] = reference(sc, "Turbo")(ours)
+        ours["turbo"].first(y, r["at"])
+        a = reference(phy, "ModemRx")(ours, stores[0])
+        b = native.phy.ModemRx(r, stores[1])
+        got = [[rx.decode(i, m, rv, m) == p for i, (m, p) in enumerate(zip(masks, payloads))] for rx in (a, b)]
+        read.append(np.sum(got, 1))
+        passes += b.dd_refines
+    assert passes and np.array_equal(read, [[0, 0], [12, 12]]), read

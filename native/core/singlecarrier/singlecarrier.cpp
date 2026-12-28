@@ -1489,6 +1489,10 @@ Turbo::Turbo(const Mode& m, int n_cw, double cfo)
     var_.assign(n, 1.0f);
 }
 Turbo::~Turbo() = default;
+Turbo::Turbo(const Turbo& o)  // all but parts_
+    : mode_(o.mode_), n_cw_(o.n_cw_), cfo_(o.cfo_), lay_(o.lay_), ends_(o.ends_), a_(o.a_), v_(o.v_), ext_(o.ext_), x_(o.x_),
+      var_(o.var_), looked_(o.looked_), dark_s_(o.dark_s_), seen_(o.seen_) {}
+Turbo& Turbo::operator=(const Turbo& o) { return *this = Turbo(o); }
 Turbo::Turbo(Turbo&&) noexcept = default;
 Turbo& Turbo::operator=(Turbo&&) noexcept = default;
 
@@ -1769,6 +1773,55 @@ std::optional<Header> read_header(std::span<const double> y, std::int64_t at, do
     for (int i = 0; i < DELAYS; ++i)
         if (const float c = c1.c[static_cast<std::size_t>(i)][best] + (twice(best, b) ? c2.c[static_cast<std::size_t>(i)][best] : 0.0f); c > top) top = c, d = i;
     return Header{m, (best & (MAX_CODEWORDS - 1)) + 1, at + samples(b, static_cast<double>(d - LOOK0) / OS), score};
+}
+
+// --- a burst's lock and its first look ---------------------------------------------------
+
+namespace {
+const Band& band_of(const front::Hit& hit) {
+    const Band* b = hit.kind == front::Kind::ofdm ? band_of_front(hit.index) : nullptr;
+    if (!b) throw std::invalid_argument("not a single-carrier front");
+    return *b;
+}
+}  // namespace
+
+std::int64_t header_end(const front::Hit& hit, int copies) {
+    const int n = 2 * NU + HDR + (copies > 1 ? COPY_AT * FRAME + NU + HDR : 0);
+    return hit.start + front::ofdm_samples() + samples(band_of(hit), n + LOOK1 / OS + 3 * SPAN + 16);
+}
+
+std::optional<Lock> lock(std::span<const double> y, const front::Hit& found, double max_s) {
+    const Band& b = band_of(found);
+    front::Hit hit = found;  // measured again: a stream's scan can end on the front's rising edge (singlecarrier.lock)
+    const std::int64_t reach = front::OFDM_GRID.T;
+    bool first = true;
+    for (const auto& h : front::scan(y, std::max<std::int64_t>(0, found.start - reach), found.start + reach))
+        if (h.kind == found.kind && h.index == found.index && (first || h.lam > hit.lam)) hit = h, first = false;
+    const auto h = read_header(y, hit.start + front::ofdm_samples() + samples(b, SPAN), hit.cfo, b);
+    if (!h || burst_seconds(*h->mode, h->n_cw) > max_s) return std::nullopt;
+    const auto n = static_cast<double>(layout(n_data(*h->mode, h->n_cw)).is_data.size());
+    return Lock{h->mode, h->n_cw, hit.start, h->at + samples(b, n), h->at, hit.cfo, h->score};
+}
+
+std::optional<Received> receive(std::span<const double> y, const front::Hit& hit) {
+    const auto l = lock(y, hit, std::numeric_limits<double>::infinity());
+    if (!l) return std::nullopt;
+    return Stream(*l, {y.begin(), y.end()}).finish(y.size());
+}
+
+Stream::Stream(const Lock& l, std::vector<double> audio)
+    : r_{l.mode, l.n_cw, l.cfo, l.score, l.start, l.at, std::move(audio), Turbo(*l.mode, l.n_cw, l.cfo)} {}
+
+void Stream::feed(std::span<const double> x) {
+    r_.audio.insert(r_.audio.end(), x.begin(), x.end());
+    r_.turbo.first(r_.audio, r_.at, false);
+    dark_s_.store(r_.turbo.dark_s(), std::memory_order_relaxed);
+}
+
+Received Stream::finish(std::size_t n) {
+    r_.audio.resize(std::min(n, r_.audio.size()));
+    r_.turbo.first(r_.audio, r_.at);
+    return std::move(r_);
 }
 
 }  // namespace data2g::singlecarrier

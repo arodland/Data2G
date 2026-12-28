@@ -1,0 +1,51 @@
+"""`pytest --native` substitutions for data2g.singlecarrier. See __init__.py."""
+
+import types
+
+
+class Turbo:
+    """singlecarrier.Turbo over the C++ one, `n`."""
+
+    def __init__(self, r, n=None):
+        import data2g_native
+
+        self.n = n or data2g_native.singlecarrier.Turbo(r["spec"].name, r["n_cw"], r["cfo"])
+
+    def first(self, y, at, over=True):
+        self.n.first(y, at, over)
+
+    def again(self, y, at, post, ok):
+        self.n.again(y, at, post, ok)
+
+    def soft(self):
+        return self.n.soft()
+
+    x = property(lambda s: s.n.x)
+    var = property(lambda s: s.n.var)
+    looked = property(lambda s: s.n.looked)
+    dark_s = property(lambda s: s.n.dark_s)
+    cfo = property(lambda s: s.n.cfo)
+    # what singlecarrier.decode reads of the latest section's receiver (its mse goes in the trace alone)
+    rx = property(lambda s: types.SimpleNamespace(n0=s.n.n0, spread=s.n.spread, cfo=s.n.cfo, mse=types.SimpleNamespace(mean=float)))
+
+
+def substitutions(native):
+    """data2g.singlecarrier's transmitter, header and turbo decoder in C++, for MODES; a spec that isn't one of them
+    stays in Python. The equalizer and channel fit inside (Rx) have no substitution of their own."""
+    import numpy as np
+
+    from data2g import singlecarrier as sc
+
+    n = native.singlecarrier
+    py_modulate = sc.modulate_coded
+
+    def modulate_coded(coded, spec):
+        if sc.MODES.get(spec.name) != spec:
+            return py_modulate(coded, spec)
+        return n.modulate_coded(np.asarray(coded, np.uint8), spec.name)
+
+    def read_header(y, at, cfo, band):
+        got = n.read_header(np.asarray(y, float), int(at), float(cfo), band.front)
+        return None if got is None else (sc.MODES[got[0]], *got[1:])
+
+    return {(sc, "Turbo"): Turbo, (sc, "modulate_coded"): modulate_coded, (sc, "read_header"): read_header}

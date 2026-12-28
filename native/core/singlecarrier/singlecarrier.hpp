@@ -1,9 +1,10 @@
-// data2g/singlecarrier.py: the single-carrier modes (#555, #609): the transmitter, the header's read and the turbo
-// decoder's passes. A prototype that no station uses: only the tests' binding calls it so far. Still Python's alone: a
-// codec for its modes (codes::Spec), and their place in receiver:: and arq::ModemRx.
+// data2g/singlecarrier.py: the single-carrier modes (#555, #609): the transmitter, the lock and the turbo decoder's
+// passes. A prototype that no station uses: receiver:: takes these bursts only where Accept::single_s asks (a test's),
+// and the ARQ's mode table has none of them.
 //
 // Turbo is what modem's demodulator is to an OFDM burst: first() looks at the symbols as they arrive, soft() gives
-// arq::ModemRx the codewords' LLRs, again() makes another pass from what the decoder made of them. Samples are
+// arq::ModemRx the codewords' LLRs, again() makes another pass from what the decoder made of them. Stream runs first()
+// for receiver::Receiver, on whatever thread its StreamFeeds are run. Samples are
 // complex floats at two a symbol; solves and sums are in double. Parity with Python: to a tolerance
 // (tests/test_native_singlecarrier.py), as FFTs and floats round differently.
 //
@@ -11,6 +12,7 @@
 // pool size.
 #pragma once
 
+#include <atomic>
 #include <complex>
 #include <cstdint>
 #include <memory>
@@ -19,6 +21,7 @@
 #include <string_view>
 #include <vector>
 
+#include "front/front.hpp"
 #include "tables/singlecarrier.hpp"
 #include "util/mat.hpp"
 
@@ -67,6 +70,19 @@ struct Header {
 // The header of a burst whose first symbol is near sample `at` of y.
 std::optional<Header> read_header(std::span<const double> y, std::int64_t at, double cfo, const Band& b);
 
+// A burst that is arriving, as receiver::Pending holds it (singlecarrier.lock's dict).
+struct Lock {
+    const Mode* mode;
+    int n_cw;
+    std::int64_t start, end;  // the front's first sample; after the last symbol
+    std::int64_t at;          // the first symbol's
+    double cfo, score;
+};
+// The audio read_header takes for a burst behind `hit` (a band_of_front's): to its first header, or (copies 2) the second.
+std::int64_t header_end(const front::Hit& hit, int copies);
+// The burst behind `hit` in y; nullopt: no header there, or more than max_s of it.
+std::optional<Lock> lock(std::span<const double> y, const front::Hit& hit, double max_s);
+
 class Rx;  // one section of a burst (singlecarrier.Rx)
 // What Rx.after and the next chunk take from a chunk's receiver.
 struct Seen {
@@ -79,6 +95,9 @@ class Turbo {
 public:
     Turbo(const Mode& m, int n_cw, double cfo);
     ~Turbo();
+    // A copy goes on from the same symbols but sets its own sections up again.
+    Turbo(const Turbo&);
+    Turbo& operator=(const Turbo&);
     Turbo(Turbo&&) noexcept;
     Turbo& operator=(Turbo&&) noexcept;
 
@@ -122,6 +141,33 @@ private:
     double dark_s_ = 0.0;
     std::vector<Seen> seen_;                 // the chunks'
     std::vector<Part> parts_;                // again's sections
+};
+
+// A burst received, every symbol looked at once: singlecarrier.receive's dict, or a receiver::Receiver's.
+struct Received {
+    const Mode* mode;
+    int n_cw;
+    double cfo, score;            // the lock's
+    std::int64_t preamble_start;  // the front's first sample in audio
+    std::int64_t at;              // the first symbol's
+    std::vector<double> audio;
+    Turbo turbo;  // after first(); whoever decodes makes the later passes on a copy (arq::ModemRx)
+};
+// The burst behind `hit` in y, which holds all of it; nullopt: none there.
+std::optional<Received> receive(std::span<const double> y, const front::Hit& hit);
+
+// A burst's first look while it arrives (receiver.Receiver._partial). feed() and finish() from one thread at a time;
+// dark_s() from any.
+class Stream {
+public:
+    Stream(const Lock& l, std::vector<double> audio);  // l's positions in audio, which starts before the burst
+    void feed(std::span<const double> x);              // the audio since
+    Received finish(std::size_t n);  // the burst is in audio[:n]
+    double dark_s() const { return dark_s_.load(std::memory_order_relaxed); }  // Turbo::dark_s, as of the latest feed
+
+private:
+    Received r_;
+    std::atomic<double> dark_s_{0.0};
 };
 
 }  // namespace data2g::singlecarrier

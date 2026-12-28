@@ -1,6 +1,7 @@
 """Single-carrier modes (issues #555 and #609, docs/single-carrier-study.md): the burst body, its transmitter and its
-turbo receiver. A prototype: Python only, off unless DATA2G_SINGLE_CARRIER=1. With it on, modem.modulate,
-receiver.receive_any and modem.decode_received know MODES, and receiver.Receiver if its Accept.single_s asks for them;
+turbo receiver. A prototype, off unless DATA2G_SINGLE_CARRIER=1 (native/core/singlecarrier is its port). With it on,
+modem.modulate, receiver.receive_any and modem.decode_received know MODES, and receiver.Receiver if its Accept.single_s
+asks for them;
 the ARQ, its gear shifter and the app don't, so it is not for a station.
 
 Why: at the top an OFDM burst spends a third of its air on prefix and pilots and 6-7 dB of the transmitter's
@@ -1007,6 +1008,11 @@ def lock(y: np.ndarray, hit, max_s: float) -> dict | None:
     from . import front
 
     band = BY_FRONT[hit.index]
+    # A stream's scan can end on the front's rising edge and report that, its CFO Hz off (1% of the places a burst can
+    # start in a search hop). All of the front is in by now: measured again, a tone either side.
+    reach = front.OFDM_GRID.T
+    near = [h for h in front.scan(y, max(0, hit.start - reach), hit.start + reach) if (h.kind, h.index) == (hit.kind, hit.index)]
+    hit = max(near, key=lambda h: h.lam, default=hit)
     got = read_header(y, hit.start + front.ofdm_samples() + band.samples(SPAN), hit.cfo, band)
     if got is None or burst_seconds(*got[:2]) > max_s:
         return None

@@ -25,6 +25,7 @@
 #include "front/front.hpp"
 #include "hand/handcall.hpp"
 #include "modem/modem.hpp"
+#include "singlecarrier/singlecarrier.hpp"
 #include "waveform/sync.hpp"
 
 namespace data2g::receiver {
@@ -34,37 +35,46 @@ inline constexpr double SILENCE_RMS = 1e-4;  // -80 dBFS: digital silence, no se
 // Samples holding a whole preamble and header (every copy) of any of these.
 std::int64_t search_span(std::span<const std::string_view> bands, std::span<const std::string_view> cpm_grids = {});
 
-// What a burst's receive gives: OFDM up to soft bits, or CPM's soft bits.
-using Rx = std::variant<modem::Received, cpm::Received>;
+// What a burst's receive gives: OFDM up to soft bits, CPM's soft bits, or a single-carrier burst's first look.
+using Rx = std::variant<modem::Received, cpm::Received, singlecarrier::Received>;
 
 // receiver.receive_any: one burst starting within `lead` samples of y's start,
 // OFDM first; nullopt if none. cpm_grids nullopt: every grid. Under the universal front
 // (front::enabled()): the fronts found, earliest first; band_search: then a CAP_NOFRONT session's
-// OFDM burst without its front (the band's preamble and header search, then the header copy).
+// OFDM burst without its front (the band's preamble and header search, then the header copy). single: single-carrier
+// bursts too (Python's singlecarrier.ENABLED).
 std::optional<Rx> receive_any(std::span<const double> y, std::int64_t lead = 0,
                               std::optional<std::vector<std::string_view>> cpm_grids = std::nullopt,
-                              bool band_search = false);
+                              bool band_search = false, bool single = false);
 
-// A burst being received: find_burst's / find_copy's lock or a CPM early
-// lock. A CPM lock's header_end stays the buffer index it was found at (as
+// A burst being received: find_burst's / find_copy's lock, a CPM early
+// lock or a single-carrier one. A CPM lock's header_end stays the buffer index it was found at (as
 // Python's dict(p, start=..., end=...) leaves it).
 struct Pending {
-    std::variant<modem::Lock, cpm::Lock> lock;
+    std::variant<modem::Lock, cpm::Lock, singlecarrier::Lock> lock;
 
+    bool is_ofdm() const { return lock.index() == 0; }
     bool is_cpm() const { return lock.index() == 1; }
+    bool is_single() const { return lock.index() == 2; }
     const modem::Lock& ofdm() const { return std::get<0>(lock); }
     const cpm::Lock& cpm() const { return std::get<1>(lock); }
+    const singlecarrier::Lock& single() const { return std::get<2>(lock); }
+    std::string_view mode() const;  // its name
     std::int64_t start() const;
     std::int64_t end() const;
     double score() const;
     double cfo() const;
     int n_cw() const;  // CPM: slots, control included
     bool dup() const { return is_cpm() && cpm().dup; }  // a CPM burst's control twice
-    bool copy() const { return !is_cpm() && ofdm().copy.has_value(); }
-    std::optional<int> connect_hash() const { return is_cpm() ? cpm().connect_hash : ofdm().connect_hash; }
+    bool copy() const { return is_ofdm() && ofdm().copy.has_value(); }
+    std::optional<int> connect_hash() const {
+        return is_cpm() ? cpm().connect_hash : is_ofdm() ? ofdm().connect_hash : std::nullopt;
+    }
     std::optional<int> call() const { return is_cpm() ? cpm().call : std::nullopt; }  // a Hand call: its format
     // a universal front's lock: its transmission's first sample (front.hpp)
-    std::optional<std::int64_t> head() const { return is_cpm() ? cpm().head : ofdm().head; }
+    std::optional<std::int64_t> head() const {
+        return is_cpm() ? cpm().head : is_ofdm() ? ofdm().head : std::optional(single().start);
+    }
     void shift(std::int64_t d);  // every position (but a CPM header_end) by d
 };
 
@@ -112,15 +122,17 @@ struct DecodeRequest {
     std::int64_t head = 0;       // OFDM, no copy: the preamble and header lie in seg[:head]
     std::int64_t audio_lo = 0, audio_hi = 0;  // the event's audio: seg[audio_lo:audio_hi]
     std::shared_ptr<cpm::Stream> stream;      // CPM, streamed: its receive is stream->finish()
+    std::shared_ptr<singlecarrier::Stream> single{};  // a single-carrier burst's, always: finish(seg.size())
 };
 BurstEvent decode(DecodeRequest req, const modem::Accept& accept);
 
-// A pending CPM lock's audio since the last, for its stream (cpm::Stream): the
-// work a decode step does while the burst arrives, in order before the
+// A pending CPM or single-carrier lock's audio since the last, for its stream (cpm::Stream, singlecarrier::Stream):
+// the work a decode step does while the burst arrives, in order before the
 // burst's DecodeRequest. Empty audio: the stream was just made.
 struct StreamFeed {
     std::shared_ptr<cpm::Stream> stream;
     std::vector<double> audio;
+    std::shared_ptr<singlecarrier::Stream> single{};
 };
 void run(StreamFeed& f);
 
@@ -199,6 +211,7 @@ public:
         last_start_ = pending_->start();
         pending_.reset();
         stream_.reset();
+        single_.reset();
         pilots_ok_ = confirmed_ = false;
         dark_ = 0;
         looked_ = false;
@@ -246,6 +259,7 @@ private:
     bool sense_gate() const;
     void gate_core_push();  // the block just summed: its GATE_CORE_HZ power into gate_core_
     void partial(std::vector<Item>& out, const Pending& p);
+    void open_single(std::vector<Item>& out, const Pending& p);  // single_, if not made yet
     void trim(std::int64_t n);
     Stats stats(std::int64_t w0 = 0);
     void searched();
@@ -277,6 +291,7 @@ private:
     bool stream_on_ = false;
     cpm::PassFn stream_pass_;
     std::shared_ptr<cpm::Stream> stream_;  // the pending CPM lock's
+    std::shared_ptr<singlecarrier::Stream> single_;  // the pending single-carrier lock's
     struct Inc {  // partial(): the pending burst's start, the stream index fed at its last look, slots ready then
         std::int64_t start, fed;
         int ready;

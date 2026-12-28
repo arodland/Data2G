@@ -35,12 +35,13 @@ std::string upper(std::string s) {
 }  // namespace
 
 std::string spec_name(const receiver::Pending& p) {
-    return std::string(p.is_cpm() ? p.cpm().spec->name : p.ofdm().spec->name);
+    return std::string(p.mode());
 }
 
 Heard heard_of(receiver::Rx&& rx) {
     Heard h;
     if (auto* o = std::get_if<modem::Received>(&rx)) h.ofdm = std::make_shared<const modem::Received>(std::move(*o));
+    else if (auto* s = std::get_if<singlecarrier::Received>(&rx)) h.single = std::make_shared<const singlecarrier::Received>(std::move(*s));
     else h.cpm = std::make_shared<const cpm::Received>(std::move(std::get<cpm::Received>(rx)));
     return h;
 }
@@ -292,7 +293,7 @@ void Recorder::event(std::string_view kind, const std::vector<std::pair<std::str
 
 // How a lock was made (preamble search, the header copy mid-burst, or CPM's), for the log and the recording:
 // a burst received from the wrong lock reads as noise (2026-11-23, FM: two 256l bursts locked ~5 ms early).
-static const char* lock_kind(const receiver::Pending& h) { return h.is_cpm() ? "cpm" : h.copy() ? "copy" : "preamble"; }
+static const char* lock_kind(const receiver::Pending& h) { return h.is_cpm() ? "cpm" : h.is_single() ? "single" : h.copy() ? "copy" : "preamble"; }
 
 std::string Recorder::rx(double t, std::span<const double> audio, const receiver::Pending& header, bool lost,
                          const std::optional<Measured>& meas, const std::optional<receiver::NoiseSnapshot>& noise,
@@ -858,7 +859,7 @@ Engine::Out Engine::step(std::span<const double> x) {
         b.items = receiver_feed(x);  // our own transmission is not heard
     }
     // a suspect OFDM lock with a CW ID keyed through it: dropped (engine.py _cw_false_lock)
-    if (const auto& p = receiver_.pending(); p && !p->is_cpm() &&
+    if (const auto& p = receiver_.pending(); p && p->is_ofdm() &&
         p->score() < receiver::Receiver::SUSPECT_SCORE && p->start() <= cw_.hits_from()) {
         log_write(LOG, INFO, format("RX %s header (score %.2f) under a CW ID: dropped", spec_name(*p).c_str(), p->score()));
         preview_dropped();
