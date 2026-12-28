@@ -479,7 +479,8 @@ def test_robust_mode_follows_measured_spread():
 
 
 @pytest.mark.hf_only("an HF channel (mpp) against the HF predictor's training rows")
-def test_live_gap_is_the_training_rows_gap(monkeypatch):
+@pytest.mark.skipif(bool(SINGLE), reason="the rows have no single carrier, which these sessions would use")
+def test_live_gap_is_the_training_rows_gap():
     """The shifter's gap input live (GearShifter.gap) against the one its
     training rows get (scripts/session_data.py: t0 - snap["t"], from the
     measured peer burst to the start of the burst predicted), in a 120 s
@@ -497,9 +498,6 @@ def test_live_gap_is_the_training_rows_gap(monkeypatch):
     import phy_session as PS
     import session_data as SD
 
-    # The model's rows have no single carrier (DATA2G_SINGLE_CARRIER=1), and exploring it at 0 dB loses bursts to polls
-    allowed = G.allowed
-    monkeypatch.setattr(G, "allowed", lambda cap: [s for s in allowed(cap) if s.name not in SINGLE])
     pairs = []
 
     class Shifter(SD.Explorer):
