@@ -12,7 +12,7 @@ codeword that decoded over the burst's air, front to lead-out.
     python scripts/single_carrier_study.py table SC.json OFDM.json     # best net rate per SNR; PEP dB at 10% and 1% loss
 
 --estimator needs a checkout with the neural channel estimator (data2g.neural); the script runs there too, w48 only.
-Seeds: S:N is N of them from S. Run SNRs high to low: a mode is dropped on a channel once nothing decodes."""
+--impair adds one fault of a real station or band (one per file). Seeds: S:N is N of them from S. Run SNRs high to low: a mode is dropped on a channel once nothing decodes."""
 
 from data2g import threads
 
@@ -25,6 +25,7 @@ import time
 from multiprocessing import Pool
 
 import numpy as np
+from scipy import signal
 
 from data2g import codes, config, hfchannel, modem
 from data2g.config import FS
@@ -44,6 +45,10 @@ SECONDS = 4.0
 LEAD_S = (0.3, 1.0)  # silence ahead of the burst, uniform
 CFO_HZ, PPM = 50.0, 10.0
 SNR_BW_HZ = 2500
+RAPP_P = 2.2  # a solid-state amplifier's knee (issue #554)
+SSB_HZ, SSB_TAPS = (300, 2700), 201
+TONE_DB, TONE_HZ = -20.0, (600.0, 2400.0)  # `tone`: a steady carrier under full scale's PEP, somewhere in the band
+CLOCK_PPM = 50.0  # `clock`: two sound cards' worst ordinary difference
 CHANNELS = {"awgn": None}
 
 
@@ -69,19 +74,32 @@ def on_air(x: np.ndarray, mode: str) -> np.ndarray:
     return np.clip(y * dsp.limiter_gain(dsp.envelope(y)), -1, 1)
 
 
+def impair_tx(x: np.ndarray, how: str) -> np.ndarray:
+    """What a station does to a full-scale burst: `pa` compresses it (a Rapp amplifier, its saturation at full scale:
+    1.4 dB down there); `filter` is a 2.4 kHz SSB filter, 6 dB down at 300 and 2700 Hz."""
+    if how == "pa":
+        env = dsp.envelope(x)
+        return x / (1 + env ** (2 * RAPP_P)) ** (1 / (2 * RAPP_P))
+    if how == "filter":
+        return signal.oaconvolve(x, signal.firwin(SSB_TAPS, SSB_HZ, fs=FS, pass_zero=False), mode="same")
+    return x
+
+
 def trial(job) -> tuple[int, float]:
     """-> (codewords decoded, seconds of decoding)."""
-    mode, channel, snr, seed, estimator = job
+    mode, channel, snr, seed, estimator, how = job
     spec, n = spec_of(mode), codewords(mode)
     sent = np.random.default_rng(seed)
     payloads = [sent.bytes(codes.payload_bytes(spec)) for _ in range(n)]
     path = np.random.default_rng((seed, 1))  # the same path for every mode
     lead, cfo = int(path.uniform(*LEAD_S) * FS), float(path.uniform(-CFO_HZ, CFO_HZ))
-    x = np.concatenate([np.zeros(lead), on_air(modem.modulate(payloads, mode), mode), np.zeros(FS // 2)])
-    y = hfchannel.apply_channel(x, snr_db=None, freq_offset_hz=cfo, ppm=PPM, seed=seed, fading_window_s=32,
+    x = np.concatenate([np.zeros(lead), impair_tx(on_air(modem.modulate(payloads, mode), mode), how), np.zeros(FS // 2)])
+    y = hfchannel.apply_channel(x, snr_db=None, freq_offset_hz=cfo, ppm=CLOCK_PPM if how == "clock" else PPM, seed=seed, fading_window_s=32,
                                 fading_preset=CHANNELS.get(channel, hfchannel.ITU_PRESETS.get(channel, channel)))
     noise = 0.5 * 10 ** (-snr / 10) * (FS / 2) / SNR_BW_HZ  # a full-scale sine's power is 0.5
     y = y + np.random.default_rng((seed, 2)).normal(scale=np.sqrt(noise), size=len(y))
+    if how == "tone":
+        y = y + 10 ** (TONE_DB / 20) * np.sin(2 * np.pi * path.uniform(*TONE_HZ) * np.arange(len(y)) / FS)
     try:
         r = receive_any(y, lead=int((LEAD_S[1] + 0.1) * FS))
     except modem.SyncError:
@@ -109,7 +127,7 @@ def sweep(a) -> None:
     with Pool(a.jobs) as pool:
         for snr in map(float, a.snr.split(",")):
             cells = [(m, c) for m, c in sorted(live) if f"{m}|{c}|{snr:g}|{s0}" not in out]
-            jobs = [(m, c, snr, s0 + i, a.estimator) for m, c in cells for i in range(n)]
+            jobs = [(m, c, snr, s0 + i, a.estimator, a.impair) for m, c in cells for i in range(n)]
             it = pool.imap(trial, jobs)
             for m, c in cells:
                 got = [next(it) for _ in range(n)]
@@ -146,7 +164,7 @@ def table(a) -> None:
             d[0] += sum(v["got"])
             d[1] += v["n"] * len(v["got"])
     rate = lambda d: d[0] / d[1] * d[2]["n"] * d[2]["bits"] / d[2]["sec"]
-    for c in cells[0]:
+    for c in {**cells[0], **cells[1]}:
         print(f"\n{c}\n  PEP dB | best single carrier           | best w48")
         for snr in sorted({s for arm in cells for m in arm.get(c, {}).values() for s in m}):
             row = []
@@ -171,6 +189,7 @@ if __name__ == "__main__":
     s.add_argument("--snr", default="34,32,30,28,26,24,22,20,18")
     s.add_argument("--seeds", default="700022:40")
     s.add_argument("--estimator", default="", help="w48's neural channel estimator: lite or full")
+    s.add_argument("--impair", default="", choices=["", "pa", "filter", "tone", "clock"], help="impair_tx, TONE_DB, CLOCK_PPM")
     s.add_argument("--jobs", type=int, default=8)
     t = sub.add_parser("table")
     t.add_argument("files", nargs="+")
