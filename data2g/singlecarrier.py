@@ -133,24 +133,26 @@ class Spec:
 
 
 MAX_CODEWORDS = 1 << COUNT_BITS
-# Name, constellation, k, coded bits, headroom, regrowth by band, copies. The header's mode is the place here.
+# Name, constellation, k, coded bits, headroom, regrowth in each band that has the mode, copies. The header's mode is the
+# place here. A 2800 Hz mode is here if it beats all the narrower ones by 1 dB on some channel, averaged over the rates it
+# is used at (docs/single-carrier-study.md).
 _MODES = (
-    ("4-r1/12", "gray-qam4", 480, 2880, -3.0, {"s28": 0.12, "s24": 0.19}, 2),
-    ("4-r1/6", "gray-qam4", 480, 2880, -3.0, {"s28": 0.12, "s24": 0.19}),
-    ("4-r1/4", "gray-qam4", 960, 3840, -3.0, {"s28": 0.12, "s24": 0.19}),
-    ("4-r1/3", "gray-qam4", 1280, 3840, -3.0, {"s28": 0.12, "s24": 0.19}),
-    ("4-r1/2", "gray-qam4", 1920, 3840, -3.0, {"s28": 0.12, "s24": 0.19}),
-    ("4-r2/3", "gray-qam4", 2560, 3840, -2.5, {"s28": 0.12, "s24": 0.19}),
-    ("8-r1/2", "c8-psk", 1920, 3840, -1.5, {"s28": 0.11, "s24": 0.18}),
+    ("4-r1/12", "gray-qam4", 480, 2880, -3.0, {"s24": 0.19}, 2),
+    ("4-r1/6", "gray-qam4", 480, 2880, -3.0, {"s24": 0.19}),
+    ("4-r1/4", "gray-qam4", 960, 3840, -3.0, {"s24": 0.19}),
+    ("4-r1/3", "gray-qam4", 1280, 3840, -3.0, {"s24": 0.19}),
+    ("4-r1/2", "gray-qam4", 1920, 3840, -3.0, {"s24": 0.19}),
+    ("8-r1/2", "c8-psk", 1920, 3840, -1.5, {"s24": 0.18}),
     ("8-r2/3", "c8-psk", 2560, 3840, 0.0, {"s28": 0.1, "s24": 0.18}),
     ("16-r2/3", "c16-sc-r23", 2560, 3840, 1.0, {"s28": 0.08, "s24": 0.15}),
-    ("16-r3/4", "c16-sc-r34", 2880, 3840, 1.5, {"s28": 0.08, "s24": 0.14}),
+    ("16-r3/4", "c16-sc-r34", 2880, 3840, 1.5, {"s24": 0.14}),
     ("32-r3/4", "c32-sc-r34", 2880, 3840, 2.6, {"s28": 0.06, "s24": 0.12}),
-    ("64-r3/4", "c64-sc-r34", 2880, 3840, 3.3, {"s28": 0.05, "s24": 0.11}),
+    ("64-r3/4", "c64-sc-r34", 2880, 3840, 3.3, {"s24": 0.11}),
     ("64-r5/6", "c64-sc-r34", 3200, 3840, 3.3, {"s28": 0.05, "s24": 0.1}),
 )
 MODES = {s.name: s for band, prefix in (("s28", "sc-"), ("s24", "sc24-"))
          for i, (name, points, k, n, headroom, regrowth, *copies) in enumerate(_MODES)
+         if band in regrowth
          for s in [Spec(i, prefix + name, points, k, headroom, regrowth[band], n, band=band, copies=(copies or [1])[0])]}
 
 

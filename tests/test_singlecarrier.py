@@ -42,9 +42,9 @@ def test_every_mode_reads_back_through_front_and_header(switched_on, name):
 def test_the_equalizer_wins_back_equal_fading_paths(switched_on):
     """Two equal paths 2 ms apart, 1 Hz of Doppler (MPP): notches 500 Hz apart, moving. The first pass alone leaves
     codewords undecoded; the iterations read them."""
-    spec = sc.MODES["sc-64-r3/4"]
+    spec = sc.MODES["sc-64-r5/6"]
     payloads, x = _burst(spec.name, 8, seed=1)
-    r = receive_any(_heard(x, spec, 25, "mpp", seed=3), lead=FS)
+    r = receive_any(_heard(x, spec, 28, "mpp", seed=3), lead=FS)
     trace = []
     assert sc.decode(r, trace=trace) == [(p, True) for p in payloads]
     assert len(trace) > 1 and not trace[0]["ok"].all()
@@ -67,9 +67,9 @@ def test_off_by_default_a_station_hears_an_unknown_front(monkeypatch):
     assert not sc.ENABLED
     assert min(sc.BY_FRONT) >= len(front.FAMILY_NAMES)  # reserved: no other burst opens with it
     with pytest.raises(KeyError):
-        modem.modulate([b""], "sc-64-r3/4")
+        modem.modulate([b""], "sc-64-r5/6")
     monkeypatch.setattr(sc, "ENABLED", True)
-    x = _heard(_burst("sc-16-r3/4", 2)[1], sc.MODES["sc-16-r3/4"], 30)
+    x = _heard(_burst("sc-16-r2/3", 2)[1], sc.MODES["sc-16-r2/3"], 30)
     monkeypatch.setattr(sc, "ENABLED", False)
     assert receive_any(x, lead=FS) is None
 
@@ -86,7 +86,7 @@ def test_header_round_trip():
 
 
 def test_header_copy_carries_a_burst_whose_first_faded(switched_on):
-    spec = sc.MODES["sc-16-r3/4"]
+    spec = sc.MODES["sc-16-r2/3"]
     payloads, x = _burst(spec.name, 8)
     y = _heard(x, spec, 25)
     start = FS // 2 + front.ofdm_samples()
