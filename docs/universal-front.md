@@ -113,6 +113,11 @@ Per template, on one decimated tone-energy spectrogram per grid:
    noise-limited: 90% within 3 Hz at -7 dB. That cost n10 and n4 1-2 dB
    when the OFDM receiver used it directly, hence the preamble refine in
    section 4.
+4. A stream scans in steps. A front that starts past a step's end is left
+   to the next one, its edge before the end with it. The steps end on
+   multiples of 80 samples (`SCAN_STEP`), so that both sides agree on
+   which holds it. Before, 0.4% of start positions gave a first lock
+   about 50 samples early and up to 6 Hz off, which mostly failed.
 
 `N` is one more template on the floor grid's spectrogram. Its gates are
 loose (share 0.068, second stage 4 scaled by its length), as `C`'s are
