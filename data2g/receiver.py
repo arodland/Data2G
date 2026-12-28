@@ -1081,7 +1081,7 @@ class Receiver:
         from . import front
 
         end = self.off + len(self.buf)
-        lo, hi = max(self.narrow_lo, self.off), end - front.NARROW_TAIL
+        lo, hi = max(self.narrow_lo, self.off), (end - front.NARROW_TAIL) // front.SCAN_STEP * front.SCAN_STEP
         if hi > lo:
             for h in front.scan(self.buf, lo - self.off, hi - self.off, narrow=True):
                 self.narrow_wait.append(front.shifted(h, self.off))
@@ -1126,7 +1126,7 @@ class Receiver:
         from . import cpm, front
 
         end = self.off + len(self.buf)
-        lo, hi = max(self.front_lo, self.off), end - front.FRONT_TAIL
+        lo, hi = max(self.front_lo, self.off), (end - front.FRONT_TAIL) // front.SCAN_STEP * front.SCAN_STEP
         if hi > lo:
             for h in front.scan(self.buf, lo - self.off, hi - self.off):
                 self.front_wait.append(front.shifted(h, self.off))

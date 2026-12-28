@@ -437,8 +437,9 @@ def refine(g: cpm.Grid, pat, x: np.ndarray, s0: int, cfo: float) -> tuple[int, f
 
 def scan(x: np.ndarray, lo: int = 0, hi: int | None = None, narrow: bool = False) -> list[Hit]:
     """Every front whose start is in [lo, hi) (default: all of x) over both stages; per template the best within
-    each front's length. An OFDM front is refined, a floor one at the coarse placement (T / 8 and R / 8 off at
-    most). `x` must hold each front whole. narrow: the 200 Hz head's front instead of the others: it is longer, so
+    each front's length. One just past either end is left to the scan that holds it, and so are its edges inside:
+    a stream's steps (SCAN_STEP) then report a front once, at its peak. An OFDM front is refined, a floor one at the
+    coarse placement (T / 8 and R / 8 off at most). `x` must hold each front whole. narrow: the 200 Hz head's front instead of the others: it is longer, so
     a stream scans it further behind its newest sample (NARROW_TAIL)."""
     hi = len(x) if hi is None else hi
     out = []
@@ -463,16 +464,17 @@ def scan(x: np.ndarray, lo: int = 0, hi: int | None = None, narrow: bool = False
                     S = E4[:, q][np.arange(n)[:, None] + np.arange(J)][np.arange(n)[:, None], :, cols].sum(axis=0) / n
                     best = S.max(axis=0)
                     for j in np.flatnonzero(best > THRESHOLD[kind]):
-                        s0 = a + off + j * T
-                        if lo <= s0 < hi:
-                            dk = int(np.argmax(S[:, j]))
-                            cands.append((float(best[j]), s0, (dk - extra + q / 4) * g.rate))
+                        dk = int(np.argmax(S[:, j]))  # (starts from lo - T to hi + T)
+                        cands.append((float(best[j]), a + off + j * T, (dk - extra + q / 4) * g.rate))
             cands.sort(reverse=True)
             taken = []
             for score, s0, f in cands:  # the best per front length, then the second stage
-                if any(abs(s0 - t) < n * T for t in taken):
+                if any(abs(s0 - t) < reach for t, reach in taken):
                     continue
-                taken.append(s0)
+                inside = lo <= s0 < hi
+                taken.append((s0, n * T if inside else T))
+                if not inside:
+                    continue
                 v = lam(g, pat, x, s0, f)
                 if kind != "ofdm":  # its head's read decides and refines (floor_lock): noise makes many of these
                     if v > (NARROW_LAMBDA_THR if kind == "narrow" else FLOOR_LAMBDA_THR) * n / 16:
@@ -638,6 +640,11 @@ def prime_any(x: np.ndarray, lo: int, hi: int, cfo: float, grids) -> dict | None
 
 FRONT_TAIL = (len(FLOOR) + 1) * FLOOR_GRID.T  # a stream scans starts this far behind its newest sample
 NARROW_TAIL = (len(NARROW) + 1) * FLOOR_GRID.T  # ... and the 200 Hz head's (FRONT_TAIL this long: OFDM 0.32 s later)
+
+
+# A stream's scans end on multiples of this, samples: both grids' coarse placements (T / 4) are then the same in the two
+# scans either side of an end, so that they agree on which of them holds a front.
+SCAN_STEP = FLOOR_GRID.T // 4
 
 
 def shifted(hit: Hit, by: int) -> Hit:

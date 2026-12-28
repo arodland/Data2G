@@ -496,3 +496,34 @@ def test_a_nofront_link_times_its_ofdm_bursts_without_the_front():
     assert with_f[0] - g.airtime("qpsk-r1/3", 10) == pytest.approx(front.ofdm_samples() / FS)
     assert g.airtime("fsk16r25-r1/2", 3) == with_f[1]
     assert slots_for(MODES["qpsk-r1/3"], SIZE_S[3], front=False) == slots_for(MODES["qpsk-r1/3"], SIZE_S[3]) + 1
+
+
+@pytest.mark.parametrize("kind, past", [("ofdm", (-160, 200, 8)), ("floor", (-320, 400, 40)), ("narrow", (-320, 400, 40))])
+def test_two_scans_report_a_front_between_them_once(kind, past):
+    """A stream scans in steps. The one that ended on a front's rising edge reported it there too, up to 52 samples early
+    and 6 Hz off, and the burst's lock was tried on that first."""
+    g = front.OFDM_GRID if kind == "ofdm" else front.FLOOR_GRID
+    pat = {"ofdm": front.FAMILY[1], "floor": front.FLOOR, "narrow": front.NARROW}[kind]
+    head = front.FloorHeader(9, 11, True, reserved=1)
+    x = front.narrow_head_audio(head, 1.0) if kind == "narrow" else front.tones_audio(g, pat, 1.0)
+    end, narrow = 4000, kind == "narrow"
+    for d in range(*past):
+        y = np.concatenate([np.zeros(end + d), x / np.max(np.abs(x)), np.zeros(FS)])
+        y += np.random.default_rng(1000 + d).normal(scale=0.05, size=len(y))
+        hits = [h for lo, hi in ((0, end), (end, end + 2000)) for h in front.scan(y, lo, hi, narrow=narrow)]
+        hits = [h for h in hits if h.kind == kind and h.index == (kind == "ofdm")]
+        assert len(hits) == 1, (d, hits)
+        off = front.NARROW_OFFSET_HZ if narrow else 0.0
+        assert abs(hits[0].start - end - d) <= g.T // 8 and abs(hits[0].cfo - off) <= g.rate / 8
+
+
+def test_a_streams_step_that_ends_on_the_front_loses_nothing():
+    """One header and one burst, wherever the burst starts in the receiver's steps: at 584 and 592 a first lock used to fail."""
+    x = modem.modulate([bytes(codes.payload_bytes(SUBMODES["w48-16qam-r1/2"]))] * 2, "w48-16qam-r1/2")
+    x = x / np.max(np.abs(x))
+    for off in (568, 584, 592, 600, 1100):
+        y = np.concatenate([np.zeros(FS + off), x, np.zeros(FS // 2)])
+        y += np.random.default_rng(off).normal(scale=0.02, size=len(y))
+        rx = receiver.Receiver(modem.Accept.of())
+        events = [e for at in range(0, len(y), 1000) for e in rx.feed(y[at : at + 1000])]
+        assert [k for k, _ in events] == ["header", "burst"] and events[1][1]["rx"] is not None, off

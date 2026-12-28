@@ -877,7 +877,8 @@ int64_t Receiver::decided_mid(const cpm::Grid& g) const {
 
 void Receiver::find_narrow() {
     const int64_t end = off_ + len(), T = front::floor_grid().T;
-    const int64_t lo = std::max(narrow_lo_, off_), hi = end - front::narrow_tail();
+    const int64_t lo = std::max(narrow_lo_, off_);
+    const int64_t hi = (end - front::narrow_tail()) / front::scan_step() * front::scan_step();
     if (hi > lo) {
         std::array<const cpm::CoarseTrack*, 2> tracks{};
         if (front_coarse_ && std::max(off_, lo - T) % (T / 4) == 0) {  // the floor fronts' rows
@@ -914,7 +915,8 @@ void Receiver::hear_unknown(const front::NarrowHead& r, bool narrow) {
 
 std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
     const int64_t end = off_ + len();
-    const int64_t lo = std::max(front_lo_, off_), hi = end - front::front_tail();
+    const int64_t lo = std::max(front_lo_, off_);
+    const int64_t hi = (end - front::front_tail()) / front::scan_step() * front::scan_step();
     if (hi > lo) {
         const std::array<const cpm::CoarseTrack*, 2>* ftracks = nullptr;
         std::array<const cpm::CoarseTrack*, 2> fptrs{};
