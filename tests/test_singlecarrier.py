@@ -100,6 +100,14 @@ def test_no_header_in_noise(switched_on):
     assert all(sc.read_header(y, FS + 997 * i, 0.0, b) is None for b in sc.BANDS.values() for i in range(8))
 
 
+def test_copies_combine_and_share_no_symbol():
+    bits = np.arange(12).reshape(2, 6)
+    sent = sc.repeat(bits, 2)
+    assert (sc.gather(sent, 2) == 2 * bits).all()
+    first, second = ({frozenset(p) for p in half.reshape(-1, 2).tolist()} for half in np.split(sent[0], 2))
+    assert not first & second
+
+
 def test_trust_discounts_a_decoder_that_is_surer_than_it_is_right():
     from data2g import constellation
 

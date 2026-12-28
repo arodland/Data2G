@@ -116,10 +116,16 @@ class Spec:
     family: str = "single"
     band: str = "s28"  # BANDS; config.BANDS has none of them
     frames_per_cw: int = 0  # not in OFDM frames
+    copies: int = 1  # of each codeword's bits in the burst
 
     @property
     def bits_per_cu(self) -> int:
         return constellation.bits_per_symbol(constellation.load(self.constellation))
+
+    @property
+    def sent_bits(self) -> int:
+        """A codeword's bits on air."""
+        return self.copies * self.coded_bits
 
     @property
     def air(self) -> Band:
@@ -127,15 +133,16 @@ class Spec:
 
 
 MAX_CODEWORDS = 1 << COUNT_BITS
-# Name, constellation, k, coded bits, headroom, regrowth by band. The header's mode is the place here.
+# Name, constellation, k, coded bits, headroom, regrowth by band, copies. The header's mode is the place here.
 _MODES = (
+    ("4-r1/12", "gray-qam4", 480, 2880, -3.0, {"s28": 0.12, "s24": 0.19}, 2),
     ("4-r1/6", "gray-qam4", 480, 2880, -3.0, {"s28": 0.12, "s24": 0.19}),
     ("4-r1/4", "gray-qam4", 960, 3840, -3.0, {"s28": 0.12, "s24": 0.19}),
     ("4-r1/3", "gray-qam4", 1280, 3840, -3.0, {"s28": 0.12, "s24": 0.19}),
     ("4-r1/2", "gray-qam4", 1920, 3840, -3.0, {"s28": 0.12, "s24": 0.19}),
     ("4-r2/3", "gray-qam4", 2560, 3840, -2.5, {"s28": 0.12, "s24": 0.19}),
-    ("8-r1/2", "c8-sc-r23", 1920, 3840, -1.5, {"s28": 0.11, "s24": 0.18}),
-    ("8-r2/3", "c8-sc-r23", 2560, 3840, 0.0, {"s28": 0.1, "s24": 0.18}),
+    ("8-r1/2", "c8-psk", 1920, 3840, -1.5, {"s28": 0.11, "s24": 0.18}),
+    ("8-r2/3", "c8-psk", 2560, 3840, 0.0, {"s28": 0.1, "s24": 0.18}),
     ("16-r2/3", "c16-sc-r23", 2560, 3840, 1.0, {"s28": 0.08, "s24": 0.15}),
     ("16-r3/4", "c16-sc-r34", 2880, 3840, 1.5, {"s28": 0.08, "s24": 0.14}),
     ("32-r3/4", "c32-sc-r34", 2880, 3840, 2.6, {"s28": 0.06, "s24": 0.12}),
@@ -143,8 +150,8 @@ _MODES = (
     ("64-r5/6", "c64-sc-r34", 3200, 3840, 3.3, {"s28": 0.05, "s24": 0.1}),
 )
 MODES = {s.name: s for band, prefix in (("s28", "sc-"), ("s24", "sc24-"))
-         for i, (name, points, k, n, headroom, regrowth) in enumerate(_MODES)
-         for s in [Spec(i, prefix + name, points, k, headroom, regrowth[band], n, band=band)]}
+         for i, (name, points, k, n, headroom, regrowth, *copies) in enumerate(_MODES)
+         for s in [Spec(i, prefix + name, points, k, headroom, regrowth[band], n, band=band, copies=(copies or [1])[0])]}
 
 
 @lru_cache(maxsize=None)
@@ -225,12 +232,23 @@ def known_symbols(spec, n_cw: int) -> np.ndarray:
 
 
 def n_data(spec, n_cw: int) -> int:
-    return n_cw * spec.coded_bits // spec.bits_per_cu
+    return n_cw * spec.sent_bits // spec.bits_per_cu
 
 
 def body_samples(spec, n_cw: int) -> int:
     """At FS, the pulse's tails included (they reach SPAN symbols past either end)."""
     return -(-(len(layout(n_data(spec, n_cw))[0]) + 2 * SPAN) * spec.air.up // spec.air.down)
+
+
+def repeat(coded: np.ndarray, copies: int) -> np.ndarray:
+    """(n_cw, bits) -> (n_cw, copies * bits). codes.spread lays a codeword's bits over the whole burst in order, so
+    the copies are a 1 / copies of it apart; each is a bit on from the last, to share its symbols otherwise."""
+    return np.concatenate([np.roll(coded, i, 1) for i in range(copies)], 1)
+
+
+def gather(sent: np.ndarray, copies: int) -> np.ndarray:
+    """repeat's bits' LLRs -> each bit's, its copies' summed."""
+    return sum(np.roll(c, -i, 1) for i, c in enumerate(np.split(sent, copies, 1)))
 
 
 # --- transmit -------------------------------------------------------------------------
@@ -260,7 +278,7 @@ def shape(a: np.ndarray, headroom: float, band: Band, passes: int | None = None)
 
 def symbols(bits: np.ndarray, spec) -> np.ndarray:
     """Coded bits in burst order -> the burst's symbols, words included."""
-    n_cw = len(bits) // spec.coded_bits
+    n_cw = len(bits) // spec.sent_bits
     a = known_symbols(spec, n_cw)
     a[layout(n_data(spec, n_cw))[0]] = constellation.modulate(bits, constellation.load(spec.constellation))
     return a
@@ -270,7 +288,7 @@ def body(bits: np.ndarray, spec) -> np.ndarray:
     """Coded bits in burst order -> real audio, unit power before the clipper."""
     x = shape(symbols(bits, spec), spec.headroom, spec.air)[0]
     y = np.sqrt(2) * np.real(x * np.exp(2j * np.pi * ((spec.air.fc * np.arange(len(x)) / FS) % 1)))
-    return np.pad(y, (0, body_samples(spec, len(bits) // spec.coded_bits) - len(y)))
+    return np.pad(y, (0, body_samples(spec, len(bits) // spec.sent_bits) - len(y)))
 
 
 def modulate(payloads: list[bytes], spec: Spec) -> np.ndarray:
@@ -282,7 +300,7 @@ def modulate(payloads: list[bytes], spec: Spec) -> np.ndarray:
         raise ValueError(f"1..{MAX_CODEWORDS} codewords per burst, got {len(payloads)}")
     coded = np.stack([codes.encode(spec, p, index=i) for i, p in enumerate(payloads)])
     tones = front.tones_ahead(front.OFDM_GRID, front.FAMILY[spec.air.front], full_level(spec))
-    return np.concatenate([tones, body(codes.spread(coded, spec.bits_per_cu), spec), np.zeros(config.LEADOUT_SAMPLES)])
+    return np.concatenate([tones, body(codes.spread(repeat(coded, spec.copies), spec.bits_per_cu), spec), np.zeros(config.LEADOUT_SAMPLES)])
 
 
 def full_level(spec: Spec) -> float:
@@ -664,19 +682,20 @@ def turbo(rx: Rx, passes: int = TURBO, trace: list | None = None) -> tuple[np.nd
         x, var = rx.equalize(a, v)
         ext = demap(x, var, L, pts)[0]
         soft = codes.despread(ext.reshape(-1), rx.n_cw, m)
-        post = np.empty_like(soft)
+        bits = gather(soft, spec.copies)
+        post = np.empty_like(bits)
         for i in range(rx.n_cw):
             if not ok[i]:
-                info[i], ok[i], post[i] = codes.decode_posterior(spec, soft[i])
+                info[i], ok[i], post[i] = codes.decode_posterior(spec, bits[i])
                 if ok[i]:
                     sure[i] = LLR_SURE * (1 - 2.0 * codes.encode_info(spec, info[i : i + 1])[0])
         if trace is not None:
             trace.append(dict(x=x, var=var, ok=ok.copy(), n0=rx.n0, mse=float(rx.mse.mean()), spread=rx.spread))
         if ok.all() or it == passes - 1:
             break
-        L = np.clip(codes.spread(post - soft, m).reshape(-1, m), -LLR_CLIP, LLR_CLIP)
+        L = np.clip(codes.spread(repeat(post, spec.copies) - soft, m).reshape(-1, m), -LLR_CLIP, LLR_CLIP)
         L *= trust(x, var, L, pts, rx.n_cw)[np.arange(len(L)) % rx.n_cw, None]
-        known = codes.spread(np.where(ok[:, None], sure, 0), m).reshape(-1, m)
+        known = codes.spread(repeat(np.where(ok[:, None], sure, 0), spec.copies), m).reshape(-1, m)
         L = np.where(known != 0, known, L)
         # the channel from all that is known of each symbol, the next look from what the decoder adds to it
         a[on], v[on] = moments(np.where(known != 0, known, np.clip(ext + L, -LLR_CLIP, LLR_CLIP)), pts)

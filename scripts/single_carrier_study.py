@@ -176,7 +176,7 @@ def levels(_) -> None:
     """Spec.regrowth: the 10th percentile over 30 bursts of 6 codewords."""
     rng = np.random.default_rng(7)
     for m, spec in singlecarrier.MODES.items():
-        bits = [codes.spread(rng.integers(0, 2, (6, spec.coded_bits)), spec.bits_per_cu) for _ in range(30)]
+        bits = [codes.spread(rng.integers(0, 2, (6, spec.sent_bits)), spec.bits_per_cu) for _ in range(30)]
         top = [np.max(dsp.envelope(singlecarrier.body(b, spec))) for b in bits]
         print(f"{m:12s} {20 * np.log10(np.quantile(top, 0.1) / dsp.clip_level(spec.headroom)):.2f} dB")
 
