@@ -20,7 +20,7 @@ Rerun to change the file; `data2g/codes_data/README.md` has the readers.
 | `clip_study.py`, `pick_headroom.py` | each submode's clip headroom |
 | `ace_study.py`, `pick_ace.py` | which submodes use ACE (`pick_ace.py --json` updates the clip constants) |
 | `train_constellation.py`, `retest_constellations.py` | `data2g/constellations/*.npy`, and whether a retrained set is kept |
-| `single_carrier_constellation.py` | `data2g/constellations/c*-sc28-*.npy`, the single-carrier modes' points and headroom |
+| `single_carrier_constellation.py` | `data2g/constellations/c*-sc-*.npy` and `c8-psk.npy`, the single-carrier modes' points and headroom |
 | `single_carrier_word.py` | their known word (`singlecarrier.WORD_PHASES`) |
 | `single_carrier_air.py` | nothing: a WAV of the single-carrier modes and w48's to transmit, and its decoder |
 | `build_zdict.py` | `data2g/arq/zdict.bin` (the ARQ's deflate dictionary) |

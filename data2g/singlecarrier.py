@@ -13,8 +13,9 @@ root-raised-cosine pulse:
     word | header | word | ND data | word | ND data | ... | word        (the last data block is short)
 
 `word` is NU known constant-modulus symbols. Data are the burst's codewords, their symbols dealt round-robin
-(deal), so each sees the whole burst, twice over in a mode that sends it in two copies (repeat). The header (HDR symbols: mode, codewords, version) is one of 2^HDR_BITS
-known sequences, sent again after COPY_AT blocks. The envelope is then clipped and filtered PASSES times.
+(deal), so each sees the whole burst, twice over in a mode that sends it in two copies (repeat). The header (HDR
+symbols: mode, codewords, version) is one of 2^HDR_BITS known sequences, sent again after COPY_AT blocks. The envelope
+is then clipped and filtered PASSES times.
 
 Receiver (Rx): audio to complex baseband at two samples a symbol, then in turn
   - the channel (estimate): taps half a symbol apart, each a Gaussian process in time with the burst's Doppler
@@ -791,7 +792,6 @@ def moments(L, pts):
 
 
 TURBO = 10  # passes at most
-EP = True  # a second look per pass
 EP_MIN = 0.25  # least precision (unit-power symbols) a symbol's own Gaussian must have to be used
 LLR_CLIP, LLR_SURE = 30.0, 30.0  # limits on fed-back LLRs, a decoded codeword's
 TRUST_EVERY = 4  # judged on one symbol in this many
@@ -837,16 +837,15 @@ def turbo(rx: Rx, passes: int = TURBO, trace: list | None = None, held: Belief |
         live = np.bincount(block, (todo & ~ok)[cw]) > 0  # blocks with a codeword still to read
         look = live[block]
         x, var = rx.equalize(a, v, live)
-        if EP:
-            _, mu, pv = demap(x, var, L, pts)
-            # Expectation propagation, one step: the constellation's own word on each symbol, as a Gaussian prior for a
-            # second look. Three steps did worse.
-            q = 1 / np.maximum(pv, 1e-6) - 1 / var
-            good = look & (q > EP_MIN)
-            nv = np.where(good, 1 / np.where(good, q, 1), v[on])
-            a[on] = np.where(good, nv * (mu / np.maximum(pv, 1e-6) - x / var), a[on])
-            v[on] = np.maximum(nv, V_MIN)
-            x, var = rx.equalize(a, v, live)
+        _, mu, pv = demap(x, var, L, pts)
+        # Expectation propagation, one step: the constellation's own word on each symbol, as a Gaussian prior for a
+        # second look. Three steps did worse.
+        q = 1 / np.maximum(pv, 1e-6) - 1 / var
+        good = look & (q > EP_MIN)
+        nv = np.where(good, 1 / np.where(good, q, 1), v[on])
+        a[on] = np.where(good, nv * (mu / np.maximum(pv, 1e-6) - x / var), a[on])
+        v[on] = np.maximum(nv, V_MIN)
+        x, var = rx.equalize(a, v, live)
         ext[rx.data] = np.where(look[:, None], demap(x, var, L, pts)[0], 0)
         soft = despread(ext, spec, rx.n_cw)
         bits = gather(soft, spec.copies)
