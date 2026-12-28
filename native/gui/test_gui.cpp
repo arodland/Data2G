@@ -263,7 +263,9 @@ void test_settings_mnemonics() {
     // Radio tab: Station and Computer were one tab, too tall with its help text.
     check::equal(tabs->count(), 3, "three tabs");
     const auto page_height = [tabs](int i) { return qobject_cast<QScrollArea*>(tabs->widget(i))->widget()->sizeHint().height(); };
-    check::is_true(page_height(0) <= page_height(1) && page_height(2) <= page_height(1), "Station and Computer no taller than Radio");
+    check::is_true(page_height(0) <= page_height(1) && page_height(2) <= page_height(1),
+                   "Station and Computer no taller than Radio (" + std::to_string(page_height(0)) + ", " + std::to_string(page_height(2)) +
+                       " and " + std::to_string(page_height(1)) + " pixels)");
     check::is_true(tabs->widget(2)->findChild<QComboBox*>(QStringLiteral("announce")) &&
                        tabs->widget(2)->findChild<QLineEdit*>(QStringLiteral("web_password")) &&
                        tabs->widget(0)->findChild<QCheckBox*>(QStringLiteral("busy_sense")),
