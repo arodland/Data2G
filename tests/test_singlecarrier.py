@@ -1,5 +1,7 @@
 """data2g.singlecarrier: the prototype single-carrier modes (issue #555), end to end behind their switch."""
 
+import os
+
 import numpy as np
 import pytest
 
@@ -64,7 +66,8 @@ def test_occupied_bandwidth_and_peak(switched_on):
 
 
 def test_off_by_default_a_station_hears_an_unknown_front(monkeypatch):
-    assert not sc.ENABLED
+    assert sc.ENABLED == (os.environ.get("DATA2G_SINGLE_CARRIER") == "1")
+    monkeypatch.setattr(sc, "ENABLED", False)
     assert min(sc.BY_FRONT) >= len(front.FAMILY_NAMES)  # reserved: no other burst opens with it
     with pytest.raises(KeyError):
         modem.modulate([b""], "sc-64-r5/6")
