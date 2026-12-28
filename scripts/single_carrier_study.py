@@ -147,11 +147,20 @@ def trial(job) -> tuple[int, float]:
     return good, time.process_time() - t
 
 
+def setup(seconds: float, window: float) -> None:
+    """--seconds and --window, in every worker."""
+    global SECONDS
+    SECONDS = seconds
+    if singlecarrier:
+        singlecarrier.WINDOW_S = window
+
+
 def sweep(a) -> None:
+    setup(a.seconds, a.window)
     out = json.load(open(a.out)) if os.path.exists(a.out) else {}
     s0, n = map(int, a.seeds.split(":"))
     live = {(m, c) for m in a.modes.split(",") for c in a.channels.split(",")}
-    with Pool(a.jobs) as pool:
+    with Pool(a.jobs, setup, (a.seconds, a.window)) as pool:
         for snr in map(float, a.snr.split(",")):
             cells = [(m, c) for m, c in sorted(live) if f"{m}|{c}|{snr:g}|{s0}" not in out]
             jobs = [(m, c, snr, s0 + i, a.estimator, a.impair) for m, c in cells for i in range(n)]
@@ -176,7 +185,7 @@ def levels(_) -> None:
     """Spec.regrowth: the 10th percentile over 30 bursts of 6 codewords."""
     rng = np.random.default_rng(7)
     for m, spec in singlecarrier.MODES.items():
-        bits = [codes.spread(rng.integers(0, 2, (6, spec.sent_bits)), spec.bits_per_cu) for _ in range(30)]
+        bits = [singlecarrier.spread(rng.integers(0, 2, (6, spec.sent_bits)), spec) for _ in range(30)]
         top = [np.max(dsp.envelope(singlecarrier.body(b, spec))) for b in bits]
         print(f"{m:12s} {20 * np.log10(np.quantile(top, 0.1) / dsp.clip_level(spec.headroom)):.2f} dB")
 
@@ -230,6 +239,8 @@ if __name__ == "__main__":
     s.add_argument("--seeds", default="700022:40")
     s.add_argument("--estimator", default="", help="w48's neural channel estimator: lite or full")
     s.add_argument("--impair", default="", choices=["", "pa", "filter", "tone", "clock"], help="impair_tx, TONE_DB, CLOCK_PPM")
+    s.add_argument("--seconds", type=float, default=SECONDS, help="longest burst (not FSK's)")
+    s.add_argument("--window", type=float, default=0.0, help="singlecarrier.WINDOW_S, s (one per file)")
     s.add_argument("--jobs", type=int, default=8)
     t = sub.add_parser("table")
     t.add_argument("files", nargs="+")

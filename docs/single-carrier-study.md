@@ -166,12 +166,43 @@ not the neural estimator, which this branch lacks. The fastest that read, net bp
 
 ## What the receiver needs
 
-Processor seconds to decode a 4 s burst, one thread of a desktop CPU, mean over the fades on MPP. Decoding starts once the
-burst is in, so this is all turnaround:
+The arithmetic of a 4 s burst, counted from the shapes real decodes ran with, for a native port (LDPC not included):
 
-- 0.5 to 0.9 where nearly every burst reads.
-- 2 to 5 near the mode's 10% point.
-- 5 to 10 where most fail, as those run every pass.
+| | Million operations |
+|---|---|
+| A burst that reads on the first pass | 350 to 400 |
+| Each pass more, mean | 540 to 610 |
+| Of a pass past the first: channel fit, equalizer, demapping | 310 to 390, 100 to 120, 80 |
+
+The equalizer first written, a matrix inverse a block, came to some 14,000 a pass (`equalize_dense`, kept as the reference).
+A data block and the word after it are a cyclic frame of 256 symbols, so FFTs do it. Speeds of the main loops in plain C++,
+one thread, put a Raspberry Pi CM4 at 0.25 to 0.3 s for a first pass and about 0.35 s for each more. That is an estimate from
+loops, not a decoder that ran there.
+
+Against the first decoder, on the same audio near each mode's limit (31 cells, 14 fades, seeds 810000): 87.7% of codewords
+read against 89.4%, 83.0 against 86.6 on MPD.
+
+SNR at 10% loss, dB PEP, by the passes allowed (24 fades, seeds 800000, 2 to 3 dB steps):
+
+| Mode | Path | 1 | 2 | 3 | 4 | 6 | 10 |
+|---|---|---|---|---|---|---|---|
+| sc24-4-r1/2 | MPP | 6.2 | 6.1 | 6.1 | 6.1 | 6.1 | 6.1 |
+| sc24-4-r1/2 | MPD | 6.0 | 5.4 | 5.2 | 5.0 | 4.6 | 4.6 |
+| sc24-8-r2/3 | MPP | 12.9 | 12.3 | 12.3 | 12.3 | 12.3 | 12.3 |
+| sc24-8-r2/3 | MPD | 12.9 | 12.5 | 12.4 | 12.1 | 11.4 | 10.6 |
+| sc24-16-r3/4 | MPP | 19.1 | 18.0 | 17.9 | 17.8 | 17.6 | 17.6 |
+| sc24-16-r3/4 | MPD | 20.4 | 19.2 | 18.3 | 17.8 | 17.8 | 17.1 |
+| sc24-64-r3/4 | MPP | 27.1 | 26.6 | 25.3 | 24.9 | 24.8 | 24.8 |
+| sc24-64-r3/4 | MPD | - | 30.7 | 29.4 | 28.0 | 26.4 | 24.5 |
+| sc28-64-r5/6 | MPP | 32.3 | 29.9 | 28.9 | 28.4 | 28.2 | 27.9 |
+| sc28-64-r5/6 | MPD | - | - | - | 34.4 | 30.1 | 28.5 |
+
+On MPG two passes are within 0.2 dB of ten. `decode`'s `budget_s` is the limit, as DD's is: the first pass always, another
+only if one as long as the last fits.
+
+Codewords dealt over windows (`WINDOW_S`, off; `stream` decodes them as they arrive), against the whole burst: 4 s bursts,
+40 fades, seeds 780000, SNR at 10% loss on MPP and MPD. 2 s windows cost 0.3 to 0.9 dB, 1 s windows 0.9 to 2.0. Not taken:
+the first pass can run during the burst without them. Longer bursts were not measured.
 
 What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 and 710000, codeword failure):
 
@@ -179,6 +210,7 @@ What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 a
   expectation-propagation step a pass: 0.23 to 0.05 for 64 points on MPP at 26 dB, 0.18 to 0 for 16 at 19 dB.
 - Re-estimating the channel from the decoded symbols. Without it, 0.86 against 0.19 on MPD.
 - Weighing the Doppler spread again on every pass: 0.24 to 0.06 on MPD.
+- Each symbol's own variance in the equalizer. One for the block, the usual FFT form, lost most of what reads on MPD.
 - No gain: rebuilding the clipper's distortion and cancelling it, and three expectation-propagation steps, which did
   worse than one.
 
@@ -188,9 +220,6 @@ What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 a
 2. The ARQ: soft combining across resends, control words, recommendation codes, the gear shifter's outcome model, the
    2800 Hz cap. Its bursts are often shorter than 4 s, and these modes' fixed costs weigh more there.
 3. Reception is of whole bursts (`receive_any`); the streaming receiver does not know the modes.
-4. Decoding while the burst arrives. The first pass (channel from the words, equalizer) is per block and could be done
-   by the burst's end; on a strong path it is the only pass. Later passes need every codeword, as each is spread over the
-   whole burst: `codes.spread`'s `group` would let them run by windows, for some time diversity. The equalizer is over 80% of
-   the time and its blocks are independent, so it also splits over cores. A failing burst needs an early stop besides.
+4. Decoding while the burst arrives: the first pass is per block, so most of it could be done by the burst's end.
 5. A CW carrier, and fast fading.
 6. A native port. A protocol bump is due when the modes are first sent.

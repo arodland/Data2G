@@ -125,8 +125,8 @@ def test_trust_discounts_a_decoder_that_is_surer_than_it_is_right():
     llr = 8.0 * (1 - 2.0 * (bits ^ wrong))  # says 8, is worth log(3) = 1.1
     right = 8.0 * (1 - 2.0 * bits)
     v = np.full(n, var)
-    assert np.all(sc.trust(x, v, llr, pts, 2) <= 0.2)
-    assert np.all(sc.trust(x, v, right, pts, 2) == 1.0)
+    assert np.all(sc.trust(x, v, llr, pts, np.arange(len(x)) % 2, 2) <= 0.2)
+    assert np.all(sc.trust(x, v, right, pts, np.arange(len(x)) % 2, 2) == 1.0)
 
 
 def test_air_script_reads_its_own_bursts(switched_on):
@@ -157,3 +157,60 @@ def test_air_script_reads_iq(switched_on, tmp_path, tuned, swap):
     y, fs = air.read_iq(tmp_path / "iq.wav", tuned, swap)
     [(_, r)] = air.listen(air.to_fs(y, fs))
     assert (r["mode"], r["n"], r["good"]) == ("sc28-16-r2/3", 7, r["sent"])
+
+
+def test_windows(switched_on, monkeypatch):
+    """Codewords dealt over windows: every symbol sent once, one window is codes.spread, and a burst reads."""
+    spec = sc.MODES["sc24-16-r2/3"]
+    bits = np.random.default_rng(0).integers(0, 2, (6, spec.sent_bits))
+    assert np.array_equal(sc.spread(bits, spec), codes.spread(bits, spec.bits_per_cu))
+    monkeypatch.setattr(sc, "WINDOW_S", 1.0)
+    assert list(sc.windows(spec, 6)) == [2, 2, 2]
+    assert np.array_equal(sc.despread(sc.spread(bits, spec), spec, 6), bits)
+    owner = sc.deal(spec, 6)[1]
+    assert [int(np.flatnonzero(owner == i)[-1]) for i in (0, 2, 5)] == [1918, 3838, 5759]
+    payloads, x = _burst(spec.name, 6)
+    r = receive_any(_heard(x, spec, 24, "mpp"), lead=FS)
+    assert [p for p, ok in sc.decode(r) if ok] == payloads
+
+
+def test_stream_reads_windows_as_they_arrive(switched_on, monkeypatch):
+    """Each window is read from audio up to its own end: the same burst cut off there gives the same codewords."""
+    monkeypatch.setattr(sc, "WINDOW_S", 1.0)
+    spec = sc.MODES["sc24-16-r2/3"]
+    payloads, x = _burst(spec.name, 6)
+    y = _heard(x, spec, 24, "mpp")
+    times = []
+    r = receive_any(y, lead=FS)
+    assert [p for p, ok in sc.stream(r, times=times) if ok] == payloads
+    assert [n for *_, n in times] == [2, 4, 6]  # read in turn, nothing left for the end
+    y[r["at"] + int((times[0][0] + 0.03) * FS) :] = 0
+    assert [p for p, ok in sc.stream(r) if ok][:2] == payloads[:2]
+
+
+def test_fft_equalizer_is_the_dense_one_nearly(switched_on, monkeypatch):
+    """On a burst's first look, through a fading path: the same symbols to 3% of their error's power."""
+    spec = sc.MODES["sc24-64-r3/4"]
+    _, x = _burst(spec.name, 6)
+    r = receive_any(_heard(x, spec, 28, "mpp"), lead=FS)
+    gain, var = sc.clipper(spec)
+    rx = sc.Rx(r["audio"], r["at"], r["cfo"], spec, 6, var, gain)
+    a, v = sc.known_symbols(spec, 6), rx.is_data.astype(float)
+    (x0, v0), (x1, v1) = rx.equalize_dense(a, v), rx.equalize(a, v)
+    assert np.mean(np.abs(x1 - x0) ** 2) < 0.03 * np.mean(v0)
+    assert np.mean(v1) == pytest.approx(np.mean(v0), rel=0.1)
+
+
+def test_header_transform_is_the_correlation():
+    r = np.random.default_rng(0).normal(size=(3, sc.HDR, 2)) @ [1, 1j]
+    assert np.allclose(sc._against_headers(r), r @ sc.header_words().conj().T, atol=1e-4)
+
+
+def test_budget_stops_the_passes(switched_on):
+    spec = sc.MODES["sc24-64-r3/4"]
+    _, x = _burst(spec.name, 4)
+    r = receive_any(_heard(x, spec, 14, "mpp"), lead=FS)  # hopeless: every pass it may have
+    for budget, passes in ((0, 1), (None, 3)):
+        trace = []
+        sc.decode(dict(r), 3, trace, budget)
+        assert len(trace) == passes

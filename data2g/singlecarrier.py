@@ -13,7 +13,7 @@ root-raised-cosine pulse:
     word | header | word | ND data | word | ND data | ... | word        (the last data block is short)
 
 `word` is NU known constant-modulus symbols. Data are the burst's codewords, their symbols dealt round-robin
-(codes.spread), so each sees the whole burst, twice over in a mode that sends it in two copies (repeat). The header (HDR symbols: mode, codewords, version) is one of 2^HDR_BITS
+(deal), so each sees the whole burst, twice over in a mode that sends it in two copies (repeat). The header (HDR symbols: mode, codewords, version) is one of 2^HDR_BITS
 known sequences, sent again after COPY_AT blocks. The envelope is then clipped and filtered PASSES times.
 
 Receiver (Rx): audio to complex baseband at two samples a symbol, then in turn
@@ -21,7 +21,7 @@ Receiver (Rx): audio to complex baseband at two samples a symbol, then in turn
     spread and its own power, found by EM (sparse Bayesian learning: a delay with no path is pruned). From the known
     words first, then from every symbol as the decoder believes it;
   - the symbols (equalize): each block's LMMSE estimate through the time-varying channel, given what the last pass
-    believed (interference cancelled softly). The words separate the blocks;
+    believed (interference cancelled softly). The words separate the blocks and make each a cyclic frame, for FFTs;
   - the bits (constellation demapping with the decoder's extrinsic LLRs, then LDPC),
 until every codeword converges or the passes run out. The clipper's distortion counts as noise (rebuilding it from
 the believed symbols and cancelling it gained nothing).
@@ -29,6 +29,7 @@ the believed symbols and cancelling it gained nothing).
 
 import hashlib
 import os
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -96,6 +97,9 @@ COPY_AT = 8  # data blocks before the header's second copy (0.9 s on), in bursts
 SPAN = 24  # the pulse, symbols either side
 PASSES = 12  # clip and filter
 CLIP_TAPS = 201  # as config.TX_FILTER_TAPS
+# Study switch: codewords dealt over windows of about this long, not the whole burst, so that a receiver could decode
+# one while the next arrives. 0: the whole burst. On air both ends must agree, and no header says which.
+WINDOW_S = float(os.environ.get("DATA2G_SC_WINDOW", 0))
 SEG = 64  # receiver samples (32 symbols, 12.8 ms) the channel is constant over in its estimate
 
 
@@ -242,8 +246,37 @@ def body_samples(spec, n_cw: int) -> int:
     return -(-(len(layout(n_data(spec, n_cw))[0]) + 2 * SPAN) * spec.air.up // spec.air.down)
 
 
+def windows(spec, n_cw: int) -> np.ndarray:
+    """Codewords in each of the burst's interleaving windows (WINDOW_S): as even as whole codewords allow."""
+    n = max(1, min(n_cw, round(n_data(spec, n_cw) * (1 + NU / ND) / spec.air.rate / WINDOW_S))) if WINDOW_S else 1
+    return np.diff(np.arange(n + 1) * n_cw // n)
+
+
+def deal(spec, n_cw: int) -> tuple[np.ndarray, np.ndarray]:
+    """(which of the codewords' symbols, end to end, each data symbol of the burst is; whose it is): round-robin over
+    the codewords of a window, the windows one after the other. One window: codes.spread."""
+    per, first, order = spec.sent_bits // spec.bits_per_cu, 0, []
+    for g in windows(spec, n_cw):
+        order.append((first + np.arange(g) * per + np.arange(per)[:, None]).reshape(-1))
+        first += g * per
+    order = np.concatenate(order)
+    return order, order // per
+
+
+def spread(bits: np.ndarray, spec) -> np.ndarray:
+    """(n_cw, sent_bits) -> burst order."""
+    return bits.reshape(-1, spec.bits_per_cu)[deal(spec, len(bits))[0]].reshape(-1)
+
+
+def despread(x: np.ndarray, spec, n_cw: int) -> np.ndarray:
+    """spread's inverse, on bits or their LLRs."""
+    out = np.empty((x.size // spec.bits_per_cu, spec.bits_per_cu), x.dtype)
+    out[deal(spec, n_cw)[0]] = x.reshape(out.shape)
+    return out.reshape(n_cw, -1)
+
+
 def repeat(coded: np.ndarray, copies: int) -> np.ndarray:
-    """(n_cw, bits) -> (n_cw, copies * bits). codes.spread lays a codeword's bits over the whole burst in order, so
+    """(n_cw, bits) -> (n_cw, copies * bits). spread lays a codeword's bits over its window in order, so
     the copies are a 1 / copies of it apart; each is a bit on from the last, to share its symbols otherwise."""
     return np.concatenate([np.roll(coded, i, 1) for i in range(copies)], 1)
 
@@ -302,7 +335,7 @@ def modulate(payloads: list[bytes], spec: Spec) -> np.ndarray:
         raise ValueError(f"1..{MAX_CODEWORDS} codewords per burst, got {len(payloads)}")
     coded = np.stack([codes.encode(spec, p, index=i) for i, p in enumerate(payloads)])
     tones = front.tones_ahead(front.OFDM_GRID, front.FAMILY[spec.air.front], full_level(spec))
-    return np.concatenate([tones, body(codes.spread(repeat(coded, spec.copies), spec.bits_per_cu), spec), np.zeros(config.LEADOUT_SAMPLES)])
+    return np.concatenate([tones, body(spread(repeat(coded, spec.copies), spec), spec), np.zeros(config.LEADOUT_SAMPLES)])
 
 
 def full_level(spec: Spec) -> float:
@@ -337,7 +370,9 @@ def _rx_pulse(band: Band) -> np.ndarray:
 EARLY, LATE = 40, 56  # delays searched, receiver samples (s28: 0.2 ms) either side of the lock, which may be on the late
 # path: -8..11.2 ms
 SPREADS = (0.15, 0.5, 1.2, 2.5, 5.0, 10.0)  # Hz, the Doppler spreads weighed against each other
-CG_STEPS = 12
+CG_STEPS, CG_TOL = 12, 1e-5  # _fit's solver: steps at most, the squared error it stops at against the whole
+WORD_EM, EM = 1, 2  # EM steps: from the words, from the symbols
+BASIS_MIN, BASIS_RATE = 16, 6  # _basis: places in time at least, and more per Hz of spread and second
 LOOK = (40, 90)  # delays the header is looked for at, receiver samples before and after where the front says: -8..18 ms
 HDR_MIN = 0.12  # least share of the audio's energy in the header read
 PRUNE_DB = -38.0  # a tap this far under the strongest is dropped
@@ -358,20 +393,42 @@ def _band_corr(on: tuple, band: Band) -> np.ndarray:
     return ac[np.clip(d[:, None] - d, -2 * SPAN, 2 * SPAN) + len(g) - 1]
 
 
-class Rx:
-    """One burst body. y: real audio; at: the (float) sample its first symbol is at; cfo: Hz."""
+FRAME = NU + ND
+EQ_STEPS, EQ_TOL = 12, 0.003  # equalize: steps past the first at most; the error it stops at, a share of the estimates' own
+V_FLOOR, EVEN_STEPS = 0.03, 4  # least variance used, a share of its block's mean; fixed-point steps
+EQ_POLY, MARKS = 3, 8  # powers of time, places its channel is looked at
 
-    def __init__(self, y: np.ndarray, at: int, cfo: float, spec, n_cw: int, clip_var: float = 0.0, clip_gain: float = 1.0):
+
+@lru_cache(maxsize=None)
+def _frame_pulse(band: Band) -> np.ndarray:
+    """The receive pulse's spectrum over a frame, centred on sample 0."""
+    g = _rx_pulse(band)
+    return np.fft.fft(np.roll(np.pad(g, (0, OS * FRAME - len(g))), -OS * SPAN))
+
+
+class Rx:
+    """One burst body. y: real audio; at: the (float) sample its first symbol is at; cfo: Hz. blocks: only its data blocks
+    [first, last), and the words round them (stream)."""
+
+    def __init__(self, y: np.ndarray, at: int, cfo: float, spec, n_cw: int, clip_var: float = 0.0, clip_gain: float = 1.0,
+                 blocks: tuple[int, int] | None = None):
         self.spec, self.n_cw, self.band = spec, n_cw, spec.air
         up, down = self.band.resample
         self.pts = constellation.load(spec.constellation)
         self.m = constellation.bits_per_symbol(self.pts)
         self.is_data, self.starts, heads = layout(n_data(spec, n_cw))
+        self.lens = np.array([np.argmin(self.is_data[k:]) for k in self.starts])
+        self.word_at = np.sort(np.r_[0, heads + HDR, self.starts + self.lens])  # symbols
+        b0, b1 = blocks or (0, len(self.starts))
+        lo, hi = self.starts[b0] - NU if b0 else 0, self.starts[b1 - 1] + self.lens[b1 - 1] + NU
+        self.syms, self.data = slice(lo, hi), slice(int(self.lens[:b0].sum()), int(self.lens[:b1].sum()))  # its place in the burst
+        self.cut = lo > 0, hi < len(self.is_data)  # more of the burst on that side
+        self.is_data, self.starts, self.lens = self.is_data[lo:hi], self.starts[b0:b1] - lo, self.lens[b0:b1]
+        self.word_at = self.word_at[(self.word_at >= lo) & (self.word_at < hi)] - lo
+        at += self.band.samples(int(lo))
         self.n_sym = len(self.is_data)
         self.clip_var = clip_var
         self.gain = clip_gain
-        self.lens = np.array([np.argmin(self.is_data[k:]) for k in self.starts])
-        self.word_at = np.sort(np.r_[0, heads + HDR, self.starts + self.lens])  # symbols
         # receiver sample j is at (j - pad) / OS symbols after the first
         self.pad = 80
         lead = self.pad * down // up
@@ -388,6 +445,7 @@ class Rx:
         self.n = n
         self.t = (np.arange(n) - self.pad) / (OS * self.band.rate)
         self.cfo = cfo
+        self.eq_steps = self.cg_steps = 0  # solver steps taken: equalize's over the blocks, _fit's
         self._words()
 
     # --- the channel from the known words ---
@@ -427,7 +485,7 @@ class Rx:
 
         # the Doppler spread and the thermal noise that make the words likeliest
         def at(sp, n0):
-            return self._fit(Y, S, np.broadcast_to(1 / (n0 + leak @ gam), Y.shape), t, sp, gam, em=3), sp, n0
+            return self._fit(Y, S, 1 / (n0 + leak @ gam)[None], t, sp, gam, em=WORD_EM), sp, n0
 
         best = max((at(1.2, 10 ** (-x / 10)) for x in (10, 15, 20, 25, 30, 35)), key=lambda f: f[0]["ev"])
         gam = best[0]["gam"] + 1e-3 * best[0]["gam"].max()
@@ -436,12 +494,12 @@ class Rx:
         f, self.spread, self.n0 = best
         self.gam, self.n0 = f["gam"], self.n0 * self.band.density
         # carried to the burst's grid
-        W = np.broadcast_to(1 / (self.n0 + self.band.density * leak @ self.gam), Y.shape)
+        W = 1 / (self.n0 + self.band.density * leak @ self.gam)[None]
         f = self._fit(Y, S, W, t, self.spread, self.gam, 1, self._grid())
         self.h, self.mse, self.gam = f["h"], f["mse"], f["gam"]
 
     def _word_model(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """The samples round each known word: (received (words, samples), what the word put there per lag (words,
+        """The samples round each known word: (received (words, samples), what the word put there per lag (1,
         samples, lags), the energy of the unknown symbols either side there per lag (samples, lags))."""
         s, g2 = signal.upfirdn(_rx_pulse(self.band), word(), OS), _rx_pulse(self.band) ** 2
         obs = np.arange(-4, OS * NU + 24)  # from the word's first symbol
@@ -451,72 +509,82 @@ class Rx:
         k = i[..., None] - OS * near
         leak = np.where((k >= 0) & (k < len(g2)), g2[np.clip(k, 0, len(g2) - 1)], 0).sum(-1)
         Y = np.stack([self.r[np.clip(self.pad + OS * k + obs, 0, self.n - 1)] for k in self.word_at])
-        return Y, np.broadcast_to(S, (len(Y), *S.shape)), leak
+        return Y, S[None], leak
 
     # --- the Gaussian-process fit ---
 
     def _basis(self, t: np.ndarray, spread: float, to: np.ndarray):
         """A Doppler process's eigenfunctions over the times t: (values at t, values at `to`, variances)."""
-        lam, U = np.linalg.eigh(_corr(t[:, None] - t[None], spread))
+        # from the functions at no more places than the process needs, spread evenly
+        n = min(len(t), BASIS_MIN + int(BASIS_RATE * spread * (t[-1] - t[0])))
+        c = np.linspace(t[0], t[-1], n)
+        lam, U = np.linalg.eigh(_corr(c[:, None] - c[None], spread))
         keep = lam > 1e-5 * lam[-1]
         lam, U = lam[keep], U[:, keep]
-        return U, _corr(to[:, None] - t[None], spread) @ U / lam, lam
+        k = np.sqrt(n / len(t))
+        return tuple(_corr(q[:, None] - c[None], spread) @ U / lam * k for q in (t, to)) + (lam / k**2,)
 
     def _fit(self, Y, S, W, t, spread, gam, em=3, to=None):
-        """Observations Y (segments, samples) = S (segments, samples, taps) h(t) + noise of variance 1 / W. ->
-        the taps at `to` (default t) with their error, their powers `gam` after `em` EM steps, the log evidence.
+        """Observations Y (segments, samples) = S (segments, or 1 if the same for all, samples, taps) h(t) + noise of
+        variance 1 / W (a row a segment, or 1). -> the taps at `to` (default t) with their error, their powers `gam` after
+        `em` EM steps, the log evidence.
 
-        Unknowns: each tap's coefficients on the Doppler eigenfunctions. Those are orthogonal over t, so the
-        problem is nearly one (taps, taps) block per eigenfunction: exactly so for the words (one S), and for data the
-        blocks precondition conjugate gradients (CG_STEPS). Variances and the evidence come from the blocks."""
+        Unknowns: each tap's coefficients on the Doppler eigenfunctions. Those are orthogonal over t, so were every
+        segment's S^H S the same the problem would be one (taps, taps) block, scaled by each eigenfunction's variance, and
+        one eigendecomposition would solve it. For the words it is; for data that solution, at the mean S^H S,
+        preconditions conjugate gradients (CG_STEPS). Variances and the evidence come from it alone."""
         to = t if to is None else to
-        Sw = S.conj() * W[..., None]
-        G = np.matmul(Sw.swapaxes(1, 2), S)  # (segments, taps, taps)
-        b = np.matmul(Sw.swapaxes(1, 2), Y[..., None])[..., 0]
-        yy = float(np.sum(W * np.abs(Y) ** 2)) - float(np.sum(np.log(W)))
+        live = np.flatnonzero(gam > 10 ** (PRUNE_DB / 10) * gam.max())  # (gam only loses taps from here)
+        S = S[..., live]
+        Sw = (S.conj() * W[..., None]).swapaxes(1, 2)
+        G = np.matmul(Sw, S)  # (segments or 1, taps, taps)
+        b = np.matmul(Sw, Y[..., None])[..., 0]
+        yy = float(np.sum(W * np.abs(Y) ** 2)) - float(np.sum(np.log(np.broadcast_to(W, Y.shape))))
         P, Pt, lam = self._basis(t, spread, to)
-        n_t = len(gam)
+        n_t, gam, c = len(gam), gam[live], None
         for it in range(em + 1):
             on = np.flatnonzero(gam > 10 ** (PRUNE_DB / 10) * gam.max())
-            L = len(on)
-            Gs = G[:, on[:, None], on]
-            sq = np.sqrt(lam[:, None] * gam[on])  # whitened by the prior: (r, L)
-            blocks = np.tensordot((P**2).T, Gs, 1) * sq[:, :, None] * sq[:, None, :]
-            blocks[:, np.arange(L), np.arange(L)] += 1
-            inv = np.linalg.inv(blocks)
-            rhs = (P.T @ b[:, on]) * sq
-
-            def apply(x):
-                return P.T @ np.matmul(Gs, (P @ (x * sq))[..., None])[..., 0] * sq + x
-
-            x = np.matmul(inv, rhs[..., None])[..., 0]
+            root = np.sqrt(gam[on])
+            Gs = G[:, on[:, None], on] * root[:, None] * root  # whitened by the prior, with sq
+            sq = np.sqrt(lam)[:, None]
+            mu, Q = np.linalg.eigh(Gs.mean(0))
+            inv = 1 / (1 + lam[:, None] * np.maximum(mu, 0))  # (functions, eigenvectors)
+            solve = lambda x: ((x @ Q.conj()) * inv) @ Q.T
+            apply = lambda x: P.T @ np.matmul(Gs, (P @ (x * sq))[..., None])[..., 0] * sq + x
+            rhs = (P.T @ b[:, on]) * root * sq
+            x = solve(rhs) if c is None else c[:, on] / np.maximum(root * sq, 1e-30)  # from the last step's
             res = rhs - apply(x)
-            z = np.matmul(inv, res[..., None])[..., 0]
+            z = solve(res)
             d, rz = z, np.vdot(res, z).real
             r0 = np.vdot(rhs, x).real
             for _ in range(CG_STEPS):
-                if rz < 1e-7 * r0:
+                if rz < CG_TOL * r0:
                     break
+                self.cg_steps += 1
                 q = apply(d)
                 al = rz / np.vdot(d, q).real
                 x, res = x + al * d, res - al * q
-                z = np.matmul(inv, res[..., None])[..., 0]
+                z = solve(res)
                 rz, old = np.vdot(res, z).real, rz
                 d = z + rz / old * d
-            c = x * sq
-            var = np.real(np.einsum("jaa->ja", inv)) * sq**2
+            c = np.zeros((len(lam), len(gam)), complex)
+            c[:, on] = x * root * sq
             if it == em:
                 break
-            gam = np.zeros_like(gam)
-            gam[on] = np.mean((np.abs(c) ** 2 + var) / lam[:, None], axis=0)
-        ev = np.vdot(rhs, x).real - float(np.sum(np.linalg.slogdet(blocks)[1])) - yy
+            var = inv @ (np.abs(Q) ** 2).T * lam[:, None] * gam[on]
+            new = np.zeros_like(gam)
+            new[on] = np.mean((np.abs(c[:, on]) ** 2 + var) / lam[:, None], axis=0)
+            gam = new
+        ev = np.vdot(rhs, x).real + float(np.sum(np.log(inv))) - yy
         # what the taps' error does to the signal: taps half a symbol apart are not independent
-        R = _band_corr(tuple(on), self.band)
-        err = np.real(np.einsum("jab,ba->j", inv * sq[:, :, None] * sq[:, None, :], R, optimize=True))
+        R = _band_corr(tuple(live[on]), self.band) * root[:, None] * root
+        err = inv @ np.real(np.einsum("ae,ab,be->e", Q.conj(), R, Q, optimize=True)) * lam
         h = np.zeros((len(to), n_t), complex)
-        h[:, on] = Pt @ c
+        h[:, live] = Pt @ c
         mse = (Pt**2) @ err + np.sum(gam) * np.maximum(1 - np.sum(Pt**2 * lam, 1), 0)
-        return dict(h=h, mse=mse, gam=gam, ev=ev)
+        out = np.zeros(n_t)
+        out[live] = gam
+        return dict(h=h, mse=mse, gam=out, ev=ev)
 
     def _grid(self) -> np.ndarray:
         return self.t[SEG // 2::SEG]
@@ -524,8 +592,9 @@ class Rx:
     def reestimate(self, a: np.ndarray, v: np.ndarray):
         """The channel from every symbol: believed values a, variances v (n_sym,)."""
         s = self._sent(a)
-        sv = signal.upfirdn(_rx_pulse(self.band) ** 2, v * self.gain**2, OS)[OS * SPAN:]  # unknown energy per sample
-        sv = np.r_[np.zeros(self.pad), sv, np.zeros(self.n)][:self.n]
+        more = [np.full(self.pad // OS, float(c)) for c in self.cut]  # what is on air past this part is unknown
+        sv = signal.upfirdn(_rx_pulse(self.band) ** 2, np.r_[more[0], v, more[1]] * self.gain**2, OS)[OS * SPAN:]
+        sv = np.r_[sv, np.zeros(self.n)][:self.n]  # unknown energy per sample
         k = self.n // SEG
         idx = np.arange(k * SEG).reshape(k, SEG)
         ii = idx[..., None] - self.lags
@@ -534,13 +603,13 @@ class Rx:
         kern = np.zeros(self.n)
         for l, g in zip(self.lags, self.gam):
             kern += g * np.roll(sv, l)
-        W = (1 / (self.n0 + self.band.density * (kern + self.clip_var * self.gam.sum())))[idx]
+        W = (1 / (self.n0 + self.band.density * (kern + self.clip_var * self.gam.sum())))[idx].mean(1, keepdims=True)
         t = self.t[idx].mean(1)
         i = SPREADS.index(self.spread)
         cands = SPREADS[max(0, i - 1):i + 2]
         best = None
         for sp in cands:
-            f = self._fit(Y, S, W, t, sp, self.gam, 2, self._grid())
+            f = self._fit(Y, S, W, t, sp, self.gam, EM, self._grid())
             if best is None or f["ev"] > best["ev"] + 2:
                 best, self.spread = f, sp
         self.h, self.mse, self.gam = best["h"], best["mse"], best["gam"]
@@ -580,15 +649,20 @@ class Rx:
 
     # --- symbols ---
 
-    def equalize(self, a: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def equalize_dense(self, a: np.ndarray, v: np.ndarray, live: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
         """Per data symbol, an estimate and its variance that leave out what was believed of that symbol itself
-        (a, v: every symbol's mean and variance)."""
+        (a, v: every symbol's mean and variance). Blocks not `live` are skipped: their a, as good as sure.
+        Exact, by a matrix inverse per block: what equalize is held to."""
         e = self.r - self._through(self._sent(a))
         g = _rx_pulse(self.band)
         on = np.flatnonzero(self.gam > 0)
         lags = self.lags[on]
         xe, ve = [], []
-        for k, n in zip(self.starts, self.lens):
+        for i, (k, n) in enumerate(zip(self.starts, self.lens)):
+            if live is not None and not live[i]:
+                xe.append(a[k:k + n])
+                ve.append(np.full(n, V_MIN))
+                continue
             lo = self.pad + OS * k + lags[0] - 12
             hi = min(self.n, self.pad + OS * (k + n) + lags[-1] + 12)
             lo = max(lo, 0)
@@ -615,6 +689,79 @@ class Rx:
             xe.append(x * ((a[k:k + n] + d) / c - a[k:k + n] / vb))
             ve.append(x)
         return np.concatenate(xe), np.concatenate(ve) + self.clip_var
+
+    def equalize(self, a: np.ndarray, v: np.ndarray, live: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """equalize_dense, nearly, by FFTs. A data block and the word after it are a cyclic frame of FRAME symbols, as the
+        same word is ahead of it. Two shortcuts: no symbol is taken to be surer than V_FLOOR of its block's mean variance, and the solve is
+        a few steps of conjugate gradients through the channel as it moves (a polynomial in time over the frame), started and
+        preconditioned by the frame's mean channel, which FFTs invert."""
+        live = np.ones(len(self.starts), bool) if live is None else live
+        block = np.repeat(np.arange(len(self.lens)), self.lens)
+        x, ve = a[self.is_data].copy(), np.full(int(self.lens.sum()), V_MIN)
+        if not live.any():
+            return x, ve + self.clip_var
+        starts, lens, M = self.starts[live], self.lens[live], OS * FRAME
+        on = np.flatnonzero(self.gam > 0)
+        base = self.lags[on[0]] - 12  # receiver samples from a block's first symbol to its frame's first sample
+        k0 = self.pad + OS * starts + base
+        j = np.clip(k0[:, None] + np.arange(M), 0, self.n - 1)
+        inside = k0[:, None] + np.arange(M) == j
+        y = np.where(inside, (self.r - self._through(self._sent(a)))[j], 0)
+        w = 1 / (self.n0 + np.interp(self.t, self._grid(), self.mse)[j])
+        # the taps at MARKS places in the frame, and as a polynomial in time
+        at = np.linspace(0, M - 1, MARKS).round().astype(int)
+        u = (np.arange(M) - (M - 1) / 2) / (M / 2)
+        U = np.vander(u, EQ_POLY, increasing=True)
+        h = np.stack([self._h_at(np.clip(k0 + q, 0, self.n - 1).astype(float))[:, on] for q in at], 1)
+        tone = np.exp(-2j * np.pi * np.fft.fftfreq(M) * (self.lags[on] - base)[:, None]) * _frame_pulse(self.band) * self.gain
+        Hm, H = h @ tone, np.linalg.pinv(U[at]) @ h @ tone  # (blocks, marks or powers, M)
+        mask = np.arange(FRAME) < lens[:, None]
+
+        def through(d):
+            D = np.fft.fft(d, axis=-1)
+            return (np.fft.ifft(H * np.concatenate([D, D], -1)[:, None], axis=-1) * U.T).sum(1)
+
+        def back(z):  # its adjoint
+            Z = (np.fft.fft(z[:, None] * U.T, axis=-1) * H.conj()).sum(1)
+            return np.where(mask, np.fft.ifft(Z[:, :FRAME] + Z[:, FRAME:], axis=-1) / OS, 0)
+
+        vb = np.ones((len(lens), FRAME))
+        for i, (k, n) in enumerate(zip(starts, lens)):
+            vb[i, :n] = np.maximum(v[k : k + n], max(V_MIN, V_FLOOR * float(np.mean(v[k : k + n]))))
+        snr = np.abs(Hm) ** 2
+        snr = (snr[..., :FRAME] + snr[..., FRAME:]) / OS * w[:, at][..., None]  # (blocks, marks, FRAME) per unit variance
+        # The one precision `even` for all of a block's symbols that leaves them, on the mean, as sure as theirs do; own:
+        # what the channel then says of a symbol, at each mark
+        even = np.broadcast_to((lens / np.where(mask, vb, 0).sum(1))[:, None], snr.shape[:2])
+        for _ in range(EVEN_STEPS):
+            own = np.maximum(1 / (1 / (snr + even[..., None])).mean(-1) - even, 1e-9)
+            left = np.where(mask[:, None], 1 / (1 / vb[:, None] + own[..., None]), 0).sum(-1) / lens[:, None]
+            even = np.maximum(1 / left - own, 1e-9)
+        own = -np.log(np.maximum(1 / (1 / (snr + even[..., None])).mean(-1) - even, 1e-9))
+        pre = 1 / (snr + even[..., None]).mean(1)
+        solve = lambda q: np.where(mask, np.fft.ifft(np.fft.fft(q, axis=-1) * pre, axis=-1), 0)
+        dot = lambda p, q: np.sum(p.conj() * q, 1).real
+        b = back(w * y)
+        d = np.zeros_like(b)
+        res, p, rz = b, None, None
+        for step in range(EQ_STEPS + 1):
+            z = solve(res)
+            new = dot(res, z)
+            p = z if p is None else z + (new / np.maximum(rz, 1e-30))[:, None] * p
+            rz = new
+            going = rz > EQ_TOL * lens  # (the error in the metric of the estimates' own)
+            if not going.any():
+                break
+            self.eq_steps += int(going.sum())
+            q = p / vb + back(w * through(p))
+            al = (going * rz / np.maximum(dot(p, q), 1e-30))[:, None]
+            d, res = d + al * p, res - al * q
+        for i, k in enumerate(np.flatnonzero(live)):
+            here = block == k
+            e = np.exp(np.interp(np.arange(lens[i]), (at + base) / OS, own[i]))
+            x[here] += d[i, : lens[i]] * (1 + e / vb[i, : lens[i]])
+            ve[here] = e
+        return x, ve + self.clip_var
 
 
 def _logp(L: np.ndarray, m: int) -> np.ndarray:
@@ -644,63 +791,150 @@ def moments(L, pts):
 
 
 TURBO = 10  # passes at most
+EP = True  # a second look per pass
 EP_MIN = 0.25  # least precision (unit-power symbols) a symbol's own Gaussian must have to be used
 LLR_CLIP, LLR_SURE = 30.0, 30.0  # limits on fed-back LLRs, a decoded codeword's
+TRUST_EVERY = 4  # judged on one symbol in this many
 TRUST = np.array([0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0])
 
 
-def trust(x, v, L, pts, n_cw: int) -> np.ndarray:
+def trust(x, v, L, pts, cw: np.ndarray, n_cw: int) -> np.ndarray:
     """The factor on each codeword's fed-back LLRs that makes its symbols' estimates x (variance v) likeliest. x left
-    the feedback on its own symbol out, so it can judge it: a decoder that failed is surer than it is right."""
-    m = L.shape[1]
+    the feedback on its own symbol out, so it can judge it: a decoder that failed is surer than it is right. cw: each symbol's
+    codeword."""
+    m, some = L.shape[1], np.arange(len(x)) // MAX_CODEWORDS % TRUST_EVERY == 0  # (runs that no codeword misses)
+    x, v, L, cw = x[some], v[some], L[some], cw[some]
     d = -np.abs(x[:, None] - pts) ** 2 / v[:, None]
-    cw = np.arange(len(x)) % n_cw  # codes.spread deals symbols round
     ev = [np.bincount(cw, np.log(np.maximum(np.exp(d + _logp(t * L, m)).sum(1), 1e-300)), n_cw) for t in TRUST]
     return TRUST[np.argmax(ev, 0)]
 
 
-def turbo(rx: Rx, passes: int = TURBO, trace: list | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """-> (each codeword's decoded info bits, still scrambled (n_cw, k); converged (n_cw,))."""
+class Belief:
+    """What the receiver holds of a burst between passes, all of it over the whole burst."""
+
+    def __init__(self, spec, n_cw: int):
+        self.a = known_symbols(spec, n_cw)  # symbols: mean, variance
+        self.v = np.where(layout(n_data(spec, n_cw))[0], 1.0, 0.0)
+        self.L = np.zeros((n_data(spec, n_cw), spec.bits_per_cu))  # LLRs fed back
+        self.info, self.ok = np.zeros((n_cw, spec.k), np.uint8), np.zeros(n_cw, bool)
+        self.sure = np.zeros((n_cw, spec.coded_bits))  # a read codeword's LLRs, else 0
+
+
+def turbo(rx: Rx, passes: int = TURBO, trace: list | None = None, held: Belief | None = None,
+          todo: np.ndarray | None = None, until: float | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """-> (each codeword's decoded info bits, still scrambled (n_cw, k); converged (n_cw,)). held: what is known already,
+    brought up to date; todo: the codewords to read, all of their symbols in rx (default: all); until: the time.monotonic by which to be
+    through. The first pass is always made, another only if one as long as the last fits."""
     spec, m, pts, on = rx.spec, rx.m, rx.pts, rx.is_data
-    a = known_symbols(spec, rx.n_cw)
-    v = np.where(on, 1.0, 0.0)
-    L = np.zeros((int(on.sum()), m))
-    info, ok = np.zeros((rx.n_cw, spec.k), np.uint8), np.zeros(rx.n_cw, bool)
-    sure = np.zeros((rx.n_cw, spec.coded_bits))
+    held = held or Belief(spec, rx.n_cw)
+    a, v, L, ok = held.a[rx.syms], held.v[rx.syms], held.L[rx.data], held.ok  # (views)
+    todo = np.ones(rx.n_cw, bool) if todo is None else todo
+    cw = deal(spec, rx.n_cw)[1][rx.data]
+    block = np.repeat(np.arange(len(rx.lens)), rx.lens)
+    ext = np.zeros((len(held.L), m))
     for it in range(passes):
-        x, var = rx.equalize(a, v)
-        _, mu, pv = demap(x, var, L, pts)
-        # Expectation propagation, one step: the constellation's own word on each symbol, as a Gaussian prior for a
-        # second look. Three steps did worse.
-        q = 1 / np.maximum(pv, 1e-6) - 1 / var
-        good = q > EP_MIN
-        nv = np.where(good, 1 / np.where(good, q, 1), v[on])
-        a[on] = np.where(good, nv * (mu / np.maximum(pv, 1e-6) - x / var), a[on])
-        v[on] = np.maximum(nv, V_MIN)
-        x, var = rx.equalize(a, v)
-        ext = demap(x, var, L, pts)[0]
-        soft = codes.despread(ext.reshape(-1), rx.n_cw, m)
+        began = time.monotonic()
+        live = np.bincount(block, (todo & ~ok)[cw]) > 0  # blocks with a codeword still to read
+        look = live[block]
+        x, var = rx.equalize(a, v, live)
+        if EP:
+            _, mu, pv = demap(x, var, L, pts)
+            # Expectation propagation, one step: the constellation's own word on each symbol, as a Gaussian prior for a
+            # second look. Three steps did worse.
+            q = 1 / np.maximum(pv, 1e-6) - 1 / var
+            good = look & (q > EP_MIN)
+            nv = np.where(good, 1 / np.where(good, q, 1), v[on])
+            a[on] = np.where(good, nv * (mu / np.maximum(pv, 1e-6) - x / var), a[on])
+            v[on] = np.maximum(nv, V_MIN)
+            x, var = rx.equalize(a, v, live)
+        ext[rx.data] = np.where(look[:, None], demap(x, var, L, pts)[0], 0)
+        soft = despread(ext, spec, rx.n_cw)
         bits = gather(soft, spec.copies)
-        post = np.empty_like(bits)
-        for i in range(rx.n_cw):
-            if not ok[i]:
-                info[i], ok[i], post[i] = codes.decode_posterior(spec, bits[i])
-                if ok[i]:
-                    sure[i] = LLR_SURE * (1 - 2.0 * codes.encode_info(spec, info[i : i + 1])[0])
+        post = bits.copy()
+        for i in np.flatnonzero(todo & ~ok):
+            held.info[i], ok[i], post[i] = codes.decode_posterior(spec, bits[i])
+            if ok[i]:
+                held.sure[i] = LLR_SURE * (1 - 2.0 * codes.encode_info(spec, held.info[i : i + 1])[0])
         if trace is not None:
             trace.append(dict(x=x, var=var, ok=ok.copy(), n0=rx.n0, mse=float(rx.mse.mean()), spread=rx.spread))
-        if ok.all() or it == passes - 1:
+        now = time.monotonic()
+        late = until is not None and now + (now - began) > until
+        done = ok[todo].all() or it == passes - 1 or late
+        if done and ok.all():
             break
-        L = np.clip(codes.spread(repeat(post, spec.copies) - soft, m).reshape(-1, m), -LLR_CLIP, LLR_CLIP)
-        L *= trust(x, var, L, pts, rx.n_cw)[np.arange(len(L)) % rx.n_cw, None]
-        known = codes.spread(repeat(np.where(ok[:, None], sure, 0), spec.copies), m).reshape(-1, m)
-        L = np.where(known != 0, known, L)
-        # the channel from all that is known of each symbol, the next look from what the decoder adds to it
-        a[on], v[on] = moments(np.where(known != 0, known, np.clip(ext + L, -LLR_CLIP, LLR_CLIP)), pts)
-        rx.reestimate(a, v)
+        new = np.clip(spread(repeat(post, spec.copies) - soft, spec).reshape(-1, m)[rx.data], -LLR_CLIP, LLR_CLIP)
+        new *= trust(x, var, new, pts, cw, rx.n_cw)[cw, None]
+        L[:] = np.where((todo & ~ok)[cw, None], new, L)
+        known = spread(repeat(np.where(ok[:, None], held.sure, 0), spec.copies), spec).reshape(-1, m)[rx.data]
+        L[:] = np.where(known != 0, known, L)
+        if not done:
+            # the channel from all that is known of each symbol, the next look from what the decoder adds to it
+            a[on], v[on] = moments(np.where(known != 0, known, np.clip(ext[rx.data] + L, -LLR_CLIP, LLR_CLIP)), pts)
+            rx.reestimate(a, v)
         a[on], v[on] = moments(L, pts)
         v[on] = np.maximum(v[on], V_MIN)
-    return info, ok
+        if done:
+            break
+    return held.info, ok
+
+
+BACK = 8  # data blocks ahead of a window that its channel estimate starts from
+
+
+def stream(r: dict, passes: int = TURBO, times: list | None = None) -> list[tuple[bytes, bool]]:
+    """decode for a burst dealt over windows (WINDOW_S), in the order a receiver would do it while the burst arrives: each
+    window from the audio up to its own end, with the windows before it as pilots where they read; then what is
+    left from the whole burst. times: takes (the second of the burst's body the audio must reach, CPU s, codewords
+    read by then) per step."""
+    spec, n_cw = r["spec"], r["n_cw"]
+    gain, var = clipper(spec)
+    held, first, end = Belief(spec, n_cw), 0, 0
+    starts, per = layout(n_data(spec, n_cw))[1], spec.sent_bits // spec.bits_per_cu
+    sizes = windows(spec, n_cw)
+    for g in [*sizes, 0]:
+        t = time.process_time()
+        whole = g == 0
+        if whole and held.ok.all():
+            break
+        todo = ~held.ok if whole else (np.arange(n_cw) >= first) & (np.arange(n_cw) < first + g)
+        b0, end = max(0, end // ND - BACK), end + g * per
+        blocks = (0, len(starts)) if whole else (b0, -(-end // ND))
+        rx = Rx(r["audio"], r["at"], r["cfo"], spec, n_cw, var, gain, blocks)
+        known = held.ok[deal(spec, n_cw)[1][rx.data]]
+        if known.any():
+            rx.reestimate(held.a[rx.syms], held.v[rx.syms])
+        turbo(rx, passes, None, held, todo)
+        first += g
+        if times is not None:
+            times.append((rx.syms.stop / spec.air.rate, time.process_time() - t, int(held.ok.sum())))
+    r["n0"], r["spread_hz"], r["cfo"] = rx.n0, rx.spread, rx.cfo
+    return codes.payloads(spec, held.info, held.ok)
+
+
+def _against_headers(r: np.ndarray) -> np.ndarray:
+    """r (delays, HDR) @ header_words()^H, (delays, 2^HDR_BITS): the headers are a linear code, so each symbol's I and Q go
+    in the bin of its generator column and one Walsh-Hadamard transform does them all."""
+    I, Q = _header_columns()
+    x = np.zeros((len(r), 1 << HDR_BITS), np.complex64)
+    np.add.at(x, (slice(None), I), r)
+    np.add.at(x, (slice(None), Q), -1j * r)
+    for b in range(HDR_BITS):
+        x = x.reshape(len(r), -1, 2, 1 << b)
+        x = np.concatenate([x[:, :, :1] + x[:, :, 1:], x[:, :, :1] - x[:, :, 1:]], 2)
+    return x.reshape(len(r), -1) / np.sqrt(np.float32(2))
+
+
+@lru_cache(maxsize=None)
+def _header_columns() -> tuple[np.ndarray, np.ndarray]:
+    """Which bits of a header's value each symbol's I and Q are the parity of, as masks."""
+    one = header_words()[1 << np.arange(HDR_BITS)]
+    return tuple((1 << np.arange(HDR_BITS)) @ (part < 0) for part in (one.real, one.imag))
+
+
+@lru_cache(maxsize=None)
+def _twice(band: str) -> np.ndarray:
+    """Per header value: a burst that sends it a second time."""
+    return np.array([(h := header_of(i, band)) is not None and len(layout(n_data(*h))[2]) > 1 for i in range(1 << HDR_BITS)])
 
 
 def read_header(y: np.ndarray, at: int, cfo: float, band: Band) -> tuple[Spec, int, int, float] | None:
@@ -709,11 +943,10 @@ def read_header(y: np.ndarray, at: int, cfo: float, band: Band) -> tuple[Spec, i
     correlation with the audio at every delay, |.|^2 summed over the delays with energy (no channel estimate needed),
     with its second copy's where it has one."""
     lags = np.arange(-LOOK[0], LOOK[1])
-    seq = np.concatenate([np.tile(word(), (1 << HDR_BITS, 1)), header_words(), np.tile(word(), (1 << HDR_BITS, 1))], 1)
 
     def look(k: int) -> tuple[np.ndarray, np.ndarray]:
         """The copy whose leading word starts at symbol k: (delays, headers) correlation, (delays,) energy."""
-        n = seq.shape[1]
+        n = 2 * NU + HDR
         lead, m = LOOK[0] // OS + SPAN + 8, n + (LOOK[0] + LOOK[1]) // OS + 2 * SPAN + 16
         a0 = at + band.samples(k - lead)
         part = np.zeros(band.samples(m))
@@ -725,12 +958,12 @@ def read_header(y: np.ndarray, at: int, cfo: float, band: Band) -> tuple[Spec, i
         z = np.convolve(z, _rx_pulse(band), "same")  # matched
         idx = (lead * OS + lags)[:, None] + OS * np.arange(n)
         r = z[np.clip(idx, 0, len(z) - 1)].astype(np.complex64)
-        return np.abs(r @ seq.conj().T.astype(np.complex64)) ** 2 / n, np.sum(np.abs(r) ** 2, 1)
+        c = (r[:, :NU] + r[:, NU + HDR :]) @ word().conj().astype(np.complex64)
+        return np.abs(c[:, None] + _against_headers(r[:, NU : NU + HDR])) ** 2 / n, np.sum(np.abs(r) ** 2, 1)
 
     c1, e1 = look(0)
     c2, e2 = look(2 * NU + HDR + COPY_AT * (NU + ND) - NU)
-    v = np.arange(1 << HDR_BITS)
-    has = np.array([(h := header_of(int(i), band.name)) is not None and len(layout(n_data(*h))[2]) > 1 for i in v])
+    has = _twice(band.name)
     score = _path_energy(c1) / np.mean(e1)
     score = np.where(has, (score * np.mean(e1) + _path_energy(c2)) / (np.mean(e1) + np.mean(e2)), score)
     i = int(np.argmax(score))
@@ -773,11 +1006,13 @@ def clipper(spec: Spec) -> tuple[float, float]:
     return float(np.abs(g)), float(np.mean(np.abs(z / g - a) ** 2))
 
 
-def decode(r: dict, passes: int = TURBO, trace: list | None = None) -> list[tuple[bytes, bool]]:
-    """receive()'s result -> [(payload, CRC held)] per codeword."""
+def decode(r: dict, passes: int = TURBO, trace: list | None = None, budget_s: float | None = None) -> list[tuple[bytes, bool]]:
+    """receive()'s result -> [(payload, CRC held)] per codeword. budget_s: seconds from here for the passes past the
+    first (turbo), as the DD of an OFDM burst has (arq.phy.DD_BUDGET_S)."""
+    until = None if budget_s is None else time.monotonic() + budget_s
     spec, n_cw = r["spec"], r["n_cw"]
     gain, var = clipper(spec)
     rx = Rx(r["audio"], r["at"], r["cfo"], spec, n_cw, var, gain)
-    info, ok = turbo(rx, passes, trace)
+    info, ok = turbo(rx, passes, trace, until=until)
     r["n0"], r["spread_hz"], r["cfo"] = rx.n0, rx.spread, rx.cfo  # (the front's CFO is good to 3 Hz)
     return codes.payloads(spec, info, ok)
