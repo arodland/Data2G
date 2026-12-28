@@ -232,11 +232,12 @@ std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
 bool has_front(const TxBurst& burst) {
     const Mode& md = mode_at(burst.submode);
     if (!front::enabled()) return false;
-    return md.is_cpm() ? front::is_light(md.cpm->grid) : burst.front;
+    return md.is_single() ? true : md.is_cpm() ? front::is_light(md.cpm->grid) : burst.front;
 }
 
 double full_level(const TxBurst& burst) {
     const Mode& md = mode_at(burst.submode);
+    if (md.is_single()) return singlecarrier::full_level(*md.single);  // its front is built at that level
     double level = md.is_cpm() ? cpm::full_level(*md.cpm, burst.cap) : modem::full_level(*md.ofdm);
     if (has_front(burst)) {  // the front just under the limiter's target: never trimmed
         const double fl = md.is_cpm() ? cpm::front_level(*md.cpm, burst.cap) : modem::front_level(*md.ofdm);
@@ -269,12 +270,17 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
                 ch = config::connect_hash(burst.connect_callee, info->bits);
         return cpm::tx_audio(*md.cpm, coded, n_ctl == 2, burst.cap, ch);
     }
-    const auto& s = codes::spec(*md.ofdm);
+    const auto& s = arq::code(md);
     std::vector<std::uint8_t> bits;
     for (std::size_t i = 0; i < n; ++i) {
         const auto c = codes::encode(s, burst.slots[i].payload, burst.slots[i].rv, mask_value(burst.slots[i].mask_id),
                                      static_cast<int>(i));
         bits.insert(bits.end(), c.begin(), c.end());
+    }
+    if (md.is_single()) {
+        Mat<std::uint8_t> coded(n, static_cast<std::size_t>(s.coded_bits));
+        coded.data = std::move(bits);
+        return singlecarrier::modulate_coded(coded, *md.single);
     }
     std::optional<int> ch;
     if (!burst.connect_callee.empty() && n == 1)
@@ -331,6 +337,17 @@ Measured measure(const Heard& r) {
         for (std::size_t i = 0; i < h.size(); ++i) h[i] = std::sqrt(m.snr[i]);
         const std::vector<double> ones(h.size(), 1.0);
         for (std::size_t c = 0; c < CONSTS.size(); ++c) out.mi[c] = effective_mi(h, ones, CONSTS[c]);
+        return out;
+    }
+    if (r.single) {  // phy._measure_single: as an OFDM burst in its band would read them
+        const auto& s = *r.single;
+        const auto m = s.turbo.measure();
+        out.snr_est = m.snr_est;
+        out.spread_est = m.spread_hz;
+        out.delay_est_ms = m.delay_ms;
+        out.headroom = s.mode->headroom;
+        out.frames = singlecarrier::burst_seconds(*s.mode, s.n_cw) * config::FS / config::FRAME_SAMPLES;
+        out.mi = effective_mi_all(m.snr, std::vector<double>(m.snr.size(), 1.0));
         return out;
     }
     // effective MI against thermal noise and estimation error, not the

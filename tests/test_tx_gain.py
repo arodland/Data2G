@@ -7,7 +7,7 @@ import pytest
 from data2g import codes, config, front
 from data2g.arq import phy
 from data2g.arq.burst import Slot, TxBurst, ctl_mask, data_mask
-from data2g.arq.modes import MODES, is_cpm
+from data2g.arq.modes import MODES, SINGLE, is_cpm
 from data2g.waveform import dsp
 
 pytestmark = pytest.mark.hf_only("FM sends one fixed scale")
@@ -102,6 +102,8 @@ def test_limiter_gain_is_smooth_and_local():
 
 def test_every_hf_mode_is_measured():
     for name, spec in MODES.items():
+        if name in SINGLE:  # they go out at their own peak (phy.full_scale)
+            continue
         for cap in (0, 1, 2) if is_cpm(spec) else (0,):
             assert config.tx_regrowth_db(name, cap) is not None, name
             assert config.tx_regrowth_db(name, cap) <= config.tx_front_db(name, cap)
@@ -121,7 +123,7 @@ def test_ace_modes_have_measured_gains_at_their_setting():
     from data2g import modem
 
     for name, spec in MODES.items():
-        if is_cpm(spec) or not spec.ace:
+        if is_cpm(spec) or name in SINGLE or not spec.ace:
             continue
         o = modem.ofdm.band(spec.band).spec.clip_overshoot
         g = config.ace_gain(name, spec.headroom, o, spec.ace)

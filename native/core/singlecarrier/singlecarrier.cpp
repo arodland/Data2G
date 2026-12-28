@@ -4,6 +4,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <numbers>
@@ -28,6 +29,9 @@ namespace {
 using cd = std::complex<double>;
 constexpr double PI = std::numbers::pi;
 constexpr double FS = config::FS;
+constexpr double DELAY_DB = -15.0;           // singlecarrier.DELAY_DB: Reading's
+constexpr std::size_t MEASURE_BINS = 32;
+constexpr double N0_STEPS[] = {0.4, 0.63, 1, 1.6, 2.5};
 
 // data2g/singlecarrier.py's, where they are explained
 constexpr double RX_MARGIN_HZ = 200;
@@ -800,6 +804,14 @@ std::vector<cf> shape(const std::vector<cf>& a, double headroom, const Band& b) 
 }
 }  // namespace
 
+bool enabled() {
+    static const bool on = [] {
+        const char* v = std::getenv("DATA2G_SINGLE_CARRIER");
+        return config::PROFILE == "hf" && v && std::string_view(v) == "1";
+    }();
+    return on;
+}
+
 double full_level(const Mode& m) { return waveform::clip_level(m.headroom + m.regrowth); }
 
 std::vector<double> modulate_coded(const Mat<std::uint8_t>& coded, const Mode& m) {
@@ -880,7 +892,28 @@ public:
             take(after);
     }
 
-    Seen seen() const { return {lag0_, gam_, scale_, n0_, spread_, cfo}; }
+    // (what Seen says of the SNR only for a chunk's: find_words has made n0_read_)
+    Seen seen() const {
+        Seen s{lag0_, gam_, scale_, n0_, spread_, cfo, 0.0, {}};
+        if (!(n0_read_ > 0)) return s;
+        const double power = std::max(1.0 / OS - n0_read_ / density_, 1e-3);  // of the signal: r_'s, less the noise that the filter passes
+        s.psd = power / n0_read_;
+        s.snr.resize(h_.rows * MEASURE_BINS);
+        double sum = 0.0;
+        for (std::size_t b = 0; b < MEASURE_BINS; ++b) {
+            const double f = ((static_cast<double>(b) + 0.5) / MEASURE_BINS - 0.5) / OS;  // cycles a receiver sample
+            std::vector<cd> e(h_.cols);
+            for (std::size_t l = 0; l < e.size(); ++l) e[l] = std::polar(1.0, -2 * PI * f * (lag0_ + static_cast<double>(l)));
+            for (std::size_t i = 0; i < h_.rows; ++i) {
+                cd H = 0;
+                for (std::size_t l = 0; l < e.size(); ++l) H += cd(h_[i][l]) * e[l];
+                sum += s.snr[i * MEASURE_BINS + b] = std::norm(H);
+            }
+        }
+        const double g = OS * power * static_cast<double>(s.snr.size()) / sum;
+        for (std::size_t i = 0; i < s.snr.size(); ++i) s.snr[i] *= g / (n0_read_ + g * static_cast<double>(mse_[i / MEASURE_BINS]));
+        return s;
+    }
 
     // reestimate, in three so that the fits of every section run side by side: prepare, fit_one(0 .. fits() - 1), finish
     void prepare(std::span<const cf> a, std::span<const float> v);
@@ -915,6 +948,7 @@ private:
     double scale_ = 0, n0_ = 0, spread_ = 0;
     int lag0_ = 0;
     std::vector<double> gam_;
+    double n0_read_ = 0.0;         // singlecarrier.Rx.n0_read
     Mat<cf> h_;                    // (grid, taps)
     std::vector<float> mse_;
     std::array<Basis, SPREADS.size()> bases_;  // reestimate's: its times never change
@@ -1036,7 +1070,7 @@ void Rx::find_words(const Seen* like) {  // _words, _word_model
         return o;
     };
     struct Try { double spread, n0; Fit f; };
-    auto best_of = [&](std::vector<Try> tries) {
+    auto best_of = [&](std::vector<Try>& tries) {  // (fills in their fits)
         pool::parallel_for(tries.size(), [&](std::size_t i) {
             tries[i].f = fit(observed(tries[i].n0, 1.0, gam), basis(t, tries[i].spread, {}), gam, WORD_EM, air_);
         });
@@ -1050,23 +1084,31 @@ void Rx::find_words(const Seen* like) {  // _words, _word_model
     if (!like) {
         std::vector<Try> v;
         for (const double x : {10., 15., 20., 25., 30., 35.}) v.push_back({1.2, std::pow(10, -x / 10), {}});
-        best = best_of(std::move(v));
+        best = best_of(v);
         smooth(best.f);
         v.clear();
         for (const double sp : SPREADS) v.push_back({sp, best.n0, {}});
-        best = best_of(std::move(v));
+        best = best_of(v);
     } else {
         const auto i = std::find(SPREADS.begin(), SPREADS.end(), like->spread) - SPREADS.begin();
         const double n0 = like->n0 / density_ * (like->scale / scale_) * (like->scale / scale_);
         std::vector<Try> v;
         for (auto k = std::max<std::ptrdiff_t>(0, i - 1); k < std::min<std::ptrdiff_t>(SPREADS.size(), i + 2); ++k)
             v.push_back({SPREADS[static_cast<std::size_t>(k)], n0, {}});
-        best = best_of(std::move(v));
+        best = best_of(v);
         smooth(best.f);
     }
     std::vector<Try> v;
-    for (const double x : {0.4, 0.63, 1.0, 1.6, 2.5}) v.push_back({best.spread, best.n0 * x, {}});
-    best = best_of(std::move(v));
+    for (const double x : N0_STEPS) v.push_back({best.spread, best.n0 * x, {}});
+    best = best_of(v);
+    {  // where the evidence peaks between those steps: for measure alone (a step is 2 dB)
+        std::size_t i = 0;
+        while (v[i].n0 != best.n0) ++i;
+        i = std::clamp<std::size_t>(i, 1, v.size() - 2);
+        const double lo = v[i - 1].f.ev, mid = v[i].f.ev, hi = v[i + 1].f.ev, bend = lo - 2 * mid + hi;
+        const double off = bend < 0 ? (lo - hi) / (2 * bend) : 0.0;
+        n0_read_ = v[i].n0 * density_ * std::pow(N0_STEPS[3], std::clamp(off, -1.5, 1.5));
+    }
     spread_ = best.spread;
     n0_ = best.n0 * density_;
     auto got = fit(observed(n0_, density_, best.f.gam), basis(t, spread_, grid_), best.f.gam, 1, air_);
@@ -1489,6 +1531,31 @@ Turbo::Turbo(const Mode& m, int n_cw, double cfo)
     var_.assign(n, 1.0f);
 }
 Turbo::~Turbo() = default;
+
+Reading Turbo::measure() const {
+    if (seen_.empty()) throw std::logic_error("singlecarrier::Turbo::measure: no first look yet");
+    Reading out{};
+    double psd = 0.0;
+    std::vector<double> spreads;
+    std::map<int, double> gam;  // power by delay, every chunk's summing to 1
+    for (const Seen& s : seen_) {
+        psd += s.psd / static_cast<double>(seen_.size());
+        spreads.push_back(s.spread);
+        out.snr.insert(out.snr.end(), s.snr.begin(), s.snr.end());
+        const double sum = std::accumulate(s.gam.begin(), s.gam.end(), 0.0);
+        for (std::size_t l = 0; l < s.gam.size(); ++l) gam[s.lag0 + static_cast<int>(l)] += s.gam[l] / sum;
+    }
+    const double fs = OS * rate(band(*mode_));
+    out.snr_est = 10 * std::log10(psd * fs / config::SNR_REF_BW_HZ);
+    out.spread_hz = dsp::quantile(spreads, 0.5);
+    double top = 0.0;
+    for (const auto& [lag, g] : gam) top = std::max(top, g);
+    std::vector<int> paths;
+    for (const auto& [lag, g] : gam)
+        if (g > std::pow(10.0, DELAY_DB / 10) * top) paths.push_back(lag);
+    out.delay_ms = (paths.back() - paths.front()) / fs * 1000;
+    return out;
+}
 Turbo::Turbo(const Turbo& o)  // all but parts_
     : mode_(o.mode_), n_cw_(o.n_cw_), cfo_(o.cfo_), lay_(o.lay_), ends_(o.ends_), a_(o.a_), v_(o.v_), ext_(o.ext_), x_(o.x_),
       var_(o.var_), looked_(o.looked_), dark_s_(o.dark_s_), seen_(o.seen_) {}

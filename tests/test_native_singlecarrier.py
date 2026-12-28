@@ -9,7 +9,7 @@ import pytest
 
 from data2g import codes, constellation, front, hfchannel, modem, receiver
 from data2g import singlecarrier as sc
-from data2g.arq import phy
+from data2g.arq import phy, predictor
 from data2g.config import FS, PROFILE
 
 pytestmark = pytest.mark.skipif(PROFILE != "hf", reason="HF only: FM has no universal front")
@@ -171,3 +171,18 @@ def test_modem_rx(native, reference):
         read.append(np.sum(got, 1))
         passes += b.dd_refines
     assert passes and np.array_equal(read, [[0, 0], [12, 12]]), read
+
+
+@pytest.mark.parametrize("name,n_cw,pep,fading", [("sc24-4-r1/3", 6, 6, None), ("sc24-16-r2/3", 20, 22, "mpg"), ("sc24-8-r1/2", 30, 14, "mpp")])
+def test_measure(native, reference, name, n_cw, pep, fading):
+    """phy.measure's reading of the first look."""
+    _, y, at = _heard(name, n_cw, pep, fading, 7)
+    ours, port = reference(sc, "Turbo")(r := dict(spec=sc.MODES[name], n_cw=n_cw, cfo=2.0, audio=y, at=at, score=1.0, preamble_start=0)), native.singlecarrier.Turbo(name, n_cw, 2.0)
+    port.first(y, at)
+    want = reference(phy, "measure")(dict(r, family="single", turbo=ours))
+    got = native.phy.measure(dict(r, family="single", turbo=port))
+    assert {k: got[k] for k in ("spread_est", "delay_est_ms", "headroom", "frames")} == pytest.approx(
+        {k: want[k] for k in ("spread_est", "delay_est_ms", "headroom", "frames")}, abs=1e-9)
+    assert got["snr_est"] == pytest.approx(want["snr_est"], abs=0.05)
+    for c in predictor.CONSTS:
+        assert got[f"mi_{c}"] == pytest.approx(want[f"mi_{c}"], abs=3e-3)

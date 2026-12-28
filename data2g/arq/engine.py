@@ -40,7 +40,7 @@ from . import phy as PHY
 from . import ping as PG
 from . import probe as PR
 from . import session as S
-from .modes import MODES, burst_seconds, is_cpm, max_ctl
+from .modes import MODES, SINGLE, burst_seconds, is_cpm, max_ctl
 from .policy import CONNECT, ROBUST_CONNECT, ROBUST_MODES, GearShifter
 
 log = logging.getLogger("data2g.engine")
@@ -163,8 +163,10 @@ class Recorder:
 
 
 def lock_kind(header: dict) -> str:
-    """How a burst was locked: the preamble search, the header copy mid-burst, or CPM's."""
-    return "cpm" if header.get("family") == "cpm" else "copy" if "copy" in header else "preamble"
+    """How a burst was locked: the preamble search, the header copy mid-burst, or its family's own way."""
+    if header.get("family") in ("cpm", "single"):
+        return header["family"]
+    return "copy" if "copy" in header else "preamble"
 
 
 def lock_record(header: dict, r: dict | None, early: bool) -> str | dict:
@@ -203,7 +205,7 @@ def receive_accept(min_header_score: float = 0.0) -> modem.Accept:
             need = 2 * F.MAX_CTL + -(-(1 + framed_len(KISS_FRAME_BYTES, 1)) // codes.payload_bytes(s))
             cw = max(cw, min(need, max_codewords(s.sync_band)))
         out.append((n, cw))
-    return modem.Accept(tuple(out), a.min_score)
+    return modem.Accept(tuple(out), a.min_score, single_s=MAX_BURST_S if SINGLE else 0.0)
 
 
 def _heard_span(h: dict, t: float, spec) -> tuple[float, float]:

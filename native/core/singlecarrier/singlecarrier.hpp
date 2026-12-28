@@ -1,6 +1,6 @@
 // data2g/singlecarrier.py: the single-carrier modes (#555, #609): the transmitter, the lock and the turbo decoder's
-// passes. A prototype that no station uses: receiver:: takes these bursts only where Accept::single_s asks (a test's),
-// and the ARQ's mode table has none of them.
+// passes. A prototype: receiver:: takes these bursts only where Accept::single_s asks, and the ARQ knows the modes
+// (arq::Mode::single) only where enabled().
 //
 // Turbo is what modem's demodulator is to an OFDM burst: first() looks at the symbols as they arrive, soft() gives
 // arq::ModemRx the codewords' LLRs, again() makes another pass from what the decoder made of them. Stream runs first()
@@ -41,6 +41,7 @@ inline constexpr int TURBO = 10;          // passes at most
 inline constexpr double LLR_SURE = 30.0;  // a decoded codeword's LLRs, again()'s
 inline constexpr double HDR_MIN = 0.12, HDR_SURE = 0.3;
 
+bool enabled();  // HF, and DATA2G_SINGLE_CARRIER=1 (read once): the ARQ uses the modes
 const Mode* mode(std::string_view name);  // nullptr if none
 const Band& band(const Mode& m);
 const Band* band_of_front(int family_index);  // nullptr: not a single-carrier front
@@ -83,12 +84,21 @@ std::int64_t header_end(const front::Hit& hit, int copies);
 // The burst behind `hit` in y; nullopt: no header there, or more than max_s of it.
 std::optional<Lock> lock(std::span<const double> y, const front::Hit& hit, double max_s);
 
+// What a burst's first look says of the channel (singlecarrier.measure).
+struct Reading {
+    double snr_est;            // dB in SNR_REF_BW_HZ, average power of the burst's body
+    double spread_hz, delay_ms;
+    std::vector<double> snr;   // linear, over the times and frequencies the channel is read at: over noise and estimation error
+};
+
 class Rx;  // one section of a burst (singlecarrier.Rx)
 // What Rx.after and the next chunk take from a chunk's receiver.
 struct Seen {
     int lag0;                  // its delays: consecutive receiver samples from here
     std::vector<double> gam;   // ... and their powers
     double scale, n0, spread, cfo;
+    double psd;               // the signal's over the noise's
+    std::vector<double> snr;  // Reading's, of the chunk
 };
 
 class Turbo {
@@ -116,6 +126,7 @@ public:
     double dark_s() const { return dark_s_; }  // the latest first looks in which the known words are not there
     double cfo() const { return cfo_; }
     double spread_hz() const { return seen_.empty() ? 0.0 : seen_.back().spread; }
+    Reading measure() const;  // needs a first look
     double n0() const { return seen_.empty() ? 0.0 : seen_.back().n0; }
     std::span<const cf> x() const { return x_; }
     std::span<const float> var() const { return var_; }

@@ -191,7 +191,7 @@ def test_rec_ext_sentinel_and_tlv_roundtrip():
     T_REC_EXT (1 or 2 bytes) and malformed T_REC_EXT is dropped cleanly."""
     assert M.REC_EXT == 63 and M.decode(M.REC_EXT) is None
     for name in M.SELECTABLE:
-        assert M.encode(name) < M.REC_EXT
+        assert M.encode(name) < M.REC_EXT or name in M.SINGLE
 
     for rec in (63, 120, 300):
         a = L.Station(0, _FixedRecPolicy(rec=rec), master=True)

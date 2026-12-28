@@ -7,7 +7,8 @@
 > is there only if it beats every narrower one, and below about 2400 bps none does.
 > They lose in two cases: 10 Hz of Doppler (hilat-m) leaves them 250 bps, and a CW carrier 20 dB down holds them near
 > 5 kbps. Behind an ordinary SSB filter the 2400 Hz modes are the better ones from 24 dB up.
-> They are a prototype: Python only, off by default, unknown to the ARQ, on air three times.
+> They are a prototype, off by default (`DATA2G_SINGLE_CARRIER=1`), on air three times. The ARQ uses the 2400 Hz ones between
+> two stations that have them on, by a stand-in rule on steady paths ([arq.md](arq.md) §8).
 
 The code is `data2g/singlecarrier.py`, whose docstring has the design. The study is `scripts/single_carrier_study.py`.
 
@@ -250,7 +251,6 @@ What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 a
 ## Not done, in the order it matters
 
 1. More on the air: repeats, longer paths. The comparisons above are simulated fading and white noise.
-2. The ARQ: control words, recommendation codes, the gear shifter's outcome model, the
-   2800 Hz cap. Its bursts are often shorter than 4 s, and these modes' fixed costs weigh more there.
+2. The gear shifter's outcome model. Until it knows these modes, the ARQ picks them on steady paths alone. Its bursts are
+   often shorter than 4 s, and these modes' fixed costs weigh more there. The 2800 Hz modes have no cap or codes.
 3. A CW carrier, and fast fading.
-4. A protocol bump, due when the modes are first sent.

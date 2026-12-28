@@ -81,10 +81,18 @@ inline constexpr double ROBUST_START_SPREAD_HZ = 6.0;
 inline constexpr double ROBUST_START_DATA_MARGIN_DB = 2.0;
 // policy.py HARQ_BOOST_STEP_DB: quantization step (dB) for harq_boost_db in recommend() (<= 32 levels over 0..8 dB)
 inline constexpr double HARQ_BOOST_STEP_DB = 0.25;
+// policy.py: the stand-in for single carrier, until an outcome model knows those modes (GearShifter::single_pick)
+inline constexpr double SINGLE_MIN_DB = 3.0;  // PEP SNR in 2500 Hz
+inline constexpr double SINGLE_MAX_SPREAD_HZ = 0.75, SINGLE_MAX_DELAY_MS = 1.95;
+inline constexpr double SINGLE_STEP_DB = 1.0, SINGLE_FAIL = 0.1;
+inline constexpr std::array<double, 2> SINGLE_MARGIN_DB = {-2.0, 10.0};
+inline constexpr std::string_view SINGLE_AS = "w48-16qam-r1/2";  // the outcome model is given a single-carrier burst as this
 
 std::string_view fallback(int cap);
 std::string_view connect_mode(int cap, int tries = 0, bool last = false, bool const_env = false);
 int ctl_slots(const Mode& m);
+// a burst's SNR at its peak over its measured snr_est, dB (policy.py pep_db)
+double pep_db(std::string_view submode, int cap = 0);
 int slots_for(const Mode& m, double seconds, bool data = true, bool dup = false, bool front = true);
 
 // What the shifter reads from its link.Station (policy.py StationView, which
@@ -161,6 +169,9 @@ public:
     bool peer_had_data = true;
     // started at the robust floor and no data burst of the peer's usable yet (policy.py start_bound)
     bool start_bound = false;
+    bool single = false;  // the peer and I both have the single-carrier modes (CAP_SINGLE; Policy::set_single)
+    std::optional<double> last_delay;  // the peer's last delay_est_ms that measured one (CPM's says 0)
+    double single_margin = 0.0;  // dB over their thresholds asked for now (SINGLE_STEP_DB)
     std::vector<LogEntry> log;
     std::vector<double> spreads;  // the peer's last bursts' spread_est (tables::OUTCOME_GATE_HIST)
     std::vector<double> n0_spreads;  // the peer's last bursts' n0_spread_db (FM's regime input)
@@ -180,6 +191,9 @@ public:
     // usable: nullopt (KISS: no control) = any codeword decoded.
     void outcome(std::string_view submode, int decoded, int sent, std::optional<bool> usable = std::nullopt);
     GearRecommendation recommend(const StationView& st);
+    // the stand-in's data mode and size hint for the peer's next burst; nullopt: the path or the peer is not one for
+    // single carrier
+    std::optional<std::pair<const Mode*, int>> single_pick(const StationView& st) const;
     // the outcome model's gap input (policy.py GearShifter.gap)
     double gap(const StationView& st) const {
         return st.tx_end ? *st.tx_end + REPLY_HOLD_MARGIN_S - measured_at : gap_s;
@@ -234,6 +248,7 @@ public:
     std::optional<bool> front() const override { return shifter.front; }
     void set_tx_const_env(bool on) override { shifter.tx_const_env = on; }
     void set_peer_const_env(bool on) override { shifter.peer_const_env = on; }
+    void set_single(bool on) override { shifter.single = on; }
     std::string connect_mode(int cap, int tries, bool last) override;
     std::string peer_connect_mode(int cap) override;
     bool weak_path() override { return shifter.weak_path(); }

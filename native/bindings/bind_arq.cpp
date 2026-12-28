@@ -207,6 +207,8 @@ void bind_arq(py::module_& m) {
         const auto* md = arq::decode(rec);
         return md ? std::optional<std::string>(md->name) : std::nullopt;
     });
+    a.def("pep_db", [](const std::string& n, int cap) { return arq::pep_db(n, cap); }, py::arg("name"), py::arg("cap") = 0);
+    a.def("max_slots", [](const std::string& n) { return arq::max_slots(amode(n)); });
     a.def("ctl_slots", [](const std::string& n) { return arq::ctl_slots(amode(n)); });
     a.def("slots_for", [](const std::string& n, double seconds, bool data, bool dup, bool front) {
         return arq::slots_for(amode(n), seconds, data, dup, front);
@@ -239,6 +241,9 @@ void bind_arq(py::module_& m) {
         .def_readwrite("last_spread", &Shifter::last_spread)
         .def_readwrite("heard_spread", &Shifter::heard_spread)
         .def_readwrite("start_bound", &Shifter::start_bound)
+        .def_readwrite("single", &Shifter::single)
+        .def_readwrite("last_delay", &Shifter::last_delay)
+        .def_readwrite("single_margin", &Shifter::single_margin)
         .def_readwrite("energies", &Shifter::energies)
         .def_readwrite("snrs", &Shifter::snrs)
         .def_readwrite("cpm_floor_on", &Shifter::cpm_floor_on)
@@ -308,6 +313,10 @@ void bind_arq(py::module_& m) {
         .def("recommend", [](Shifter& s, const py::object& st) {
             const auto r = s.recommend(station(st));
             return py::make_tuple(r.data, r.hint, r.reply);
+        })
+        .def("single_pick", [](const Shifter& s, const py::object& st) -> py::object {
+            const auto p = s.single_pick(station(st));
+            return p ? py::object(py::make_tuple(std::string(p->first->name), p->second)) : py::none();
         })
         .def("reply_hold", [](const Shifter& s, const py::object& st, const std::string& submode) {
             return s.reply_hold(station(st), submode);

@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from data2g import codes, config, modem
+from data2g import codes, config, modem, singlecarrier
 from data2g.arq import modes
 from data2g.arq import policy as G
 from data2g.arq import predictor as P
@@ -52,7 +52,8 @@ def test_timing(native, pure):
 
 def test_modes(A, pure):
     assert A.modes() == list(modes.MODES)
-    assert A.mode_thresholds() == G.MODE_THRESHOLDS
+    # (native has the single-carrier rows whether they are switched on or not)
+    assert {m: t for m, t in A.mode_thresholds().items() if m in modes.MODES or m not in singlecarrier.MODES} == G.MODE_THRESHOLDS
     for name, s in modes.MODES.items():
         assert A.is_cpm(name) == modes.is_cpm(s)
         assert (A.payload_bytes(name), A.ctl_payload_bytes(name), A.max_ctl(name), A.rv_cycle(name)) == \
@@ -283,6 +284,8 @@ def test_noise_rule_helpers_match(A, pure):
         assert all(got[f"mi_{c}"] == pytest.approx(want[f"mi_{c}"], abs=1e-12) for c in P.CONSTS)
     assert A.noise_shift_db(None, "w", "w48") == 0.0
     for name, s in modes.MODES.items():
+        if name in modes.SINGLE:  # never a HARQ candidate: the outcome model has no single carrier
+            continue
         for n_tx in (2, 5):  # 5 wraps the 4-RV LDPC cycle
             txs = [(r % 4, float(rng.uniform(0.01, 0.9))) for r in range(n_tx)]
             cur_mi = float(rng.uniform(0.01, 0.9))

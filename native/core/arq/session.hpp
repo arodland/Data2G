@@ -19,6 +19,7 @@
 
 #include "arq/link.hpp"
 #include "front/front.hpp"
+#include "singlecarrier/singlecarrier.hpp"
 
 namespace data2g::arq {
 
@@ -124,7 +125,8 @@ public:
     bool tx_const_env = false;
     int local_caps() const {
         return caps ? *caps
-                    : ((nod_default() && nods) ? CAP_NODS : 0) | ((front::enabled() && nofront) ? CAP_NOFRONT : 0);
+                    : ((nod_default() && nods) ? CAP_NODS : 0) | ((front::enabled() && nofront) ? CAP_NOFRONT : 0) |
+                          (singlecarrier::enabled() ? CAP_SINGLE : 0);
     }
     int local_req() const {
         return req | ((tx_const_env && (SUPPORTED_REQ & REQ_TX_CONST_ENV)) ? REQ_TX_CONST_ENV : 0);

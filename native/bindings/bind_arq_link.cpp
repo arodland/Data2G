@@ -87,6 +87,9 @@ public:
     void set_peer_const_env(bool on) override {
         if (py::hasattr(obj, "peer_const_env")) obj.attr("peer_const_env") = on;
     }
+    void set_single(bool on) override {
+        if (py::hasattr(obj, "single")) obj.attr("single") = on;
+    }
     // last only when set: a Python policy written before it takes (cap, tries)
     std::string connect_mode(int cap, int tries, bool last) override {
         return (last ? obj.attr("connect_mode")(cap, tries, true) : obj.attr("connect_mode")(cap, tries)).cast<std::string>();
@@ -314,6 +317,7 @@ protected:
         policy->set_rx_front((local_caps() & CAP_NOFRONT) == 0);
         policy->set_tx_const_env((local_req() & REQ_TX_CONST_ENV) != 0);
         policy->set_peer_const_env((peer_req & REQ_TX_CONST_ENV) != 0);
+        policy->set_single((local_caps() & peer_caps & CAP_SINGLE) != 0);
         st->nod_peer = (peer_caps & CAP_NODS) != 0;
         st->nofront_peer = (peer_caps & CAP_NOFRONT) != 0;
         return st;

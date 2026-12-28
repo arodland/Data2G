@@ -1,8 +1,7 @@
 """Single-carrier modes (issues #555 and #609, docs/single-carrier-study.md): the burst body, its transmitter and its
 turbo receiver. A prototype, off unless DATA2G_SINGLE_CARRIER=1 (native/core/singlecarrier is its port). With it on,
-modem.modulate, receiver.receive_any and modem.decode_received know MODES, and receiver.Receiver if its Accept.single_s
-asks for them;
-the ARQ, its gear shifter and the app don't, so it is not for a station.
+modem.modulate, receiver.receive_any and modem.decode_received know MODES, receiver.Receiver if its Accept.single_s asks
+for them, and the ARQ the 2400 Hz ones (arq.modes.SINGLE, docs/arq.md §8), with a peer that has them on too.
 
 Why: at the top an OFDM burst spends a third of its air on prefix and pilots and 6-7 dB of the transmitter's
 peak power on its envelope. A single carrier in 2800 Hz (2400) sends 2190 (1870) data symbols/s where w48 sends 1670 cells/s, 2-3.7
@@ -373,6 +372,7 @@ HDR_SURE = 0.3
 WORDS_MIN = 3.0  # Rx.words under it: nothing of the burst there. Those bursts: 0.1% under 3.1; noise: half under 1.8
 PRUNE_DB = -38.0  # a tap this far under the strongest is dropped
 V_MIN = 1e-4  # a sure symbol's variance
+N0_STEPS = (0.4, 0.63, 1, 1.6, 2.5)  # noise levels tried about the best of a coarse search
 PAD = 80  # receiver samples Rx takes either side of its symbols
 
 
@@ -510,8 +510,14 @@ class Rx:
             i, n0 = SPREADS.index(like.spread), like.n0 / self.band.density * (like.scale / self.scale) ** 2
             best = max((at(sp, n0) for sp in SPREADS[max(0, i - 1):i + 2]), key=lambda f: f[0]["ev"])
             gam = best[0]["gam"] + 1e-3 * best[0]["gam"].max()
-        best = max((at(best[1], best[2] * x) for x in (0.4, 0.63, 1, 1.6, 2.5)), key=lambda f: f[0]["ev"])
-        f, self.spread, self.n0 = best
+        near = [at(best[1], best[2] * x) for x in N0_STEPS]
+        i = max(range(len(near)), key=lambda i: near[i][0]["ev"])
+        f, self.spread, self.n0 = near[i]
+        # where the evidence peaks between those steps: for measure alone (a step is 2 dB)
+        i = min(max(i, 1), len(near) - 2)
+        lo, mid, hi = (near[i + d][0]["ev"] for d in (-1, 0, 1))
+        off = (lo - hi) / (2 * (lo - 2 * mid + hi)) if lo - 2 * mid + hi < 0 else 0.0
+        self.n0_read = near[i][2] * self.band.density * N0_STEPS[3] ** min(max(off, -1.5), 1.5)
         self.gam, self.n0 = f["gam"], self.n0 * self.band.density
         # carried to the burst's grid
         W = 1 / (self.n0 + self.band.density * leak @ self.gam)[None]
@@ -1033,6 +1039,32 @@ def turbo(r: dict) -> Turbo:
         r["turbo"] = Turbo(r)
     r["turbo"].first(r["audio"], r["at"])
     return r["turbo"]
+
+
+DELAY_DB = -15.0  # a path this far under the strongest is not counted in the delay spread measured
+MEASURE_BINS = 32  # frequencies across the band the channel is read at
+
+
+def measure(r: dict) -> dict:
+    """What a burst's first look says of the channel (arq.phy.measure): snr_est (dB in 2500 Hz, average power of the
+    burst's body), spread_est (Hz, one of SPREADS), delay_est_ms (first to last path within DELAY_DB), and snr, linear,
+    (times, frequencies) across the band: the signal over the noise and the channel estimate's error."""
+    t = turbo(r)
+    band, snr, psd, gam = r["spec"].air, [], [], {}
+    fs = OS * band.rate
+    f = (np.arange(MEASURE_BINS) + 0.5) / MEASURE_BINS * band.rate - band.rate / 2
+    for rx in t.seen:
+        power = max(1 / OS - rx.n0_read / band.density, 1e-3)  # of the signal: Rx.r's, less the noise that the filter passes
+        H = np.abs(rx.h @ np.exp(-2j * np.pi * rx.lags[:, None] * f / fs)) ** 2
+        g = OS * power / H.mean()
+        snr.append(g * H / (rx.n0_read + g * rx.mse[:, None]))
+        psd.append(power / rx.n0_read)
+        for lag, g in zip(rx.lags, rx.gam / rx.gam.sum()):
+            gam[lag] = gam.get(lag, 0.0) + g
+    paths = [lag for lag, g in gam.items() if g > 10 ** (DELAY_DB / 10) * max(gam.values())]
+    return dict(snr_est=float(10 * np.log10(np.mean(psd) * fs / config.SNR_REF_BW_HZ)),
+                spread_est=float(np.median([rx.spread for rx in t.seen])),
+                delay_est_ms=float((max(paths) - min(paths)) / fs * 1000), snr=np.concatenate(snr))
 
 
 @lru_cache(maxsize=None)

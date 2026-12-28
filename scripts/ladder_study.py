@@ -30,9 +30,9 @@ from pathlib import Path
 
 import numpy as np
 
-from data2g import hfchannel
+from data2g import front, hfchannel
 from data2g.arq import phy as PHY
-from data2g.arq.modes import MODES, is_cpm
+from data2g.arq.modes import MODES, is_cpm, is_single
 from data2g.config import FS
 from data2g.receiver import receive_any
 from data2g.waveform.dsp import active_power
@@ -62,7 +62,9 @@ def trial(args):
     b = O.burst(name, 2, rng)
     lead = int(rng.uniform(*LEAD_S) * FS)
     tx = PHY.tx_audio(b)
-    if not is_cpm(MODES[name]) and PHY.has_front(b):
+    if is_single(MODES[name]):  # as below; its front is always there
+        snr += 10 * np.log10(active_power(tx) / active_power(tx[front.ofdm_samples():]))
+    elif not is_cpm(MODES[name]) and PHY.has_front(b):
         # SNR against the payload, as snr_est reads it, not the whole burst: the universal front (#375) sits
         # at the OFDM peak, so on this short burst it carried up to 3.2 dB of the active power (w48-256l-r5/8)
         # and moved every OFDM threshold up by its share with the payload's noise unchanged

@@ -154,6 +154,9 @@ def substitutions(native):
         def peer_connect_mode(self, cap):
             return A.connect_mode(cap, 0, False, self._n.peer_const_env)
 
+        def single_pick(self, station):
+            return self._n.single_pick(station)
+
         def reply_hold(self, station, burst):
             return self._n.reply_hold(station, burst.submode)
 
@@ -182,6 +185,7 @@ def substitutions(native):
         (P, "predict_outcome"): predict_outcome,
         (G, "allowed"): lambda cap: [modes.MODES[n] for n in A.allowed(cap)],
         (G, "width_hz"): by_spec(A.width_hz, py["G.width_hz"]),
+        (G, "pep_db"): A.pep_db,
         (G, "encode"): A.encode,
         (G, "decode"): decode,
         (G, "ctl_slots"): by_spec(A.ctl_slots, py["G.ctl_slots"]),

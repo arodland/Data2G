@@ -1,0 +1,200 @@
+"""The ARQ with the single-carrier modes (modes.SINGLE), which DATA2G_SINGLE_CARRIER=1 switches on as data2g loads:
+without it these tests run in a pytest of their own."""
+
+import os
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from data2g import config
+from data2g.arq import modes as MD
+from data2g.arq import phy as PHY
+from data2g.arq import policy as G
+from data2g.arq import predictor as P
+from data2g.receiver import receive_any
+from data2g.arq.burst import Slot, TxBurst, ctl_mask, data_mask
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+
+if config.PROFILE == "fm":
+    pytest.skip("HF only", allow_module_level=True)
+
+
+def test_switched_on(request):
+    if MD.SINGLE:
+        return
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "0", __file__]
+                       + ["--native"] * bool(request.config.getoption("--native")),
+                       env=dict(os.environ, DATA2G_SINGLE_CARRIER="1"), capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-2000:]
+
+
+@pytest.fixture(autouse=True)
+def _needs_the_modes(request):
+    if not MD.SINGLE and request.function is not test_switched_on:
+        pytest.skip("in test_switched_on's own pytest")
+
+
+
+def _reading(snr, spread=0.15, delay=0.5):
+    return dict(snr_est=snr, spread_est=spread, delay_est_ms=delay, headroom=0.0, frames=16, n0_spread_db=0.0,
+                **{f"mi_{c}": float(P.capacity(snr, c)) for c in P.CONSTS})
+
+
+def _single(reading, heard="ack-4f", **view):
+    sh = G.GearShifter(single=True)
+    sh.observe(reading, heard, 0.0)
+    data, hint, reply = sh.recommend(G.StationView(**view))
+    return sh, G.decode(data), hint, G.decode(reply)
+
+
+def test_single_pick_follows_the_threshold():
+    last = -1
+    for snr in range(3, 27, 2):
+        _, mode, hint, reply = _single(_reading(snr))
+        s = MD.MODES[mode]
+        assert MD.is_single(s) and s.index >= last and hint == 3 and not MD.is_single(MD.MODES[reply])
+        assert G.MODE_THRESHOLDS[mode][0] + G.pep_db(mode) <= snr + G.pep_db("ack-4f")
+        last = s.index
+    assert mode == "sc24-64-r5/6"
+
+
+def test_single_pick_falls_back():
+    good = _reading(12)
+    for reading, view in ((good, dict(cap=1)), (good, dict(cap=0)), (dict(good, spread_est=1.0), {}),
+                          (dict(good, delay_est_ms=2.0), {}), (_reading(0.5), {})):
+        sh, mode, _, _ = _single(reading, **view)
+        plain = G.GearShifter()
+        plain.observe(reading, "ack-4f", 0.0)
+        assert not MD.is_single(MD.MODES[mode]) and G.decode(plain.recommend(G.StationView(**view))[0]) == mode
+    sh = G.GearShifter()  # a peer without the modes
+    sh.observe(good, "ack-4f", 0.0)
+    assert not MD.is_single(MD.MODES[G.decode(sh.recommend(G.StationView())[0])])
+
+
+def test_single_pick_learns_from_losses():
+    sh, first, _, _ = _single(_reading(12))
+    for _ in range(6):  # its control decodes, none of its data does
+        sh.outcome(first, 0, 10, True)
+        assert MD.is_single(MD.MODES[mode := G.decode(sh.recommend(G.StationView())[0])])
+    assert MD.MODES[mode].index < MD.MODES[first].index and sh.single_margin == 6.0
+    sh.outcome(mode, 10, 10, True)
+    assert sh.single_margin == pytest.approx(5.9)
+
+
+def test_single_pick_keeps_the_mode_of_held_codewords():
+    _, mode, _, _ = _single(_reading(12), held=2, rx_mode="sc24-8-r1/2")
+    assert mode == "sc24-8-r1/2"
+
+
+def test_single_reading_is_the_same_signal_in_ofdm():
+    """The same burst at the same peak reads the same PEP SNR whichever family it was heard in."""
+    sh = G.GearShifter(single=True)
+    sh.observe(_reading(10.0), "sc24-16-r2/3", 0.0)
+    assert sh.measured_band == "w48"
+    assert sh.measured["snr_est"] + G.pep_db(G.SINGLE_AS) == pytest.approx(10.0 + G.pep_db("sc24-16-r2/3"), abs=0.01)
+
+
+def test_single_codes():
+    assert all(MD.decode(MD.encode(m)) == m for m in MD.MODES)
+    assert MD.encode("sc24-64-r5/6") == 62 and MD.encode("sc24-4-r1/12") > MD.REC_EXT and MD.decode(MD.REC_EXT) is None
+
+
+class LossyPhy:
+    """linksim.run's: whole bursts and single codewords lost at random, readings of a path that comes and goes."""
+
+    def __init__(self, seed, p_burst, p_cw):
+        self.rng, self.p_burst, self.p_cw = random.Random(seed), p_burst, p_cw
+
+    def send(self, burst, t0):
+        from test_arq import FakeRx
+
+        spec, n = MD.MODES[burst.submode], len(burst.slots)
+        end = t0 + MD.burst_seconds(spec, n)
+        if self.rng.random() < self.p_burst:
+            return end, None, None, None
+        steady = self.rng.random() < 0.8
+        r = _reading(self.rng.uniform(-4, 26), *((0.15, 0.5) if steady else (1.2, 2.5)))
+        return (end, (t0 + 0.7, burst.submode, n),
+                lambda store, stats, rng: FakeRx(burst, self.rng, self.p_cw, store, dict(mismatch=0)), r)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_sessions_deliver_through_losses(seed):
+    """Both ways at once, the mode changing with every reading; linksim.run checks what is delivered, byte for byte."""
+    import linksim as L
+
+    used = {}
+    for i, (p_burst, p_cw) in enumerate(((0, 0), (0.1, 0.1))):
+        r = L.run(G.GearShifter(), G.GearShifter(), None, [("a", 30000, None, 0), ("b", 10000, None, 0)],
+                  seed=seed, horizon=4000.0, phy=LossyPhy(seed + 100 * i, p_burst, p_cw))
+        assert r["complete"], r["reason"]
+        used |= r["modes"]
+    assert any(MD.is_single(MD.MODES[m]) for m in used)
+
+
+def test_the_extended_codes_carry_a_session(monkeypatch):
+    """The two slowest modes, whose codes do not fit the core word."""
+    import linksim as L
+
+    monkeypatch.setattr(G.GearShifter, "single_pick",
+                        lambda self, st: (("sc24-4-r1/12", "sc24-4-r1/6")[len(self.log) % 2], 3) if self.single else None)
+    shifter = type("Py", (G.GearShifter,), {})
+    if hasattr(shifter(), "_n"):
+        pytest.skip("the C++ shifter does not call back")
+    r = L.run(shifter(), shifter(), None, [("a", 8000, None, 0)], seed=1, horizon=2000.0, phy=LossyPhy(1, 0, 0.1))
+    assert r["complete"] and {"sc24-4-r1/12", "sc24-4-r1/6"} <= set(r["modes"])
+
+
+@pytest.mark.parametrize("caps", [None, 0])
+def test_only_a_peer_that_has_the_modes_is_asked_for_them(caps, monkeypatch):
+    import linksim as L
+    from data2g.arq import session as S
+
+    init = S.Session.__init__
+
+    def without(self, call, *a, **k):
+        init(self, call, *a, **k)
+        if call == "K2XYZ" and caps is not None:
+            self.caps = caps
+
+    monkeypatch.setattr(S.Session, "__init__", without)
+    a, b = G.GearShifter(), G.GearShifter()
+    seen = []
+
+    class Watch(LossyPhy):
+        def send(self, burst, t0):
+            seen.append((a.single, b.single))
+            return super().send(burst, t0)
+
+    r = L.run(a, b, None, [("a", 20000, None, 0)], seed=3, horizon=2000.0, phy=Watch(3, 0, 0))
+    assert r["complete"] and any(m.startswith("sc24") for m in r["modes"]) == (caps is None)
+    assert seen[-1] == ((True, True) if caps is None else (False, False))
+
+
+@pytest.mark.parametrize("name,preset,pep", [("sc24-4-r1/3", None, 6), ("sc24-16-r2/3", "mpg", 22), ("sc24-8-r1/2", "mpp", 20)])
+def test_on_air_and_back(name, preset, pep):
+    """A burst as the engine sends it: at full scale, its codewords decoded, the path read for what it is."""
+    from data2g import codes, hfchannel
+
+    spec, rng = MD.MODES[name], np.random.default_rng(4)
+    burst = TxBurst(name, [Slot(ctl_mask(0, 0, 5) if i == 0 else data_mask(0, i, 5), 0, rng.bytes(codes.payload_bytes(spec)))
+                           for i in range(6)], 0, 2)
+    assert PHY.has_front(burst)
+    x = PHY.full_scale(PHY.tx_audio(burst), burst)
+    assert len(x) == pytest.approx(MD.burst_seconds(spec, 6) * config.FS, abs=1) and 0.97 < np.max(np.abs(x)) <= 1
+    y = hfchannel.apply_channel(np.pad(x, 4000), snr_db=None, fading_preset=preset, seed=4)
+    y = y + rng.normal(scale=np.sqrt(0.25 * config.FS / config.SNR_REF_BW_HZ / 10 ** (pep / 10)), size=len(y))
+    r = receive_any(y, lead=8000)
+    rx = PHY.ModemRx(r, {})
+    assert [rx.decode(i, s.mask_id, 0, None) for i, s in enumerate(burst.slots)] == [s.payload for s in burst.slots]
+    m = PHY.measure(r)
+    assert set(m) >= {"snr_est", "spread_est", "delay_est_ms", "headroom", "frames", *(f"mi_{c}" for c in P.CONSTS)}
+    steady = m["spread_est"] <= G.SINGLE_MAX_SPREAD_HZ and m["delay_est_ms"] <= G.SINGLE_MAX_DELAY_MS
+    assert steady == (preset != "mpp")
+    if preset is None:
+        assert m["snr_est"] + G.pep_db(name) == pytest.approx(pep, abs=1.5)

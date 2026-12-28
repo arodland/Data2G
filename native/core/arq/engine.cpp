@@ -340,6 +340,7 @@ modem::Accept receive_accept(double min_header_score) {
         const int need = 2 * MAX_CTL + static_cast<int>((1 + kisslink::framed_len(KISS_FRAME_BYTES, 1) + pb - 1) / pb);
         cw = std::max(cw, std::min(need, config::max_codewords(s->sync_band)));
     }
+    a.single_s = singlecarrier::enabled() ? MAX_BURST_S : 0.0;
     return a;
 }
 
@@ -1159,7 +1160,7 @@ void Engine::preview_dropped() {
 // handed on. A new lock (a new burst, or a superseding one) starts over.
 void Engine::preview() {
     const auto& p = receiver_.pending();
-    if (!p || p->call()) return;  // (a Hand call has no codewords to show)
+    if (!p || p->call() || p->is_single()) return;  // (a Hand call has no codewords to show; ponytail: single carrier's not shown yet)
     if (preview_.start != p->start()) {
         preview_ = {};
         preview_.start = p->start();
@@ -1760,7 +1761,7 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     {  // every burst heard is a Hand reference (docs/arq.md §9); one whose header was heard but not its
        // data (the bursts behind BUSY and BCAST * MISSED) is LOST, its snr from power alone
         const double end = span ? span->end : t;
-        const double cfo = !r ? ev.header.cfo() : r->cpm ? r->cpm->cfo : r->ofdm ? r->ofdm->cfo : 0.0;
+        const double cfo = !r ? ev.header.cfo() : r->cpm ? r->cpm->cfo : r->ofdm ? r->ofdm->cfo : r->single->cfo;
         const double snr_ = meas ? meas->snr_est : span ? span_snr(*span).value_or(NAN) : NAN;
         add_ref(end, cfo, snr_, !r);
         if (meas) {

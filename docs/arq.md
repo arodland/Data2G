@@ -369,7 +369,7 @@ everywhere (Python too) for A/B runs.
 | 7 | peer cumulative | the next peer seq this station expects; all below received |
 | 1 | reply lost | the peer's last burst repeated one this station already had (§6), or its ACK holds my abandon back (§4) |
 | 6 | K | resends in this burst |
-| 6 | recommend | the submode the peer should use next: flat index in `modes.RECOMMEND_TABLE` (`0..52` on HF: `0..5` 500 Hz CPM floor, `6..8` 2300 Hz CPM, `9..19` `w` + low `w48` interleaved by threshold, `20..29` high `w48`, `30..39` `n10`, `40..44` `n4`, `45..52` polar & ACK-only; `0..47` on FM). Value `63` (`modes.REC_EXT`) is reserved as an escape: the actual mode code rides in `T_REC_EXT` (§5) |
+| 6 | recommend | the submode the peer should use next: flat index in `modes.RECOMMEND_TABLE` (`0..52` on HF: `0..5` 500 Hz CPM floor, `6..8` 2300 Hz CPM, `9..19` `w` + low `w48` interleaved by threshold, `20..29` high `w48`, `30..39` `n10`, `40..44` `n4`, `45..52` polar & ACK-only; `0..47` on FM; `53..62` the 2400 Hz single-carrier modes by rate, only to a `CAP_SINGLE` peer (`modes.SINGLE_RECOMMEND`, whose two slowest are `64` and `65`, in `T_REC_EXT`)). Value `63` (`modes.REC_EXT`) is reserved as an escape: the actual mode code rides in `T_REC_EXT` (§5) |
 | 2 | size hint | peer burst length: shrink / hold / grow / max |
 
 Where the rest comes from:
@@ -786,7 +786,7 @@ type-1 control codeword; CQ, ID and ping frames keep 6-bit callsign packing (8 B
 
 | frame | contents |
 |---|---|
-| CONNECT (20 B) | version (4 bits), caller (54 bits, base-40), callee (54 bits, base-40), nonce (16 bits), bandwidth cap (2 bits), `T_turn` (6 bits, tenths of a second), `caps` (16 bits, optional capabilities: bit 0 `CAP_NODS`, bit 1 `CAP_NOFRONT`, bit 15 `CAP_EXT`), `req` (8 bits, mandatory peer constraints: bit 0 `REQ_TX_CONST_ENV`) |
+| CONNECT (20 B) | version (4 bits), caller (54 bits, base-40), callee (54 bits, base-40), nonce (16 bits), bandwidth cap (2 bits), `T_turn` (6 bits, tenths of a second), `caps` (16 bits, optional capabilities: bit 0 `CAP_NODS`, bit 1 `CAP_NOFRONT`, bit 2 `CAP_SINGLE`, bit 15 `CAP_EXT`), `req` (8 bits, mandatory peer constraints: bit 0 `REQ_TX_CONST_ENV`) |
 | CONNECT_ACK (8 B) | subtype, nonce echo (2 B), accepted cap (1 B, minimum of both), `T_turn` (1 B), `caps` (2 B), `req` (1 B) |
 | CONNECT_NAK (5 B) | subtype, nonce echo (2 B), reason (1 B: 1 version, 2 not listening, 3 busy, 4 refused by the host, 5 caps), detail (1 B: `(MIN_VERSION << 4) | MAX_VERSION` for reason 1, unsupported `req` bitmask for reason 5, 0 otherwise) |
 | DISC / DISC_ACK (1 B) | graceful close; DISC is retried 3 times |
@@ -803,6 +803,11 @@ That station transmits only CPM/FSK modes (including `CONNECT`, cross-mode `CONN
 `DISC`/`DISC_ACK`, CQ and ID frames), while still receiving OFDM normally. Its peer constrains its gear-shifter
 recommendations (`policy.peer_const_env`) to CPM/FSK modes for that direction while continuing to send OFDM
 in the other direction. On FM (which has no CPM modes), `SUPPORTED_REQ` excludes `REQ_TX_CONST_ENV`.
+
+`CAP_SINGLE` says a station takes the 2400 Hz single-carrier modes and follows their recommendation codes. It is
+advertised only where they are switched on (`DATA2G_SINGLE_CARRIER=1`, off by default). A session uses them, as data
+modes, only if both ends advertised it. No version changes: an old station ignores the bit and is never sent such a
+burst, and one that overhears it finds an unknown front.
 
 CONNECT retries: 6 tries, 3-5 s apart with jitter, then fail to the host.
 A CONNECT_NAK ends them at once: the caller closes with `refused: <reason>`.
@@ -1038,6 +1043,19 @@ As built (data2g/arq/policy.py):
     (1.5, 7/2); `mpd -6/0/+8` +1.2..+1.5%; steady `awgn -8..+8` and floor `mpp/mpd -10`
     +0.0% (no cell negative).
 
+- **Single carrier (`GearShifter.single_pick`, issue #609): a stand-in until an outcome model knows those modes.** In a
+  session where both ends have them (`CAP_SINGLE`, §7), on a path that reads steady, the peer's data mode is not the
+  model's pick but the fastest `sc24` mode whose AWGN 10% threshold the last reading clears. The reply mode stays the
+  model's.
+  - Every one of these must hold, or the model's pick stands: a 2400 Hz cap; spread at most 0.75 Hz and delay at most
+    1.95 ms (AWGN and MPG in, MPP out); SNR at least 3 dB PEP; no robust start in progress; the data ladder's ceiling.
+    A CPM burst measures no delay, so the last one another burst measured counts.
+  - The comparison is at equal peak power. `policy.pep_db` is what a mode's reading lacks to its PEP SNR.
+  - An outer loop moves the margin asked over the thresholds: up 1 dB times the share of codewords lost (all, if the
+    control was), down 0.1 dB a clean burst, within -2..10 dB. It settles near 10% lost.
+  - Loss that does not depend on the mode winds the margin up, to slower modes than the path needs.
+  - While codewords of the last mode are held it stays in it, if that mode still qualifies.
+  - The outcome model has not seen a single-carrier burst: one is given to it as w48-16qam-r1/2, sent at the same peak.
 - **Nod probe (`NOD_PROBE_AFTER`, issue #460).** A CPM reply recommendation the peer nods
   in brings back no measurement to revisit it. Measured in a CPM band, the shifter recommends
   the fsk32r62 reply where the same reading in an OFDM band gives ack-4f. One CPM data burst

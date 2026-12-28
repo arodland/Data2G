@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from data2g import agc as AGC
-from data2g import hfchannel, modem
+from data2g import front, hfchannel, modem, singlecarrier
 from data2g import interference as INTF
 from data2g.arq import phy as PHY
 from data2g.config import BANDS, FS, LEADIN_SAMPLES, SNR_REF_BW_HZ, SUBMODES
@@ -52,6 +52,8 @@ def header_time(r: dict, t0: float) -> float:
     """When the receiver knew a burst's mode and length (its header read)."""
     if r.get("family") == "cpm":
         return t0 + (r["header_end"] - int(PAD_S * FS)) / FS
+    if r.get("family") == "single":
+        return t0 + (front.ofdm_samples() + r["spec"].air.samples(2 * singlecarrier.SPAN + singlecarrier.NU + singlecarrier.HDR)) / FS
     sb = BANDS[r["spec"].sync_band]
     return t0 + (LEADIN_SAMPLES + sb.preamble_samples + modem.header_samples(r["spec"].sync_band)) / FS
 CFO_HZ = 4.5  # the two rigs' frequency offset, both directions

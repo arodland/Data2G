@@ -29,6 +29,8 @@ for var in ("DATA2G_PREAMBLE_REPEATS", "DATA2G_OUTCOME_MODEL", "DATA2G_RS", "DAT
     if var in os.environ:
         sys.exit(f"{var} is set: the generated tables must hold the on-air defaults")
 
+os.environ["DATA2G_SINGLE_CARRIER"] = "1"  # its modes' rows, whatever the switch: native has it at run time too
+
 import numpy as np  # noqa: E402
 
 from data2g import codes, config, constellation  # noqa: E402

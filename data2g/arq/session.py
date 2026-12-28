@@ -576,6 +576,8 @@ class Session:
             self.policy.front = self.policy.rx_front = True
         if hasattr(self.policy, "peer_const_env"):
             self.policy.peer_const_env = False
+        if hasattr(self.policy, "single"):
+            self.policy.single = False
         self._deadline = None
         return None
 
@@ -656,11 +658,12 @@ class Session:
         (data2g.front; None: as policy.front): an OFDM burst's front added or taken off."""
         from .. import front as FR
         from ..config import FS
-        from .modes import MODES, is_cpm
+        from .modes import MODES, is_cpm, is_single
 
         t = self.policy.airtime(submode, n_cw, dup) if dup else self.policy.airtime(submode, n_cw)
         if (t is None or front is None or not hasattr(self.policy, "front") or front == self.policy.front
-                or not FR.ENABLED or submode not in MODES or is_cpm(MODES[submode])):
+                or not FR.ENABLED or submode not in MODES or is_cpm(MODES[submode])
+                or is_single(MODES[submode])):
             return t  # (a policy without the flag: its own lengths)
         return t + (FR.ofdm_samples() if front else -FR.ofdm_samples()) / FS
 
@@ -672,10 +675,12 @@ class Session:
     def local_caps(self) -> int:
         """This station's 16-bit capability bitmask for CONNECT / CONNECT_ACK."""
         from .. import front
+        from .modes import SINGLE
 
         if self.caps is not None:
             return self.caps
-        return (F.CAP_NODS if (L.NOD and self.nods) else 0) | (F.CAP_NOFRONT if front.ENABLED and self.nofront else 0)
+        return ((F.CAP_NODS if (L.NOD and self.nods) else 0) | (F.CAP_NOFRONT if front.ENABLED and self.nofront else 0)
+                | (F.CAP_SINGLE if SINGLE else 0))
 
     def local_req(self) -> int:
         """This station's 8-bit mandatory peer-constraint bitmask for CONNECT / CONNECT_ACK."""
@@ -931,6 +936,8 @@ class Session:
             if hasattr(self.policy, "tx_const_env"):
                 self.policy.tx_const_env = bool(self.local_req() & F.REQ_TX_CONST_ENV)
                 self.policy.peer_const_env = bool(c.req & F.REQ_TX_CONST_ENV)
+            if hasattr(self.policy, "single"):
+                self.policy.single = bool(self.local_caps() & c.caps & F.CAP_SINGLE)
             self._follow_start = False
             self._robust_start(f["mode"])
             self._flush_writes()
@@ -958,6 +965,8 @@ class Session:
             if hasattr(self.policy, "tx_const_env"):
                 self.policy.tx_const_env = bool(self.local_req() & F.REQ_TX_CONST_ENV)
                 self.policy.peer_const_env = bool(a.req & F.REQ_TX_CONST_ENV)
+            if hasattr(self.policy, "single"):
+                self.policy.single = bool(self.local_caps() & a.caps & F.CAP_SINGLE)
             self._follow_start = False
             self._robust_start(f["mode"])
             self._flush_writes()

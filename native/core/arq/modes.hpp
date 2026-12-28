@@ -1,6 +1,7 @@
 // data2g/arq/modes.py: every mode the ARQ can use, the frozen OFDM ladder
-// (config::SUBMODES) then the CPM data modes (tables::CPM_SPECS), with what
-// differs by family.
+// (config::SUBMODES), the CPM data modes (tables::CPM_SPECS) and, where
+// singlecarrier::enabled(), the 2400 Hz single-carrier ones, with what differs
+// by family.
 #pragma once
 
 #include <span>
@@ -9,15 +10,22 @@
 #include <vector>
 
 #include "generated/config.hpp"
+#include "tables/singlecarrier.hpp"
 #include "tables/tables.hpp"
+
+namespace data2g::codes {
+struct Spec;
+}
 
 namespace data2g::arq {
 
 struct Mode {
-    std::string_view name, band;  // band: an OFDM band or a CPM grid
+    std::string_view name, band;  // band: an OFDM or single-carrier band or a CPM grid
     const config::Submode* ofdm = nullptr;
     const tables::CpmSpec* cpm = nullptr;
+    const tables::ScMode* single = nullptr;
     bool is_cpm() const { return cpm != nullptr; }
+    bool is_single() const { return single != nullptr; }
 };
 
 std::span<const Mode> modes();  // MODES' order
@@ -26,6 +34,8 @@ const Mode& mode_at(std::string_view name);  // throws std::out_of_range
 
 // front: an OFDM burst carries the universal front (front.hpp), as it does but in a CAP_NOFRONT session.
 double burst_seconds(const Mode& m, int n_cw, bool dup = false, bool front = true);
+int max_slots(const Mode& m);  // the codewords a header can announce
+const codes::Spec& code(const Mode& m);  // its data codewords'
 int payload_bytes(const Mode& m);
 int ctl_payload_bytes(const Mode& m);  // its control codeword's (CPM: the grid's short one)
 int max_ctl(const Mode& m);
@@ -41,7 +51,8 @@ bool selectable(const Mode& m);  // modes.py SELECTABLE: the ARQ may choose it a
 std::vector<const Mode*> allowed(int cap);  // within the cap, MODES' order (policy.py allowed)
 
 // The recommendation code (the core word's 6-bit recommend): flat table 0..62
-// (modes.py RECOMMEND_TABLE), ordered on HF to maximize nods' +-2 step.
+// (modes.py RECOMMEND_TABLE), ordered on HF to maximize nods' +-2 step;
+// single carrier's 53..62, 64 and 65 (SINGLE_RECOMMEND).
 inline constexpr int REC_EXT = 63;  // sentinel: read extended mode code from T_REC_EXT TLV
 int encode(std::string_view submode);  // throws for an unknown mode
 const Mode* decode(int rec);           // nullptr: no such mode

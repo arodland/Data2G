@@ -23,8 +23,8 @@ def substitutions(native):
 
     rotate0 = config.CELL_ROTATE  # native's is compiled in: a test that clears it (protocol < 16) stays in Python
 
-    def own(spec):
-        return modes.MODES.get(spec.name) == spec and config.CELL_ROTATE == rotate0
+    def own(spec):  # (a single-carrier burst: native_turbo's)
+        return modes.MODES.get(spec.name) == spec and not modes.is_single(spec) and config.CELL_ROTATE == rotate0
 
     def native_turbo(r):
         """A single-carrier burst's C++ decoder, every symbol looked at once; None if it has none."""
@@ -97,6 +97,8 @@ def substitutions(native):
         return P.soft_bits(r) if own(r["spec"]) else py_soft(r)
 
     def measure(r):
+        if t := native_turbo(r):
+            return P.measure(dict(r, turbo=t))
         return P.measure(r) if own(r["spec"]) else py_measure(r)
 
     def parse_ax25(frame):

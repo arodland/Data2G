@@ -139,6 +139,7 @@ std::shared_ptr<Station> Session::make_station(int direction, bool master_, int 
     policy->set_rx_front((local_caps() & CAP_NOFRONT) == 0);  // (the peer's to me)
     policy->set_tx_const_env((local_req() & REQ_TX_CONST_ENV) != 0);
     policy->set_peer_const_env((peer_req & REQ_TX_CONST_ENV) != 0);
+    policy->set_single((local_caps() & peer_caps & CAP_SINGLE) != 0);
     return st;
 }
 
@@ -308,7 +309,7 @@ double Session::airtime_of(const std::string& submode, int n_cw, bool dup, bool 
     const double t = policy->airtime(submode, n_cw, dup);
     const auto own = policy->front();
     const arq::Mode* md = arq::mode(submode);
-    if (!own || *own == with_front || !front::enabled() || !md || md->is_cpm()) return t;  // (no flag: its own lengths)
+    if (!own || *own == with_front || !front::enabled() || !md || md->is_cpm() || md->is_single()) return t;  // (no flag: its own lengths)
     return t + (with_front ? 1.0 : -1.0) * static_cast<double>(front::ofdm_samples()) / config::FS;
 }
 
@@ -509,6 +510,7 @@ void Session::close(const std::string& why, TxBurstPtr final_burst, double now) 
     policy->set_front(true);  // (session.py _close)
     policy->set_rx_front(true);
     policy->set_peer_const_env(false);
+    policy->set_single(false);
     close_reason = why;
     if (final_burst) {
         out = std::move(final_burst);

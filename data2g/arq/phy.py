@@ -22,7 +22,7 @@ from ..waveform import dsp, ofdm
 from . import predictor as P
 from .burst import COMPACT_CONNECT
 from .frames import MAX_CTL, SEQ_MOD
-from .modes import MODES, ctl_spec, is_cpm
+from .modes import MODES, ctl_spec, is_cpm, is_single
 
 log = logging.getLogger(__name__)
 
@@ -124,6 +124,10 @@ def _peak_db(submode: str, cap: int) -> float:
     x = tx_audio(burst)
     if PROFILE == "hf":  # as sent: full_scale's limiter trims the peaks past the mode's level
         x = full_scale(x, burst)
+    if is_single(spec):  # (its front is part of tx_audio, whatever burst.front says)
+        from .. import front
+
+        x = x[front.ofdm_samples():]
     return round(float(10 * np.log10(np.max(dsp.envelope(x) ** 2) / 2 / dsp.active_power(x))), 3)
 
 
@@ -152,13 +156,15 @@ def full_scale(x: np.ndarray, burst=None) -> np.ndarray:
 
 def has_front(burst) -> bool:
     """HF: whether tx_audio(burst) carries the universal front (data2g.front): an OFDM burst unless
-    burst.front is off (a CAP_NOFRONT peer in session), a CPM burst on a LIGHT_GRIDS grid."""
+    burst.front is off (a CAP_NOFRONT peer in session), a CPM burst on a LIGHT_GRIDS grid, a single-carrier one."""
     from .. import front
 
     spec = MODES[burst.submode]
     if not front.ENABLED:
         return False
-    return spec.grid in front.LIGHT_GRIDS if is_cpm(spec) else getattr(burst, "front", True)
+    if is_cpm(spec):
+        return spec.grid in front.LIGHT_GRIDS
+    return is_single(spec) or getattr(burst, "front", True)
 
 
 def full_level(burst) -> float:
@@ -166,6 +172,8 @@ def full_level(burst) -> float:
     cpm.full_level: its clip threshold plus the mode's TX regrowth). With a front (has_front), at least
     the front's peak over the limiter's target, so the limiter never trims the front."""
     spec = MODES[burst.submode]
+    if is_single(spec):
+        return singlecarrier.full_level(spec)  # its front is built at that level
     level = cpm.full_level(spec, burst.cap) if is_cpm(spec) else modem.full_level(spec)
     if has_front(burst):
         fl = cpm.front_level(spec, burst.cap) if is_cpm(spec) else modem.front_level(spec)
@@ -207,6 +215,8 @@ def tx_audio(burst, tx_path: str | None = None, level: float | None = None) -> n
                 ch = config.connect_hash(burst.connect_callee, info[2])
         return cpm.modulate(spec, coded, dup=n_ctl == 2, cap=burst.cap, connect_hash=ch)
     bits = np.stack([codes.encode(spec, s.payload, s.rv, mask_value(s.mask_id), i) for i, s in enumerate(burst.slots)])
+    if is_single(spec):
+        return singlecarrier.modulate_coded(bits, spec)
     ch = None
     if getattr(burst, "connect_callee", "") and len(burst.slots) == 1:
         info = modem.connect_header_for(spec.name)
@@ -234,7 +244,21 @@ def measure(r: dict) -> dict:
         for c in P.CONSTS:
             out[f"mi_{c}"] = P.effective_mi(np.sqrt(snr), np.ones_like(snr), c)
         return out
+    if r.get("family") == "single":
+        return _measure_single(r)
     return _measure_ofdm(r)
+
+
+def _measure_single(r: dict) -> dict:
+    """The same from a single-carrier burst's first look (singlecarrier.Turbo): its SNR and effective MI as an OFDM burst
+    in its band would read them."""
+    m = singlecarrier.measure(r)
+    snr = m.pop("snr")
+    out = dict(m, headroom=r["spec"].headroom, n0_spread_db=0.0,
+               frames=singlecarrier.burst_seconds(r["spec"], r["n_cw"]) * modem.FS / config.FRAME_SAMPLES)
+    for c in P.CONSTS:
+        out[f"mi_{c}"] = P.effective_mi(np.sqrt(snr), np.ones_like(snr), c)
+    return out
 
 
 def _measure_ofdm(r: modem.Received) -> dict:

@@ -319,10 +319,10 @@ def test_cross_band_nods_and_bounds(nodding):
         assert p is not None and F.Control.unpack([p]).core.recommend == r1
         assert a.handle(a.nod_rx(r.nod[0])) and a.peer_recommend == r1
 
-    # Out-of-table step (+1 past the last valid HF mode 52) is rejected by nod_payload
+    # Out-of-table step (+1 past the last valid HF mode in the core word) is rejected by nod_payload
     pa = FixedRecPolicy(random.Random(1), 0.0, ("fsk16r25-r1/2",), p_kept=0.0)
     pb = FixedRecPolicy(random.Random(2), 0.0, ("fsk16r25-r1/2",), p_kept=0.0)
-    pb.idx = len(M.RECOMMEND_TABLE) - 1
+    pb.idx = max(r for r in map(M.encode, M.SELECTABLE) if r < M.REC_EXT)
     a = L.Station(0, pa, master=True, nod=True, nod_peer=True)
     b = L.Station(1, pb, nod=True, nod_peer=True)
     a.write(payload(random.Random(3), 2000, "mixed"))
