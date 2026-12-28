@@ -167,20 +167,20 @@ not the neural estimator, which this branch lacks. The fastest that read, net bp
 ## What the receiver needs
 
 The native decoder (`native/core/singlecarrier`) on a Raspberry Pi Compute Module 4 Rev 1.1 at 1.4 to 1.5 GHz, best of 4, MPP
-(MPD for 8 points), milliseconds by threads (a Pi's default is 2):
+(MPD for 8 points), milliseconds by threads (a Pi's default is 4, `pool::default_threads`):
 
-| Burst | First look, in all: 1 / 2 / 4 | Its longest feed (2 threads) | A pass more: 1 / 2 / 4 | LDPC, all codewords: 1 / 2 / 4 |
+| Burst | First look, in all: 1 / 2 / 4 | Its longest feed (4 threads) | A pass more: 1 / 2 / 4 | LDPC, all codewords: 1 / 2 / 4 |
 |---|---|---|---|---|
-| sc24-4-r1/2, 3.6 s | 230 / 162 / 136 | 71 | 177 / 131 / 109 | 80 / 53 / 27 |
-| sc24-16-r3/4, 3.6 s | 191 / 136 / 118 | 59 | 134 / 95 / 78 | 159 / 80 / 55 |
-| sc24-16-r3/4, 10.8 s | 528 / 381 / 362 | 37 | 524 / 310 / 237 | 530 / 266 / 149 |
-| sc24-64-r3/4, 10.8 s | 570 / 409 / 366 | 43 | 655 / 396 / 278 | 794 / 399 / 221 |
-| sc24-8-r2/3, 10.8 s | 688 / 488 / 419 | 52 | 737 / 455 / 306 | 398 / 213 / 111 |
+| sc24-4-r1/2, 3.6 s | 230 / 162 / 136 | 60 | 177 / 131 / 109 | 80 / 53 / 27 |
+| sc24-16-r3/4, 3.6 s | 191 / 136 / 118 | 52 | 134 / 95 / 78 | 159 / 80 / 55 |
+| sc24-16-r3/4, 10.8 s | 528 / 381 / 362 | 36 | 524 / 310 / 237 | 530 / 266 / 149 |
+| sc24-64-r3/4, 10.8 s | 570 / 409 / 366 | 38 | 655 / 396 / 278 | 794 / 399 / 221 |
+| sc24-8-r2/3, 10.8 s | 688 / 488 / 419 | 44 | 737 / 455 / 306 | 398 / 213 / 111 |
 
 - The first look is made while the burst arrives and takes 5 to 7% of one core. The header is 64 ms on one thread, once.
 - What is left for after the burst is LDPC, then passes, each with LDPC again for the codewords that failed. At worst that is
-  0.6 to 0.8 s a pass for a 10.8 s burst on two threads and 0.4 to 0.5 s on four, so a 1 s budget holds one or two. A 3.6 s
-  burst's holds five on two threads.
+  0.4 to 0.5 s a pass for a 10.8 s burst on four threads (0.6 to 0.8 s on two), so a 1 s budget holds one or two. A 3.6 s
+  burst's holds six.
 - The first of those passes sets its sections up and takes up to a quarter longer than the later ones, which the table has.
 - A desktop core takes 12 to 61 ms a pass for bursts of 5 to 15 s.
 
