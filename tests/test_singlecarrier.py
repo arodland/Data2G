@@ -56,7 +56,7 @@ def test_occupied_bandwidth_and_peak(switched_on):
         _, x = _burst(spec.name, 8)
         P = np.abs(np.fft.rfft(x)) ** 2
         f = np.fft.rfftfreq(len(x), 1 / FS)
-        assert P[np.abs(f - sc.FC) > 1400].sum() / P.sum() < 1e-5
+        assert P[np.abs(f - sc.FC) > sc.RATE * (1 + sc.ROLLOFF) / 2].sum() / P.sum() < 1e-5
         body = x[-sc.body_samples(spec, 8) :]
         peak = np.max(dsp.envelope(body)) ** 2 / 2 / np.mean(body**2)
         assert 10 * np.log10(peak) < max(spec.headroom + 1.5, 2.5)
@@ -89,8 +89,8 @@ def test_header_copy_carries_a_burst_whose_first_faded(switched_on):
     payloads, x = _burst(spec.name, 8)
     y = _heard(x, spec, 25)
     start = FS // 2 + front.ofdm_samples()
-    y[start : start + round((sc.SPAN + 2 * sc.NU + sc.HDR) * 3.2)] *= 0.03
-    got = sc.read_header(y, start + round(sc.SPAN * 3.2), 17.0)
+    y[start : start + round((sc.SPAN + 2 * sc.NU + sc.HDR) * sc.UP / sc.DOWN)] *= 0.03
+    got = sc.read_header(y, start + round(sc.SPAN * sc.UP / sc.DOWN), 17.0)
     assert got is not None and got[:2] == (spec, 8)
 
 

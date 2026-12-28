@@ -40,10 +40,14 @@ from .config import FS
 
 ENABLED = config.PROFILE == "hf" and os.environ.get("DATA2G_SINGLE_CARRIER", "0") == "1"
 
-RATE = 2500  # symbols/s
-ROLLOFF = 0.12
-FC = 1525.0  # Hz, w48's centre: 125..2925 Hz
-UP, DOWN = 16, 5  # samples a symbol at FS: 3.2
+# By symbol rate: roll-off, centre in Hz, samples a symbol at FS (UP / DOWN), FS -> OS samples a symbol (RESAMPLE).
+# 2500 fills 2800 Hz (125..2925 Hz, w48's centre); the others 2400 Hz (300..2700 Hz).
+SHAPES = {"2500": (0.12, 1525.0, (16, 5), (5, 8)),
+          "2133": (0.125, 1500.0, (15, 4), (8, 15)),
+          "2000": (0.2, 1500.0, (4, 1), (1, 2))}
+# A study's switch for now: one rate a process, and the header does not say which
+ROLLOFF, FC, (UP, DOWN), RESAMPLE = SHAPES[os.environ.get("DATA2G_SINGLE_CARRIER_BAUD", "2500")]
+RATE = 8000 * DOWN / UP  # symbols/s
 NU, ND = 32, 224  # known word, data block: symbols (102.4 ms a pair)
 FRONT = 4  # front.FAMILY's first reserved pattern: other stations hear an unknown front
 HDR = 96  # the header's QPSK symbols (38.4 ms)
@@ -56,7 +60,7 @@ PASSES = 12  # clip and filter
 CLIP_TAPS = 201  # as config.TX_FILTER_TAPS
 OS = 2  # receiver samples a symbol
 SEG = 64  # receiver samples (32 symbols, 12.8 ms) the channel is constant over in its estimate
-assert config.PROFILE != "hf" or FS * DOWN == RATE * UP  # (FM imports this module, and never uses it)
+assert config.PROFILE != "hf" or FS == 8000  # (FM imports this module, and never uses it)
 
 
 @dataclass(frozen=True)
@@ -252,12 +256,11 @@ def burst_seconds(spec: Spec, n_cw: int) -> float:
 
 # --- receive --------------------------------------------------------------------------
 
-RESAMPLE = (5, 8)  # FS -> OS * RATE
-RX_CUT = 1600  # Hz: the receive filter's half width
+RX_CUT = RATE * (1 + ROLLOFF) / 2 + 200  # Hz: the receive filter's half width
 # The noise that filter passes is white over 2 RX_CUT, not over the sample rate the estimators take it to be white
 # over: its density is this much more than its power says.
 DENSITY = OS * RATE / (2 * RX_CUT)
-assert config.PROFILE != "hf" or FS * RESAMPLE[0] == OS * RATE * RESAMPLE[1]
+assert all(up * a == OS * down * b for _, _, (up, down), (a, b) in SHAPES.values())
 
 
 @lru_cache(maxsize=None)
