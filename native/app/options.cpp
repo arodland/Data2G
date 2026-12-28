@@ -40,6 +40,7 @@ const char* USAGE =
     "                   [--min-header-score MIN_HEADER_SCORE] [--pending {off,fsk,robust,ofdm,all}]\n"
     "                   [--buffer-credit BUFFER_CREDIT]\n"
     "                   [--record | --no-record] [--record-dir RECORD_DIR] [--log-level LOG_LEVEL]\n"
+    "                   [--log-dir DIR] [--log-max-kb N | --no-log]\n"
     "                   [--stats-interval S] [--list-modes] [--noise-rule W]\n"
     "                   [--decode-worker | --no-decode-worker] [--audio-io pipe:IN,OUT]\n"
     "                   [--tci | --no-tci] [--tci-host HOST[:PORT]] [--threads N] [--realtime | --no-realtime]\n"
@@ -97,6 +98,10 @@ const char* HELP =
     "  --record-dir RECORD_DIR       where: each run in its own RECORD_DIR/YYYYmmdd-HHMMSS; implies --record\n"
     "                                (default recordings)\n"
     "  --log-level LOG_LEVEL         (default INFO)\n"
+    "  --log-dir DIR         where the log files go (default: logs beside the program if its data2g.conf is\n"
+    "                        there or it is a portable copy; else the system's place for logs)\n"
+    "  --log-max-kb N        the log files' total size, at least 64; the oldest are deleted (default 1024)\n"
+    "  --no-log              no log files: the same as --log-max-kb 0\n"
     "  --stats-interval S            log a connection's throughput this often (0: only at disconnect)\n"
     "                                (default 60)\n"
     "  --list-modes                  modes within --kiss-bw, narrowest first\n"
@@ -223,6 +228,7 @@ int first_argument([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
 
 void usage_error(const std::string& msg, const char* prog) {
     std::fprintf(stderr, "usage: %-11s %s%s: error: %s\n", prog, USAGE, prog, msg.c_str());
+    log_to_file(ERROR, msg);  // once the log is open: a client that started us may show no console
     std::exit(2);
 }
 
@@ -280,6 +286,12 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--buffer-credit", [&](auto& o, auto& v) { a.buffer_credit = i_(o, v); }},
         {"--record-dir", [&](auto&, auto& v) { a.record_dir = v; }},
         {"--log-level", [&](auto&, auto& v) { a.log_level = v; }},
+        {"--log-dir", [&](auto&, auto& v) { a.log_dir = v; }},
+        {"--log-max-kb", [&](auto& o, auto& v) {
+             a.log_max_kb = i_(o, v);
+             if (a.log_max_kb != 0 && a.log_max_kb < MIN_LOG_MAX_KB)
+                 usage_error("argument --log-max-kb: 0 (no log files) or at least " + std::to_string(MIN_LOG_MAX_KB) + ", not " + v, prog);
+         }},
         {"--config", [](auto&, auto&) {}},  // read before parse(): app::open_config
         {"--stats-interval", [&](auto& o, auto& v) { a.stats_interval = d_(o, v); }},
         {"--noise-rule", [&](auto& o, auto& v) { a.noise_rule = d_(o, v); }},
@@ -342,6 +354,8 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
             v->second(arg, value);
             if (tracked.count(arg)) given[arg] = value;
             continue;
+        } else if (arg == "--no-log" && !inline_value) {
+            a.log_max_kb = 0;
         } else if (arg == "TCPIP" && i + 2 < argc) {
             a.listen = argv[i + 1];
             const std::string port = argv[i + 2];

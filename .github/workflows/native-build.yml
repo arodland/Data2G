@@ -134,11 +134,11 @@ jobs:
             tools/package_app.sh native/build dist "${FM_DIR:-}"
             dist/data2g/data2g host --help > /dev/null
             dist/data2g/data2g web --help > /dev/null
-            QT_QPA_PLATFORM=offscreen timeout 8 dist/data2g/data2g || [ $? -eq 124 ]
+            QT_QPA_PLATFORM=offscreen timeout 8 dist/data2g/data2g --no-log || [ $? -eq 124 ]
             if [ -n "${FM_DIR:-}" ]; then
               dist/data2g/data2g fm host --help > /dev/null
               dist/data2g/data2g-fm web --help > /dev/null
-              QT_QPA_PLATFORM=offscreen timeout 8 dist/data2g/data2g-fm || [ $? -eq 124 ]
+              QT_QPA_PLATFORM=offscreen timeout 8 dist/data2g/data2g-fm --no-log || [ $? -eq 124 ]
             fi
             tar czf "$pkg.tar.gz" -C dist .
             tools/make_installer.sh dist "$pkg"
@@ -478,7 +478,8 @@ jobs:
             [ "$exe" = data2g-gui ] || { echo "Data2G.app launches $exe, not data2g-gui" >&2; exit 1; }
           fi
           # No `timeout` on macOS: run it, and require it to still be up.
-          QT_QPA_PLATFORM=offscreen $gui & pid=$!
+          # --no-log: a portable copy logs into its own folder, which is archived below.
+          QT_QPA_PLATFORM=offscreen $gui --no-log & pid=$!
           sleep 8
           if kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; echo "data2g-gui started and stayed up"
           else wait "$pid"; echo "the packaged GUI exited on its own" >&2; exit 1; fi
@@ -495,7 +496,7 @@ jobs:
               exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "dist/Data2G FM.app/Contents/Info.plist")"
               [ "$exe" = data2g-gui-fm ] || { echo "Data2G FM.app launches $exe, not data2g-gui-fm" >&2; exit 1; }
             fi
-            QT_QPA_PLATFORM=offscreen "${fgui[@]}" & pid=$!
+            QT_QPA_PLATFORM=offscreen "${fgui[@]}" --no-log & pid=$!
             sleep 8
             if kill -0 "$pid" 2>/dev/null; then kill "$pid" || true; echo "data2g-gui-fm started and stayed up"
             else wait "$pid"; echo "the packaged FM GUI exited on its own" >&2; exit 1; fi

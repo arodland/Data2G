@@ -191,7 +191,7 @@ def test_two_hosts_over_named_pipes(tmp_path, request, worker):
             [str(BINARY), "--config", str(tmp_path / "data2g.conf"), "--mycall", name,
              "--command-port", str(base), "--kiss-port", str(base + 2),
              "--audio-io", f"pipe:{inp},{out}", "--no-rig", "--record-dir", str(tmp_path / f"rec{name}"),
-             "--stats-interval", "0", worker],
+             "--stats-interval", "0", "--log-dir", str(tmp_path / f"logs{name}"), worker],
             stdout=subprocess.DEVNULL, stderr=open(logs[name], "w"), env=env)
     clients = {}
     try:
@@ -367,7 +367,7 @@ def test_cli_rig_flags(request, tmp_path):
         pytest.skip(f"{BINARY} not built")
 
     def run(*args):
-        return subprocess.run([str(BINARY), "--config", str(tmp_path / "data2g.conf"), *args], capture_output=True, text=True,
+        return subprocess.run([str(BINARY), "--config", str(tmp_path / "data2g.conf"), "--log-dir", str(tmp_path / "logs"), *args], capture_output=True, text=True,
                               timeout=60)
 
     rigs = run("--list-rigs")
@@ -393,6 +393,11 @@ def test_cli_rig_flags(request, tmp_path):
     ]:
         r = run(*args)
         assert r.returncode == 2 and says in r.stderr, (args, r.returncode, r.stderr[-300:])
+    # found once the log is open, it is in the file too; --no-log makes none
+    logged = "".join(p.read_text() for p in (tmp_path / "logs").glob("data2g-*.log"))
+    assert "ERROR --ptt-method cat needs a CAT rig" in logged, logged
+    run("--rig-model", "0", "--log-dir", str(tmp_path / "none"), "--no-log")
+    assert not (tmp_path / "none").exists()
 
 
 @pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="POSIX signals")
@@ -410,7 +415,7 @@ def test_signal_while_keyed_unkeys(tmp_path, request, app, sig):
     p = subprocess.Popen([str(binary), "--config", str(tmp_path / "data2g.conf"), "--mycall", "A",
                           "--command-port", str(port), "--kiss-port", str(port + 2),
                           "--audio-io", "pipe:/dev/zero,/dev/null", "--rig-model", "1", "--log-level", "DEBUG",
-                          "--stats-interval", "0"], stdout=subprocess.DEVNULL, stderr=open(log, "w"), env=env)
+                          "--stats-interval", "0", "--log-dir", str(tmp_path / "logs")], stdout=subprocess.DEVNULL, stderr=open(log, "w"), env=env)
     try:
         c = Client(port, p)
         c.send("CONNECT A B")
@@ -422,5 +427,7 @@ def test_signal_while_keyed_unkeys(tmp_path, request, app, sig):
         if p.poll() is None:
             p.kill()
     text = log.read_text()
+    files = list((tmp_path / "logs").glob("data2g-*.log"))  # the same log, on disk
+    assert len(files) == 1 and files[0].read_text() == text
     ptt = re.findall(r"PTT (on|off)$", text, re.M)
     assert code == 0 and ptt and ptt[0] == "on" and ptt[-1] == "off", (code, ptt, text[-2000:])

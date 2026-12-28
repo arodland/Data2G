@@ -7,7 +7,7 @@ endfunction()
 
 file(GLOB DATA2G_TESTS CONFIGURE_DEPENDS test_*.cpp)
 # Needs a device backend library; added below when it is built.
-list(FILTER DATA2G_TESTS EXCLUDE REGEX "/test_(rig_hamlib|args|realtime|realtime_dbus|station_tx|rx_plot|tci)\\.cpp$")
+list(FILTER DATA2G_TESTS EXCLUDE REGEX "/test_(rig_hamlib|args|realtime|realtime_dbus|station_tx|rx_plot|tci|log_file)\\.cpp$")
 if(WIN32)  # the rig bridge is POSIX only (core/rig/bridge.cpp)
   list(FILTER DATA2G_TESTS EXCLUDE REGEX "/test_rig_bridged?\\.cpp$")
 endif()
@@ -35,6 +35,10 @@ if(TARGET data2g_rig AND NOT WIN32)
   endif()
   set_tests_properties(rig_hamlib PROPERTIES TIMEOUT 120)
 endif()
+
+# The log files (app/log_file.*).
+data2g_test(log_file)
+target_link_libraries(test_log_file PRIVATE data2g_applog)
 
 # data2g-host's rig options (app/options.*).
 if(TARGET data2g_station)
