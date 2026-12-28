@@ -1,0 +1,178 @@
+"""Single-carrier modes (data2g.singlecarrier) against w48's, PEP-fair and end to end (issue #555; results:
+docs/single-carrier-study.md).
+
+Every arm sends bursts as long as fit in SECONDS, scaled for the sound card as a station would (arq.phy.full_scale:
+the envelope's top at full scale), through the same fade, CFO and clock error per seed, into white noise set
+against full scale. So "SNR" is PEP over the noise in 2500 Hz, the displayed scale. Reception is whole:
+receiver.receive_any finds the front, reads the header, and the burst decodes. Net rate counts every byte in a
+codeword that decoded over the burst's air, front to lead-out.
+
+    DATA2G_SINGLE_CARRIER=1 tools/with_native.py --dd-budget inf scripts/single_carrier_study.py sweep OUT.json \
+        --modes sc-64-r3/4,w48-64l-r3/4 --channels mpp,mpd --snr 32,30,28 --seeds 700022:40 --jobs 12
+    python scripts/single_carrier_study.py table SC.json OFDM.json     # best net rate per SNR; PEP dB at 10% and 1% loss
+
+--estimator needs a checkout with the neural channel estimator (data2g.neural); the script runs there too, w48 only.
+Seeds: S:N is N of them from S. Run SNRs high to low: a mode is dropped on a channel once nothing decodes."""
+
+from data2g import threads
+
+threads.limit(1)
+
+import argparse
+import json
+import os
+import time
+from multiprocessing import Pool
+
+import numpy as np
+
+from data2g import codes, config, hfchannel, modem
+from data2g.config import FS
+from data2g.receiver import receive_any
+from data2g.waveform import dsp
+
+try:
+    from data2g import singlecarrier
+except ImportError:
+    singlecarrier = None
+try:
+    from data2g import neural
+except ImportError:
+    neural = None
+
+SECONDS = 4.0
+LEAD_S = (0.3, 1.0)  # silence ahead of the burst, uniform
+CFO_HZ, PPM = 50.0, 10.0
+SNR_BW_HZ = 2500
+CHANNELS = {"awgn": None}
+
+
+def spec_of(mode: str):
+    return singlecarrier.MODES[mode] if singlecarrier and mode in singlecarrier.MODES else config.SUBMODES[mode]
+
+
+def is_sc(mode: str) -> bool:
+    return bool(singlecarrier) and mode in singlecarrier.MODES
+
+
+def seconds(mode: str, n: int) -> float:
+    return (singlecarrier if is_sc(mode) else modem).burst_seconds(spec_of(mode), n)
+
+
+def codewords(mode: str) -> int:
+    top = singlecarrier.MAX_CODEWORDS if is_sc(mode) else config.MAX_CODEWORDS
+    return max(n for n in range(1, top + 1) if n == 1 or seconds(mode, n) <= SECONDS)
+
+
+def on_air(x: np.ndarray, mode: str) -> np.ndarray:
+    y = x / (singlecarrier if is_sc(mode) else modem).full_level(spec_of(mode))
+    return np.clip(y * dsp.limiter_gain(dsp.envelope(y)), -1, 1)
+
+
+def trial(job) -> tuple[int, float]:
+    """-> (codewords decoded, seconds of decoding)."""
+    mode, channel, snr, seed, estimator = job
+    spec, n = spec_of(mode), codewords(mode)
+    sent = np.random.default_rng(seed)
+    payloads = [sent.bytes(codes.payload_bytes(spec)) for _ in range(n)]
+    path = np.random.default_rng((seed, 1))  # the same path for every mode
+    lead, cfo = int(path.uniform(*LEAD_S) * FS), float(path.uniform(-CFO_HZ, CFO_HZ))
+    x = np.concatenate([np.zeros(lead), on_air(modem.modulate(payloads, mode), mode), np.zeros(FS // 2)])
+    y = hfchannel.apply_channel(x, snr_db=None, freq_offset_hz=cfo, ppm=PPM, seed=seed, fading_window_s=32,
+                                fading_preset=CHANNELS.get(channel, hfchannel.ITU_PRESETS.get(channel, channel)))
+    noise = 0.5 * 10 ** (-snr / 10) * (FS / 2) / SNR_BW_HZ  # a full-scale sine's power is 0.5
+    y = y + np.random.default_rng((seed, 2)).normal(scale=np.sqrt(noise), size=len(y))
+    try:
+        r = receive_any(y, lead=int((LEAD_S[1] + 0.1) * FS))
+    except modem.SyncError:
+        r = None
+    if r is None or (r["spec"].name, r["n_cw"]) != (mode, n):
+        return 0, 0.0
+    t = time.process_time()
+    if is_sc(mode):
+        got = singlecarrier.decode(r)
+        good = sum(g == (p, True) for g, p in zip(got, payloads))
+    else:
+        from data2g.arq import phy
+
+        if estimator:
+            r = neural.refine(r, y, estimator)
+        rx = (phy.burst_rx if hasattr(phy, "burst_rx") else phy.ModemRx)(r, {})
+        good = sum(rx.decode(i, (0, 0, 0), 0, None) == p for i, p in enumerate(payloads))
+    return good, time.process_time() - t
+
+
+def sweep(a) -> None:
+    out = json.load(open(a.out)) if os.path.exists(a.out) else {}
+    s0, n = map(int, a.seeds.split(":"))
+    live = {(m, c) for m in a.modes.split(",") for c in a.channels.split(",")}
+    with Pool(a.jobs) as pool:
+        for snr in map(float, a.snr.split(",")):
+            cells = [(m, c) for m, c in sorted(live) if f"{m}|{c}|{snr:g}|{s0}" not in out]
+            jobs = [(m, c, snr, s0 + i, a.estimator) for m, c in cells for i in range(n)]
+            it = pool.imap(trial, jobs)
+            for m, c in cells:
+                got = [next(it) for _ in range(n)]
+                cw = codewords(m)
+                out[f"{m}|{c}|{snr:g}|{s0}"] = dict(
+                    got=[g for g, _ in got], n=cw, bits=8 * codes.payload_bytes(spec_of(m)), sec=seconds(m, cw),
+                    cpu=float(np.mean([t for _, t in got])))
+                if not any(g for g, _ in got):
+                    live.discard((m, c))
+            json.dump(out, open(a.out, "w"))
+            print(f"{snr:g} dB: {len(cells)} cells, {time.strftime('%H:%M:%S')}", flush=True)
+
+
+def crossing(snrs, loss, target: float) -> float:
+    """The lowest SNR from which the loss stays at or under target, interpolated in log loss; nan: never."""
+    out = float("nan")
+    for i in range(len(snrs) - 1, -1, -1):
+        if loss[i] > target:
+            if i + 1 < len(snrs):
+                lo, hi = np.log(max(loss[i], 1e-3)), np.log(max(loss[i + 1], 1e-3))
+                out = snrs[i] + (snrs[i + 1] - snrs[i]) * (lo - np.log(target)) / max(lo - hi, 1e-9)
+            return out
+        out = snrs[i]
+    return out
+
+
+def table(a) -> None:
+    files = [json.load(open(f)) for f in a.files]
+    cells = [{}, {}]
+    for f in files:
+        for key, v in f.items():
+            m, c, snr, _ = key.split("|")
+            d = cells[not m.startswith("sc-")].setdefault(c, {}).setdefault(m, {}).setdefault(float(snr), [0, 0, v])
+            d[0] += sum(v["got"])
+            d[1] += v["n"] * len(v["got"])
+    rate = lambda d: d[0] / d[1] * d[2]["n"] * d[2]["bits"] / d[2]["sec"]
+    for c in cells[0]:
+        print(f"\n{c}\n  PEP dB | best single carrier           | best w48")
+        for snr in sorted({s for arm in cells for m in arm.get(c, {}).values() for s in m}):
+            row = []
+            for arm in cells:
+                best = max(((rate(d[snr]), m) for m, d in arm.get(c, {}).items() if snr in d), default=(0, "-"))
+                row.append(f"{best[0]:5.0f} bps {best[1]:16s}")
+            print(f"  {snr:6g} | " + " | ".join(row))
+        for arm in cells:
+            for m, d in sorted(arm.get(c, {}).items(), key=lambda kv: kv[1][max(kv[1])][2]["bits"] * kv[1][max(kv[1])][2]["n"]):
+                s = sorted(d)
+                loss = [1 - d[x][0] / d[x][1] for x in s]
+                print(f"  {m:16s} {max(rate(d[x]) for x in s):5.0f} bps  10% {crossing(s, loss, .1):5.1f}  1% {crossing(s, loss, .01):5.1f}")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("sweep")
+    s.add_argument("out")
+    s.add_argument("--modes", required=True)
+    s.add_argument("--channels", default="awgn,mpg,mpp,mpd")
+    s.add_argument("--snr", default="34,32,30,28,26,24,22,20,18")
+    s.add_argument("--seeds", default="700022:40")
+    s.add_argument("--estimator", default="", help="w48's neural channel estimator: lite or full")
+    s.add_argument("--jobs", type=int, default=8)
+    t = sub.add_parser("table")
+    t.add_argument("files", nargs="+")
+    a = p.parse_args()
+    dict(sweep=sweep, table=table)[a.cmd](a)

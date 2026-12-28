@@ -9,7 +9,7 @@ def substitutions(native):
     constants. Specs come back by name and are restored here."""
     import numpy as np
 
-    from data2g import config, cpm, front, handcall, modem, receiver
+    from data2g import config, cpm, front, handcall, modem, receiver, singlecarrier
     from data2g.arq import engine
     from data2g.waveform import sync
 
@@ -18,9 +18,9 @@ def substitutions(native):
     py_receive_any = receiver.receive_any
     min_score = dict(modem.HEADER_MIN_SCORE)
 
-    def same_config():  # (the universal front: native's switch as Python's, or Python)
+    def same_config():  # (the universal front: native's switch as Python's, or Python; no single-carrier modes)
         return (modem.PROTOCOL_VERSION == config.PROTOCOL_VERSION and modem.HEADER_MIN_SCORE == min_score
-                and native.front.enabled() == front.ENABLED)
+                and native.front.enabled() == front.ENABLED and not singlecarrier.ENABLED)
 
     def header(d):
         if "call" in d:

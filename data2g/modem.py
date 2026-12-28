@@ -48,7 +48,7 @@ from typing import NotRequired, TypedDict
 
 import numpy as np
 
-from . import codes, config, constellation, equalizer
+from . import codes, config, constellation, equalizer, singlecarrier
 from .config import (
     BANDS,
     BY_INDEX,
@@ -389,6 +389,8 @@ def frames_on_air(spec: SubmodeSpec, n_cw: int) -> int:
 
 def burst_end(p0: int, spec: SubmodeSpec, n_cw: int) -> int:
     """One past the closing pilot of a burst whose first frame starts at p0."""
+    if isinstance(spec, singlecarrier.Spec):
+        return p0 + singlecarrier.body_samples(spec, n_cw)
     return p0 + (frames_on_air(spec, n_cw) * SYMS_PER_FRAME + 1) * NSYM
 
 
@@ -554,6 +556,8 @@ def _valid_words(band: str, accept: Accept | None = None) -> np.ndarray:
         idx = {i for b, i in BY_INDEX if b == band}
         if active:
             idx |= {i for b, i in CONNECT_HEADER if b == band}
+        if singlecarrier.ENABLED and band == singlecarrier.HEADER[0]:
+            idx.add(singlecarrier.HEADER[1])
         v = v[[_split(int(x), band)[0] in idx for x in v]]
     else:
         lim = {SUBMODES[n].index: cw for n, cw in accept.max_cw if SUBMODES[n].sync_band == band}
@@ -587,6 +591,8 @@ def decode_header(soft: np.ndarray, band: str = "w",
     sub, n_cw = _split(word >> 6, band)
     if _connect_headers_active() and (band, sub) in CONNECT_HEADER:
         return word, (SUBMODES[CONNECT_HEADER[(band, sub)][0]], 1), score
+    if (band, sub) == singlecarrier.HEADER:  # valid only with its switch on (_valid_words)
+        return word, singlecarrier.header_of(n_cw), score
     return word, (BY_INDEX[(band, sub)], n_cw), score
 
 
@@ -621,6 +627,8 @@ def modulate(payloads: list[bytes], submode: str | SubmodeSpec, rvs=None, tx_pat
     audio (FM, mic path: the top modes quieter, config.FM_MIC_GAIN). `rvs`:
     each codeword's redundancy version (codes.rv_positions), all 0 by
     default. `tx_path`: FM's radio path (default TX_PATH)."""
+    if isinstance(submode, singlecarrier.Spec) or singlecarrier.ENABLED and submode in singlecarrier.MODES:
+        return singlecarrier.modulate(payloads, singlecarrier.MODES.get(submode, submode))
     spec = SUBMODES[submode] if isinstance(submode, str) else submode
     if not 1 <= len(payloads) <= max_codewords(spec.sync_band):
         raise ValueError(f"1..{max_codewords(spec.sync_band)} codewords per burst, got {len(payloads)}")
@@ -1957,6 +1965,8 @@ def receive(x: np.ndarray, bands=None, accept: Accept | None = None, head: int |
     band = hd["band"]  # the sync band; frames are on spec.band's carriers
     b = ofdm.band(band)
     spec, n_cw = hd["hdr"]
+    if isinstance(spec, singlecarrier.Spec):
+        return singlecarrier.receive(x, hd, acq)
     db = spec.band
     word, hdr_y, h_pre, h_first, p0 = hd["word"], hd["y"], hd["h_pre"], hd["h_first"], hd["p0"]
 
@@ -3088,6 +3098,10 @@ def demodulate(x: np.ndarray, bands=None, accept: Accept | None = None) -> Burst
 def decode_received(r: Received) -> Burst:
     """receive()'s result -> the decoded Burst (plain modem use: no CRC masks)."""
     spec = r["spec"]
+    if r.get("family") == "single":
+        got = singlecarrier.decode(r)
+        return Burst(submode=spec, payloads=[p for p, _ in got], crc_ok=[ok for _, ok in got], freq_offset=r["cfo"],
+                     preamble_start=r["preamble_start"], snr_db=float("nan"), soft=np.empty(0))
     soft = burst_soft(r)
     decoded = codes.decode_many(spec, soft)
     return Burst(
