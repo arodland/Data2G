@@ -15,6 +15,10 @@
 
 namespace data2g::app {
 
+constexpr int DEFAULT_LOG_MAX_KB = 1024;
+// The least a nonzero limit may be: a file is half of it, and must hold more than a few MAX_LOG_LINE lines.
+constexpr int MIN_LOG_MAX_KB = 64;
+
 struct Args {
     int kiss_port = 8100;
     double kiss_busy_limit = 60.0;
@@ -49,6 +53,8 @@ struct Args {
     bool record = false;                   // log every burst heard and sent
     std::string record_dir = "recordings";  // each run in a subdirectory of its own; see record_path()
     std::string log_level = "INFO";
+    std::string log_dir;                   // the log files' directory; empty: default_log_dir() (app/log_dir.hpp)
+    int log_max_kb = DEFAULT_LOG_MAX_KB;   // its size limit; 0: no log file
     double stats_interval = 60.0;
     double noise_rule = 1.0;  // the gear shifter's noise rule, its tail weight; 0: off
     double dd_budget = 1.0;   // seconds of decision-directed decoding per burst (arq::DD_BUDGET_S); 0: none

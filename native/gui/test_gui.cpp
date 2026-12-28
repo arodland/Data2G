@@ -146,6 +146,8 @@ app::Args persisted() {
     a.kiss_port = 8101;
     a.record = true;
     a.record_dir = "/srv/rec";
+    a.log_dir = "/srv/log";
+    a.log_max_kb = 2048;
     a.decode_worker = false;
     a.live_constellation = false;
     a.busy_sense = false;
@@ -353,6 +355,8 @@ void test_restart_warning() {
     check::is_true(!app::needs_restart(a, b), "live settings: no restart");
     b.record = true;
     b.record_dir = "elsewhere";
+    b.log_dir = "elsewhere";
+    b.log_max_kb = 0;
     check::is_true(!app::needs_restart(a, b), "recording: no restart");
     for (auto set : {+[](app::Args& x) { x.kiss_port = 9000; }, +[](app::Args& x) { x.decode_worker = false; },
                      +[](app::Args& x) { x.tci = true; }, +[](app::Args& x) { x.kiss_bw = 500; }}) {
@@ -951,6 +955,12 @@ void test_window(const QTemporaryDir& dir) {
                    "recording started live");
     check::is_true(again.state() == QAbstractSocket::ConnectedState, "the command client kept through it");
     live.record = false;
+    live.log_dir = dir.filePath(QStringLiteral("live-log")).toStdString();
+    w.apply_settings(live);
+    const auto log_files = [&] { return QDir(QString::fromStdString(live.log_dir)).entryList({QStringLiteral("data2g*.log")}).size(); };
+    check::equal(static_cast<int>(log_files()), 1, "a log folder set live: a file in it");
+    check::is_true(again.state() == QAbstractSocket::ConnectedState, "the command client kept through that too");
+    live.log_max_kb = 0;  // off again: closed before the temporary folder goes
     w.apply_settings(live);
     live.kiss_port += 1;
     w.apply_settings(live);

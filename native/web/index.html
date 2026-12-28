@@ -288,6 +288,12 @@ input[type=range] { flex: 1; min-width: 120px; }
       <div class="check"><input type="checkbox" id="record" data-kind="bool"><label for="record" title="For replaying a session offline; each run in a timestamped folder of its own">Record every burst heard and sent</label></div>
       <div class="row"><label for="record_dir">Folder</label><input id="record_dir" data-kind="str" class="grow" title="On the machine running data2g-web"></div>
     </fieldset>
+
+    <fieldset><legend>Log</legend>
+      <div class="check"><input type="checkbox" id="log_files"><label for="log_files" title="The program's messages, for a problem report. A new file starts each day">Save the log to files</label></div>
+      <div class="row"><label for="log_max_kb">Size limit</label><span class="inline"><input type="number" id="log_max_kb" data-kind="num" required min="64" max="1048576" title="The oldest log files are deleted to stay under this"> KB</span></div>
+      <div class="row"><label for="log_dir">Folder</label><input id="log_dir" data-kind="str" class="grow" title="On the machine running data2g-web"></div>
+    </fieldset>
   </div>
   </section>
   <div class="savebar">
@@ -747,6 +753,9 @@ function sync() {  // what shows, as the dialog's sync_interface and sync_rig
   $("ptt_audio-row").hidden = !(method === "cat" && m && m[3]);
   $("rig_mode-row").hidden = !(cat || tci);  // TCI sets the mode too
   $("record_dir").disabled = !$("record").checked;
+  const logs = $("log_max_kb").value !== "0";  // empty: a number being retyped
+  $("log_files").checked = logs;
+  $("log_max_kb").disabled = $("log_dir").disabled = !logs;
   $("data-port").textContent = "data on " + (Number($("command_port").value) + 1);
   const e = Number($("decoder_effort").value);
   $("decoder_effort-v").textContent = e === 25 ? "25 (default)" : e;
@@ -774,6 +783,7 @@ async function loadSettings() {
   for (const [f, values] of Object.entries(cfg.choices)) options($(f), values.map((x, i) => [x, LABELS[f][i] ?? x]), v[f]);
   options($("cm108_device"), [["", "(the only one plugged in)"], ...cfg.cm108], v.cm108_device);
   $("tci_host").placeholder = cfg.defaults.tci_host;
+  $("log_dir").placeholder = cfg.log_dir_default;
   $("audio-io").hidden = !cfg.audio_io;
   $("audio-io").textContent = `Audio is --audio-io ${cfg.audio_io} for this run.`;
   dirty.clear();
@@ -792,6 +802,11 @@ for (const el of fields()) {
     sync();
   });
 }
+$("log_files").onchange = () => {  // off is a limit of 0
+  const el = $("log_max_kb");
+  el.value = $("log_files").checked ? cfg.values.log_max_kb || cfg.defaults.log_max_kb : 0;
+  el.dispatchEvent(new Event("input"));
+};
 $("revert").onclick = () => { $("save-msg").textContent = ""; loadSettings(); };
 $("settings").onsubmit = async e => {
   e.preventDefault();

@@ -322,7 +322,7 @@ Settings are grouped and ordered the same way in every front end, in three
 parts from the air inward. Station: the Station and Session groups (what goes
 on the air, and how the station behaves there). Radio: Audio, Rig control, PTT,
 Transmit. Computer: Decoding, Main window (the Android app: Modem screen),
-Ports, Recording, Web UI password.
+Ports, Recording, Log, Web UI password.
 The desktop shows the parts as tabs; a front end with room for one page may run
 them together in that order. A setting that applies only to one front end goes
 at the end of the group it belongs to, never in a group of its own.

@@ -126,6 +126,8 @@ QVariantMap settings_map(const Args& a) {
     m["kiss_port"] = a.kiss_port;
     m["record"] = a.record;
     m["record_dir"] = qs(a.record_dir);
+    m["log_dir"] = qs(a.log_dir);
+    m["log_max_kb"] = a.log_max_kb;
     m["decode_worker"] = a.decode_worker;
     m["live_constellation"] = a.live_constellation;
     m["busy_sense"] = a.busy_sense;
@@ -175,6 +177,9 @@ Args from_settings(const QVariantMap& m, Args a) {
     a.kiss_port = m.value("kiss_port", a.kiss_port).toInt();
     a.record = m.value("record", a.record).toBool();
     a.record_dir = str("record_dir", a.record_dir);
+    a.log_dir = str("log_dir", a.log_dir);
+    a.log_max_kb = m.value("log_max_kb", a.log_max_kb).toInt();
+    if (a.log_max_kb != 0) a.log_max_kb = std::max(a.log_max_kb, MIN_LOG_MAX_KB);
     a.decode_worker = m.value("decode_worker", a.decode_worker).toBool();
     a.live_constellation = m.value("live_constellation", a.live_constellation).toBool();
     a.busy_sense = m.value("busy_sense", a.busy_sense).toBool();
@@ -198,7 +203,7 @@ Args load_settings(QSettings& s, Args base) {
 const QStringList LIVE_SETTINGS = {"mycall",          "output_volume",  "ptt_on_delay_ms", "ptt_off_delay_ms", "live_constellation",
                                    "busy_sense",      "noise_rule",     "decoder_effort",  "cw_id",            "cw_wpm",
                                    "record",          "record_dir",     "nods",            "tx_path",
-                                   "drop_fronts",     "tx_const_env",   "tx_prebuffer_ms"};
+                                   "drop_fronts",     "tx_const_env",   "tx_prebuffer_ms", "log_dir",        "log_max_kb"};
 
 bool needs_restart(const Args& from, const Args& to) {
     QVariantMap live = settings_map(from);

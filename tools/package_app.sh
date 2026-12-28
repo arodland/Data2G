@@ -75,6 +75,9 @@ case "$(uname -s)" in
 MINGW*|MSYS*|CYGWIN*)
     app="$STAGE_DIR/data2g"
     mkdir -p "$app"
+    # Its logs then go beside the program (native/app/log_dir.cpp). The installer
+    # and the AppImage leave it out.
+    touch "$app/data2g-portable"
     for a in "${apps[@]}"; do cp "$BUILD_DIR/$a.exe" "$app/"; done
     for a in ${fm_apps[@]+"${fm_apps[@]}"}; do cp "$FM_DIR/$a.exe" "$app/"; done
     # Ours first, so windeployqt sees complete executables.
@@ -158,6 +161,8 @@ Darwin)
 *)
     app="$STAGE_DIR/data2g"
     mkdir -p "$app/bin" "$app/lib" "$app/plugins" "$app/share/applications" "$app/share/metainfo"
+    # As on Windows: a portable copy.
+    touch "$app/data2g-portable"
     cp "$PKG/org.cleverdomain.data2g.desktop" "$app/share/applications/"
     cp "$PKG/org.cleverdomain.data2g.metainfo.xml" "$app/share/metainfo/"
     for png in "$PKG"/icons/data2g-*.png; do

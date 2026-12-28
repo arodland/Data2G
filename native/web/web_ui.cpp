@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "app/log_dir.hpp"
 #include "app/settings.hpp"
 #include "app/web_password.hpp"
 #include "arq/modes.hpp"
@@ -356,6 +357,7 @@ QJsonArray cm108_list() {
 QJsonObject WebUi::settings() const {
     QJsonObject o{{"values", QJsonObject::fromVariantMap(app::settings_map(station_->args()))},
                   {"defaults", QJsonObject::fromVariantMap(app::settings_map(app::Args{}))},
+                  {"log_dir_default", app::default_log_dir()},
                   {"audio_io", qs(station_->args().audio_io)},
                   {"live", QJsonArray::fromStringList(app::LIVE_SETTINGS)},  // taken without a restart (Station::update)
                   {"running", station_->running()}};
@@ -457,6 +459,7 @@ WebUi::Reply WebUi::handle(const QByteArray& method, const QByteArray& target, c
         const app::Args a = app::from_settings(in.toVariantMap(), station_->args());
         if (const auto why = app::check(a)) return error(400, qs(*why));
         app::save_settings(store_, a);
+        app::update_log(station_->args(), a);
         if (!station_->update(a)) restart(a);  // live where it can be: sessions and clients kept
         return {200, "application/json", json({{"ok", true}, {"running", station_->running()}, {"error", error_}})};
     }

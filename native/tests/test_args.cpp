@@ -40,6 +40,16 @@ void test_rig_flags() {
     check::equal(app::hamlib_config(dev).device, std::string("shack:4532"), "model 2 with --rig-device");
 }
 
+void test_log() {
+    check::current_step = "log";
+    check::equal(parse({}).log_max_kb, 1024, "default limit");
+    check::equal(parse({"--log-max-kb", "64"}).log_max_kb, 64, "the least limit");
+    check::equal(parse({"--no-log"}).log_max_kb, 0, "--no-log is a limit of 0");
+    check::is_true(parse({"--no-log"}) == parse({"--log-max-kb", "0"}), "...and nothing else");
+    check::equal(app::from_settings({{"log_max_kb", 5}}).log_max_kb, 64, "a saved limit too small: the least");
+    check::equal(app::from_settings({{"log_max_kb", 0}}).log_max_kb, 0, "a saved 0 stays off");
+}
+
 void test_listen() {
     check::current_step = "listen";
     check::equal(parse({}).listen, std::string("127.0.0.1"), "default 127.0.0.1");
@@ -277,6 +287,7 @@ void test_busy_sense() {
 
 int main() {
     test_rig_flags();
+    test_log();
     test_listen();
     test_vara_launch();
     test_tci();
