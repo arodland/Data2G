@@ -13,6 +13,7 @@ reduction off at both ends and the receiver's AGC slow or off, and set the drive
 
 import argparse
 import os
+from multiprocessing import Pool
 
 os.environ["DATA2G_SINGLE_CARRIER"] = "1"  # before data2g loads
 
@@ -23,6 +24,7 @@ from scipy import signal  # noqa: E402
 from scipy.io import wavfile  # noqa: E402
 
 from data2g import codes, cwid, front, modem, singlecarrier  # noqa: E402
+from data2g.arq import phy  # noqa: E402
 from data2g.config import FS  # noqa: E402
 from scripts.sounding import GAP_S, ID_EVERY_S, PTT_S, read_wav, to_fs  # noqa: E402
 
@@ -83,25 +85,47 @@ def read(y: np.ndarray, hit) -> dict | None:
             r = None
     if r is None:
         return None
-    got = modem.decode_received(r)
-    good = [p for p, ok in zip(got.payloads, got.crc_ok) if ok and p[0] == MAGIC and p == payload(p[1] << 8 | p[2], p[3], len(p))]
+    if r.get("family") == "single":
+        sent = [p for p, ok in singlecarrier.decode(r) if ok]
+    else:  # as a station decodes it, decision-directed refinement included
+        rx = phy.ModemRx(r, {})
+        sent = [p for i in range(r["n_cw"]) if (p := rx.decode(i, (0, 0, 0), 0, None)) is not None]
+    good = [p for p in sent if p[0] == MAGIC and p == payload(p[1] << 8 | p[2], p[3], len(p))]
     noise = np.mean(part[: hit.start - int(0.1 * FS)] ** 2) if hit.start > 0.2 * FS else np.nan
     level = np.mean(part[hit.start : hit.start + front.ofdm_samples()] ** 2)  # the front: at full peak, in any mode
-    return dict(mode=r["spec"].name, sent=r["n_cw"], good=len(good), cfo=got.freq_offset, spread=r.get("spread_hz"),
+    return dict(mode=r["spec"].name, sent=r["n_cw"], good=len(good), cfo=r["cfo"], spread=r.get("spread_hz"),
                 n=good[0][1] << 8 | good[0][2] if good else None, over=10 * np.log10(max(level / noise - 1, 1e-3)))
 
 
-def listen(y: np.ndarray):
-    """(second, read's result) of every OFDM-band or single-carrier front in y."""
-    last = -FS
-    for lo in range(0, len(y), int(CHUNK_S * FS)):
-        for hit in sorted(front.scan(y, lo, min(len(y), lo + int(CHUNK_S * FS))), key=lambda h: h.start):
-            if hit.kind != "ofdm" or hit.index not in singlecarrier.BY_FRONT and hit.band is None or hit.start < last:
-                continue
-            r = read(y, hit)
-            if r is not None:
-                last = hit.start + int(0.9 * study.seconds(r["mode"], r["sent"]) * FS)
-                yield hit.start / FS, r
+def scan(job) -> list[tuple[int, dict]]:
+    """[(sample, read's result)] of every OFDM-band or single-carrier front that starts in [lo, hi) of y."""
+    y, lo, hi, at = job
+    out, last = [], -FS
+    for hit in sorted(front.scan(y, lo, hi), key=lambda h: h.start):
+        if hit.kind != "ofdm" or hit.index not in singlecarrier.BY_FRONT and hit.band is None or hit.start < last:
+            continue
+        r = read(y, hit)
+        if r is not None:
+            last = hit.start + int(0.9 * study.seconds(r["mode"], r["sent"]) * FS)
+            out.append((at + hit.start, r))
+    return out
+
+
+def listen(y: np.ndarray, jobs: int = 1):
+    """(second, read's result) of every burst in y."""
+    step, head, tail = int(CHUNK_S * FS), int(HEAD_S * FS), int((study.SECONDS + 3) * FS)
+    chunks = []
+    for lo in range(0, len(y), step):
+        a = max(0, lo - head)
+        part = y[a : lo + step + tail]
+        chunks.append((part, lo - a, min(len(part), lo - a + step), a))
+    last = -1.0
+    with Pool(jobs) as pool:
+        for found in pool.imap(scan, chunks):
+            for at, r in found:
+                if at / FS > last:  # (a burst's data can pass for a front in the next chunk)
+                    last = at / FS + 0.9 * study.seconds(r["mode"], r["sent"])
+                    yield at / FS, r
 
 
 def make(a) -> None:
@@ -115,7 +139,7 @@ def decode(a) -> None:
     x, fs = read_wav(a.wav)
     names, got = order(), {}
     print("  time  mode            codewords  front over noise   CFO  spread")
-    for t, r in listen(to_fs(x, fs)):
+    for t, r in listen(to_fs(x, fs), a.jobs):
         lvl = None if r["n"] is None else r["n"] // len(names)
         got.setdefault((r["mode"], lvl), []).append(r)
         spread = "" if r["spread"] is None else f"{r['spread']:6.2f}"
@@ -135,6 +159,8 @@ if __name__ == "__main__":
     s.add_argument("wav")
     s.add_argument("--call", required=True)
     s.add_argument("--levels", type=float, nargs="+", default=[0, -10, -20], help="each round's level, dB under full scale")
-    sub.add_parser("decode").add_argument("wav")
+    s = sub.add_parser("decode")
+    s.add_argument("wav")
+    s.add_argument("--jobs", type=int, default=4)
     a = p.parse_args()
     dict(make=make, decode=decode)[a.cmd](a)

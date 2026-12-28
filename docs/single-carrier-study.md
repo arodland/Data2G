@@ -7,7 +7,7 @@
 > is there only if it beats every narrower one, and below about 2400 bps none does.
 > They lose in two cases: 10 Hz of Doppler (hilat-m) leaves them 250 bps, and a CW carrier 20 dB down holds them near
 > 5 kbps. Behind an ordinary SSB filter the 2400 Hz modes are the better ones from 24 dB up.
-> They are a prototype: Python only, off by default, unknown to the ARQ, never on air.
+> They are a prototype: Python only, off by default, unknown to the ARQ, on air once.
 
 The code is `data2g/singlecarrier.py`, whose docstring has the design. The study is `scripts/single_carrier_study.py`.
 
@@ -134,6 +134,21 @@ Fast fading, hilat-m (3 ms, 10 Hz), 24 fades, 2400 Hz modes to 8-r2/3 / the best
 
 32 known symbols each 120 ms are too few to follow it. A station needs the OFDM modes for such a path.
 
+## On the air
+
+One recording so far, 2026-12-28 (`scripts/single_carrier_air.py`): one burst a mode in each of three rounds at 0, -10 and
+-20 dB, all modes at one peak, w48 decoded with its decision-directed refinement. The fastest that read, net bps:
+
+| Round | Single carrier | w48 |
+|---|---|---|
+| 0 dB | sc24-32-r3/4, 6000 | w48-64l-r2/3, 5213 |
+| -10 dB | sc28-16-r2/3, 5063 (sc24: 8-r1/2, 2401) | w48-qpsk-r1/2, 1255 |
+| -20 dB | sc24-8-r1/2, 2401 | w48-qpsk-r1/3, 823 |
+
+Every burst's header was read. It is one burst a cell: the level moved 5 to 10 dB within and between bursts (fading, the
+receiver's AGC, or both), and the two sc28 bursts that beat sc24 at -10 dB came 3 to 5 dB stronger than the sc24 ones
+beside them. The path cut 2700-2800 Hz by about 10 dB and 125-300 Hz by about 8. No 64-point mode read.
+
 ## What the receiver needs
 
 Processor seconds to decode a 4 s burst, one thread of a desktop CPU, mean over the fades on MPP. Decoding starts once the
@@ -154,8 +169,7 @@ What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 a
 
 ## Not done, in the order it matters
 
-1. On the air (`scripts/single_carrier_air.py` makes the test and reads it). Everything here is simulated fading and
-   white noise.
+1. More on the air: several recordings, AGC off, longer paths. The comparisons above are simulated fading and white noise.
 2. The ARQ: soft combining across resends, control words, recommendation codes, the gear shifter's outcome model, the
    2800 Hz cap. Its bursts are often shorter than 4 s, and these modes' fixed costs weigh more there.
 3. Reception is of whole bursts (`receive_any`); the streaming receiver does not know the modes.
