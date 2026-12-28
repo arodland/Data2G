@@ -22,7 +22,7 @@ at the time, with names that may since have moved.
 | [interference-plan.md](interference-plan.md) | Plan (history) | Interference in the session simulator, and how the outcome model should account for it, with results. |
 | [universal-front.md](universal-front.md) | Proposal | #375 for 1.0: one FSK front family that names the burst's band, a 12-bit floor header, idle listening on those templates alone. Measurements and open items. |
 | [bicm-id-study.md](bicm-id-study.md) | Study (shelved) | Iterative demapping: up to 0.6 dB on the learned 64/256-point modes, not worth its CPU for now. |
-| [single-carrier-study.md](single-carrier-study.md) | Study (prototype) | #555: four single-carrier modes in 2800 Hz with a turbo receiver, against w48's top modes at equal PEP. Off by default, Python only. |
+| [single-carrier-study.md](single-carrier-study.md) | Study (prototype) | #555: single-carrier modes in 2400 and 2800 Hz with a turbo receiver, against the OFDM and FSK modes at equal PEP. Off by default, Python only. |
 
 Elsewhere: [native/README.md](../native/README.md) (the port's layout),
 [data2g/codes_data/README.md](../data2g/codes_data/README.md) (committed

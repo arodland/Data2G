@@ -1,14 +1,14 @@
-"""Single-carrier modes (data2g.singlecarrier) against w48's, PEP-fair and end to end (issue #555; results:
+"""Single-carrier modes (data2g.singlecarrier) against the OFDM and FSK modes, PEP-fair and end to end (issue #555; results:
 docs/single-carrier-study.md).
 
-Every arm sends bursts as long as fit in SECONDS, scaled for the sound card as a station would (arq.phy.full_scale:
+Every arm sends bursts as long as fit in SECONDS (FSK_SECONDS for FSK), scaled for the sound card as a station would (arq.phy.full_scale:
 the envelope's top at full scale), through the same fade, CFO and clock error per seed, into white noise set
 against full scale. So "SNR" is PEP over the noise in 2500 Hz, the displayed scale. Reception is whole:
 receiver.receive_any finds the front, reads the header, and the burst decodes. Net rate counts every byte in a
 codeword that decoded over the burst's air, front to lead-out.
 
     DATA2G_SINGLE_CARRIER=1 tools/with_native.py --dd-budget inf scripts/single_carrier_study.py sweep OUT.json \
-        --modes sc-64-r3/4,w48-64l-r3/4 --channels mpp,mpd --snr 32,30,28 --seeds 700022:40 --jobs 12
+        --modes sc24-64-r5/6,w48-64l-r3/4 --channels mpp,mpd --snr 32,30,28 --seeds 700022:40 --jobs 12
     python scripts/single_carrier_study.py table SC.json OFDM.json     # best net rate per SNR; PEP dB at 10% and 1% loss
 
 --estimator needs a checkout with the neural channel estimator (data2g.neural); the script runs there too, w48 only.

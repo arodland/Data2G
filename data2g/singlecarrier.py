@@ -1,10 +1,10 @@
-"""Single-carrier modes for the top of the ladder (issue #555): the burst body, its transmitter and its
+"""Single-carrier modes (issue #555, docs/single-carrier-study.md): the burst body, its transmitter and its
 turbo receiver. A prototype: Python only, off unless DATA2G_SINGLE_CARRIER=1. With it on, modem.modulate,
 receiver.receive_any and modem.decode_received know MODES; the ARQ, its gear shifter and the app don't, so it is not for
 a station.
 
 Why: at the top an OFDM burst spends a third of its air on prefix and pilots and 6-7 dB of the transmitter's
-peak power on its envelope. A single carrier in 2800 Hz sends 2190 data symbols/s where w48 sends 1670 cells/s, 2.7-4.5
+peak power on its envelope. A single carrier in 2800 Hz (2400) sends 2190 (1870) data symbols/s where w48 sends 1670 cells/s, 2-3.7
 dB peak over average. What it loses, multipath, the receiver has to win back by iterating; that is what costs CPU.
 
 On air, after a front of the band's own (BANDS: 2500 symbols/s in 2800 Hz or 2133 in 2400), symbols through a
@@ -13,7 +13,7 @@ root-raised-cosine pulse:
     word | header | word | ND data | word | ND data | ... | word        (the last data block is short)
 
 `word` is NU known constant-modulus symbols. Data are the burst's codewords, their symbols dealt round-robin
-(codes.spread), so each sees the whole burst. The header (HDR symbols: mode, codewords, version) is one of 2^HDR_BITS
+(codes.spread), so each sees the whole burst, twice over in a mode that sends it in two copies (repeat). The header (HDR symbols: mode, codewords, version) is one of 2^HDR_BITS
 known sequences, sent again after COPY_AT blocks. The envelope is then clipped and filtered PASSES times.
 
 Receiver (Rx): audio to complex baseband at two samples a symbol, then in turn
@@ -338,7 +338,6 @@ EARLY, LATE = 40, 56  # delays searched, receiver samples (s28: 0.2 ms) either s
 # path: -8..11.2 ms
 SPREADS = (0.15, 0.5, 1.2, 2.5, 5.0, 10.0)  # Hz, the Doppler spreads weighed against each other
 CG_STEPS = 12
-GENIE = None  # studies: the symbols as sent, for the channel's estimate
 LOOK = (40, 90)  # delays the header is looked for at, receiver samples before and after where the front says: -8..18 ms
 HDR_MIN = 0.12  # least share of the audio's energy in the header read
 PRUNE_DB = -38.0  # a tap this far under the strongest is dropped
@@ -668,9 +667,6 @@ def turbo(rx: Rx, passes: int = TURBO, trace: list | None = None) -> tuple[np.nd
     L = np.zeros((int(on.sum()), m))
     info, ok = np.zeros((rx.n_cw, spec.k), np.uint8), np.zeros(rx.n_cw, bool)
     sure = np.zeros((rx.n_cw, spec.coded_bits))
-    if GENIE is not None:
-        rx.reestimate(GENIE, np.zeros(rx.n_sym))
-        rx.reestimate(GENIE, np.zeros(rx.n_sym))
     for it in range(passes):
         x, var = rx.equalize(a, v)
         _, mu, pv = demap(x, var, L, pts)
