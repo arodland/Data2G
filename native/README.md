@@ -76,7 +76,7 @@ Binding: `bindings/bind_<x>.cpp`, registering `data2g_native.<x>`. Parity:
 | `arq/phy.py` | `arq/phy` | `bind_arq_phy` (`phy`) | `test_native_arq_phy` | `arq_phy` |
 | `arq/engine.py` | `arq/engine` | `bind_engine` | `test_native_engine` | `engine`, `pool` |
 | `host.py` `Host` | `host/` | `bind_host` | `test_native_host` | `host` |
-| `host.py` `serve()`, `main()` | `app/`, `apps/data2g_host.cpp` | | `test_native_host_e2e` | `args`, `station_tx`, `realtime`, `rx_plot` |
+| `host.py` `serve()`, `main()` | `app/`, `apps/data2g_host.cpp` | | `test_native_host_e2e` | `args`, `station_tx`, `realtime`, `realtime_dbus`, `rx_plot` |
 | | `monitor/`, `rig/`, `util/` | | | `monitor`, `rig`, `rig_hamlib`, `pool` |
 | | `gui/` | | | `gui` |
 
