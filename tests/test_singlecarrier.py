@@ -1,5 +1,6 @@
 """data2g.singlecarrier: the prototype single-carrier modes (issue #555), end to end behind their switch."""
 
+import dataclasses
 import os
 
 import numpy as np
@@ -8,7 +9,8 @@ import pytest
 from data2g import codes, front, hfchannel, modem
 from data2g import singlecarrier as sc
 from data2g.config import FS, PROFILE
-from data2g.receiver import receive_any
+from data2g.arq import phy
+from data2g.receiver import Receiver, receive_any
 from data2g.waveform import dsp
 
 pytestmark = [pytest.mark.python_only("single-carrier modes: a prototype, not ported"),
@@ -22,7 +24,7 @@ def switched_on(monkeypatch):
 
 def _burst(name, n, seed=0):
     rng = np.random.default_rng(seed)
-    payloads = [rng.bytes(codes.payload_bytes(sc.MODES[name])) for _ in range(n)]
+    payloads = [rng.bytes(codes.payload_bytes(sc.MODES.get(name) or modem.SUBMODES[name])) for _ in range(n)]
     return payloads, modem.modulate(payloads, name)
 
 
@@ -159,33 +161,79 @@ def test_air_script_reads_iq(switched_on, tmp_path, tuned, swap):
     assert (r["mode"], r["n"], r["good"]) == ("sc28-16-r2/3", 7, r["sent"])
 
 
-def test_windows(switched_on, monkeypatch):
-    """Codewords dealt over windows: every symbol sent once, one window is codes.spread, and a burst reads."""
-    spec = sc.MODES["sc24-16-r2/3"]
-    bits = np.random.default_rng(0).integers(0, 2, (6, spec.sent_bits))
-    assert np.array_equal(sc.spread(bits, spec), codes.spread(bits, spec.bits_per_cu))
-    monkeypatch.setattr(sc, "WINDOW_S", 1.0)
-    assert list(sc.windows(spec, 6)) == [2, 2, 2]
-    assert np.array_equal(sc.despread(sc.spread(bits, spec), spec, 6), bits)
-    owner = sc.deal(spec, 6)[1]
-    assert [int(np.flatnonzero(owner == i)[-1]) for i in (0, 2, 5)] == [1918, 3838, 5759]
-    payloads, x = _burst(spec.name, 6)
-    r = receive_any(_heard(x, spec, 24, "mpp"), lead=FS)
-    assert [p for p, ok in sc.decode(r) if ok] == payloads
+def _stream(y, chunk=800, **k):
+    """Audio through receiver.Receiver, `chunk` samples a feed: (its events, samples fed at each)."""
+    rx = Receiver(dataclasses.replace(modem.Accept.of(), single_s=16.0), **k)
+    return [(kind, ev, at + chunk) for at in range(0, len(y), chunk) for kind, ev in rx.feed(y[at : at + chunk])], rx
 
 
-def test_stream_reads_windows_as_they_arrive(switched_on, monkeypatch):
-    """Each window is read from audio up to its own end: the same burst cut off there gives the same codewords."""
-    monkeypatch.setattr(sc, "WINDOW_S", 1.0)
+def test_a_receiver_reads_a_burst_as_it_arrives(switched_on):
+    """The same soft bits as from the whole burst at once; all but the last chunks looked at before its end."""
     spec = sc.MODES["sc24-16-r2/3"]
-    payloads, x = _burst(spec.name, 6)
+    payloads, x = _burst(spec.name, 16)
     y = _heard(x, spec, 24, "mpp")
-    times = []
-    r = receive_any(y, lead=FS)
-    assert [p for p, ok in sc.stream(r, times=times) if ok] == payloads
-    assert [n for *_, n in times] == [2, 4, 6]  # read in turn, nothing left for the end
-    y[r["at"] + int((times[0][0] + 0.03) * FS) :] = 0
-    assert [p for p, ok in sc.stream(r) if ok][:2] == payloads[:2]
+    [(_, h, heard), (kind, ev, done)], _ = _stream(y)
+    assert kind == "burst" and (h["spec"], h["n_cw"]) == (spec, 16)
+    assert heard < 1.5 * FS  # the header's first copy was enough (the second ends at 1.9 s)
+    assert done - FS / 2 - len(x) < 0.15 * FS
+    whole = receive_any(y, lead=FS)
+    assert np.allclose(ev["rx"]["turbo"].soft(), sc.turbo(whole).soft())
+    assert modem.decode_received(ev["rx"]).payloads == payloads
+    # the first look needs no audio past its chunk
+    held = sc.Turbo(whole)
+    held.first(y[: whole["at"] + int(4.0 * FS)], whole["at"], over=False)
+    assert held.looked == 24  # of the 33 blocks in 4 s
+
+
+def test_a_burst_that_stops_is_let_go(switched_on):
+    spec = sc.MODES["sc24-16-r2/3"]
+    _, x = _burst(spec.name, 28)
+    y = np.concatenate([_heard(x, spec, 24)[: 3 * FS], np.random.default_rng(3).normal(scale=0.05, size=9 * FS)])
+    events, rx = _stream(y)
+    assert [(k, k == "burst" and e["rx"] is None) for k, e, _ in events] == [("header", False), ("burst", True)]
+    assert not rx.busy and events[1][2] < 10 * FS  # (its header says 14 s)
+
+
+def test_bursts_back_to_back_and_an_ofdm_one_after(switched_on):
+    parts = [_burst("sc24-8-r2/3", 3), _burst("sc28-16-r2/3", 5, 1), _burst("w48-16qam-r1/2", 3, 2)]
+    y = np.concatenate([np.zeros(FS // 2)] + [x / np.max(np.abs(x)) for _, x in parts] + [np.zeros(FS // 2)])
+    events, _ = _stream(y + np.random.default_rng(0).normal(scale=0.01, size=len(y)))
+    assert [modem.decode_received(e["rx"]).payloads for k, e, _ in events if k == "burst"] == [p for p, _ in parts]
+
+
+def test_a_station_that_does_not_ask_hears_none(switched_on):
+    y = _heard(_burst("sc24-8-r2/3", 3)[1], sc.MODES["sc24-8-r2/3"], 30)
+    rx = Receiver(modem.Accept.of())
+    assert rx.feed(y) == []
+
+
+def test_modem_rx_reads_what_decode_reads(switched_on):
+    """The link's view of a burst: a slot at a time, each under its CRC mask, the passes run as slots fail."""
+    spec = sc.MODES["sc28-64-r5/6"]
+    payloads, x = _burst(spec.name, 8, seed=1)
+    r = receive_any(_heard(x, spec, 28, "mpp", seed=3), lead=FS)
+    rx = phy.ModemRx(dict(r), {})
+    assert [rx.raw(i) for i in range(8)] == [[p] for p in payloads]
+    assert 0 < rx._passes < sc.TURBO
+    late = phy.ModemRx(dict(r), {}, dd_budget=0.0)
+    assert sum(bool(late.raw(i)) for i in range(8)) < 8 and late._passes == 0
+
+
+def test_resends_combine(switched_on):
+    """Two receptions of the same codewords, neither of which reads: another redundancy version, in other slots, the
+    second time."""
+    spec, rng = sc.MODES["sc24-16-r3/4"], np.random.default_rng(5)
+    payloads = [rng.bytes(codes.payload_bytes(spec)) for _ in range(6)]
+    masks = [(7, 0, seq) for seq in range(6)]
+    store, got = {}, []
+    for rv, order in ((0, range(6)), (1, (3, 4, 5, 0, 1, 2))):
+        coded = np.stack([codes.encode(spec, payloads[i], rv, phy.mask_value(masks[i]), slot) for slot, i in enumerate(order)])
+        x = sc.modulate_coded(coded, spec)
+        r = receive_any(_heard(x, spec, 9.0, seed=rv), lead=FS)
+        assert (r["spec"], r["n_cw"]) == (spec, 6)
+        rx = phy.ModemRx(r, store)
+        got.append([rx.decode(slot, masks[i], rv, masks[i]) == payloads[i] for slot, i in enumerate(order)])
+    assert not any(got[0]) and all(got[1])
 
 
 def test_fft_equalizer_is_the_dense_one_nearly(switched_on, monkeypatch):

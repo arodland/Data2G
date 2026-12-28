@@ -1,7 +1,7 @@
-"""Single-carrier modes (issue #555, docs/single-carrier-study.md): the burst body, its transmitter and its
+"""Single-carrier modes (issues #555 and #609, docs/single-carrier-study.md): the burst body, its transmitter and its
 turbo receiver. A prototype: Python only, off unless DATA2G_SINGLE_CARRIER=1. With it on, modem.modulate,
-receiver.receive_any and modem.decode_received know MODES; the ARQ, its gear shifter and the app don't, so it is not for
-a station.
+receiver.receive_any and modem.decode_received know MODES, and receiver.Receiver if its Accept.single_s asks for them;
+the ARQ, its gear shifter and the app don't, so it is not for a station.
 
 Why: at the top an OFDM burst spends a third of its air on prefix and pilots and 6-7 dB of the transmitter's
 peak power on its envelope. A single carrier in 2800 Hz (2400) sends 2190 (1870) data symbols/s where w48 sends 1670 cells/s, 2-3.7
@@ -24,7 +24,7 @@ Receiver (Rx): audio to complex baseband at two samples a symbol, then in turn
   - the symbols (equalize): each block's LMMSE estimate through the time-varying channel, given what the last pass
     believed (interference cancelled softly). The words separate the blocks and make each a cyclic frame, for FFTs;
   - the bits (constellation demapping with the decoder's extrinsic LLRs, then LDPC),
-until every codeword converges or the passes run out. The clipper's distortion counts as noise (rebuilding it from
+until every codeword converges or the passes or the time run out. The first pass is made while the burst arrives (Turbo). The clipper's distortion counts as noise (rebuilding it from
 the believed symbols and cancelling it gained nothing).
 """
 
@@ -98,9 +98,6 @@ COPY_AT = 8  # data blocks before the header's second copy (0.9 s on), in bursts
 SPAN = 24  # the pulse, symbols either side
 PASSES = 12  # clip and filter
 CLIP_TAPS = 201  # as config.TX_FILTER_TAPS
-# Study switch: codewords dealt over windows of about this long, not the whole burst, so that a receiver could decode
-# one while the next arrives. 0: the whole burst. On air both ends must agree, and no header says which.
-WINDOW_S = float(os.environ.get("DATA2G_SC_WINDOW", 0))
 SEG = 64  # receiver samples (32 symbols, 12.8 ms) the channel is constant over in its estimate
 
 
@@ -247,38 +244,26 @@ def body_samples(spec, n_cw: int) -> int:
     return -(-(len(layout(n_data(spec, n_cw))[0]) + 2 * SPAN) * spec.air.up // spec.air.down)
 
 
-def windows(spec, n_cw: int) -> np.ndarray:
-    """Codewords in each of the burst's interleaving windows (WINDOW_S): as even as whole codewords allow."""
-    n = max(1, min(n_cw, round(n_data(spec, n_cw) * (1 + NU / ND) / spec.air.rate / WINDOW_S))) if WINDOW_S else 1
-    return np.diff(np.arange(n + 1) * n_cw // n)
-
-
-def deal(spec, n_cw: int) -> tuple[np.ndarray, np.ndarray]:
-    """(which of the codewords' symbols, end to end, each data symbol of the burst is; whose it is): round-robin over
-    the codewords of a window, the windows one after the other. One window: codes.spread."""
-    per, first, order = spec.sent_bits // spec.bits_per_cu, 0, []
-    for g in windows(spec, n_cw):
-        order.append((first + np.arange(g) * per + np.arange(per)[:, None]).reshape(-1))
-        first += g * per
-    order = np.concatenate(order)
-    return order, order // per
+def deal(spec, n_cw: int) -> np.ndarray:
+    """Which of the codewords' symbols, end to end, each data symbol of the burst is: round-robin (codes.spread)."""
+    return np.arange(n_data(spec, n_cw)).reshape(n_cw, -1).T.reshape(-1)
 
 
 def spread(bits: np.ndarray, spec) -> np.ndarray:
     """(n_cw, sent_bits) -> burst order."""
-    return bits.reshape(-1, spec.bits_per_cu)[deal(spec, len(bits))[0]].reshape(-1)
+    return bits.reshape(-1, spec.bits_per_cu)[deal(spec, len(bits))].reshape(-1)
 
 
 def despread(x: np.ndarray, spec, n_cw: int) -> np.ndarray:
     """spread's inverse, on bits or their LLRs."""
     out = np.empty((x.size // spec.bits_per_cu, spec.bits_per_cu), x.dtype)
-    out[deal(spec, n_cw)[0]] = x.reshape(out.shape)
+    out[deal(spec, n_cw)] = x.reshape(out.shape)
     return out.reshape(n_cw, -1)
 
 
 def repeat(coded: np.ndarray, copies: int) -> np.ndarray:
-    """(n_cw, bits) -> (n_cw, copies * bits). spread lays a codeword's bits over its window in order, so
-    the copies are a 1 / copies of it apart; each is a bit on from the last, to share its symbols otherwise."""
+    """(n_cw, bits) -> (n_cw, copies * bits). spread lays a codeword's bits over the burst in order, so
+    the copies are 1 / copies of it apart; each is a bit on from the last, to share its symbols otherwise."""
     return np.concatenate([np.roll(coded, i, 1) for i in range(copies)], 1)
 
 
@@ -327,14 +312,19 @@ def body(bits: np.ndarray, spec) -> np.ndarray:
     return np.pad(y, (0, body_samples(spec, len(bits) // spec.sent_bits) - len(y)))
 
 
-def modulate(payloads: list[bytes], spec: Spec) -> np.ndarray:
-    """Codeword payloads -> the burst's audio, front and head included, in modem.modulate's units: its envelope
-    reaches full_level."""
+def modulate(payloads: list[bytes], spec: Spec, rvs=None) -> np.ndarray:
+    """Codeword payloads -> modulate_coded's audio. rvs: modem.modulate's."""
+    rvs = [0] * len(payloads) if rvs is None else rvs
+    return modulate_coded(np.stack([codes.encode(spec, p, rv, index=i) for i, (p, rv) in enumerate(zip(payloads, rvs))]), spec)
+
+
+def modulate_coded(coded: np.ndarray, spec: Spec) -> np.ndarray:
+    """(n_cw, coded_bits) -> the burst's audio, front and head included, in modem.modulate's units: its envelope reaches
+    full_level."""
     from . import front
 
-    if not 1 <= len(payloads) <= MAX_CODEWORDS:
-        raise ValueError(f"1..{MAX_CODEWORDS} codewords per burst, got {len(payloads)}")
-    coded = np.stack([codes.encode(spec, p, index=i) for i, p in enumerate(payloads)])
+    if not 1 <= len(coded) <= MAX_CODEWORDS:
+        raise ValueError(f"1..{MAX_CODEWORDS} codewords per burst, got {len(coded)}")
     tones = front.tones_ahead(front.OFDM_GRID, front.FAMILY[spec.air.front], full_level(spec))
     return np.concatenate([tones, body(spread(repeat(coded, spec.copies), spec), spec), np.zeros(config.LEADOUT_SAMPLES)])
 
@@ -376,8 +366,13 @@ WORD_EM, EM = 1, 2  # EM steps: from the words, from the symbols
 BASIS_MIN, BASIS_RATE = 16, 6  # _basis: places in time at least, and more per Hz of spread and second
 LOOK = (40, 90)  # delays the header is looked for at, receiver samples before and after where the front says: -8..18 ms
 HDR_MIN = 0.12  # least share of the audio's energy in the header read
+# ... that needs no second copy. One copy of noise or of OFDM data reached 0.23 (1290 looks), and 432 bursts at their modes'
+# limits read right or not at all (runs/single-carrier/lock.py, seeds 830000)
+HDR_SURE = 0.3
+WORDS_MIN = 3.0  # Rx.words under it: nothing of the burst there. Those bursts: 0.1% under 3.1; noise: half under 1.8
 PRUNE_DB = -38.0  # a tap this far under the strongest is dropped
 V_MIN = 1e-4  # a sure symbol's variance
+PAD = 80  # receiver samples Rx takes either side of its symbols
 
 
 def _corr(dt: np.ndarray, spread: float) -> np.ndarray:
@@ -409,7 +404,7 @@ def _frame_pulse(band: Band) -> np.ndarray:
 
 class Rx:
     """One burst body. y: real audio; at: the (float) sample its first symbol is at; cfo: Hz. blocks: only its data blocks
-    [first, last), and the words round them (stream)."""
+    [first, last), and the words round them (Turbo.first)."""
 
     def __init__(self, y: np.ndarray, at: int, cfo: float, spec, n_cw: int, clip_var: float = 0.0, clip_gain: float = 1.0,
                  blocks: tuple[int, int] | None = None):
@@ -431,7 +426,7 @@ class Rx:
         self.clip_var = clip_var
         self.gain = clip_gain
         # receiver sample j is at (j - pad) / OS symbols after the first
-        self.pad = 80
+        self.pad = PAD
         lead = self.pad * down // up
         n = self.n_sym * OS + 2 * self.pad
         n_fs = n * down // up + 8
@@ -471,6 +466,7 @@ class Rx:
         # A lag's power that is a path: over the noise, and over what the data either side of the word put there,
         # which grows with the lag's distance from the path they came by.
         p = np.mean(np.abs(c) ** 2, axis=0)
+        self.words = float(p.max() / np.median(p))  # how far the best delay stands out: are the words there at all?
         far = np.minimum(np.abs(lags[:, None] - lags) / (OS * NU), 1) / NU
         q = np.where(p == p.max(), p, 0)
         for _ in range(4):
@@ -809,105 +805,85 @@ def trust(x, v, L, pts, cw: np.ndarray, n_cw: int) -> np.ndarray:
     return TRUST[np.argmax(ev, 0)]
 
 
-class Belief:
-    """What the receiver holds of a burst between passes, all of it over the whole burst."""
+# The first look, as the burst arrives: at CHUNK data blocks (s28: 0.8 s) at a time, their channel from the words BACK blocks
+# before them to AHEAD blocks after
+CHUNK, BACK, AHEAD = 8, 8, 1
 
-    def __init__(self, spec, n_cw: int):
+
+class Turbo:
+    """A burst's decoding, all that the receiver holds of it between passes: first() looks at its symbols as they arrive,
+    soft() is what they say of the codewords, again() looks at them all once more with what the decoder made of that.
+    r: receive's dict (or a Receiver's pending burst)."""
+
+    def __init__(self, r: dict):
+        self.spec, self.n_cw, self.cfo = r["spec"], r["n_cw"], r["cfo"]
+        spec, n_cw, n = self.spec, self.n_cw, n_data(r["spec"], r["n_cw"])
+        self.gain, self.clip_var = clipper(spec)
+        is_data, self.starts, _ = layout(n)
+        self.ends = np.r_[self.starts[1:], len(is_data)]  # of the blocks, with the word after (and the header's copy)
         self.a = known_symbols(spec, n_cw)  # symbols: mean, variance
-        self.v = np.where(layout(n_data(spec, n_cw))[0], 1.0, 0.0)
-        self.L = np.zeros((n_data(spec, n_cw), spec.bits_per_cu))  # LLRs fed back
-        self.info, self.ok = np.zeros((n_cw, spec.k), np.uint8), np.zeros(n_cw, bool)
-        self.sure = np.zeros((n_cw, spec.coded_bits))  # a read codeword's LLRs, else 0
+        self.v = np.where(is_data, 1.0, 0.0)
+        self.ext = np.zeros((n, spec.bits_per_cu))  # LLRs from the channel, each symbol's own feedback left out
+        self.x, self.var = np.zeros(n, complex), np.ones(n)  # the estimates they are from
+        self.looked = 0  # data blocks first() has done
+        self.dark_s = 0.0  # the latest of them in which the known words are not there, on air
+        self.rx = None  # the latest: a chunk's, then the whole burst's
 
+    def first(self, y: np.ndarray, at: int, over: bool = True) -> None:
+        """The first look at every chunk not looked at that audio y holds, the burst's first symbol at its sample `at`. over:
+        there is no more to come."""
+        while self.looked < len(self.starts):
+            b0, b1 = self.looked, min(self.looked + CHUNK, len(self.starts))
+            blocks = max(0, b0 - BACK), min(b1 + AHEAD, len(self.starts))
+            if not over and len(y) < at + self.spec.air.samples(int(self.ends[blocks[1] - 1]) + 2 * PAD // OS):
+                return
+            rx = self.rx = Rx(y, at, self.cfo, self.spec, self.n_cw, self.clip_var, self.gain, blocks)
+            self.cfo = rx.cfo
+            live = np.arange(*blocks)
+            self._look(rx, np.zeros((rx.data.stop - rx.data.start, rx.m)), (live >= b0) & (live < b1))
+            self.looked = b1
+            self.dark_s = self.dark_s + (b1 - b0) * FRAME / self.spec.air.rate if rx.words < WORDS_MIN else 0.0
 
-def turbo(rx: Rx, passes: int = TURBO, trace: list | None = None, held: Belief | None = None,
-          todo: np.ndarray | None = None, until: float | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """-> (each codeword's decoded info bits, still scrambled (n_cw, k); converged (n_cw,)). held: what is known already,
-    brought up to date; todo: the codewords to read, all of their symbols in rx (default: all); until: the time.monotonic by which to be
-    through. The first pass is always made, another only if one as long as the last fits."""
-    spec, m, pts, on = rx.spec, rx.m, rx.pts, rx.is_data
-    held = held or Belief(spec, rx.n_cw)
-    a, v, L, ok = held.a[rx.syms], held.v[rx.syms], held.L[rx.data], held.ok  # (views)
-    todo = np.ones(rx.n_cw, bool) if todo is None else todo
-    cw = deal(spec, rx.n_cw)[1][rx.data]
-    block = np.repeat(np.arange(len(rx.lens)), rx.lens)
-    ext = np.zeros((len(held.L), m))
-    for it in range(passes):
-        began = time.monotonic()
-        live = np.bincount(block, (todo & ~ok)[cw]) > 0  # blocks with a codeword still to read
-        look = live[block]
+    def _look(self, rx: Rx, L: np.ndarray, live: np.ndarray) -> None:
+        """What the blocks `live` of rx say of their bits, given the decoder's LLRs L."""
+        a, v, on = self.a[rx.syms].copy(), self.v[rx.syms].copy(), rx.is_data
         x, var = rx.equalize(a, v, live)
-        _, mu, pv = demap(x, var, L, pts)
+        _, mu, pv = demap(x, var, L, rx.pts)
         # Expectation propagation, one step: the constellation's own word on each symbol, as a Gaussian prior for a
         # second look. Three steps did worse.
         q = 1 / np.maximum(pv, 1e-6) - 1 / var
+        look = np.repeat(live, rx.lens)
         good = look & (q > EP_MIN)
         nv = np.where(good, 1 / np.where(good, q, 1), v[on])
         a[on] = np.where(good, nv * (mu / np.maximum(pv, 1e-6) - x / var), a[on])
         v[on] = np.maximum(nv, V_MIN)
         x, var = rx.equalize(a, v, live)
-        ext[rx.data] = np.where(look[:, None], demap(x, var, L, pts)[0], 0)
-        soft = despread(ext, spec, rx.n_cw)
-        bits = gather(soft, spec.copies)
-        post = bits.copy()
-        for i in np.flatnonzero(todo & ~ok):
-            held.info[i], ok[i], post[i] = codes.decode_posterior(spec, bits[i])
-            if ok[i]:
-                held.sure[i] = LLR_SURE * (1 - 2.0 * codes.encode_info(spec, held.info[i : i + 1])[0])
-        if trace is not None:
-            trace.append(dict(x=x, var=var, ok=ok.copy(), n0=rx.n0, mse=float(rx.mse.mean()), spread=rx.spread))
-        now = time.monotonic()
-        late = until is not None and now + (now - began) > until
-        done = ok[todo].all() or it == passes - 1 or late
-        if done and ok.all():
-            break
-        new = np.clip(spread(repeat(post, spec.copies) - soft, spec).reshape(-1, m)[rx.data], -LLR_CLIP, LLR_CLIP)
-        new *= trust(x, var, new, pts, cw, rx.n_cw)[cw, None]
-        L[:] = np.where((todo & ~ok)[cw, None], new, L)
-        known = spread(repeat(np.where(ok[:, None], held.sure, 0), spec.copies), spec).reshape(-1, m)[rx.data]
-        L[:] = np.where(known != 0, known, L)
-        if not done:
-            # the channel from all that is known of each symbol, the next look from what the decoder adds to it
-            a[on], v[on] = moments(np.where(known != 0, known, np.clip(ext[rx.data] + L, -LLR_CLIP, LLR_CLIP)), pts)
-            rx.reestimate(a, v)
-        a[on], v[on] = moments(L, pts)
-        v[on] = np.maximum(v[on], V_MIN)
-        if done:
-            break
-    return held.info, ok
+        i = np.arange(rx.data.start, rx.data.stop)[look]
+        self.x[i], self.var[i], self.ext[i] = x[look], var[look], demap(x[look], var[look], L[look], rx.pts)[0]
 
+    def soft(self) -> np.ndarray:
+        """(n_cw, coded_bits) LLRs, as arq.phy.soft_bits has a burst's."""
+        return gather(despread(self.ext, self.spec, self.n_cw), self.spec.copies)
 
-BACK = 8  # data blocks ahead of a window that its channel estimate starts from
-
-
-def stream(r: dict, passes: int = TURBO, times: list | None = None) -> list[tuple[bytes, bool]]:
-    """decode for a burst dealt over windows (WINDOW_S), in the order a receiver would do it while the burst arrives: each
-    window from the audio up to its own end, with the windows before it as pilots where they read; then what is
-    left from the whole burst. times: takes (the second of the burst's body the audio must reach, CPU s, codewords
-    read by then) per step."""
-    spec, n_cw = r["spec"], r["n_cw"]
-    gain, var = clipper(spec)
-    held, first, end = Belief(spec, n_cw), 0, 0
-    starts, per = layout(n_data(spec, n_cw))[1], spec.sent_bits // spec.bits_per_cu
-    sizes = windows(spec, n_cw)
-    for g in [*sizes, 0]:
-        t = time.process_time()
-        whole = g == 0
-        if whole and held.ok.all():
-            break
-        todo = ~held.ok if whole else (np.arange(n_cw) >= first) & (np.arange(n_cw) < first + g)
-        b0, end = max(0, end // ND - BACK), end + g * per
-        blocks = (0, len(starts)) if whole else (b0, -(-end // ND))
-        rx = Rx(r["audio"], r["at"], r["cfo"], spec, n_cw, var, gain, blocks)
-        known = held.ok[deal(spec, n_cw)[1][rx.data]]
-        if known.any():
-            rx.reestimate(held.a[rx.syms], held.v[rx.syms])
-        turbo(rx, passes, None, held, todo)
-        first += g
-        if times is not None:
-            times.append((rx.syms.stop / spec.air.rate, time.process_time() - t, int(held.ok.sum())))
-    r["n0"], r["spread_hz"], r["cfo"] = rx.n0, rx.spread, rx.cfo
-    return codes.payloads(spec, held.info, held.ok)
+    def again(self, y: np.ndarray, at: int, post: np.ndarray, ok: np.ndarray) -> None:
+        """Another pass, in audio as first(). post: (n_cw, coded_bits) the decoder's posterior LLRs from soft() (0: not
+        tried), or where ok a decoded codeword's bits, as LLR_SURE."""
+        spec, copies, m = self.spec, self.spec.copies, self.spec.bits_per_cu
+        if self.rx.cut != (False, False):
+            self.rx = Rx(y, at, self.cfo, spec, self.n_cw, self.clip_var, self.gain)
+        rx, on, cw = self.rx, self.rx.is_data, deal(spec, self.n_cw) // (spec.sent_bits // spec.bits_per_cu)
+        sent = repeat(post, copies)
+        new = np.where(post.any(1)[:, None], sent - despread(self.ext, spec, self.n_cw), 0)
+        L = np.clip(spread(new, spec).reshape(-1, m), -LLR_CLIP, LLR_CLIP)
+        L *= trust(self.x, self.var, L, rx.pts, cw, self.n_cw)[cw, None]
+        known = ok[cw, None]
+        L = np.where(known, spread(sent, spec).reshape(-1, m), L)
+        # the channel from all that is known of each symbol, the next look from what the decoder adds to it
+        self.a[on], self.v[on] = moments(np.where(known, L, np.clip(self.ext + L, -LLR_CLIP, LLR_CLIP)), rx.pts)
+        rx.reestimate(self.a, self.v)
+        self.a[on], v = moments(L, rx.pts)
+        self.v[on] = np.maximum(v, V_MIN)
+        self._look(rx, L, np.ones(len(rx.starts), bool))
 
 
 def _against_headers(r: np.ndarray) -> np.ndarray:
@@ -951,7 +927,7 @@ def read_header(y: np.ndarray, at: int, cfo: float, band: Band) -> tuple[Spec, i
         part = np.zeros(band.samples(m))
         lo, hi = max(a0, 0), min(a0 + len(part), len(y))
         if hi <= lo:
-            return np.zeros((len(lags), 1 << HDR_BITS)), np.ones(len(lags))
+            return np.zeros((len(lags), 1 << HDR_BITS)), np.zeros(len(lags))  # (not in yet, or past the audio)
         part[lo - a0 : hi - a0] = y[lo:hi]
         z = _resample(part * np.exp(-2j * np.pi * (band.fc + cfo) * np.arange(len(part)) / FS), band)
         z = np.convolve(z, _rx_pulse(band), "same")  # matched
@@ -980,18 +956,41 @@ def _path_energy(c: np.ndarray) -> np.ndarray:
     return np.max(c, 0) + np.max(c * far, 0)
 
 
-def receive(y: np.ndarray, hit) -> dict | None:
-    """A burst behind a front.Hit of one of BY_FRONT -> as modem.receive's result: its mode, and where in y it is. Decoding is
-    all still to do (decode)."""
+def header_end(hit, copies: int) -> int:
+    """The audio read_header takes for a burst behind front.Hit `hit`: to its first header, or to the second."""
+    from . import front
+
+    band = BY_FRONT[hit.index]
+    n = 2 * NU + HDR + (COPY_AT * (NU + ND) + NU + HDR if copies > 1 else 0)
+    return hit.start + front.ofdm_samples() + band.samples(n + LOOK[1] // OS + 3 * SPAN + 16)
+
+
+def lock(y: np.ndarray, hit, max_s: float) -> dict | None:
+    """The burst behind a front.Hit of one of BY_FRONT, as receiver.Receiver holds one that is arriving: its mode and
+    where in y it is, its start and end. None: no header there, or a burst of more than max_s."""
     from . import front
 
     band = BY_FRONT[hit.index]
     got = read_header(y, hit.start + front.ofdm_samples() + band.samples(SPAN), hit.cfo, band)
-    if got is None:
+    if got is None or burst_seconds(*got[:2]) > max_s:
         return None
     spec, n_cw, at, score = got
-    return dict(family="single", spec=spec, n_cw=n_cw, band=spec.band, audio=y, at=at, cfo=hit.cfo,
-                preamble_start=hit.start, score=score)
+    return dict(family="single", spec=spec, n_cw=n_cw, band=spec.band, at=at, cfo=hit.cfo, score=score,
+                start=hit.start, head=hit.start, end=at + band.samples(len(layout(n_data(spec, n_cw))[0])))
+
+
+def receive(y: np.ndarray, hit) -> dict | None:
+    """As modem.receive's result, of a burst that y holds all of. Decoding is all still to do (decode, turbo)."""
+    p = lock(y, hit, np.inf)
+    return None if p is None else dict(p, audio=y, preamble_start=p["start"])
+
+
+def turbo(r: dict) -> Turbo:
+    """receive()'s result, or a Receiver's -> its decoding, every symbol looked at once."""
+    if "turbo" not in r:
+        r["turbo"] = Turbo(r)
+    r["turbo"].first(r["audio"], r["at"])
+    return r["turbo"]
 
 
 @lru_cache(maxsize=None)
@@ -1006,12 +1005,26 @@ def clipper(spec: Spec) -> tuple[float, float]:
 
 
 def decode(r: dict, passes: int = TURBO, trace: list | None = None, budget_s: float | None = None) -> list[tuple[bytes, bool]]:
-    """receive()'s result -> [(payload, CRC held)] per codeword. budget_s: seconds from here for the passes past the
-    first (turbo), as the DD of an OFDM burst has (arq.phy.DD_BUDGET_S)."""
+    """receive()'s result -> [(payload, CRC held)] per codeword. The first pass is always made, another only if one as long
+    as the last fits in budget_s seconds from here, as the DD of an OFDM burst has (arq.phy.DD_BUDGET_S)."""
     until = None if budget_s is None else time.monotonic() + budget_s
     spec, n_cw = r["spec"], r["n_cw"]
-    gain, var = clipper(spec)
-    rx = Rx(r["audio"], r["at"], r["cfo"], spec, n_cw, var, gain)
-    info, ok = turbo(rx, passes, trace, until=until)
-    r["n0"], r["spread_hz"], r["cfo"] = rx.n0, rx.spread, rx.cfo  # (the front's CFO is good to 3 Hz)
+    t = turbo(r)
+    info, ok = np.zeros((n_cw, spec.k), np.uint8), np.zeros(n_cw, bool)
+    post = np.zeros((n_cw, spec.coded_bits))
+    for it in range(passes):
+        began = time.monotonic()
+        if it:
+            t.again(r["audio"], r["at"], post, ok)
+        soft = t.soft()
+        for i in np.flatnonzero(~ok):
+            info[i], ok[i], post[i] = codes.decode_posterior(spec, soft[i])
+            if ok[i]:
+                post[i] = LLR_SURE * (1 - 2.0 * codes.encode_info(spec, info[i : i + 1])[0])
+        if trace is not None:
+            trace.append(dict(x=t.x, var=t.var, ok=ok.copy(), n0=t.rx.n0, mse=float(t.rx.mse.mean()), spread=t.rx.spread))
+        now = time.monotonic()
+        if ok.all() or until is not None and now + (now - began) > until:
+            break
+    r["n0"], r["spread_hz"], r["cfo"] = t.rx.n0, t.rx.spread, t.rx.cfo  # (the front's CFO is good to 3 Hz)
     return codes.payloads(spec, info, ok)

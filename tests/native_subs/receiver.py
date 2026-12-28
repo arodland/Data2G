@@ -45,7 +45,7 @@ def substitutions(native):
         def __init__(self, accept, cpm_grids=(), blank=True):
             cls = type(self)
             self._n = None
-            if cls._stats is PyReceiver._stats and cls._searched is PyReceiver._searched and same_config():
+            if cls._stats is PyReceiver._stats and cls._searched is PyReceiver._searched and same_config() and not accept.single_s:
                 self.accept, self.bands = accept, accept.bands
                 self._n = T.Receiver(accept, list(cpm_grids), blank)
                 self._n.release_s = self.RELEASE_S  # a test's patched class value too

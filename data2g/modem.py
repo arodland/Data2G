@@ -493,6 +493,7 @@ class Accept:
 
     max_cw: tuple  # ((submode name, most codewords per burst), ...)
     min_score: float = 0.0
+    single_s: float = 0.0  # the longest single-carrier burst taken, seconds (data2g.singlecarrier; 0: none)
 
     @classmethod
     def of(cls, names=None, max_secs: float | None = None, min_score: float = 0.0) -> "Accept":
@@ -622,7 +623,7 @@ def modulate(payloads: list[bytes], submode: str | SubmodeSpec, rvs=None, tx_pat
     each codeword's redundancy version (codes.rv_positions), all 0 by
     default. `tx_path`: FM's radio path (default TX_PATH)."""
     if isinstance(submode, singlecarrier.Spec) or singlecarrier.ENABLED and submode in singlecarrier.MODES:
-        return singlecarrier.modulate(payloads, singlecarrier.MODES.get(submode, submode))
+        return singlecarrier.modulate(payloads, singlecarrier.MODES.get(submode, submode), rvs)
     spec = SUBMODES[submode] if isinstance(submode, str) else submode
     if not 1 <= len(payloads) <= max_codewords(spec.sync_band):
         raise ValueError(f"1..{max_codewords(spec.sync_band)} codewords per burst, got {len(payloads)}")

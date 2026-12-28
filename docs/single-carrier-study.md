@@ -177,7 +177,8 @@ The arithmetic of a 4 s burst, counted from the shapes real decodes ran with, fo
 The equalizer first written, a matrix inverse a block, came to some 14,000 a pass (`equalize_dense`, kept as the reference).
 A data block and the word after it are a cyclic frame of 256 symbols, so FFTs do it. Speeds of the main loops in plain C++,
 one thread, put a Raspberry Pi CM4 at 0.25 to 0.3 s for a first pass and about 0.35 s for each more. That is an estimate from
-loops, not a decoder that ran there.
+loops, not a decoder that ran there. All of it grows with the burst: at 12 s a further pass is about 1 s, so a 1 s budget holds
+one, where a 4 s burst's holds two or three.
 
 Against the first decoder, on the same audio near each mode's limit (31 cells, 14 fades, seeds 810000): 87.7% of codewords
 read against 89.4%, 83.0 against 86.6 on MPD.
@@ -200,9 +201,21 @@ SNR at 10% loss, dB PEP, by the passes allowed (24 fades, seeds 800000, 2 to 3 d
 On MPG two passes are within 0.2 dB of ten. `decode`'s `budget_s` is the limit, as DD's is: the first pass always, another
 only if one as long as the last fits.
 
-Codewords dealt over windows (`WINDOW_S`, off; `stream` decodes them as they arrive), against the whole burst: 4 s bursts,
+Codewords dealt over windows (commit c2f0cca, `WINDOW_S`; since removed), against the whole burst: 4 s bursts,
 40 fades, seeds 780000, SNR at 10% loss on MPP and MPD. 2 s windows cost 0.3 to 0.9 dB, 1 s windows 0.9 to 2.0. Not taken:
 the first pass can run during the burst without them. Longer bursts were not measured.
+
+## Reception as a burst arrives
+
+`receiver.Receiver` takes the modes when its `Accept.single_s` (the longest burst, s) says so; the ARQ's does not yet.
+
+- The lock: a front, then the header's first copy if it scores `HDR_SURE`, else both. In 432 bursts at their modes' limits (seeds
+  830000) no header read wrong. Noise and OFDM data scored up to 0.23 on one copy.
+- The first look runs `CHUNK` (8) data blocks at a time, about 0.9 s, on the known words from 8 blocks before to one after
+  (`Turbo.first`). Against the same pass over the whole burst: 88.6% of codewords read either way (31 cells, 8 fades, seeds
+  820000).
+- A burst whose known words have not been there for `Receiver.RELEASE_S` (3 s) is let go.
+- `arq.phy.ModemRx` runs the later passes when a slot fails, within its budget, and combines resends.
 
 What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 and 710000, codeword failure):
 
@@ -217,9 +230,7 @@ What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 a
 ## Not done, in the order it matters
 
 1. More on the air: repeats, longer paths. The comparisons above are simulated fading and white noise.
-2. The ARQ: soft combining across resends, control words, recommendation codes, the gear shifter's outcome model, the
+2. The ARQ: control words, recommendation codes, the gear shifter's outcome model, the
    2800 Hz cap. Its bursts are often shorter than 4 s, and these modes' fixed costs weigh more there.
-3. Reception is of whole bursts (`receive_any`); the streaming receiver does not know the modes.
-4. Decoding while the burst arrives: the first pass is per block, so most of it could be done by the burst's end.
-5. A CW carrier, and fast fading.
-6. A native port. A protocol bump is due when the modes are first sent.
+3. A CW carrier, and fast fading.
+4. A native port. A protocol bump is due when the modes are first sent.
