@@ -172,6 +172,7 @@ struct Air {
     std::vector<cd> s;                // the known word through it, from SPAN symbols before
     std::vector<std::vector<float>> taps;  // _rx_fir by phase: resample_poly's sums, over x[first - t]
     int half;                         // the filter's middle, at FS * rs_up
+    std::array<double, LAGS> corr{};  // _band_corr: the pulse's correlation so many receiver samples apart, 1 at 0
     Mat<double> S_re, S_im, leak;     // _word_model's (OBS, LAGS)
     std::vector<cf> spectrum;         // _frame_pulse, M
 };
@@ -199,6 +200,10 @@ Air make_air(const Band& b) {
     a.taps.resize(static_cast<std::size_t>(b.rs_up));
     for (int p = 0; p < b.rs_up; ++p)
         for (int i = p; i < N; i += b.rs_up) a.taps[static_cast<std::size_t>(p)].push_back(static_cast<float>(h[static_cast<std::size_t>(i)] / sum * b.rs_up));
+
+    for (std::size_t d = 0; d < a.corr.size(); ++d)
+        for (std::size_t i = 0, k = std::min<std::size_t>(d, 2 * SPAN); i + k < a.g.size(); ++i) a.corr[d] += a.g[i] * a.g[i + k];
+    for (std::size_t d = a.corr.size(); d-- > 0;) a.corr[d] /= a.corr[0];
 
     const int ns = static_cast<int>(a.s.size());
     a.S_re = a.S_im = a.leak = Mat<double>(OBS, LAGS);
@@ -228,17 +233,6 @@ const Air& air(const Band& b) {
         return v;
     }();
     return all[static_cast<std::size_t>(&b - tables::SC_BANDS.data())];
-}
-
-// _band_corr: the pulse's correlation d receiver samples apart, 1 at 0
-double band_corr(const Air& a, int d) {
-    d = std::min(std::abs(d), 2 * SPAN);
-    double s = 0.0, e = 0.0;
-    for (std::size_t i = 0; i < a.g.size(); ++i) {
-        e += a.g[i] * a.g[i];
-        if (i + static_cast<std::size_t>(d) < a.g.size()) s += a.g[i] * a.g[i + static_cast<std::size_t>(d)];
-    }
-    return s / e;
 }
 
 // Audio from sample a0 (zeros outside y), n_fs samples of it, mixed down by fc + cfo about sample a0 + lead and
@@ -366,29 +360,42 @@ struct Fit {
     double ev;
 };
 
-// V = P (x sq), Gs V, P^T of it: x's rows are the functions, its columns the L taps in use
+// o += the rows of a, `stride` apart, each by its x
+inline void axpy4(float* __restrict o, const float* __restrict a, std::size_t stride, const float* x, int n) {
+    const float *__restrict b = a + stride, *__restrict c = b + stride, *__restrict d = c + stride;
+    const float x0 = x[0], x1 = x[1], x2 = x[2], x3 = x[3];
+    for (int i = 0; i < n; ++i) o[i] += a[i] * x0 + b[i] * x1 + c[i] * x2 + d[i] * x3;
+}
+
+// V = P (x sq), Gs V, P^T of it: x's rows are the functions, its columns the L taps in use. Four segments and four
+// functions at a time, for the loads and stores that saves.
 DATA2G_SIMD_CLONES void apply_normal(const Mat<float>& P, const std::vector<cf>& Gs, bool same, const std::vector<float>& sq,
                                      const std::vector<cf>& x, std::vector<cf>& out, int L) {
-    const int R = static_cast<int>(P.cols);
-    const auto l = static_cast<std::size_t>(L);
-    std::vector<cf> xs(x.size()), v(l), w(l);
-    for (int r = 0; r < R; ++r)
-        for (std::size_t i = 0; i < l; ++i) xs[static_cast<std::size_t>(r) * l + i] = x[static_cast<std::size_t>(r) * l + i] * sq[static_cast<std::size_t>(r)];
+    const std::size_t R = P.cols, l = static_cast<std::size_t>(L), row = 2 * l;
+    std::vector<cf> xs(x.size()), v(4 * l), w(4 * l);
+    for (std::size_t r = 0; r < R; ++r)
+        for (std::size_t i = 0; i < l; ++i) xs[r * l + i] = x[r * l + i] * sq[r];
     std::fill(out.begin(), out.end(), cf(0));
-    for (std::size_t s = 0; s < P.rows; ++s) {
-        const float* p = P[s];
-        std::fill(v.begin(), v.end(), cf(0));
-        for (int r = 0; r < R; ++r) axpy(fl(v.data()), fl(xs.data()) + 2 * static_cast<std::size_t>(r) * l, p[r], 2 * L);
-        std::fill(w.begin(), w.end(), cf(0));
-        const cf* G = Gs.data() + (same ? 0 : s * l * l);
-        for (std::size_t j = 0; j < l; ++j) axpy<true>(w.data(), G + j * l, v[j], L);  // column j: Hermitian
-        for (int r = 0; r < R; ++r) axpy(fl(out.data()) + 2 * static_cast<std::size_t>(r) * l, fl(w.data()), p[r], 2 * L);
-    }
-    for (int r = 0; r < R; ++r)
-        for (std::size_t i = 0; i < l; ++i) {
-            const std::size_t k = static_cast<std::size_t>(r) * l + i;
-            out[k] = out[k] * sq[static_cast<std::size_t>(r)] + x[k];
+    for (std::size_t s0 = 0; s0 < P.rows; s0 += 4) {
+        const std::size_t k = std::min<std::size_t>(4, P.rows - s0);
+        std::fill(v.begin(), v.end(), cf(0)), std::fill(w.begin(), w.end(), cf(0));
+        for (std::size_t s = 0; s < k; ++s) {
+            const float* p = P[s0 + s];
+            float* o = fl(v.data() + s * l);
+            std::size_t r = 0;
+            for (; r + 4 <= R; r += 4) axpy4(o, fl(xs.data() + r * l), row, p + r, 2 * L);
+            for (; r < R; ++r) axpy(o, fl(xs.data() + r * l), p[r], 2 * L);
+            const cf* G = Gs.data() + (same ? 0 : (s0 + s) * l * l);
+            for (std::size_t j = 0; j < l; ++j) axpy<true>(w.data() + s * l, G + j * l, v[s * l + j], L);  // column j: Hermitian
         }
+        for (std::size_t r = 0; r < R; ++r) {
+            float p[4] = {};
+            for (std::size_t s = 0; s < k; ++s) p[s] = P[s0 + s][r];
+            axpy4(fl(out.data() + r * l), fl(w.data()), row, p, 2 * L);
+        }
+    }
+    for (std::size_t r = 0; r < R; ++r)
+        for (std::size_t i = 0; i < l; ++i) out[r * l + i] = out[r * l + i] * sq[r] + x[r * l + i];
 }
 
 // z = ((q conj(Q)) inv) Q^T: the problem solved at the mean S^H S. Qt: Q's transpose
@@ -431,14 +438,19 @@ Fit fit(const Observed& o, const Basis& B, std::vector<double> gam, int em, cons
         for (std::size_t i = 0; i < l; ++i) root[i] = std::sqrt(gam[static_cast<std::size_t>(on[i])]);
         Gs.resize(nG * l * l);
         std::vector<cd> mean(l * l, 0.0);
+        std::vector<float> rf(root.begin(), root.end());
         for (std::size_t s = 0; s < nG; ++s)
-            for (std::size_t i = 0; i < l; ++i)
+            for (std::size_t i = 0; i < l; ++i) {
+                const float* from = fl(o.G.data() + (s * NT + static_cast<std::size_t>(on[i])) * NT);
+                float* to = fl(Gs.data() + (s * l + i) * l);
+                double* sum = reinterpret_cast<double*>(mean.data() + i * l);
                 for (std::size_t j = 0; j < l; ++j) {
-                    const cf g = o.G[(s * NT + static_cast<std::size_t>(on[i])) * NT + static_cast<std::size_t>(on[j])] *
-                                 static_cast<float>(root[i] * root[j]);
-                    Gs[(s * l + i) * l + j] = g;
-                    mean[i * l + j] += g;
+                    const auto k = 2 * static_cast<std::size_t>(on[j]);
+                    const float g = rf[i] * rf[j];
+                    to[2 * j] = from[k] * g, to[2 * j + 1] = from[k + 1] * g;
                 }
+                for (std::size_t j = 0; j < 2 * l; ++j) sum[j] += to[j];
+            }
         for (auto& g : mean) g /= static_cast<double>(nG);
         const auto mu = linalg::eigh_ql(mean, eq, L);
         Q.assign(eq.begin(), eq.end());
@@ -501,13 +513,14 @@ Fit fit(const Observed& o, const Basis& B, std::vector<double> gam, int em, cons
     if (B.Pt.rows == 0) return f;
     const std::size_t l = on.size();
     std::vector<double> err(l, 0.0), e_at(RR, 0.0);
-    for (std::size_t e = 0; e < l; ++e)
-        for (std::size_t i = 0; i < l; ++i) {
-            cd s = 0.0;
-            for (std::size_t j = 0; j < l; ++j)
-                s += band_corr(a, on[i] - on[j]) * root[i] * root[j] * eq[j * l + e];
-            err[e] += (std::conj(eq[i * l + e]) * s).real();
-        }
+    std::vector<double> row(2 * l);
+    for (std::size_t i = 0; i < l; ++i) {  // diag(Q^H R Q), R the taps' correlation under their powers
+        std::fill(row.begin(), row.end(), 0.0);
+        for (std::size_t j = 0; j < l; ++j)
+            add_scaled(row.data(), reinterpret_cast<const double*>(eq.data() + j * l),
+                       a.corr[static_cast<std::size_t>(std::abs(on[i] - on[j]))] * root[i] * root[j], 2 * l);
+        for (std::size_t e = 0; e < l; ++e) err[e] += eq[i * l + e].real() * row[2 * e] + eq[i * l + e].imag() * row[2 * e + 1];
+    }
     for (std::size_t r = 0; r < RR; ++r)
         for (std::size_t e = 0; e < l; ++e) e_at[r] += inv[r * l + e] * err[e] * B.lam[r];
     const double total = std::accumulate(gam.begin(), gam.end(), 0.0);

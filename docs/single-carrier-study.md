@@ -166,21 +166,34 @@ not the neural estimator, which this branch lacks. The fastest that read, net bp
 
 ## What the receiver needs
 
-The arithmetic of a 4 s burst, counted from the shapes real decodes ran with, for a native port (LDPC not included):
+The native decoder (`native/core/singlecarrier`) on a Raspberry Pi Compute Module 4 Rev 1.1 at 1.4 to 1.5 GHz, best of 4, MPP
+(MPD for 8 points), milliseconds by threads (a Pi's default is 2):
 
-| | Million operations |
-|---|---|
-| A burst that reads on the first pass | 350 to 400 |
-| Each pass more, mean | 540 to 610 |
-| Of a pass past the first: channel fit, equalizer, demapping | 310 to 390, 100 to 120, 80 |
+| Burst | First look, in all: 1 / 2 / 4 | Its longest feed (2 threads) | A pass more: 1 / 2 / 4 | LDPC, all codewords: 1 / 2 / 4 |
+|---|---|---|---|---|
+| sc24-4-r1/2, 3.6 s | 230 / 162 / 136 | 71 | 177 / 131 / 109 | 80 / 53 / 27 |
+| sc24-16-r3/4, 3.6 s | 191 / 136 / 118 | 59 | 134 / 95 / 78 | 159 / 80 / 55 |
+| sc24-16-r3/4, 10.8 s | 528 / 381 / 362 | 37 | 524 / 310 / 237 | 530 / 266 / 149 |
+| sc24-64-r3/4, 10.8 s | 570 / 409 / 366 | 43 | 655 / 396 / 278 | 794 / 399 / 221 |
+| sc24-8-r2/3, 10.8 s | 688 / 488 / 419 | 52 | 737 / 455 / 306 | 398 / 213 / 111 |
 
-The equalizer first written, a matrix inverse a block, came to some 14,000 a pass (`equalize_dense`, kept as the reference).
-A data block and the word after it are a cyclic frame of 256 symbols, so FFTs do it. Speeds of the main loops in plain C++,
-one thread, put a Raspberry Pi CM4 at 0.25 to 0.3 s for a first pass and about 0.35 s for each more. That is an estimate from
-loops, not a decoder that ran there. All of it grows with the burst: at 12 s a further pass is about 1 s, so a 1 s budget holds
-one, where a 4 s burst's holds two or three.
+- The first look is made while the burst arrives and takes 5 to 7% of one core. The header is 64 ms on one thread, once.
+- What is left for after the burst is LDPC, then passes, each with LDPC again for the codewords that failed. At worst that is
+  0.6 to 0.8 s a pass for a 10.8 s burst on two threads and 0.4 to 0.5 s on four, so a 1 s budget holds one or two. A 3.6 s
+  burst's holds five on two threads.
+- The first of those passes sets its sections up and takes up to a quarter longer than the later ones, which the table has.
+- A desktop core takes 12 to 61 ms a pass for bursts of 5 to 15 s.
 
-Against the first decoder, on the same audio near each mode's limit (31 cells, 14 fades, seeds 810000): 87.7% of codewords
+Its decodes against Python's, on the same audio near each mode's limit: 89.4% of codewords against 89.3% (30 cells, 4
+fades, 8 s, seeds 880000), 88.3 against 88.6 (10 fades, 5 s, seeds 890000, +-0.2), and 84.1 for both on sc24-16-r3/4 alone
+(7 cells, 60 fades, 5 s, seeds 900000).
+
+The equalizer first written, a matrix inverse a block, came to some 14,000 million operations a pass (`equalize_dense`, kept
+as the reference). A data block and the word after it are a cyclic frame of 256 symbols, so FFTs do it, in 100 to 120 million
+for a 4 s burst. The channel fit's cost grew with the square of the burst's length. Passes past the first take `SECTION` (32)
+data blocks at a time now: on 12 s bursts 92.7% of codewords against 92.9 (30 cells, 5 fades, seeds 870000).
+
+Against the first decoder, on the same audio near each mode's limit (30 cells, 14 fades, seeds 810000): 87.7% of codewords
 read against 89.4%, 83.0 against 86.6 on MPD.
 
 SNR at 10% loss, dB PEP, by the passes allowed (24 fades, seeds 800000, 2 to 3 dB steps):
@@ -212,7 +225,7 @@ the first pass can run during the burst without them. Longer bursts were not mea
 - The lock: a front, then the header's first copy if it scores `HDR_SURE`, else both. In 432 bursts at their modes' limits (seeds
   830000) no header read wrong. Noise and OFDM data scored up to 0.23 on one copy.
 - The first look runs `CHUNK` (8) data blocks at a time, about 0.9 s, on the known words from 8 blocks before to one after
-  (`Turbo.first`). Against the same pass over the whole burst: 88.6% of codewords read either way (31 cells, 8 fades, seeds
+  (`Turbo.first`). Against the same pass over the whole burst: 88.6% of codewords read either way (30 cells, 8 fades, seeds
   820000).
 - A burst whose known words have not been there for `Receiver.RELEASE_S` (3 s) is let go.
 - `arq.phy.ModemRx` runs the later passes when a slot fails, within its budget, and combines resends.
@@ -233,4 +246,5 @@ What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 a
 2. The ARQ: control words, recommendation codes, the gear shifter's outcome model, the
    2800 Hz cap. Its bursts are often shorter than 4 s, and these modes' fixed costs weigh more there.
 3. A CW carrier, and fast fading.
-4. A native port. A protocol bump is due when the modes are first sent.
+4. The rest of the native port: `core/receiver` and `core/arq/phy` (`ModemRx`) don't know the modes yet. A protocol bump is due
+   when they are first sent.
