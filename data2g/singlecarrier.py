@@ -404,10 +404,10 @@ def _frame_pulse(band: Band) -> np.ndarray:
 
 class Rx:
     """One burst body. y: real audio; at: the (float) sample its first symbol is at; cfo: Hz. blocks: only its data blocks
-    [first, last), and the words round them (Turbo.first)."""
+    [first, last), and the words round them. like: the burst's Rxs so far, to look near the last one's spread and noise."""
 
     def __init__(self, y: np.ndarray, at: int, cfo: float, spec, n_cw: int, clip_var: float = 0.0, clip_gain: float = 1.0,
-                 blocks: tuple[int, int] | None = None):
+                 blocks: tuple[int, int] | None = None, like: list | None = None):
         self.spec, self.n_cw, self.band = spec, n_cw, spec.air
         up, down = self.band.resample
         self.pts = constellation.load(spec.constellation)
@@ -436,17 +436,34 @@ class Rx:
         seg[lo - a0:hi - a0] = y[lo:hi]
         t = (np.arange(n_fs) - lead) / FS
         z = _resample(seg * np.exp(-2j * np.pi * (self.band.fc + cfo) * t) * np.sqrt(2), self.band)[:n]
+        if not z.any():  # digital silence (a sound card's dropout): noise in its place, for the fits' sake
+            z = np.exp(2j * np.pi * (0.6180339887 * np.arange(n) ** 2 % 1))
         self.scale = np.sqrt(np.mean(np.abs(z) ** 2) * OS)
         self.r = (z / self.scale).astype(np.complex64)
         self.n = n
         self.t = (np.arange(n) - self.pad) / (OS * self.band.rate)
         self.cfo = cfo
         self.eq_steps = self.cg_steps = 0  # solver steps taken: equalize's over the blocks, _fit's
-        self._words()
+        self._words(like[-1] if like else None)
+
+    @classmethod
+    def after(cls, seen: list, *args, **kw) -> "Rx":
+        """An Rx that takes the delays, their powers, the spread and the noise from others of the same burst: no estimate of
+        the channel yet (reestimate makes it)."""
+        rx = cls.__new__(cls)
+        rx._words = lambda like: None
+        rx.__init__(*args, **kw)
+        lo, hi = min(s.lags[0] for s in seen), max(s.lags[-1] for s in seen)
+        rx.lags, rx.gam = np.arange(lo, hi + 1), np.zeros(hi - lo + 1)
+        for s in seen:
+            rx.gam[s.lags - lo] += s.gam * (s.scale / rx.scale) ** 2 / len(seen)
+        rx.n0 = float(np.mean([s.n0 * (s.scale / rx.scale) ** 2 for s in seen]))
+        rx.spread = float(np.sort([s.spread for s in seen])[len(seen) // 2])
+        return rx
 
     # --- the channel from the known words ---
 
-    def _words(self):
+    def _words(self, like=None):
         """Delays with energy, residual CFO, then the estimate from the words alone."""
         w = word()
         s = signal.upfirdn(_rx_pulse(self.band), w, OS)  # the word alone, from SPAN symbols before it
@@ -484,9 +501,14 @@ class Rx:
         def at(sp, n0):
             return self._fit(Y, S, 1 / (n0 + leak @ gam)[None], t, sp, gam, em=WORD_EM), sp, n0
 
-        best = max((at(1.2, 10 ** (-x / 10)) for x in (10, 15, 20, 25, 30, 35)), key=lambda f: f[0]["ev"])
-        gam = best[0]["gam"] + 1e-3 * best[0]["gam"].max()
-        best = max((at(sp, best[2]) for sp in SPREADS), key=lambda f: f[0]["ev"])
+        if like is None:
+            best = max((at(1.2, 10 ** (-x / 10)) for x in (10, 15, 20, 25, 30, 35)), key=lambda f: f[0]["ev"])
+            gam = best[0]["gam"] + 1e-3 * best[0]["gam"].max()
+            best = max((at(sp, best[2]) for sp in SPREADS), key=lambda f: f[0]["ev"])
+        else:  # the chunk before's, or next to it
+            i, n0 = SPREADS.index(like.spread), like.n0 / self.band.density * (like.scale / self.scale) ** 2
+            best = max((at(sp, n0) for sp in SPREADS[max(0, i - 1):i + 2]), key=lambda f: f[0]["ev"])
+            gam = best[0]["gam"] + 1e-3 * best[0]["gam"].max()
         best = max((at(best[1], best[2] * x) for x in (0.4, 0.63, 1, 1.6, 2.5)), key=lambda f: f[0]["ev"])
         f, self.spread, self.n0 = best
         self.gam, self.n0 = f["gam"], self.n0 * self.band.density
@@ -808,6 +830,7 @@ def trust(x, v, L, pts, cw: np.ndarray, n_cw: int) -> np.ndarray:
 # The first look, as the burst arrives: at CHUNK data blocks (s28: 0.8 s) at a time, their channel from the words BACK blocks
 # before them to AHEAD blocks after
 CHUNK, BACK, AHEAD = 8, 8, 1
+SECTION, MARGIN = 32, 4  # again's: data blocks at a time, and more of them either side for the channel's sake
 
 
 class Turbo:
@@ -827,7 +850,8 @@ class Turbo:
         self.x, self.var = np.zeros(n, complex), np.ones(n)  # the estimates they are from
         self.looked = 0  # data blocks first() has done
         self.dark_s = 0.0  # the latest of them in which the known words are not there, on air
-        self.rx = None  # the latest: a chunk's, then the whole burst's
+        self.rx = None  # the latest chunk's
+        self.seen, self.parts = [], []  # every chunk's; again's sections: (Rx, its blocks to look at)
 
     def first(self, y: np.ndarray, at: int, over: bool = True) -> None:
         """The first look at every chunk not looked at that audio y holds, the burst's first symbol at its sample `at`. over:
@@ -837,7 +861,9 @@ class Turbo:
             blocks = max(0, b0 - BACK), min(b1 + AHEAD, len(self.starts))
             if not over and len(y) < at + self.spec.air.samples(int(self.ends[blocks[1] - 1]) + 2 * PAD // OS):
                 return
-            rx = self.rx = Rx(y, at, self.cfo, self.spec, self.n_cw, self.clip_var, self.gain, blocks)
+            rx = self.rx = Rx(y, at, self.cfo, self.spec, self.n_cw, self.clip_var, self.gain, blocks,
+                             self.seen)
+            self.seen.append(rx)
             self.cfo = rx.cfo
             live = np.arange(*blocks)
             self._look(rx, np.zeros((rx.data.stop - rx.data.start, rx.m)), (live >= b0) & (live < b1))
@@ -869,21 +895,31 @@ class Turbo:
         """Another pass, in audio as first(). post: (n_cw, coded_bits) the decoder's posterior LLRs from soft() (0: not
         tried), or where ok a decoded codeword's bits, as LLR_SURE."""
         spec, copies, m = self.spec, self.spec.copies, self.spec.bits_per_cu
-        if self.rx.cut != (False, False):
-            self.rx = Rx(y, at, self.cfo, spec, self.n_cw, self.clip_var, self.gain)
-        rx, on, cw = self.rx, self.rx.is_data, deal(spec, self.n_cw) // (spec.sent_bits // spec.bits_per_cu)
+        n, pts, on = len(self.starts), self.rx.pts, layout(len(self.ext))[0]
+        if not self.parts:
+            k = max(1, round(n / SECTION))
+            for i in range(k):
+                b0, b1 = n * i // k, n * (i + 1) // k
+                blocks = max(0, b0 - MARGIN), min(n, b1 + MARGIN)
+                live = (np.arange(*blocks) >= b0) & (np.arange(*blocks) < b1)
+                near = self.seen[b0 // CHUNK : -(-b1 // CHUNK)] or self.seen
+                self.parts.append((Rx.after(near, y, at, float(np.mean([s.cfo for s in near])), spec, self.n_cw,
+                                            self.clip_var, self.gain, blocks), live))
+        cw = deal(spec, self.n_cw) // (spec.sent_bits // spec.bits_per_cu)
         sent = repeat(post, copies)
         new = np.where(post.any(1)[:, None], sent - despread(self.ext, spec, self.n_cw), 0)
         L = np.clip(spread(new, spec).reshape(-1, m), -LLR_CLIP, LLR_CLIP)
-        L *= trust(self.x, self.var, L, rx.pts, cw, self.n_cw)[cw, None]
+        L *= trust(self.x, self.var, L, pts, cw, self.n_cw)[cw, None]
         known = ok[cw, None]
         L = np.where(known, spread(sent, spec).reshape(-1, m), L)
         # the channel from all that is known of each symbol, the next look from what the decoder adds to it
-        self.a[on], self.v[on] = moments(np.where(known, L, np.clip(self.ext + L, -LLR_CLIP, LLR_CLIP)), rx.pts)
-        rx.reestimate(self.a, self.v)
-        self.a[on], v = moments(L, rx.pts)
+        self.a[on], self.v[on] = moments(np.where(known, L, np.clip(self.ext + L, -LLR_CLIP, LLR_CLIP)), pts)
+        for rx, _ in self.parts:
+            rx.reestimate(self.a[rx.syms], self.v[rx.syms])
+        self.a[on], v = moments(L, pts)
         self.v[on] = np.maximum(v, V_MIN)
-        self._look(rx, L, np.ones(len(rx.starts), bool))
+        for rx, live in self.parts:
+            self._look(rx, L[rx.data], live)
 
 
 def _against_headers(r: np.ndarray) -> np.ndarray:

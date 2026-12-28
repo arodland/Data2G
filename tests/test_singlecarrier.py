@@ -262,3 +262,16 @@ def test_budget_stops_the_passes(switched_on):
         trace = []
         sc.decode(dict(r), 3, trace, budget)
         assert len(trace) == passes
+
+
+def test_a_sound_card_dropout_costs_only_its_own_stretch():
+    """Digital silence over a whole chunk raised in Rx._fit: there was nothing to fit."""
+    spec = sc.MODES["sc24-16-r3/4"]
+    x = sc.modulate([bytes(codes.payload_bytes(spec))] * 20, spec)
+    y, at = np.r_[x, np.zeros(FS)], front.ofdm_samples() + spec.air.samples(sc.SPAN)
+    y += np.random.default_rng(0).normal(scale=0.01, size=len(y))
+    for a, b in ((0, None), (3 * FS, 6 * FS)):
+        z = y.copy()
+        z[a:b] = 0
+        r = dict(spec=spec, n_cw=20, cfo=0.0, audio=z, at=at)
+        assert len(sc.decode(r, passes=2)) == 20 and np.isfinite(r["turbo"].ext).all()
