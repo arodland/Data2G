@@ -44,3 +44,37 @@ def test_dd_budget_spent():
     r, mids, pays = _burst()
     rx = phy.ModemRx(r, {}, dd_budget=0.0)
     assert [rx.decode(i, m, 0, None) for i, m in enumerate(mids)] == [pays[0], None]
+
+
+def _clipped_burst(snr_db: float = 4.5, seed: int = 0):
+    spec = SUBMODES["16qam-r1/2"]
+    rng = np.random.default_rng(7)
+    mids = [(7, 1, i) for i in range(4)]
+    pays = [rng.bytes(codes.payload_bytes(spec)) for _ in mids]
+    bits = np.stack([codes.encode(spec, q, 0, phy.mask_value(m), i) for i, (q, m) in enumerate(zip(pays, mids))])
+    x = np.concatenate([np.zeros(3000), modem.modulate_bits(codes.spread(bits, spec.bits_per_cu, nc=codes.spread_cells(spec)), spec), np.zeros(3000)])
+    r = modem.receive(hfchannel.awgn(x, snr_db, seed=seed))
+    return r, mids, pays
+
+
+def test_dar_rescues_clipped_codeword(monkeypatch):
+    """Baseband DAR (#566) rescues clipped 16-QAM codewords that fail under DD alone."""
+    r, mids, pays = _clipped_burst(snr_db=4.5, seed=0)
+    rx = phy.ModemRx({k: v for k, v in r.items() if k != "_soft"}, {})
+    assert [rx.decode(i, m, 0, None) for i, m in enumerate(mids)] == pays
+    if phy.ModemRx.__module__ == "data2g.arq.phy":
+        monkeypatch.setattr(phy, "DAR", False)
+        rx0 = phy.ModemRx({k: v for k, v in r.items() if k != "_soft"}, {})
+        assert [rx0.decode(i, m, 0, None) for i, m in enumerate(mids)] == [None, None, pays[2], pays[3]]
+
+
+def test_dar_rollback_on_failure():
+    """A failed DD+DAR attempt rolls back so HARQ buffers keep the pilot soft bits."""
+    r, mids, _ = _clipped_burst(snr_db=1.0, seed=0)
+    spec = r["spec"]
+    pilot_soft = modem.burst_soft(r)
+    store = {}
+    rx = phy.ModemRx({k: v for k, v in r.items() if k != "_soft"}, store)
+    assert rx.decode(0, mids[0], 0, ("k", 0)) is None
+    want = codes.combine(spec, None, codes.plain(spec, pilot_soft[0], 0, 0), 0)
+    assert np.allclose(store[("k", 0)][0], want, atol=1e-6)
