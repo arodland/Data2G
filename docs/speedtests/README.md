@@ -48,6 +48,10 @@ the new values with the release.
 
        python docs/speedtests/compare.py runs/speedtrials --arrays
 
+   A sweep with `CHANNEL_ESTIMATOR=lite` (or `full`) writes `..._lite.txt`
+   reports beside the plain ones; `compare.py runs/speedtrials --suffix _lite
+   --against ""` sets it against the plain sweep in the same folder.
+
    Seeds are fixed, so a point whose code path did not change repeats to the
    byte. Points marked `<--` moved 5% or more, or had a failed transfer:
    say in the commit which change moved them.
