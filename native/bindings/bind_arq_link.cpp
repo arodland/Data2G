@@ -727,6 +727,7 @@ void bind_arq_link(py::module_& m) {
         .def_readwrite("chat", &Session::chat)  // Python's attribute: set_chat() is the one that reaches the station
         .def_readwrite("nods", &Session::nods)
         .def_readwrite("nofront", &Session::nofront)
+        .def_readwrite("single", &Session::single)
         .def_readwrite("tx_const_env", &Session::tx_const_env)
         .def("band_search", &Session::band_search)
         .def_readwrite("caps", &Session::caps)

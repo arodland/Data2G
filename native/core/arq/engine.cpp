@@ -340,7 +340,7 @@ modem::Accept receive_accept(double min_header_score) {
         const int need = 2 * MAX_CTL + static_cast<int>((1 + kisslink::framed_len(KISS_FRAME_BYTES, 1) + pb - 1) / pb);
         cw = std::max(cw, std::min(need, config::max_codewords(s->sync_band)));
     }
-    a.single_s = singlecarrier::enabled() ? MAX_BURST_S : 0.0;
+    a.single_s = singlecarrier::default_on() ? MAX_BURST_S : 0.0;
     return a;
 }
 
@@ -408,6 +408,7 @@ void Engine::new_session() {
     session_->set_chat(chat_);
     session_->nods = nods_;
     session_->nofront = nofront_;
+    session_->single = single_;
     session_->tx_const_env = tx_const_env_;
     session_->policy->set_tx_const_env(tx_const_env_ && (SUPPORTED_REQ & REQ_TX_CONST_ENV));
     if (idle_close_) session_->tune.idle_close_s = *idle_close_;
@@ -424,6 +425,13 @@ void Engine::set_nods(bool on) {
 void Engine::set_nofront(bool on) {
     nofront_ = on;
     if (!session_->station) session_->nofront = on;  // no station yet: this session's too
+}
+
+void Engine::set_single(bool on) {
+    single_ = on;
+    accept_.single_s = config::PROFILE == "hf" && on ? MAX_BURST_S : 0.0;
+    receiver_.set_single(accept_.single_s);
+    if (!session_->station) session_->single = on;  // no station yet: this session's too
 }
 
 void Engine::set_tx_const_env(bool on) {

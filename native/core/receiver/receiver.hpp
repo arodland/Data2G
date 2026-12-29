@@ -42,7 +42,7 @@ using Rx = std::variant<modem::Received, cpm::Received, singlecarrier::Received>
 // OFDM first; nullopt if none. cpm_grids nullopt: every grid. Under the universal front
 // (front::enabled()): the fronts found, earliest first; band_search: then a CAP_NOFRONT session's
 // OFDM burst without its front (the band's preamble and header search, then the header copy). single: single-carrier
-// bursts too (Python's singlecarrier.ENABLED).
+// bursts too (Python's singlecarrier.HF).
 std::optional<Rx> receive_any(std::span<const double> y, std::int64_t lead = 0,
                               std::optional<std::vector<std::string_view>> cpm_grids = std::nullopt,
                               bool band_search = false, bool single = false);
@@ -231,6 +231,7 @@ public:
         return std::span<const double>(buf_).subspan(static_cast<std::size_t>(from - off_), static_cast<std::size_t>(n));
     }
     const modem::Accept& accept() const { return accept_; }
+    void set_single(double seconds) { accept_.single_s = seconds; }  // Accept::single_s from the next front on
     std::int64_t n_blanked() const { return blanker_ ? blanker_->n_blanked : 0; }
 
 private:

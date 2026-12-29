@@ -144,7 +144,7 @@ def substitutions(native):
             return py_receive_any(y, lead, cpm_grids, band_search)
         return rx(T.receive_any(np.asarray(y, dtype=np.float64), int(lead),
                                 None if cpm_grids is None else list(cpm_grids), band_search,
-                                singlecarrier.ENABLED))
+                                singlecarrier.HF))
 
     return {
         (receiver, "search_span"): lambda bands, cpm_grids=(): T.search_span(list(bands), list(cpm_grids)),

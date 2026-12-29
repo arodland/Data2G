@@ -45,6 +45,7 @@ const char* USAGE =
     "                   [--tci | --no-tci] [--tci-host HOST[:PORT]] [--threads N] [--realtime | --no-realtime]\n"
     "                   [--live-constellation | --no-live-constellation] [--busy-sense | --no-busy-sense]\n"
     "                   [--nods | --no-nods] [--drop-fronts | --no-drop-fronts]\n"
+    "                   [--single-carrier | --no-single-carrier]\n"
     "                   [--tx-const-env | --no-tx-const-env]\n"
     "                   [--dd-budget S] [--decoder-effort N] [--cw-id {off,add,only}] [--cw-wpm WPM]\n"
     "                   [--hand-decoder {full,cheap}] [--tx-path {mic,flat}]\n"
@@ -138,6 +139,10 @@ const char* HELP =
     "                        let the connected station send its OFDM bursts without the universal front\n"
     "                        (0.32 s a burst); this station then searches every band during the session,\n"
     "                        which costs more CPU. HF only. Takes effect at the next session. (default: on)\n"
+    "  --single-carrier, --no-single-carrier\n"
+    "                        the 2400 Hz single-carrier modes: faster on most paths, and more work to receive.\n"
+    "                        Used when both stations have them on and the bandwidth is 2300 or 2750 Hz. HF\n"
+    "                        only. Takes effect at the next session. (default: off)\n"
     "  --tx-const-env, --no-tx-const-env\n"
     "                        transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis\n"
     "                        radios such as the QDX or QMX in DIGI mode (still receives OFDM; negotiates\n"
@@ -249,6 +254,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--no-busy-sense", {&a.busy_sense, false}},
         {"--nods", {&a.nods, true}}, {"--no-nods", {&a.nods, false}},
         {"--drop-fronts", {&a.drop_fronts, true}}, {"--no-drop-fronts", {&a.drop_fronts, false}},
+        {"--single-carrier", {&a.single_carrier, true}}, {"--no-single-carrier", {&a.single_carrier, false}},
         {"--tx-const-env", {&a.tx_const_env, true}}, {"--no-tx-const-env", {&a.tx_const_env, false}},
         {"--tci", {&a.tci, true}},     {"--no-tci", {&a.tci, false}},
         {"--rig", {&a.rig, true}},     {"--no-rig", {&a.rig, false}},

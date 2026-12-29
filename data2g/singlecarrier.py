@@ -1,7 +1,8 @@
 """Single-carrier modes (issues #555 and #609, docs/single-carrier-study.md): the burst body, its transmitter and its
-turbo receiver. A prototype, off unless DATA2G_SINGLE_CARRIER=1 (native/core/singlecarrier is its port). With it on,
-modem.modulate, receiver.receive_any and modem.decode_received know MODES, receiver.Receiver if its Accept.single_s asks
-for them, and the ARQ the 2400 Hz ones (arq.modes.SINGLE, docs/arq.md §8), with a peer that has them on too.
+turbo receiver (native/core/singlecarrier is its port). modem.modulate, receiver.receive_any and
+modem.decode_received know MODES, receiver.Receiver if its Accept.single_s asks for them, and the ARQ the 2400 Hz ones
+(arq.modes.SINGLE, docs/arq.md §8), in a station that has them on (arq.engine.Engine.set_single) with a peer that has
+them on too.
 
 Why: at the top an OFDM burst spends a third of its air on prefix and pilots and 6-7 dB of the transmitter's
 peak power on its envelope. A single carrier in 2800 Hz (2400) sends 2190 (1870) data symbols/s where w48 sends 1670 cells/s, 2-3.7
@@ -40,7 +41,9 @@ from scipy import signal
 from . import codes, config, constellation
 from .config import FS
 
-ENABLED = config.PROFILE == "hf" and os.environ.get("DATA2G_SINGLE_CARRIER", "0") == "1"
+HF = config.PROFILE == "hf"  # FM has no single carrier
+# Whether a station has them on unless told (Engine.set_single, Session.single): off. Studies: DATA2G_SINGLE_CARRIER=1
+DEFAULT_ON = HF and os.environ.get("DATA2G_SINGLE_CARRIER", "0") == "1"
 
 
 @dataclass(frozen=True)

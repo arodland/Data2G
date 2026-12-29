@@ -253,6 +253,13 @@ void test_drop_fronts() {
                    "default on, --no-drop-fronts, the last wins");
 }
 
+void test_single_carrier() {
+    check::current_step = "single carrier";
+    check::is_true(!parse({}).single_carrier && parse({"--single-carrier"}).single_carrier &&
+                       !parse({"--single-carrier", "--no-single-carrier"}).single_carrier,
+                   "default off, --single-carrier, the last wins");
+}
+
 void test_tx_const_env() {
     check::current_step = "tx_const_env";
     check::is_true(!parse({}).tx_const_env && parse({"--tx-const-env"}).tx_const_env &&
@@ -291,6 +298,7 @@ int main() {
     test_cw_id();
     test_nods();
     test_drop_fronts();
+    test_single_carrier();
     test_tx_const_env();
     test_busy_sense();
     test_realtime_switch();

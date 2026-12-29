@@ -380,6 +380,10 @@ public:
     // CAP_NOFRONT (Session::nofront, docs/universal-front.md) from the next session, as set_nods.
     void set_nofront(bool on);
     bool nofront() const { return nofront_; }
+    // The single-carrier modes (Session::single: CAP_SINGLE, docs/arq.md §8) from the next session, as set_nods; heard
+    // from now on. Off by default. No effect on FM.
+    void set_single(bool on);
+    bool single() const { return single_; }
     // REQ_TX_CONST_ENV (Session::tx_const_env, issue #211) from the next session, as set_nods.
     void set_tx_const_env(bool on);
     bool tx_const_env() const { return tx_const_env_; }
@@ -697,6 +701,7 @@ private:
     std::optional<NodWatch> nod_watch_;
     bool nods_ = true;
     bool nofront_ = true;
+    bool single_ = singlecarrier::default_on();
     bool tx_const_env_ = false;
     void watch_nods(std::int64_t end);
     void nod_collect(std::span<const double> x, double t);

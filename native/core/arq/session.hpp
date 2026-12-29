@@ -121,12 +121,13 @@ public:
     // under the universal front (front::enabled()): advertises CAP_NOFRONT unless off (a CPU-constrained
     // station that wants no detector but the front's)
     bool nofront = true;
+    bool single = singlecarrier::default_on();  // the single-carrier modes: advertises CAP_SINGLE (HF)
     // TX constant-envelope (CPM/FSK) only (issue #211): advertises REQ_TX_CONST_ENV in CONNECT / CONNECT_ACK
     bool tx_const_env = false;
     int local_caps() const {
         return caps ? *caps
                     : ((nod_default() && nods) ? CAP_NODS : 0) | ((front::enabled() && nofront) ? CAP_NOFRONT : 0) |
-                          (singlecarrier::enabled() ? CAP_SINGLE : 0);
+                          (config::PROFILE == "hf" && single ? CAP_SINGLE : 0);
     }
     int local_req() const {
         return req | ((tx_const_env && (SUPPORTED_REQ & REQ_TX_CONST_ENV)) ? REQ_TX_CONST_ENV : 0);

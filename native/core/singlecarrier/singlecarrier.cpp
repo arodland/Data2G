@@ -804,7 +804,7 @@ std::vector<cf> shape(const std::vector<cf>& a, double headroom, const Band& b) 
 }
 }  // namespace
 
-bool enabled() {
+bool default_on() {
     static const bool on = [] {
         const char* v = std::getenv("DATA2G_SINGLE_CARRIER");
         return config::PROFILE == "hf" && v && std::string_view(v) == "1";

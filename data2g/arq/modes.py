@@ -15,9 +15,9 @@ from .frames import BANDS_CODE, MAX_CTL
 FM = PROFILE == "fm"
 MODES = ({**SUBMODES, **cpm.SPECS} if FM else
          {**{n: s for n, s in SUBMODES.items() if s.sync_band in BANDS_CODE}, **cpm.SPECS})
-# The single-carrier modes the ARQ knows (HF; singlecarrier.ENABLED: DATA2G_SINGLE_CARRIER=1), to and from a peer that
-# has them too (frames.CAP_SINGLE). Not the 2800 Hz ones: wider than any cap.
-SINGLE = {n: s for n, s in singlecarrier.MODES.items() if s.band == "s24"} if singlecarrier.ENABLED else {}
+# The single-carrier modes the ARQ knows (HF), between two stations that have them on (frames.CAP_SINGLE). Not the
+# 2800 Hz ones: wider than any cap.
+SINGLE = {n: s for n, s in singlecarrier.MODES.items() if s.band == "s24"} if singlecarrier.HF else {}
 MODES |= SINGLE
 
 

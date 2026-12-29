@@ -22,6 +22,7 @@ import logging
 import random
 from dataclasses import dataclass, field
 
+from .. import singlecarrier
 from . import burst as B
 from . import frames as F
 from . import link as L
@@ -150,6 +151,7 @@ class Session:
     # under the universal front (data2g.front): advertises CAP_NOFRONT unless off (a CPU-constrained station that
     # wants no detector but the front's)
     nofront: bool = True
+    single: bool = singlecarrier.DEFAULT_ON  # the single-carrier modes: advertises CAP_SINGLE (HF)
     tx_const_env: bool = False  # TX constant-envelope (CPM/FSK) only (issue #211): advertises REQ_TX_CONST_ENV
     caps: int | None = None  # override local caps bitmask (None: CAP_NODS when nods enabled)
     req: int = 0  # local mandatory peer-constraint bitmask (8 bits)
@@ -675,12 +677,11 @@ class Session:
     def local_caps(self) -> int:
         """This station's 16-bit capability bitmask for CONNECT / CONNECT_ACK."""
         from .. import front
-        from .modes import SINGLE
 
         if self.caps is not None:
             return self.caps
         return ((F.CAP_NODS if (L.NOD and self.nods) else 0) | (F.CAP_NOFRONT if front.ENABLED and self.nofront else 0)
-                | (F.CAP_SINGLE if SINGLE else 0))
+                | (F.CAP_SINGLE if singlecarrier.HF and self.single else 0))
 
     def local_req(self) -> int:
         """This station's 8-bit mandatory peer-constraint bitmask for CONNECT / CONNECT_ACK."""

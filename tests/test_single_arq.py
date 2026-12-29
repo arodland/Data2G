@@ -1,5 +1,5 @@
-"""The ARQ with the single-carrier modes (modes.SINGLE), which DATA2G_SINGLE_CARRIER=1 switches on as data2g loads:
-without it these tests run in a pytest of their own."""
+"""The ARQ with the single-carrier modes (modes.SINGLE) on in every station, which DATA2G_SINGLE_CARRIER=1 makes the
+default as data2g loads: without it these tests run in a pytest of their own."""
 
 import itertools
 import os
@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from data2g import config
+from data2g import singlecarrier as sc
 from data2g.arq import modes as MD
 from data2g.arq import phy as PHY
 from data2g.arq import policy as G
@@ -26,7 +27,7 @@ if config.PROFILE == "fm":
 
 
 def test_switched_on(request):
-    if MD.SINGLE:
+    if sc.DEFAULT_ON:
         return
     r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-n", "0", __file__]
                        + ["--native"] * bool(request.config.getoption("--native")),
@@ -36,7 +37,7 @@ def test_switched_on(request):
 
 @pytest.fixture(autouse=True)
 def _needs_the_modes(request):
-    if not MD.SINGLE and request.function is not test_switched_on:
+    if not sc.DEFAULT_ON and request.function is not test_switched_on:
         pytest.skip("in test_switched_on's own pytest")
 
 

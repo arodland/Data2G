@@ -9,7 +9,8 @@ import pytest
 
 from data2g.arq import policy as G
 from data2g.arq import predictor as P
-from data2g.arq.modes import MODES, SINGLE
+from data2g import singlecarrier
+from data2g.arq.modes import MODES
 from data2g.config import SUBMODES
 
 
@@ -480,7 +481,7 @@ def test_robust_mode_follows_measured_spread():
 
 
 @pytest.mark.hf_only("an HF channel (mpp) against the HF predictor's training rows")
-@pytest.mark.skipif(bool(SINGLE), reason="the rows have no single carrier, which these sessions would use")
+@pytest.mark.skipif(singlecarrier.DEFAULT_ON, reason="the rows have no single carrier, which these sessions would use")
 def test_live_gap_is_the_training_rows_gap():
     """The shifter's gap input live (GearShifter.gap) against the one its
     training rows get (scripts/session_data.py: t0 - snap["t"], from the

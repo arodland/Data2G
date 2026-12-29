@@ -622,7 +622,7 @@ def modulate(payloads: list[bytes], submode: str | SubmodeSpec, rvs=None, tx_pat
     audio (FM, mic path: the top modes quieter, config.FM_MIC_GAIN). `rvs`:
     each codeword's redundancy version (codes.rv_positions), all 0 by
     default. `tx_path`: FM's radio path (default TX_PATH)."""
-    if isinstance(submode, singlecarrier.Spec) or singlecarrier.ENABLED and submode in singlecarrier.MODES:
+    if isinstance(submode, singlecarrier.Spec) or singlecarrier.HF and submode in singlecarrier.MODES:
         return singlecarrier.modulate(payloads, singlecarrier.MODES.get(submode, submode), rvs)
     spec = SUBMODES[submode] if isinstance(submode, str) else submode
     if not 1 <= len(payloads) <= max_codewords(spec.sync_band):

@@ -96,7 +96,7 @@ std::span<const Mode> modes() {
             if (FM || std::any_of(codes.begin(), codes.end(), [&](const auto& b) { return b.first == s.sync_band; }))
                 v.push_back({s.name, s.band, &s});
         for (const auto* s : cpm::specs()) v.push_back({s->name, s->grid, nullptr, s});
-        if (singlecarrier::enabled())
+        if (!FM)
             for (const auto& s : tables::SC_MODES)  // not the 2800 Hz ones: wider than any cap
                 if (const auto band = singlecarrier::band(s).name; band == "s24") v.push_back({s.name, band, nullptr, nullptr, &s});
         return v;

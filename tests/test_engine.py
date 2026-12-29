@@ -64,6 +64,24 @@ def test_connect_exchange_disconnect(tmp_path):
     assert '"kind": "tx"' in log and '"kind": "rx"' in log and list((tmp_path / "a").glob("rx_*.npz"))
 
 
+@pytest.mark.hf_only("CAP_SINGLE: FM has no single carrier")
+def test_set_single_from_the_next_session():
+    """Engine.set_single (the host's "Single-carrier modes"): both stations must have it on, a change waits for the next
+    session, and off, the station's receiver takes no such burst."""
+    a, b = Engine("W1AW", seed=1), Engine("K2XYZ", seed=2)
+    for e in (a, b):  # (whatever DATA2G_SINGLE_CARRIER says)
+        e.set_single(False)
+    assert not a.session.single and not a.session.local_caps() & F.CAP_SINGLE
+    a.set_single(True)
+    assert a.session.single and a.session.local_caps() & F.CAP_SINGLE
+    b.listen()
+    a.connect("K2XYZ", 2)
+    assert link(a, b, 12, 60, lambda: a.session.state == S.CONNECTED and b.session.state == S.CONNECTED)
+    assert not a.session.policy.single and not b.session.policy.single  # b has it off
+    b.set_single(True)
+    assert not b.session.single
+
+
 @pytest.mark.hf_only("CAP_NOFRONT: the universal front is HF's (data2g.front)")
 def test_set_nofront_from_the_next_session():
     """Engine.set_nofront (the host's "Drop fronts in sessions"; native's Engine::set_nofront): the idle session

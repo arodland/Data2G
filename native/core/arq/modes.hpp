@@ -1,6 +1,6 @@
 // data2g/arq/modes.py: every mode the ARQ can use, the frozen OFDM ladder
-// (config::SUBMODES), the CPM data modes (tables::CPM_SPECS) and, where
-// singlecarrier::enabled(), the 2400 Hz single-carrier ones, with what differs
+// (config::SUBMODES), the CPM data modes (tables::CPM_SPECS) and, on HF, the 2400 Hz
+// single-carrier modes, with what differs
 // by family.
 #pragma once
 

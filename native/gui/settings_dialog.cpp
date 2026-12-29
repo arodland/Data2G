@@ -297,6 +297,10 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     drop_fronts_->setObjectName(QStringLiteral("drop_fronts"));
     drop_fronts_->setChecked(a.drop_fronts);
     drop_fronts_->setToolTip(tr("Lets the station you are connected to send its OFDM bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session."));
+    single_carrier_ = new QCheckBox(tr("Sin&gle-carrier modes"));
+    single_carrier_->setObjectName(QStringLiteral("single_carrier"));
+    single_carrier_->setChecked(a.single_carrier);
+    single_carrier_->setToolTip(tr("Faster modes for a 2300 Hz or wider session, used when both stations have them on. They take more work to receive. HF only. Takes effect at the next session."));
     tx_const_env_ = new QCheckBox(tr("Constant-&envelope TX only (QDX / QMX DIGI)"));
     tx_const_env_->setObjectName(QStringLiteral("tx_const_env"));
     tx_const_env_->setChecked(a.tx_const_env);
@@ -310,6 +314,8 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     link->addRow(hint("nods_hint", tr("Very short replies on the slowest modes. Turn off if they keep going unheard."), true));
     link->addRow(drop_fronts_);
     link->addRow(hint("drop_fronts_hint", tr("The other station's bursts get shorter, and this computer works harder. Turn off on a slow computer."), true));
+    link->addRow(single_carrier_);
+    link->addRow(hint("single_carrier_hint", tr("Faster on most paths, if the other station has them on too. Leave off on a slow computer."), true));
     link->addRow(tx_const_env_);
 
     auto* net = group(machine_top, tr("Ports"));
@@ -908,6 +914,7 @@ void SettingsDialog::apply_to(app::Args& a) const {
     a.busy_sense = busy_sense_->isChecked();
     a.nods = nods_->isChecked();
     a.drop_fronts = drop_fronts_->isChecked();
+    a.single_carrier = single_carrier_->isChecked();
     a.tx_const_env = tx_const_env_->isChecked();
     // left where it opened: the cap it came with (a command line's need not be on a step)
     const int effort_shown = std::clamp(static_cast<int>(std::lround(base_.decoder_effort / 5.0)), EFFORT_MIN / 5, EFFORT_MAX / 5);

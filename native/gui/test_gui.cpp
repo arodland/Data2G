@@ -151,6 +151,7 @@ app::Args persisted() {
     a.busy_sense = false;
     a.nods = false;
     a.drop_fronts = false;
+    a.single_carrier = true;
     a.tx_const_env = true;
     a.noise_rule = 0.5;
     a.decoder_effort = 35;
@@ -270,7 +271,7 @@ void test_settings_mnemonics() {
     for (int i = 0; i < tabs->count(); ++i) check_mnemonics(tabs->widget(i), tab_keys, "tab " + tabs->tabText(i).toStdString());
 
     // settings a label can't explain carry visible help, not only a tooltip
-    for (const char* name : {"decoder_effort_hint", "tx_path_hint", "noise_rule_hint", "nods_hint", "drop_fronts_hint", "tx_prebuffer_hint"}) {
+    for (const char* name : {"decoder_effort_hint", "tx_path_hint", "noise_rule_hint", "nods_hint", "drop_fronts_hint", "single_carrier_hint", "tx_prebuffer_hint"}) {
         const auto* h = d.findChild<QLabel*>(QLatin1String(name));
         check::is_true(h && !h->text().isEmpty(), std::string(name) + ": visible help");
     }
@@ -348,6 +349,7 @@ void test_restart_warning() {
     b.busy_sense = false;
     b.nods = false;
     b.drop_fronts = false;
+    b.single_carrier = true;
     b.tx_const_env = true;
     b.ptt_on_delay_ms = 200;
     check::is_true(!app::needs_restart(a, b), "live settings: no restart");

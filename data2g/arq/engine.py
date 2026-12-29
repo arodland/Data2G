@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import codes, config, cpm, cwid, front, hand, handcall, modem
+from .. import codes, config, cpm, cwid, front, hand, handcall, modem, singlecarrier
 from ..config import FS, LEADIN_SAMPLES, PROFILE, SPREAD_WINDOW, max_codewords
 from ..kisslink import KissLink
 from ..receiver import NoiseProfile, Receiver, ReplySlot
@@ -40,7 +40,7 @@ from . import phy as PHY
 from . import ping as PG
 from . import probe as PR
 from . import session as S
-from .modes import MODES, SINGLE, burst_seconds, is_cpm, max_ctl
+from .modes import MODES, burst_seconds, is_cpm, max_ctl
 from .policy import CONNECT, ROBUST_CONNECT, ROBUST_MODES, GearShifter
 
 log = logging.getLogger("data2g.engine")
@@ -190,7 +190,7 @@ def _jsonable(v):
     return str(v)
 
 
-def receive_accept(min_header_score: float = 0.0) -> modem.Accept:
+def receive_accept(min_header_score: float = 0.0, single: bool = singlecarrier.DEFAULT_ON) -> modem.Accept:
     """The headers a station takes: MAX_BURST_S, or room for a
     KISS_FRAME_BYTES frame where that is longer."""
     from ..kisslink import framed_len
@@ -205,7 +205,7 @@ def receive_accept(min_header_score: float = 0.0) -> modem.Accept:
             need = 2 * F.MAX_CTL + -(-(1 + framed_len(KISS_FRAME_BYTES, 1)) // codes.payload_bytes(s))
             cw = max(cw, min(need, max_codewords(s.sync_band)))
         out.append((n, cw))
-    return modem.Accept(tuple(out), a.min_score, single_s=MAX_BURST_S if SINGLE else 0.0)
+    return modem.Accept(tuple(out), a.min_score, single_s=MAX_BURST_S if singlecarrier.HF and single else 0.0)
 
 
 def _heard_span(h: dict, t: float, spec) -> tuple[float, float]:
@@ -257,6 +257,7 @@ class Engine:
         self.chat = False
         self._idle_close_s = None  # set_idle_close
         self.nofront = True  # set_nofront: Session.nofront (CAP_NOFRONT) for the next session
+        self.single = singlecarrier.DEFAULT_ON  # set_single: Session.single (CAP_SINGLE) for the next session
         self.tx_const_env = False  # set_tx_const_env: Session.tx_const_env (REQ_TX_CONST_ENV) for the next session
         self._extra: list = []  # bursts outside any session (CQ frames), sent when the channel is free
         self._ping_replied: dict = {}  # caller -> time of our last ping reply (PG.REPLY_HOLDOFF_S)
@@ -393,6 +394,7 @@ class Engine:
         self.session.set_chat(self.chat)
         self.session.idle_close_s = self._idle_close_s
         self.session.nofront = self.nofront
+        self.session.single = self.single
         self.session.tx_const_env = self.tx_const_env
         if hasattr(self.session.policy, "tx_const_env"):
             self.session.policy.tx_const_env = self.tx_const_env and bool(F.SUPPORTED_REQ & F.REQ_TX_CONST_ENV)
@@ -456,6 +458,15 @@ class Engine:
         self.nofront = on
         if self.session.station is None:
             self.session.nofront = on
+
+    def set_single(self, on: bool):
+        """The single-carrier modes (Session.single: CAP_SINGLE) from the next session; the idle one too. Heard from
+        now on: another station's bursts in them hold BUSY and show their length, where off they are an unknown front."""
+        self.single = on
+        self.accept = self.receiver.accept = dataclasses.replace(
+            self.accept, single_s=MAX_BURST_S if singlecarrier.HF and on else 0.0)
+        if self.session.station is None:
+            self.session.single = on
 
     def set_tx_const_env(self, on: bool):
         """REQ_TX_CONST_ENV (Session.tx_const_env: transmit constant-envelope CPM/FSK modes only, issue #211)
