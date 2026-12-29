@@ -73,8 +73,10 @@ PREAMBLE_DIFFS = 7
 # estimate (issue #330). On-carrier tones cancel in preamble_noise_k (integer
 # cycles per M-sample repeat) so pilot power catches them; off-carrier tones
 # leak across neighbours below HOT_CARRIER x median power, where preamble noise
-# sees them at 5-160x median. 0/500 clean bursts (w48, w, ack-1f, n10, n4;
-# awgn/mpp/mpd) and 0/2000 Gamma(7) draws flag either check.
+# sees them at 5-160x median. preamble_noise_k averages 7 consecutive
+# differences (correlated, effective shape ~4.7 rather than 7), so clean
+# AWGN occasionally trips noisy_carriers (~0.38% on 10 carriers, ~0.76% on 48;
+# #596); delay_support's _fill_zero_carriers keeps that harmless.
 HOT_CARRIER = 8.0
 HOT_PREAMBLE_NOISE = 4.0
 # Per-carrier pilot innovation |h[p] - e^{j phi0} h[p-1]|^2 over HOT_INNOV x
@@ -167,7 +169,8 @@ def delay_support(h_pilot: np.ndarray, floor_db: float = -15.0, bb: np.ndarray =
     share the cyclic prefix), and SUPPORT_NOISE_Z_FAR sigma beyond that so
     a noise peak at the edge of _DELAYS cannot pull window_shift outside
     the CP (#596): a bin's noise is gamma(n_p)/n_p over n_p pilots, its
-    quantile by Wilson-Hilferty (within 0.6% of scipy's from 5 pilots)."""
+    quantile by Wilson-Hilferty (within 0.6% of scipy's from 5 pilots at
+    3.09 sigma, ~2% at 4.5)."""
     p = delay_profile(_fill_zero_carriers(h_pilot, bb), bb)
     i_max = int(np.argmax(p))
     thr_fl = float(p[i_max]) * 10 ** (floor_db / 10)
@@ -177,7 +180,10 @@ def delay_support(h_pilot: np.ndarray, floor_db: float = -15.0, bb: np.ndarray =
         w = np.hanning(len(bb) + 2)[1:-1]
         nw2 = n0 * float(np.sum(w**2))
         thr_near = max(thr_fl, nw2 * (1 - c + SUPPORT_NOISE_Z * np.sqrt(c)) ** 3)
-        thr_far = max(thr_fl, nw2 * (1 - c + SUPPORT_NOISE_Z_FAR * np.sqrt(c)) ** 3)
+        # n4's 4-carrier mainlobe is ~80 samples wide (wider than NCP+4), so two
+        # 4 ms MPD paths separate to ~45-55 samples; keep thr_near there
+        z_far = SUPPORT_NOISE_Z_FAR if len(bb) >= 8 else SUPPORT_NOISE_Z
+        thr_far = max(thr_fl, nw2 * (1 - c + z_far * np.sqrt(c)) ** 3)
     peaks = [
         i for i in range(1, len(p) - 1)
         if p[i] >= (thr_near if abs(i - i_max) <= NCP + 4 else thr_far)

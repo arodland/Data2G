@@ -243,7 +243,8 @@ Support delay_support(const Mat<cd>& h, std::span<const double> bb, double floor
         }
         const double nw2 = n0 * w2;
         thr_near = std::max(thr_fl, nw2 * std::pow(1.0 - c + SUPPORT_NOISE_Z * std::sqrt(c), 3));
-        thr_far = std::max(thr_fl, nw2 * std::pow(1.0 - c + SUPPORT_NOISE_Z_FAR * std::sqrt(c), 3));
+        const double z_far = bb.size() >= 8 ? SUPPORT_NOISE_Z_FAR : SUPPORT_NOISE_Z;
+        thr_far = std::max(thr_fl, nw2 * std::pow(1.0 - c + z_far * std::sqrt(c), 3));
     }
     int first = -1, last = -1;
     for (size_t i = 1; i + 1 < p.size(); ++i) {

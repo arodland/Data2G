@@ -257,6 +257,35 @@ def test_delay_support_few_rows_rejects_noise_peaks_and_notched_sidelobes():
     assert abs(d0 - 6) <= 2 and abs(d1 - 46) <= 2
 
 
+@pytest.mark.hf_only("HF 3-row n10 MPD near-gate pin (#596)")
+def test_delay_support_near_gate_keeps_weak_mpd_echo_on_n10():
+    """Issue #596: raising SUPPORT_NOISE_Z globally to 4.25 hid real 4 ms
+    (32-sample) echoes on low-SNR n10 MPD (-1.17 dB on n10-qpsk-r1/3). With
+    3 pilot rows on n10 at ~5 dB/carrier, a second path 32 samples late
+    (~4.5 dB below the main path) must still clear the near gate (<= NCP+4)."""
+    from data2g import equalizer
+    from data2g.config import FS
+    from data2g.waveform import ofdm
+
+    bb = ofdm.band("n10").bb.astype(float)
+    rng = np.random.default_rng(5960)
+    # Two paths 32 samples apart, total power 1, per-carrier SNR ~5 dB (n0 = 0.316)
+    s0 = np.exp(-2j * np.pi * bb * 6 / FS)
+    s1 = np.exp(-2j * np.pi * bb * 38 / FS)
+    n0 = 10 ** (-5.0 / 10)
+    seen_both = 0
+    for _ in range(100):
+        # Second path ~4.5 dB below first (typical Rayleigh fade on MPD)
+        ph = np.exp(1j * rng.uniform(0, 2 * np.pi, size=(3, 2)))
+        h = (0.86 * ph[:, 0:1] * s0 + 0.51 * ph[:, 1:2] * s1)
+        h += np.sqrt(n0 / 2) * (rng.standard_normal(h.shape) + 1j * rng.standard_normal(h.shape))
+        d0, d1 = equalizer.delay_support(h, bb=bb, n0=n0)
+        if d1 - d0 >= 24:
+            seen_both += 1
+    # At SUPPORT_NOISE_Z=3.09 this sees both paths 88/100 times; at 4.25 only 61/100
+    assert seen_both >= 75
+
+
 def test_dd_time_pass_low_rank_matches_the_exact_solve(monkeypatch, reference):
     """refine's time pass in its reduced-rank form (DD_LOWRANK_TOL) against the exact solve (a negative
     tolerance: full rank, which the cost rule sends to the exact solve), on a real fading receive with half
