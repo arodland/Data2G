@@ -219,6 +219,20 @@ The native decoder (`native/core/singlecarrier`) on a Raspberry Pi Compute Modul
 - The first of those passes sets its sections up and takes up to a quarter longer than the later ones, which the table has.
 - A desktop core takes 12 to 61 ms a pass for bursts of 5 to 15 s.
 
+As a session hears them (2026-12-29, Compute Module 4 at 1.3 to 1.5 GHz, 0.1 s feeds, steady carriers searched for, band and word
+searches on, a 1 s budget for passes; MPP, MPD for the clean 8-point burst; every codeword read):
+
+| Burst | After its end, 4 threads (the default) | 1 thread |
+|---|---:|---:|
+| 1 codeword, sc24-16-r2/3 and sc24-64-r3/4 | 6 to 9 ms | |
+| 10 s, 4 to 9 dB over the mode's limit | 52 to 136 ms | 128 ms (sc24-64-r3/4) |
+| 10 s near the limit, read by the first look | 52 to 228 ms | 66 to 182 ms |
+| 10 s near the limit, one pass more | 547 to 674 ms | 960 to 1444 ms |
+
+- A pass that has begun is finished, so one thread can run 0.4 s past the budget.
+- Listening in a session takes 26.3% of a core with the band searches and 27.1% with the search for words too. Outside one,
+  1.9%.
+
 Its decodes against Python's, on the same audio near each mode's limit: 89.4% of codewords against 89.3% (30 cells, 4
 fades, 8 s, seeds 880000), 88.3 against 88.6 (10 fades, 5 s, seeds 890000, +-0.2), and 84.1 for both on sc24-16-r3/4 alone
 (7 cells, 60 fades, 5 s, seeds 900000).
