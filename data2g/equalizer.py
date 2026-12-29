@@ -163,20 +163,28 @@ def delay_support(h_pilot: np.ndarray, floor_db: float = -15.0, bb: np.ndarray =
     mainlobe is ~10 samples wide and must not read as spread). Given the
     thermal noise `n0` (per carrier), a peak must also clear the profile's
     noise floor (n0 sum(w^2), w the profile's taper) by SUPPORT_NOISE_Z
-    sigma: a bin's noise is gamma(n_p)/n_p over n_p pilots, its quantile
-    by Wilson-Hilferty (within 0.6% of scipy's from 5 pilots)."""
+    sigma within NCP + 4 samples of the strongest path (all paths that can
+    share the cyclic prefix), and SUPPORT_NOISE_Z_FAR sigma beyond that so
+    a noise peak at the edge of _DELAYS cannot pull window_shift outside
+    the CP (#596): a bin's noise is gamma(n_p)/n_p over n_p pilots, its
+    quantile by Wilson-Hilferty (within 0.6% of scipy's from 5 pilots)."""
     p = delay_profile(_fill_zero_carriers(h_pilot, bb), bb)
-    thr = p.max() * 10 ** (floor_db / 10)
+    i_max = int(np.argmax(p))
+    thr_fl = float(p[i_max]) * 10 ** (floor_db / 10)
+    thr_near = thr_far = thr_fl
     if np.isfinite(n0) and SUPPORT_NOISE_Z:
         c = 1 / (9 * len(h_pilot))
         w = np.hanning(len(bb) + 2)[1:-1]
-        thr = max(thr, n0 * float(np.sum(w**2)) * (1 - c + SUPPORT_NOISE_Z * np.sqrt(c)) ** 3)
+        nw2 = n0 * float(np.sum(w**2))
+        thr_near = max(thr_fl, nw2 * (1 - c + SUPPORT_NOISE_Z * np.sqrt(c)) ** 3)
+        thr_far = max(thr_fl, nw2 * (1 - c + SUPPORT_NOISE_Z_FAR * np.sqrt(c)) ** 3)
     peaks = [
         i for i in range(1, len(p) - 1)
-        if p[i] >= thr and p[i] >= p[i - 1] and p[i] >= p[i + 1]
+        if p[i] >= (thr_near if abs(i - i_max) <= NCP + 4 else thr_far)
+        and p[i] >= p[i - 1] and p[i] >= p[i + 1]
     ]
     if not peaks:
-        peaks = [int(np.argmax(p))]
+        peaks = [i_max]
     return int(_DELAYS[peaks[0]]), int(_DELAYS[peaks[-1]])
 
 
@@ -225,10 +233,12 @@ def window_fold(support: tuple[int, int], nc: int, snr: float = 0.0) -> int:
 # delay_support's noise gate: at a per-carrier SNR near 0 dB the profile's
 # noise floor is ~10 dB under a lone path, above the -15 dB floor, so noise
 # peaks spread an AWGN support over the whole delay window (rank 20 of 24
-# on w at -5.5 dB). The gate's quantile in sigmas; 0: off. 4.25 (up from
-# 3.09, #596) accounts for multiple testing across _DELAYS (~12-30
-# independent bins, called twice on scattered bursts) and n0_pre variance.
-SUPPORT_NOISE_Z = 4.25
+# on w at -5.5 dB). The gate's quantile in sigmas (3.09: 0.999); 0: off.
+# Raising it everywhere hid real 4 ms echoes on n10 MPD (-1.17 dB at 4.25),
+# so SUPPORT_NOISE_Z_FAR applies only beyond NCP + 4 samples from the
+# strongest path, where a false peak pulls window_shift outside the CP (#596).
+SUPPORT_NOISE_Z = 3.09
+SUPPORT_NOISE_Z_FAR = 4.5
 SUPPORT_SLACK = 4  # taps of margin either side of the measured delay support; see freq_smooth
 # The padded order support_slack may pick for a burst's data estimate: past
 # a narrow band's delay resolution (16 samples on n10), so a second path the

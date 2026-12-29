@@ -223,7 +223,8 @@ def test_delay_support_few_rows_rejects_noise_peaks_and_notched_sidelobes():
     from data2g.config import FS
     from data2g.waveform import ofdm
 
-    # (1) 5 rows on w48 at 0 dB per carrier: at z=3.09 ~1% of draws had a false peak
+    # (1) 5 rows on w48 at 0 dB per carrier: at z=3.09 edge noise peaks past NCP+4
+    # pulled window_shift out of the cyclic prefix; SUPPORT_NOISE_Z_FAR rejects them
     bb_w48 = ofdm.band("w48").bb.astype(float)
     rng = np.random.default_rng(596)
     sig = np.exp(-2j * np.pi * bb_w48 * 6 / FS)[None, :]
@@ -231,7 +232,8 @@ def test_delay_support_few_rows_rejects_noise_peaks_and_notched_sidelobes():
     for _ in range(300):
         noise = np.sqrt(0.5) * (rng.standard_normal((5, len(bb_w48))) + 1j * rng.standard_normal((5, len(bb_w48))))
         sup = equalizer.delay_support(sig + noise, bb=bb_w48, n0=1.0)
-        if sup[0] < 0 or sup[1] > 12:
+        sh = equalizer.window_shift(sup)
+        if not (0 <= 6 - sh <= config.NCP):
             bad += 1
     assert bad == 0
 

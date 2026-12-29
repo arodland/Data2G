@@ -40,7 +40,8 @@ inline constexpr double HOT_CARRIER = 8.0;  // equalizer.HOT_CARRIER
 inline constexpr double HOT_PREAMBLE_NOISE = 4.0;  // equalizer.HOT_PREAMBLE_NOISE
 inline constexpr double HOT_INNOV = 8.0;  // equalizer.HOT_INNOV
 inline constexpr int HOT_INNOV_MIN_PILOTS = 5;  // equalizer.HOT_INNOV_MIN_PILOTS
-inline constexpr double SUPPORT_NOISE_Z = 4.25;  // delay_support's noise gate, sigmas; 0: off (#596)
+inline constexpr double SUPPORT_NOISE_Z = 3.09;  // delay_support's noise gate within NCP+4 of peak, sigmas; 0: off
+inline constexpr double SUPPORT_NOISE_Z_FAR = 4.5;  // beyond NCP+4 of peak, sigmas (#596)
 inline constexpr int FOLD_GUARD = 4, FOLD_NARROW = 16;  // window_fold's
 inline constexpr double FOLD_NARROW_SNR_DB = 20.0;
 inline constexpr int SUPPORT_SLACK = 4;  // _support_basis's

@@ -231,7 +231,9 @@ Mat<cd> fill_zero_carriers(const Mat<cd>& h, std::span<const double> bb) {
 
 Support delay_support(const Mat<cd>& h, std::span<const double> bb, double floor_db, double n0) {
     const auto p = delay_profile(fill_zero_carriers(h, bb), bb);
-    double thr = *std::max_element(p.begin(), p.end()) * std::pow(10.0, floor_db / 10);
+    const int i_max = static_cast<int>(std::max_element(p.begin(), p.end()) - p.begin());
+    const double thr_fl = p[static_cast<size_t>(i_max)] * std::pow(10.0, floor_db / 10);
+    double thr_near = thr_fl, thr_far = thr_fl;
     if (std::isfinite(n0) && SUPPORT_NOISE_Z != 0.0) {  // the profile's noise floor, gamma(n_p)/n_p (Wilson-Hilferty)
         const double nc = static_cast<double>(bb.size()), m = nc + 2, c = 1.0 / (9.0 * static_cast<double>(h.rows));
         double w2 = 0.0;
@@ -239,15 +241,19 @@ Support delay_support(const Mat<cd>& h, std::span<const double> bb, double floor
             const double w = 0.5 + 0.5 * std::cos(PI * (1.0 - m + 2.0 * static_cast<double>(k + 1)) / (m - 1));
             w2 += w * w;
         }
-        thr = std::max(thr, n0 * w2 * std::pow(1.0 - c + SUPPORT_NOISE_Z * std::sqrt(c), 3));
+        const double nw2 = n0 * w2;
+        thr_near = std::max(thr_fl, nw2 * std::pow(1.0 - c + SUPPORT_NOISE_Z * std::sqrt(c), 3));
+        thr_far = std::max(thr_fl, nw2 * std::pow(1.0 - c + SUPPORT_NOISE_Z_FAR * std::sqrt(c), 3));
     }
     int first = -1, last = -1;
-    for (size_t i = 1; i + 1 < p.size(); ++i)
+    for (size_t i = 1; i + 1 < p.size(); ++i) {
+        const double thr = std::abs(static_cast<int>(i) - i_max) <= config::NCP + 4 ? thr_near : thr_far;
         if (p[i] >= thr && p[i] >= p[i - 1] && p[i] >= p[i + 1]) {
             if (first < 0) first = static_cast<int>(i);
             last = static_cast<int>(i);
         }
-    if (first < 0) first = last = static_cast<int>(std::max_element(p.begin(), p.end()) - p.begin());
+    }
+    if (first < 0) first = last = i_max;
     return {DELAY_MIN + first, DELAY_MIN + last};
 }
 
