@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <mutex>
 
 #ifdef DATA2G_HAVE_QTDBUS
 #include <QDBusConnection>
@@ -37,6 +38,12 @@ void limit_rttime() {
     setrlimit(RLIMIT_RTTIME, &rl);  // lowering a hard limit is allowed
 }
 
+#ifdef DATA2G_HAVE_QTDBUS
+// One RealtimeKit exchange at a time. Every blocking call writes QDBusConnectionPrivate::lastError on the shared
+// system bus connection without a lock (Qt 6.12's sendWithReply), so concurrent refusals corrupt the heap (#604).
+std::mutex rtkit_mu;
+#endif
+
 }  // namespace
 
 RealtimeResult request_realtime(int priority) {
@@ -46,6 +53,7 @@ RealtimeResult request_realtime(int priority) {
     const int direct_error = pthread_setschedparam(pthread_self(), SCHED_FIFO | SCHED_RESET_ON_FORK, &sp);  // an errno value
     if (direct_error == 0) return {true, "SCHED_FIFO " + std::to_string(priority)};
 #ifdef DATA2G_HAVE_QTDBUS
+    std::lock_guard lock(rtkit_mu);
     QDBusConnection bus = QDBusConnection::systemBus();
     if (!bus.isConnected()) return {false, "no system bus for RealtimeKit (direct: " + std::string(std::strerror(direct_error)) + ")"};
     QDBusInterface rtkit("org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1", "org.freedesktop.RealtimeKit1", bus);
@@ -66,6 +74,7 @@ RealtimeResult request_high_priority(int nice) {
     if (setpriority(PRIO_PROCESS, tid, nice) == 0) return {true, "nice " + std::to_string(nice)};
     const int direct_error = errno;
 #ifdef DATA2G_HAVE_QTDBUS
+    std::lock_guard lock(rtkit_mu);
     QDBusConnection bus = QDBusConnection::systemBus();
     if (!bus.isConnected()) return {false, "no system bus for RealtimeKit (direct: " + std::string(std::strerror(direct_error)) + ")"};
     QDBusInterface rtkit("org.freedesktop.RealtimeKit1", "/org/freedesktop/RealtimeKit1", "org.freedesktop.RealtimeKit1", bus);

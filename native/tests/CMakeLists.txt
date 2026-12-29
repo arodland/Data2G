@@ -7,7 +7,7 @@ endfunction()
 
 file(GLOB DATA2G_TESTS CONFIGURE_DEPENDS test_*.cpp)
 # Needs a device backend library; added below when it is built.
-list(FILTER DATA2G_TESTS EXCLUDE REGEX "/test_(rig_hamlib|args|realtime|station_tx|rx_plot|tci|embed)\\.cpp$")
+list(FILTER DATA2G_TESTS EXCLUDE REGEX "/test_(rig_hamlib|args|realtime|realtime_dbus|station_tx|rx_plot|tci|log_file|embed)\\.cpp$")
 if(WIN32)  # the rig bridge is POSIX only (core/rig/bridge.cpp)
   list(FILTER DATA2G_TESTS EXCLUDE REGEX "/test_rig_bridged?\\.cpp$")
 endif()
@@ -50,6 +50,10 @@ if(TARGET data2g_rig AND NOT WIN32)
   set_tests_properties(rig_hamlib PROPERTIES TIMEOUT 120)
 endif()
 
+# The log files (app/log_file.*).
+data2g_test(log_file)
+target_link_libraries(test_log_file PRIVATE data2g_applog)
+
 # data2g-host's rig options (app/options.*).
 if(TARGET data2g_station)
   data2g_test(args)
@@ -58,6 +62,12 @@ if(TARGET data2g_station)
   # real-time scheduling for the audio threads (app/realtime.*)
   data2g_test(realtime)
   target_link_libraries(test_realtime PRIVATE data2g_station)
+  # the same, refused on several threads at once, against a fake RealtimeKit on a private bus
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt6::DBus)
+    data2g_test(realtime_dbus)
+    target_link_libraries(test_realtime_dbus PRIVATE data2g_station)
+    set_tests_properties(realtime_dbus PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+  endif()
   # a burst as constellation-plot points (app/rx_plot.*)
   data2g_test(rx_plot)
   target_link_libraries(test_rx_plot PRIVATE data2g_station)

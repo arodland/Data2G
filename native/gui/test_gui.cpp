@@ -146,6 +146,8 @@ app::Args persisted() {
     a.kiss_port = 8101;
     a.record = true;
     a.record_dir = "/srv/rec";
+    a.log_dir = "/srv/log";
+    a.log_max_kb = 2048;
     a.decode_worker = false;
     a.live_constellation = false;
     a.busy_sense = false;
@@ -261,7 +263,9 @@ void test_settings_mnemonics() {
     // Radio tab: Station and Computer were one tab, too tall with its help text.
     check::equal(tabs->count(), 3, "three tabs");
     const auto page_height = [tabs](int i) { return qobject_cast<QScrollArea*>(tabs->widget(i))->widget()->sizeHint().height(); };
-    check::is_true(page_height(0) <= page_height(1) && page_height(2) <= page_height(1), "Station and Computer no taller than Radio");
+    check::is_true(page_height(0) <= page_height(1) && page_height(2) <= page_height(1),
+                   "Station and Computer no taller than Radio (" + std::to_string(page_height(0)) + ", " + std::to_string(page_height(2)) +
+                       " and " + std::to_string(page_height(1)) + " pixels)");
     check::is_true(tabs->widget(2)->findChild<QComboBox*>(QStringLiteral("announce")) &&
                        tabs->widget(2)->findChild<QLineEdit*>(QStringLiteral("web_password")) &&
                        tabs->widget(0)->findChild<QCheckBox*>(QStringLiteral("busy_sense")),
@@ -353,6 +357,8 @@ void test_restart_warning() {
     check::is_true(!app::needs_restart(a, b), "live settings: no restart");
     b.record = true;
     b.record_dir = "elsewhere";
+    b.log_dir = "elsewhere";
+    b.log_max_kb = 0;
     check::is_true(!app::needs_restart(a, b), "recording: no restart");
     for (auto set : {+[](app::Args& x) { x.kiss_port = 9000; }, +[](app::Args& x) { x.decode_worker = false; },
                      +[](app::Args& x) { x.tci = true; }, +[](app::Args& x) { x.kiss_bw = 500; }}) {
@@ -951,6 +957,12 @@ void test_window(const QTemporaryDir& dir) {
                    "recording started live");
     check::is_true(again.state() == QAbstractSocket::ConnectedState, "the command client kept through it");
     live.record = false;
+    live.log_dir = dir.filePath(QStringLiteral("live-log")).toStdString();
+    w.apply_settings(live);
+    const auto log_files = [&] { return QDir(QString::fromStdString(live.log_dir)).entryList({QStringLiteral("data2g*.log")}).size(); };
+    check::equal(static_cast<int>(log_files()), 1, "a log folder set live: a file in it");
+    check::is_true(again.state() == QAbstractSocket::ConnectedState, "the command client kept through that too");
+    live.log_max_kb = 0;  // off again: closed before the temporary folder goes
     w.apply_settings(live);
     live.kiss_port += 1;
     w.apply_settings(live);

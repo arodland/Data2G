@@ -38,6 +38,7 @@
 #include <memory>
 #include <utility>
 
+#include "app/log_dir.hpp"
 #include "app/station.hpp"
 #include "app/web_password.hpp"
 #include "colors.hpp"
@@ -51,6 +52,8 @@
 namespace data2g::gui {
 
 namespace {
+
+constexpr int MAX_LOG_KB = 1024 * 1024;  // the size limit box's top, 1 GB
 
 std::optional<std::string> opt(const QString& s) {
     return s.trimmed().isEmpty() ? std::nullopt : std::optional(s.trimmed().toStdString());
@@ -354,6 +357,42 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     sync_record(a.record);
     connect(record_, &QCheckBox::toggled, this, sync_record);
 
+    auto* logs = group(machine_top, tr("Log"));
+    log_files_ = new QCheckBox(tr("Save the lo&g to files"));
+    log_files_->setObjectName(QStringLiteral("log_files"));
+    log_files_->setChecked(a.log_max_kb != 0);
+    log_files_->setToolTip(tr("The program's messages, for a problem report. A new file starts each day"));
+    log_max_ = spin(app::MIN_LOG_MAX_KB, MAX_LOG_KB, a.log_max_kb != 0 ? a.log_max_kb : app::DEFAULT_LOG_MAX_KB, tr(" KB"));
+    log_max_->setObjectName(QStringLiteral("log_max_kb"));
+    log_max_->setToolTip(tr("The oldest log files are deleted to stay under this"));
+    log_max_->setAccessibleName(tr("Log size limit"));
+    auto* log_files_row = new QHBoxLayout;  // one row: this tab may not outgrow the Radio tab
+    log_files_row->addWidget(log_files_);
+    log_files_row->addStretch();
+    log_files_row->addWidget(new QLabel(tr("Size limit")));
+    log_files_row->addWidget(log_max_);
+    logs->addRow(log_files_row);
+    log_dir_ = new QLineEdit(qs(a.log_dir));
+    log_dir_->setObjectName(QStringLiteral("log_dir"));
+    log_dir_->setPlaceholderText(QDir::toNativeSeparators(app::default_log_dir()));
+    auto* browse_log = new QPushButton(tr("Br&owse\xE2\x80\xA6"));
+    connect(browse_log, &QPushButton::clicked, this, [this] {
+        const QString from = log_dir_->text().isEmpty() ? log_dir_->placeholderText() : log_dir_->text();
+        const QString d = QFileDialog::getExistingDirectory(this, tr("Log folder"), from);
+        if (!d.isEmpty()) log_dir_->setText(d);
+    });
+    auto* log_row = new QHBoxLayout;
+    log_row->addWidget(log_dir_, 1);
+    log_row->addWidget(browse_log);
+    logs->addRow(tr("Folder"), log_row);
+    const auto sync_log = [this, browse_log](bool on) {
+        log_max_->setEnabled(on);
+        log_dir_->setEnabled(on);
+        browse_log->setEnabled(on);
+    };
+    sync_log(a.log_max_kb != 0);
+    connect(log_files_, &QCheckBox::toggled, this, sync_log);
+
     // data2g-web's password, in its store (app/web_password.hpp): not an Arg,
     // so saved here on OK, and only when typed. Nothing shows the old one.
     auto* web = group(machine_top, tr("Web UI password (data2g-web)"));
@@ -362,11 +401,16 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     web_pw_->setEchoMode(QLineEdit::Password);
     web_pw_->setPlaceholderText(app::has_web_password(*app::settings_store()) ? tr("(set; type to change)") : tr("(not set)"));
     web_pw_->setToolTip(tr("The password data2g-web's page asks for. Setting a new one logs every browser out."));
-    web->addRow(tr("New password"), web_pw_);
+    web_pw_->setAccessibleName(tr("New password"));
     web_pw2_ = new QLineEdit;
     web_pw2_->setObjectName(QStringLiteral("web_password_again"));
     web_pw2_->setEchoMode(QLineEdit::Password);
-    web->addRow(tr("Again"), web_pw2_);
+    web_pw2_->setAccessibleName(tr("New password again"));
+    auto* web_row = new QHBoxLayout;  // one row, as the log's: this tab may not outgrow the Radio tab
+    web_row->addWidget(web_pw_, 1);
+    web_row->addWidget(new QLabel(tr("Again")));
+    web_row->addWidget(web_pw2_, 1);
+    web->addRow(tr("New password"), web_row);
     top->addStretch();
     machine_top->addStretch();
 
@@ -903,6 +947,8 @@ void SettingsDialog::apply_to(app::Args& a) const {
     a.kiss_port = kiss_port_->value();
     a.record = record_->isChecked();
     a.record_dir = record_dir_->text().trimmed().toStdString();
+    a.log_max_kb = log_files_->isChecked() ? log_max_->value() : 0;
+    a.log_dir = log_dir_->text().trimmed().toStdString();
     a.decode_worker = worker_->isChecked();
     a.live_constellation = live_->isChecked();
     a.busy_sense = busy_sense_->isChecked();

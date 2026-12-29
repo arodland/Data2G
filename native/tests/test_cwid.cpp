@@ -59,6 +59,8 @@ void sense() {
     std::vector<double> y(noise.begin(), noise.begin() + static_cast<std::ptrdiff_t>(x.size() + 2 * config::FS));
     for (std::size_t i = 0; i < x.size(); ++i) y[i + config::FS] += a * x[i];
     check::is_true(heard(y), "an ID at 0 dB: heard");
+    for (std::size_t i = 0; i < 3745; ++i) y[i] = 0.0;  // receive audio muted after my own transmission (test_cwid.py)
+    check::is_true(heard(y), "an ID after a mute: heard");
     // a weak steady carrier flickers about RATIO with the noise: keyed by the run rule, not by QUIET_MAX
     // (tests/test_cwid.py test_cwsense_ignores_a_weak_steady_carrier: 70-85% of the time before it)
     for (double freq : {1500.0, 1573.4}) {

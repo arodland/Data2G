@@ -73,6 +73,8 @@ def test_modulate_and_demod_window(native, py, name):
     # inside, off the end (zero-padded), and negative starts (Python's slice wraps)
     for start, backoff in [(100, 6), (32, 0), (1400, 6), (1500, 0), (3, 6), (-150, 0), (-160, 0), (-1200, 0), (-5000, 0)]:
         close(n.demod_window(z, start, backoff), b.demod_window(z, start, backoff), SUM_TOL, scale=10.0)
+        for fold in (2, 12, 28):  # (unfolded where the longer window leaves z)
+            close(n.demod_window(z, start, backoff, fold), b.demod_window(z, start, backoff, fold), SUM_TOL, scale=10.0)
 
 
 def test_baseband_and_freq_correct(native, py):

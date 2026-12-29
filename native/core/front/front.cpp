@@ -112,6 +112,7 @@ std::int64_t ofdm_end(const Hit& h) { return h.start + ofdm_samples(); }
 
 int ofdm_samples() { return static_cast<int>(FAMILY[0].size()) * OFDM_GRID.T; }
 int front_tail() { return (FRONT_LEN + 1) * floor_grid().T; }
+int scan_step() { return floor_grid().T / 4; }
 int floor_head_samples() { return (FRONT_LEN + FLOOR_HDR_SYMS) * floor_grid().T; }
 
 double lam(const cpm::Grid& g, std::span<const std::uint8_t> pat, std::span<const double> x, std::int64_t s0,
@@ -190,18 +191,21 @@ std::vector<Hit> scan(std::span<const double> x, std::int64_t lo, std::int64_t h
                             if (s > best) best = s, dk = d;
                         }
                         if (!(best > t.thr)) continue;
-                        const std::int64_t s0 = a + off + static_cast<std::int64_t>(j) * T;
-                        if (lo <= s0 && s0 < hi) cands.emplace_back(best, s0, (dk - extra + q / 4.0) * g->rate);
+                        // (starts from lo - T to hi + T)
+                        cands.emplace_back(best, a + off + static_cast<std::int64_t>(j) * T,
+                                           (dk - extra + q / 4.0) * g->rate);
                     }
                 }
             }
             std::sort(cands.begin(), cands.end(), std::greater<>());
-            std::vector<std::int64_t> taken;
+            std::vector<std::pair<std::int64_t, std::int64_t>> taken;
             for (const auto& [score, s0, f] : cands) {  // the best per front length, then the second stage
                 if (std::any_of(taken.begin(), taken.end(),
-                                [&](std::int64_t u) { return std::llabs(s0 - u) < static_cast<std::int64_t>(n) * T; }))
+                                [&](const auto& t) { return std::llabs(s0 - t.first) < t.second; }))
                     continue;
-                taken.push_back(s0);
+                const bool inside = lo <= s0 && s0 < hi;  // else another scan's, and its edges in here with it
+                taken.emplace_back(s0, inside ? static_cast<std::int64_t>(n) * T : T);
+                if (!inside) continue;
                 const double v = lam(*g, t.pat, x, s0, f);
                 if (t.kind != Kind::ofdm) {  // its head's read decides and refines (floor_lock): noise makes many
                     if (v > (t.kind == Kind::narrow ? NARROW_LAMBDA_THR : FLOOR_LAMBDA_THR) * n / 16) out.push_back({t.kind, t.index, s0, f, score, v});

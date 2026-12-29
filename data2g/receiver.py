@@ -13,7 +13,8 @@ Here:
 - search_span, receive_any: the same search offline, over a whole
   recording (replay, studies). Under the universal front
   (data2g.front, every HF burst's; native too) receive_any and Receiver
-  scan the fronts instead (Receiver._find_front).
+  scan the fronts instead (Receiver._find_front), then look for a
+  c32r62 burst whose front faded (Receiver._find_light_mid).
 - NoiseProfile: the passband's noise between bursts (the engine records it
   with each burst heard; the outcome model's noise inputs).
 - Receiver: the streaming receiver.
@@ -177,6 +178,13 @@ def _receive_any_front(y: np.ndarray, lead: int, cpm_grids) -> dict | None:
                     return cpm.receive(y, lock)
         except modem.SyncError:
             continue
+    for g in front.LIGHT_GRIDS:  # its front faded: the mid block and both header copies (as Receiver._find_light_mid)
+        if g not in grids:
+            continue
+        last = lead + front.ofdm_samples()
+        lock = cpm.find_mid(cpm.GRIDS[g], y[:last + cpm.hdr_span(g, 2) + cpm.GRIDS[g].T])
+        if lock is not None and lock["start"] <= last:
+            return cpm.receive(y, lock)
     return None
 
 
@@ -1073,7 +1081,7 @@ class Receiver:
         from . import front
 
         end = self.off + len(self.buf)
-        lo, hi = max(self.narrow_lo, self.off), end - front.NARROW_TAIL
+        lo, hi = max(self.narrow_lo, self.off), (end - front.NARROW_TAIL) // front.SCAN_STEP * front.SCAN_STEP
         if hi > lo:
             for h in front.scan(self.buf, lo - self.off, hi - self.off, narrow=True):
                 self.narrow_wait.append(front.shifted(h, self.off))
@@ -1118,7 +1126,7 @@ class Receiver:
         from . import cpm, front
 
         end = self.off + len(self.buf)
-        lo, hi = max(self.front_lo, self.off), end - front.FRONT_TAIL
+        lo, hi = max(self.front_lo, self.off), (end - front.FRONT_TAIL) // front.SCAN_STEP * front.SCAN_STEP
         if hi > lo:
             for h in front.scan(self.buf, lo - self.off, hi - self.off):
                 self.front_wait.append(front.shifted(h, self.off))
@@ -1182,6 +1190,28 @@ class Receiver:
                 continue
             if lock is not None and lock["band"] in {g.name for g in self.grids}:
                 return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"])
+        return None
+
+    def _find_light_mid(self) -> dict | None:
+        """A LIGHT_GRIDS burst whose front faded (#598), by its mid block and both header copies (cpm.find_mid), as
+        find_burst's dict. Read with nothing pending only (a burst's own data then never meets it), and while energy
+        stands over the floor (_sense_gate): its search rows are _sense's (coarse), so a quiet channel costs nothing
+        (scripts/light_mid_study.py: ungated, 1.3% of a CM4 core more, to miss 1 burst of 1000 instead of 2)."""
+        from . import cpm, front
+
+        if not self._sense_gate():
+            return None
+        end = self.off + len(self.buf)
+        for g in self.grids:
+            if g.name not in front.LIGHT_GRIDS:
+                continue
+            key, n = g.name + "/mid", (len(cpm.mid_block(g)) + cpm.hdr_len(g)) * g.T
+            self.coarse[g.name].feed(self.buf, self.off)
+            lock = cpm.find_mid(g, self.buf, lo=max(0, self.decided.get(key, 0) - self.off),
+                                hi=len(self.buf) - n + g.T, track=self.coarse[g.name], x0=self.off)
+            self.decided[key] = max(self.decided.get(key, 0), end - n - g.T)
+            if lock is not None:
+                return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"], head=lock["start"] - front.ofdm_samples())
         return None
 
     def _find_cpm(self) -> dict | None:
@@ -1270,7 +1300,7 @@ class Receiver:
                 from . import front
 
                 if front.ENABLED:
-                    p = self._find_front()
+                    p = self._find_front() or self._find_light_mid()
                     if p is None and self.band_search:  # a session peer's OFDM bursts without their fronts
                         try:
                             p = modem.find_burst(self.buf, self.bands, self.accept, stats=self._stats())

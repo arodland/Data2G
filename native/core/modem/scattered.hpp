@@ -25,7 +25,7 @@ struct Full {
     std::vector<double> t;
 };
 Full full(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& raw, const Mat<cd>& hp, std::optional<int> kc,
-          int shift, std::string_view db);
+          int shift, std::string_view db, int fold = 0);
 
 // modem._sc_estimate: raw (n_f * 6 rows, receive()'s shape), the estimate and the DD pass's info.
 struct Estimated {
@@ -34,7 +34,8 @@ struct Estimated {
     std::shared_ptr<const ScInfo> info;
 };
 Estimated estimate(std::span<const cd> z, const HeaderRead& hd, const Mat<cd>& raw, const Mat<cd>& hp,
-                   std::optional<int> kc, int n_f, int shift, equalizer::Support support, const Spec& spec);
+                   std::optional<int> kc, int n_f, int shift, equalizer::Support support, const Spec& spec,
+                   int fold = 0);
 
 // modem._copy_rows: find_copy's gates from the copy frame's two rows -> (coherences, pattern).
 std::pair<std::vector<double>, double> copy_rows(std::span<const cd> z0, const Lock& lock);

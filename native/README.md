@@ -20,7 +20,7 @@ it (`docs/ARCHITECTURE.md`, "The parity contract").
 | `core/{rig,monitor}/` | Native only: rig control and PTT (`rig/hamlib/` is the libhamlib backend, `data2g_rig`; `rig/bridge*` hands Hamlib a USB or Bluetooth link as a loopback socket, `rig/android/` is that link, `data2g_rig_android`); the promiscuous receiver behind `data2g-monitor`. |
 | `core/audio/{qt,miniaudio,android}/` | Sound card backends (`data2g_audio`), outside `data2g_core`; Android always gets `android/` (Java `AudioRecord`/`AudioTrack`). |
 | `embed/` | `data2g_embed`: the modem for an application that owns the audio and the PTT, stepped by its caller. `data2g_core` only: no Qt, no threads of its own. `embed/include/CData2G/data2g.h` is its C API; `docs/EMBEDDING.md` is the contract. HF profile only. |
-| `app/` | `data2g_station`: the runtime both front ends share (`host.py`'s `serve()`), Qt Core + Network only. `app/station.hpp` lists its threads. `app/tci.*` (`--tci`, with Qt WebSockets): the radio's audio, PTT and dial over TCI instead of a sound card and Hamlib. |
+| `app/` | `data2g_station`: the runtime both front ends share (`host.py`'s `serve()`), Qt Core + Network only. `app/station.hpp` lists its threads. The log files are `app/log_file.*` (rotation, pruning) and `app/log_dir.*` (where they go). `app/tci.*` (`--tci`, with Qt WebSockets): the radio's audio, PTT and dial over TCI instead of a sound card and Hamlib. |
 | `apps/` | The command-line programs' `main()`s. |
 | `gui/` | `data2g-gui`: the only place Qt Widgets may appear. |
 | `android-app/` | The Android TNC: a Qt Quick front end and a foreground service over `data2g_station`. Its own CMake project (`tools/build_android.sh`). |
@@ -79,7 +79,7 @@ Binding: `bindings/bind_<x>.cpp`, registering `data2g_native.<x>`. Parity:
 | `arq/phy.py` | `arq/phy` | `bind_arq_phy` (`phy`) | `test_native_arq_phy` | `arq_phy` |
 | `arq/engine.py` | `arq/engine` | `bind_engine` | `test_native_engine` | `engine`, `pool` |
 | `host.py` `Host` | `host/` | `bind_host` | `test_native_host` | `host` |
-| `host.py` `serve()`, `main()` | `app/`, `apps/data2g_host.cpp` | | `test_native_host_e2e` | `args`, `station_tx`, `realtime`, `rx_plot` |
+| `host.py` `serve()`, `main()` | `app/`, `apps/data2g_host.cpp` | | `test_native_host_e2e` | `args`, `station_tx`, `realtime`, `realtime_dbus`, `rx_plot` |
 | | `monitor/`, `rig/`, `util/` | | | `monitor`, `rig`, `rig_hamlib`, `pool` |
 | | `gui/` | | | `gui` |
 | | `embed/` | | | `embed`, `embed_smoke` |

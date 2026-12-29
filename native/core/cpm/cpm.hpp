@@ -310,8 +310,15 @@ struct Received {
     Mat<std::complex<double>> Z;
     std::map<int, Pass> passes;   // data slots' passes a streaming receiver made (arq::CpmStream); ModemRx makes the rest
     std::optional<int> connect_hash{};  // set for CONNECT_HEADER words (docs/pending-header.md)
+    Mat<std::complex<double>> Z_head{};  // (head_rows, m) bins of the head ahead of row 0; empty: none read
 };
-// cpm.refine: a lock's start and CFO by the likelihood of the burst's first refine_symbols symbols.
+// cpm.head_rows: rows of the universal front's head that the decode of a burst of g at `start` reads as known tones
+// (c16r25's, the head's own grid, with the head whole in x; else 0).
+int head_rows(const Grid& g, std::int64_t start);
+// cpm.known_rows: (row, tone) that a burst's header word fixes; `head` rows of the head are -head..-1.
+std::vector<std::pair<int, int>> known_rows(const Spec& s, int n_data, bool dup, std::optional<int> connect_hash,
+                                            int head);
+// cpm.refine: a lock's start and CFO by the likelihood of the burst's first refine_symbols symbols and the head's.
 std::pair<std::int64_t, double> refine(const Grid& g, std::span<const double> x, std::int64_t s0, double cfo,
                                        const Spec& spec, int n_data, bool dup,
                                        std::optional<int> connect_hash = std::nullopt);
@@ -376,7 +383,7 @@ std::vector<std::vector<int>> slot_rows(const Grid& g, int n_data, bool dup);
 // cpm.dd_metric: (slot's rows, m) coh_metric over the burst rows from the
 // slot's first less COH_W to its last plus COH_W; `post` {data slot: GF
 // log-probabilities as sent, decode_posterior's}. It reads r.Z on those rows
-// only, so a streaming receiver can run it once they are in.
+// only (r.Z_head too where they start at the burst's first), so a streaming receiver can run it once they are in.
 using Posts = std::map<int, std::vector<double>>;
 Mat<double> dd_metric(const Received& r, const Posts& post, int slot);
 // cpm.dd_soft: a slot's soft values from its dd_metric (control: bit LLRs, data: symbol log-likelihoods).

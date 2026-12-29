@@ -289,6 +289,38 @@ def test_floor_burst_round_trips_behind_the_head(mode, dup):
     assert codes.decode(ctl, r["soft"][0]) == (pl, True)
 
 
+@pytest.mark.parametrize("dup, connect_hash", [(False, None), (True, None), (False, 5)])
+def test_known_rows_are_the_tones_sent(dup, connect_hash):
+    spec, g = cpm.SPECS["fsk16r25-r1/2"], cpm.GRIDS["c16r25"]
+    ctl = cpm.CTL[spec.grid]
+    pl = np.random.default_rng(5).bytes(codes.payload_bytes(ctl))
+    x = cpm.modulate(spec, [codes.encode(ctl, pl)] * (1 + dup), dup, connect_hash=connect_hash)
+    s0 = front.floor_head_samples()
+    head = cpm.head_rows(g, s0)
+    rows, tones = cpm.known_rows(g, spec, 0, dup, connect_hash, head)
+    assert head == 40 and len(rows) == head * (1 + dup)
+    n = cpm.layout(g.name, cpm.stream_symbols(g.name, 0, dup)).n
+    E = np.abs(cpm.bins(g, x, 0, head + n, 0.0)) ** 2
+    np.testing.assert_array_equal(E[rows + head].argmax(axis=1), tones)
+    assert cpm.head_rows(g, s0 - 1) == 0  # not whole in the audio
+    assert cpm.head_rows(cpm.GRIDS["c8r50"], s0) == 0  # another grid's symbols
+
+
+def test_the_head_steadies_the_control_behind_it():
+    """#597: the control's coherent metric with the head's known rows favours the tones sent by more than without
+    them, on AWGN near the control's floor."""
+    spec, g = cpm.SPECS["fsk16r25-r1/2"], cpm.GRIDS["c16r25"]
+    ctl, gain = cpm.CTL[spec.grid], []
+    for seed in range(6):
+        coded = codes.encode(ctl, np.random.default_rng(seed).bytes(codes.payload_bytes(ctl)))
+        y = _air(cpm.modulate(spec, [coded], False), -13.5, 11.0, seed)
+        r = cpm.receive(y, dict(band=g.name, spec=spec, n_data=0, dup=False, start=LEAD + front.floor_head_samples(), cfo=11.0))
+        sent = cpm.to_tones(g, coded)
+        mean = lambda M: float(np.mean(M[np.arange(len(sent)), sent] - np.logaddexp.reduce(M, axis=1)))  # noqa: E731
+        gain.append(mean(cpm.dd_metric(r, {}, 0)) - mean(cpm.dd_metric({k: v for k, v in r.items() if k != "Z_head"}, {}, 0)))
+    assert np.mean(gain) > 0.05 and min(gain) > -0.05, gain
+
+
 def test_dup_burst_locks_from_its_mid_front_when_the_head_is_lost():
     spec = cpm.SPECS["fsk16r25-r1/2"]
     ctl = cpm.CTL[spec.grid]
@@ -416,6 +448,42 @@ def test_c32r62_opens_with_its_light_front_and_keeps_its_own_copies():
     assert hit.light == "c32r62" and abs(hit.start - LEAD) <= front.OFDM_GRID.T // 4
 
 
+@pytest.mark.parametrize("dup", [False, True])
+def test_c32r62_locks_from_its_mid_block_when_its_front_faded(dup):
+    """#598: offline and streamed, the lock is the burst's own start and its transmission's head."""
+    spec = cpm.SPECS["fsk32r62-r1/2"]
+    ctl = cpm.CTL[spec.grid]
+    rng = np.random.default_rng(19)
+    pl, data = rng.bytes(codes.payload_bytes(ctl)), rng.bytes(codes.payload_bytes(spec))
+    x = cpm.modulate(spec, [codes.encode(ctl, pl)] * (1 + dup) + [codes.encode(spec, data)], dup)
+    x[:front.ofdm_samples()] = 0.0
+    y = _air(x, 0.0, 21.0, 20)
+    assert not any(h.light for h in front.scan(y))
+    r = receiver.receive_any(y, lead=FS)
+    assert r is not None and r["spec"] == spec and codes.decode(ctl, r["soft"][0]) == (pl, True)
+    rx = receiver.Receiver(modem.Accept.of(), cpm_grids=tuple(cpm.GRIDS))
+    got = [e for i in range(0, len(y), 160) for e in rx.feed(y[i:i + 160])]
+    assert [k for k, _ in got] == ["header", "burst"]
+    h = got[0][1]
+    assert h["spec"] == spec and h["dup"] == dup and abs(h["start"] - LEAD - front.ofdm_samples()) <= cpm.GRIDS["c32r62"].T // 4
+    assert h["head"] == h["start"] - front.ofdm_samples()
+    assert codes.decode(ctl, got[1][1]["rx"]["soft"][0]) == (pl, True)
+
+
+@pytest.mark.python_only("it counts cpm.find_mid's calls, which the C++ receiver never makes")
+def test_steady_noise_runs_no_mid_block_search(monkeypatch):
+    calls = []
+    monkeypatch.setattr(cpm, "find_mid", lambda *a, **k: calls.append(1))
+    rx = receiver.Receiver(modem.Accept.of(), cpm_grids=tuple(cpm.GRIDS), blank=False)
+    rng = np.random.default_rng(21)
+    for i in range(20 * 8):  # 20 s: the sense gate's floor needs 5
+        if i == 10 * 8:
+            assert calls  # (open until it has one)
+            calls.clear()
+        rx.feed(rng.normal(0, 0.1, FS // 8))
+    assert not calls
+
+
 def test_a_nofront_link_times_its_ofdm_bursts_without_the_front():
     """GearShifter.front (off once the peer advertised CAP_NOFRONT): my OFDM bursts' airtime and SIZE_S fit
     lose the front's 0.32 s; a CPM burst keeps its head either way."""
@@ -428,3 +496,34 @@ def test_a_nofront_link_times_its_ofdm_bursts_without_the_front():
     assert with_f[0] - g.airtime("qpsk-r1/3", 10) == pytest.approx(front.ofdm_samples() / FS)
     assert g.airtime("fsk16r25-r1/2", 3) == with_f[1]
     assert slots_for(MODES["qpsk-r1/3"], SIZE_S[3], front=False) == slots_for(MODES["qpsk-r1/3"], SIZE_S[3]) + 1
+
+
+@pytest.mark.parametrize("kind, past", [("ofdm", (-160, 200, 8)), ("floor", (-320, 400, 40)), ("narrow", (-320, 400, 40))])
+def test_two_scans_report_a_front_between_them_once(kind, past):
+    """A stream scans in steps. The one that ended on a front's rising edge reported it there too, up to 52 samples early
+    and 6 Hz off, and the burst's lock was tried on that first."""
+    g = front.OFDM_GRID if kind == "ofdm" else front.FLOOR_GRID
+    pat = {"ofdm": front.FAMILY[1], "floor": front.FLOOR, "narrow": front.NARROW}[kind]
+    head = front.FloorHeader(9, 11, True, reserved=1)
+    x = front.narrow_head_audio(head, 1.0) if kind == "narrow" else front.tones_audio(g, pat, 1.0)
+    end, narrow = 4000, kind == "narrow"
+    for d in range(*past):
+        y = np.concatenate([np.zeros(end + d), x / np.max(np.abs(x)), np.zeros(FS)])
+        y += np.random.default_rng(1000 + d).normal(scale=0.05, size=len(y))
+        hits = [h for lo, hi in ((0, end), (end, end + 2000)) for h in front.scan(y, lo, hi, narrow=narrow)]
+        hits = [h for h in hits if h.kind == kind and h.index == (kind == "ofdm")]
+        assert len(hits) == 1, (d, hits)
+        off = front.NARROW_OFFSET_HZ if narrow else 0.0
+        assert abs(hits[0].start - end - d) <= g.T // 8 and abs(hits[0].cfo - off) <= g.rate / 8
+
+
+def test_a_streams_step_that_ends_on_the_front_loses_nothing():
+    """One header and one burst, wherever the burst starts in the receiver's steps: at 584 and 592 a first lock used to fail."""
+    x = modem.modulate([bytes(codes.payload_bytes(SUBMODES["w48-16qam-r1/2"]))] * 2, "w48-16qam-r1/2")
+    x = x / np.max(np.abs(x))
+    for off in (568, 584, 592, 600, 1100):
+        y = np.concatenate([np.zeros(FS + off), x, np.zeros(FS // 2)])
+        y += np.random.default_rng(off).normal(scale=0.02, size=len(y))
+        rx = receiver.Receiver(modem.Accept.of())
+        events = [e for at in range(0, len(y), 1000) for e in rx.feed(y[at : at + 1000])]
+        assert [k for k, _ in events] == ["header", "burst"] and events[1][1]["rx"] is not None, off

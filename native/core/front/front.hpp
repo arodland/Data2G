@@ -55,6 +55,8 @@ std::vector<double> tones_ahead(const cpm::Grid& g, std::span<const std::uint8_t
 int floor_head_samples();
 // A stream scans starts this far behind its newest sample.
 int front_tail();
+// A stream's scans end on multiples of this (front.SCAN_STEP).
+int scan_step();
 
 // The second stage: the pattern's tone LLRs summed over its rows at a placement.
 double lam(const cpm::Grid& g, std::span<const std::uint8_t> pat, std::span<const double> x, std::int64_t s0,
@@ -63,7 +65,8 @@ double lam(const cpm::Grid& g, std::span<const std::uint8_t> pat, std::span<cons
 std::pair<std::int64_t, double> refine(const cpm::Grid& g, std::span<const std::uint8_t> pat,
                                        std::span<const double> x, std::int64_t s0, double cfo);
 // Every front starting in [lo, hi) (hi < 0: len(x)) over both stages; per template the best within each front's
-// length. An OFDM front is refined, a floor one at the coarse placement. x must hold each front whole.
+// length. One just past either end is left to the scan that holds it, and so are its edges inside.
+// An OFDM front is refined, a floor one at the coarse placement. x must hold each front whole.
 // tracks: optional per-grid CoarseTracks for {&OFDM_GRID, &floor_grid()} (x the stream from sample x0).
 // narrow: the 200 Hz head's front instead of the others (a stream scans it narrow_tail() behind its newest sample).
 std::vector<Hit> scan(std::span<const double> x, std::int64_t lo = 0, std::int64_t hi = -1,

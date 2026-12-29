@@ -66,9 +66,10 @@ void bind_waveform(py::module_& m) {
         .def("modulate_symbols", [](const waveform::Band& b, const In<cdouble>& s) {
             return np(b.modulate_symbols(mat(s)));
         })
-        .def("demod_window", [](const waveform::Band& b, const In<cdouble>& z, std::int64_t start, std::int64_t backoff) {
-            return np(b.demod_window(view(z), start, backoff));
-        }, py::arg("z"), py::arg("start"), py::arg("backoff") = 0)
+        .def("demod_window", [](const waveform::Band& b, const In<cdouble>& z, std::int64_t start, std::int64_t backoff,
+                                int fold) {
+            return np(b.demod_window(view(z), start, backoff, fold));
+        }, py::arg("z"), py::arg("start"), py::arg("backoff") = 0, py::arg("fold") = 0)
         .def("preamble_waveform", [](const waveform::Band& b) { return np(b.preamble_waveform()); });
     w.def("band", &band_of, py::return_value_policy::reference, py::arg("name") = "w");
 

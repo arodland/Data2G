@@ -190,12 +190,12 @@ struct Frames {
 // steps_in / slips_in: replay a previous run's steps / slips (searched for
 // only when neither is given). Throws SyncError past the buffer. pil (sc_pil):
 // scattered pilots, each carrier's own read for hp and the drift (no slip
-// search); close_at: a scattered-pilot band's copy frame (opens on copy_open).
+// search); close_at: a scattered-pilot band's copy frame (opens on copy_open). fold: Band::demod_window's.
 Frames demod_frames(std::span<const cd> z, std::int64_t p, int n_f, int shift, double phi_ref,
                     std::span<const double> steps_in = {}, std::string_view band = "w",
                     std::span<const std::int64_t> slips_in = {}, const Mat<int>* pil = nullptr,
                     std::optional<int> close_at = {}, const Mat<int>* pil_k = nullptr, bool pilots_only = false,
-                    bool need_copy_close = false);
+                    bool need_copy_close = false, int fold = 0);
 
 struct HeaderRead {
     Header hdr;
@@ -396,6 +396,7 @@ struct Received {
     double cfo = 0.0;
     std::int64_t p0 = 0;
     int shift = 0;
+    int fold = 0;  // prefix samples folded into the demod window (equalizer::window_fold)
     std::vector<double> steps;
     std::vector<std::int64_t> slips;  // Frames::slips
     double phi_ref = 0.0;

@@ -120,6 +120,14 @@ std::optional<Rx> receive_any_front(std::span<const double> y, int64_t lead, std
             continue;
         }
     }
+    for (const auto name : front::LIGHT_GRIDS) {  // its front faded: the mid block and both header copies
+        if (!in(grids, name)) continue;
+        const auto& g = grid_named(name);
+        const int64_t last = lead + front::ofdm_samples();
+        const auto lock =
+            cpm::find_mid(g, y.first(static_cast<std::size_t>(std::min(len, last + cpm::hdr_span(g, 2) + g.T))));
+        if (lock && lock->start <= last) return Rx(cpm::receive(y, *lock));
+    }
     return std::nullopt;
 }
 
@@ -869,7 +877,8 @@ int64_t Receiver::decided_mid(const cpm::Grid& g) const {
 
 void Receiver::find_narrow() {
     const int64_t end = off_ + len(), T = front::floor_grid().T;
-    const int64_t lo = std::max(narrow_lo_, off_), hi = end - front::narrow_tail();
+    const int64_t lo = std::max(narrow_lo_, off_);
+    const int64_t hi = (end - front::narrow_tail()) / front::scan_step() * front::scan_step();
     if (hi > lo) {
         std::array<const cpm::CoarseTrack*, 2> tracks{};
         if (front_coarse_ && std::max(off_, lo - T) % (T / 4) == 0) {  // the floor fronts' rows
@@ -906,7 +915,8 @@ void Receiver::hear_unknown(const front::NarrowHead& r, bool narrow) {
 
 std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
     const int64_t end = off_ + len();
-    const int64_t lo = std::max(front_lo_, off_), hi = end - front::front_tail();
+    const int64_t lo = std::max(front_lo_, off_);
+    const int64_t hi = (end - front::front_tail()) / front::scan_step() * front::scan_step();
     if (hi > lo) {
         const std::array<const cpm::CoarseTrack*, 2>* ftracks = nullptr;
         std::array<const cpm::CoarseTrack*, 2> fptrs{};
@@ -1011,6 +1021,24 @@ std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
         }
         take();
         if (lock && listened(*lock)) return Pending{*lock};
+    }
+    return std::nullopt;
+}
+
+// A LIGHT_GRIDS burst whose front faded (#598), by its mid block and both header copies, with nothing pending and
+// while energy stands over the floor (sense_gate).
+std::optional<Pending> Receiver::find_light_mid() {
+    if (!sense_gate()) return std::nullopt;
+    for (const auto* g : grids_) {
+        if (!front::is_light(g->name)) continue;
+        const int64_t n = (static_cast<int64_t>(g->mid_block.size()) + g->hdr_len) * g->T;
+        auto& track = coarse_.at(g->name);
+        track.feed(buf_, off_);
+        auto lock = cpm::find_mid(*g, buf_, std::max<int64_t>(0, decided_mid(*g) - off_), len() - n + g->T, &track, off_);
+        decided_mid_[g->name] = std::max(decided_mid(*g), off_ + len() - n - g->T);
+        if (!lock) continue;
+        lock->head = lock->start - front::ofdm_samples();
+        return Pending{*lock};
     }
     return std::nullopt;
 }
@@ -1196,6 +1224,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             std::optional<Pending> p;
             if (front::enabled()) {
                 p = find_front();
+                if (!p) p = find_light_mid();
                 if (!p && band_search) {  // a session peer's OFDM bursts without their fronts
                     try {
                         const auto st = stats();

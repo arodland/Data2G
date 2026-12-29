@@ -10,6 +10,7 @@
 #include <clocale>
 #include <cstdio>
 
+#include "app/log_dir.hpp"
 #include "app/station.hpp"
 #include "main_window.hpp"
 #include "settings_dialog.hpp"
@@ -39,6 +40,7 @@ int main(int argc, char** argv) {
     }
     app::g_level = *level;
     app::install_arq_log();
+    app::open_log(a);
     app::quit_on_signals();
     gui::MainWindow w(a, *store);
     w.show();

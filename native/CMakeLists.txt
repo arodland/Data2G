@@ -33,7 +33,7 @@ cmake_minimum_required(VERSION 3.24)
 # The release version (tools/bump_version.sh): x.y.z or x.y.z-(alpha|beta|rc)N.
 # project() takes only the x.y.z, which is what goes where a platform wants
 # numbers: the .exe's version block and the macOS bundle.
-set(DATA2G_VERSION "1.0.0")
+set(DATA2G_VERSION "1.0.1")
 string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" _data2g_version_core "${DATA2G_VERSION}")
 project(data2g_native VERSION ${_data2g_version_core} LANGUAGES CXX)
 
@@ -243,9 +243,9 @@ if(DATA2G_BUILD_RIG)
 endif()
 
 # --- apps ----------------------------------------------------------------------
-# data2g_applog: the apps' log and quit signals (app/log.*). No Qt, so the
+# data2g_applog: the apps' log and quit signals (app/log.*, app/log_file.*). No Qt, so the
 # core-only tools log as the host does.
-add_library(data2g_applog STATIC app/log.cpp)
+add_library(data2g_applog STATIC app/log.cpp app/log_file.cpp)
 target_include_directories(data2g_applog PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(data2g_applog PUBLIC data2g_core)
 
@@ -298,7 +298,7 @@ endif()
 if(NOT DATA2G_BUILD_HOST STREQUAL "OFF" OR NOT DATA2G_BUILD_GUI STREQUAL "OFF")
   find_package(Qt6 6.4 COMPONENTS Core Network QUIET)
   if(Qt6Network_FOUND)
-    add_library(data2g_station STATIC app/station.cpp app/transmitter.cpp app/options.cpp app/settings.cpp app/web_password.cpp app/tcp_servers.cpp app/rx_plot.cpp
+    add_library(data2g_station STATIC app/station.cpp app/transmitter.cpp app/options.cpp app/settings.cpp app/log_dir.cpp app/web_password.cpp app/tcp_servers.cpp app/rx_plot.cpp
                                       app/realtime.cpp app/spectrum.cpp)
     target_include_directories(data2g_station PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(data2g_station PUBLIC data2g_core data2g_applog Qt6::Core Qt6::Network)

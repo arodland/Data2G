@@ -34,6 +34,7 @@
 #include <initializer_list>
 #include <utility>
 
+#include "app/log_dir.hpp"
 #include "arq/modes.hpp"
 #include "generated/config.hpp"
 #include "arq/session.hpp"
@@ -649,6 +650,7 @@ void MainWindow::open_settings() {
 }
 
 void MainWindow::apply_settings(const app::Args& a) {
+    app::update_log(station_->args(), a);
     if (station_->update(a)) {  // live: sessions and clients kept
         poll();
         return;

@@ -56,7 +56,7 @@ before(async () => {
   writer = startWriter(fifo);
   commandPort = await freePort();
   const kissPort = await freePort();
-  server = spawn(WEB, ["--config", config, "--mycall", "N0WEB", "--no-rig", "--web-port", "0",
+  server = spawn(WEB, ["--config", config, "--mycall", "N0WEB", "--no-rig", "--web-port", "0", "--log-dir", path.join(dir, "logs"),
                        "--command-port", String(commandPort), "--kiss-port", String(kissPort),
                        "--audio-io", `pipe:${fifo},${os.devNull}`], { stdio: ["ignore", "pipe", "pipe"] });
   url = await new Promise((resolve, reject) => {  // the port it picked, from its log
@@ -120,7 +120,7 @@ test("settings come in the guidelines' three parts, with visible help", async ()
   const parts = await page.locator(".part-title").allTextContents();
   assert.deepEqual(parts, ["Station", "Radio", "Computer"]);
   const legends = await page.locator("#part-computer ~ .groups legend").allTextContents();
-  assert.deepEqual(legends, ["Decoding", "Main window", "Ports", "Recording"]);
+  assert.deepEqual(legends, ["Decoding", "Main window", "Ports", "Recording", "Log"]);
   for (const id of ["decoder_effort", "tx_path", "noise_rule", "nods", "drop_fronts", "tx_prebuffer_ms", "announce"]) {
     const hint = await page.getAttribute(`#${id}`, "aria-describedby");
     assert.ok(hint && (await text(page, hint)).length > 10, `${id} has visible help`);
@@ -278,6 +278,32 @@ test("unsaved settings survive a tab change, and aren't lost without a question"
   page.once("dialog", d => { leave = d.type(); d.dismiss(); });
   await page.reload({ timeout: 2000 }).catch(() => {});  // dismissed, so it never finishes
   assert.equal(leave, "beforeunload");
+  await page.close();
+});
+
+test("the log files turn off and on again, live", async () => {
+  const logs = path.join(dir, "logs"), page = await open();
+  assert.equal(fs.readdirSync(logs).filter(f => /^data2g-\d{8}-\d{3}\.log$/.test(f)).length, 1, "one file since the start");
+  await page.click("#tab-btn-settings");
+  await page.waitForFunction(() => document.getElementById("mycall").value !== "");
+  const save = async () => {
+    assert.equal(await page.textContent("#save"), "Save", "no restart");
+    await page.click("#save");
+    await page.waitForFunction(() => document.getElementById("save").disabled);
+  };
+  await page.uncheck("#log_files");
+  assert.ok(await page.isDisabled("#log_max_kb") && await page.isDisabled("#log_dir"));
+  await save();
+  assert.ok(!(await page.isChecked("#log_files")), "saved as off");
+  await page.check("#log_files");
+  assert.equal(await page.inputValue("#log_max_kb"), "1024", "back at the default limit");
+  await page.fill("#log_max_kb", "");
+  assert.ok(await page.isChecked("#log_files") && await page.isEnabled("#log_max_kb"), "clearing it to retype isn't off");
+  await page.fill("#log_max_kb", "2048");
+  await page.fill("#log_dir", path.join(dir, "logs2"));
+  await save();
+  assert.equal(fs.readdirSync(path.join(dir, "logs2")).length, 1, "a file in the new folder");
+  assert.deepEqual(page.errors, []);
   await page.close();
 });
 

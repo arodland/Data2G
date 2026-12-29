@@ -100,7 +100,9 @@ void CwSense::reset() {
     buf_.clear();
     hist_.clear();
     near_.clear();
-    floor_ = 0.0;
+    floor_ = FLOOR_MIN;
+    over_ = 0;
+    restarted_ = false;
     active_ = false;
     n_ = 0;
     hits_.clear();
@@ -122,14 +124,23 @@ int CwSense::classify(std::span<const double> x) {
     int nm = 0;
     for (int k = -K; k <= K; ++k)
         if (std::abs(k) >= FLOOR_K) m += p[k + K], ++nm;
-    m = std::max(m / nm, 1e-30);
-    if (floor_ == 0.0) floor_ = m;
+    m /= nm;
+    over_ = m > JUMP * floor_ ? over_ + 1 : 0;
+    const bool restart = over_ >= (floor_ == FLOOR_MIN ? 1 : JUMP_N);
+    if (restart) {  // the windows so far had no true floor: a muted one is no key-up gap
+        over_ = 0;
+        hist_.clear();
+        near_.clear();
+        tones_.clear();
+    }
+    if (restart || (restarted_ && m > floor_)) floor_ = m;  // the first window back may be part muted
+    restarted_ = restart;
     const double thr = RATIO * floor_;
     std::array<double, 2 * TONE_K + 1> near{};
     for (int k = -TONE_K; k <= TONE_K; ++k) near[static_cast<std::size_t>(k + TONE_K)] = p[k + K] / floor_;
     near_.push_back(near);
     if (near_.size() > WIN_N) near_.pop_front();
-    floor_ *= std::pow(m / floor_, m < floor_ ? FLOOR_DOWN : FLOOR_UP);
+    if (m != 0.0) floor_ *= std::pow(m / floor_, m < floor_ ? FLOOR_DOWN : FLOOR_UP);  // zeros: a mute or a dropout
     double apart = 0.0;
     for (int k = -K; k <= K; ++k)
         if (std::abs(k - kt) >= APART_K) apart = std::max(apart, p[k + K]);
