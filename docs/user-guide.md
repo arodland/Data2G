@@ -554,7 +554,7 @@ The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
-Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, noise rule, nods, dropping fronts, single-carrier modes, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
+Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, channel estimator, noise rule, nods, dropping fronts, single-carrier modes, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
 
 The web UI's Settings tab has the same fields on one page, under the same three headings: Station, Radio and Computer.
 
@@ -579,6 +579,10 @@ The web UI's Settings tab has the same fields on one page, under the same three 
 
 - **Decode on a worker thread**: leave on. It lets Data2G keep listening for new signals while it decodes a long burst.
 - **Decoder effort**: how hard the error-correction decoder works on each burst before giving up. Higher values recover slightly more in deep fades and take longer on bursts that fail anyway. The default is 25. On a slow machine such as a Raspberry Pi 3B, try 15 or 20.
+- **Channel estimator**: a small neural network that corrects Data2G's estimate of the path for each burst, so that more of it decodes. It helps most when the signal fades fast, as on polar and near-vertical paths, and does little on a steady path. It changes only how your station receives, so the other station doesn't need it. HF only. A change applies from the next burst.
+  - **Off**, the default: Data2G's ordinary estimate.
+  - **Lite**: the small network. It suits a Raspberry Pi 4 or better, where it adds about 0.25 s to the decode of a long burst.
+  - **Full**: a larger network that does a little more. It needs a desktop computer. On a Raspberry Pi 4 it takes seconds per burst, too long to reply in time, and the link will stall.
 
 ### Main window
 
@@ -781,7 +785,7 @@ To let applications on other computers use the Pi's modem, also set the listen a
 Start with the first three changes. If the audio counters still climb or fast links stall, go on to the others. A Pi 4 or 5 shouldn't need any of them.
 
 1. **Turn off Drop fronts in sessions** (Settings, Station), or start Data2G with `--no-drop-fronts`. With it on, the Pi searches every band for the whole of a session, which costs far more CPU than listening does otherwise. With it off, the other station's bursts are 0.32 s longer.
-2. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades.
+2. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades. If you turned **Channel estimator** on, turn it off.
 3. **Lower the DD budget.** Start Data2G with `--dd-budget 0.5`, then `--dd-budget 0` if that isn't enough. This limits an extra decoding pass that helps in fast fading. In a session the pass already stops when your reply is due, so a lower budget helps most with broadcast (KISS) traffic. At 0 you give up a decibel or two of sensitivity on fading signals.
 4. **Run headless.** Use `web` or `host` instead of the GUI. If you do run the GUI, right-click the waterfall and choose 1 or 2 fps, and turn off **Live constellation**.
 5. **Try fewer threads.** Data2G decodes on all four cores. If the Pi also runs other programs, `--threads 2` leaves them room, at the cost of slower decodes.
@@ -863,7 +867,7 @@ Look at the burst log first. The SNR column and the modes being chosen tell you 
 The computer is not keeping up with real time, or the sound device is glitching. Occasional single counts when another program hogs the machine are harmless. Steady counting costs you throughput and can break links.
 
 - Close other heavy programs.
-- Lower **Decoder effort**, turn off **Live constellation**, and slow the waterfall down.
+- Lower **Decoder effort**, set **Channel estimator** to **Lite** or **Off**, turn off **Live constellation**, and slow the waterfall down.
 - On a Raspberry Pi, work through section 10.
 - Try a different USB port for the sound device, and avoid unpowered hubs.
 
@@ -902,6 +906,7 @@ A good report includes:
 | Burst | One transmission by one station, from key-down to key-up. |
 | BUSY | Data2G's indication that it hears a signal on the frequency. |
 | CAT | Computer control of a transceiver over a serial, USB or network link: frequency, mode, and usually PTT. |
+| Channel estimator | The part of the receiver that works out how the path has changed each carrier of a burst. Data2G can correct its estimate with a neural network (Settings, Decoding). |
 | Code rate | The fraction of transmitted bits that are data, the rest being error correction. Written `r1/2`, `r3/4` and so on. |
 | Codeword | A block of data with its own error correction and checksum. The unit that is acknowledged and resent. |
 | Command port, data port | The two TCP ports of the VARA-compatible interface. Commands and status go over one, the session's data over the other. |

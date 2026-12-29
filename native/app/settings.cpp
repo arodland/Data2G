@@ -133,6 +133,7 @@ QVariantMap settings_map(const Args& a) {
     m["busy_sense"] = a.busy_sense;
     m["noise_rule"] = a.noise_rule;
     m["decoder_effort"] = a.decoder_effort;
+    m["channel_estimator"] = qs(a.channel_estimator);
     m["cw_id"] = qs(a.cw_id);
     m["tx_path"] = qs(a.tx_path);
     m["cw_wpm"] = a.cw_wpm;
@@ -186,6 +187,7 @@ Args from_settings(const QVariantMap& m, Args a) {
     a.busy_sense = m.value("busy_sense", a.busy_sense).toBool();
     a.noise_rule = m.value("noise_rule", a.noise_rule).toDouble();
     a.decoder_effort = m.value("decoder_effort", a.decoder_effort).toInt();
+    a.channel_estimator = str("channel_estimator", a.channel_estimator);
     a.cw_id = str("cw_id", a.cw_id);
     a.tx_path = str("tx_path", a.tx_path);
     a.cw_wpm = m.value("cw_wpm", a.cw_wpm).toDouble();
@@ -206,7 +208,7 @@ const QStringList LIVE_SETTINGS = {"mycall",          "output_volume",  "ptt_on_
                                    "busy_sense",      "noise_rule",     "decoder_effort",  "cw_id",            "cw_wpm",
                                    "record",          "record_dir",     "nods",            "tx_path",
                                    "drop_fronts",     "tx_const_env",   "tx_prebuffer_ms", "log_dir",        "log_max_kb",
-                                   "single_carrier"};
+                                   "single_carrier",  "channel_estimator"};
 
 bool needs_restart(const Args& from, const Args& to) {
     QVariantMap live = settings_map(from);
