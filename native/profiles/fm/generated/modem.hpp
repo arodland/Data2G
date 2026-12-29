@@ -28,6 +28,7 @@ inline constexpr double PRESENCE_PEAK = 8.0;
 inline constexpr int PRESENCE_MIN_M = 2;
 inline constexpr double PRESENCE_PATTERN_SCALE = 1.4;
 inline constexpr double PRESENCE_PATTERN_CAP = 0.876;
+inline constexpr std::array<double, 9> HEADER_SPREADS = {0.1, 0.35, 1.0, 2.0, 4.0, 7.0, 10.0, 15.0, 20.0};
 inline constexpr std::array<int, 3> COPY_EARLIER = {0, 16, 32};
 inline constexpr std::array<double, 8> PRESENCE_CONTRAST = {4.9, 4.9, 4.9, 4.75, 4.35, 4.25, 4.05, 3.9};
 inline constexpr std::array<std::string_view, 5> SYNC_BANDS = {"w", "n10", "w48", "f55", "f108"};

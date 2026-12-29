@@ -337,7 +337,6 @@ def test_two_hosts_over_named_pipes(tmp_path, request, worker):
 # --rig-device (empty for model 2: rigctld on localhost:4532) or --no-rig.
 DROPPED_HOST_PY_FLAGS = {"--host", "--kiss-address", "--rigctld-host", "--rigctld-port"}
 
-
 def test_cli_has_every_host_py_flag(request):
     """data2g-host takes host.py's command line: every flag in its --help, but the ones it replaces."""
     import sys

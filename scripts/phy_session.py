@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from data2g import agc as AGC
-from data2g import hfchannel, modem
+from data2g import hfchannel, modem, neural
 from data2g import interference as INTF
 from data2g.arq import phy as PHY
 from data2g.config import BANDS, FS, LEADIN_SAMPLES, SNR_REF_BW_HZ, SUBMODES
@@ -60,7 +60,7 @@ WANDER_TAU_S = 20.0  # the floor's wander: its time constant
 
 
 class ContinuousChannel:
-    """Two-path Watterson fading for a whole session, read at any time, and
+    """Two-path Watterson fading (or hfchannel.RAY_PRESETS' four rays) for a whole session, read at any time, and
     each receiving station's own interference (data2g.interference)."""
 
     def __init__(self, chan: str, snr_db: float, seed: int, horizon: float, doppler=None, delay_ms=None,
@@ -95,7 +95,20 @@ class ContinuousChannel:
         specs = interference or (INTF.Spec(), INTF.Spec())
         # each timeline from -PRE_S: the stations listened before the session
         self.intf = [INTF.Interference(sp, seed * 2 + i, PRE_S + horizon + 60) for i, sp in enumerate(specs)]
-        if doppler is not None:
+        self.rays = None
+        if doppler is None and chan in hfchannel.RAY_PRESETS:
+            # four-ray (hfchannel.RAY_PRESETS): one slow tap per ray, each at the session's own low rate
+            self.rays = []
+            for d_ms, p_db, spread, shift in hfchannel.RAY_PRESETS[chan].rays:
+                rate = max(64 * spread, 8.0)
+                n_low = int(np.ceil((horizon + 60) * rate)) + 2
+                f = np.fft.fftfreq(n_low, 1 / rate)
+                shape = np.exp(-(f**2) / (4 * (spread / 2) ** 2))
+                g = np.fft.ifft(np.fft.fft(self.rng.normal(size=n_low) + 1j * self.rng.normal(size=n_low)) * shape)
+                self.rays.append((int(round(d_ms * 1e-3 * FS)), 10 ** (p_db / 20), shift, rate,
+                                  g / np.sqrt(2 * np.mean(shape**2))))
+            dop, dly = 0.0, 0.0
+        elif doppler is not None:
             dop, dly = doppler, delay_ms
         else:
             dop, dly = PRESETS[chan]
@@ -140,6 +153,15 @@ class ContinuousChannel:
             # full-scale peak): noise against the peak, so a burst whose
             # peak-to-average is REF has the cell's SNR, a lower one more
             s_power = np.max(np.abs(z) ** 2) / 2 / 10 ** (PEP_REF_DB / 10)
+        if self.rays:
+            t = t0 + np.arange(len(x)) / FS
+            out = np.zeros_like(z)
+            for n, amp, shift, rate, g in self.rays:
+                tl = t * rate
+                tap = np.interp(tl, np.arange(len(g)), g.real) + 1j * np.interp(tl, np.arange(len(g)), g.imag)
+                out += np.concatenate([np.zeros(n, dtype=complex), z[: len(z) - n]]) * tap * amp * np.exp(
+                    2j * np.pi * shift * t)
+            z = out / np.sqrt(sum(r[1] ** 2 for r in self.rays))
         if self.doppler:
             tl = (t0 + np.arange(len(x)) / FS) * self.rate
             g1, g2 = (np.interp(tl, np.arange(len(g)), g.real) + 1j * np.interp(tl, np.arange(len(g)), g.imag)
@@ -310,6 +332,7 @@ class RealPhy:
         self.sessions = {}
         self.tx_end = {}
         self.slots = {0: ReplySlot(), 1: ReplySlot()}
+        self.estimators = (neural.DEFAULT, neural.DEFAULT)  # each station's neural.SETTINGS
 
     def listen(self, burst, t0: float, end: float) -> int:
         """-> the station that hears `burst` (direction 0 is station 0's: 1
@@ -338,6 +361,7 @@ class RealPhy:
             s = self.sessions.get(rx) if rx is not None and front.ENABLED else None
             kw = dict(band_search=s.band_search()) if s is not None else {}
             r = receive_any(y, lead=int(PAD_S * FS) + FS // 2, **kw)
+            r = neural.refine(r, y, self.estimators[rx or 0])
         except modem.SyncError:  # ponytail: an OFDM header read past the audio
             r = None
         if r is None and rx is not None:
@@ -455,7 +479,7 @@ class RealPhy:
 
         def make_rx(store, stats, rng):
             t1 = time.perf_counter()
-            rx = PHY.ModemRx(soft_r, store)
+            rx = PHY.burst_rx(soft_r, store)
             self.decode_s.append(time.perf_counter() - t1)
             return rx
 

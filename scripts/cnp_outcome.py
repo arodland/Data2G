@@ -328,8 +328,13 @@ def main():
         sched.step()
         if ep % 10 == 0 or ep == a.epochs - 1:
             print(f"epoch {ep:3d} loss {loss.item():.4f}", flush=True)
-    with torch.no_grad():
-        zs = torch.cat([net(Tt(xe[te][i:i + 4096]), Tt(secs[te][i:i + 4096]), Tt(descn)) for i in range(0, te.sum(), 4096)]).cpu().numpy()
+    sd = {k: v.detach().cpu().numpy().astype(np.float32) for k, v in net.state_dict().items()}
+    np.savez(a.out, kind=np.array("cnp"), modes=np.array(T.MODES), bands=np.array(T.BANDS), desc=desc, dmean=dmean,
+             dstd=dstd, secs_col=np.array(SECS_COL), energy_inputs=np.array(True), hold=np.array(hold),
+             **{f"p_{k}": v for k, v in sd.items()})
+    with torch.no_grad():  # (in small pieces: 4096 rows at once ran past the memory cap above, before the model was saved)
+        xt, st, dt = xe[te], secs[te], Tt(descn)
+        zs = torch.cat([net(Tt(xt[i:i + 512]), Tt(st[i:i + 512]), dt).cpu() for i in range(0, len(xt), 512)]).numpy()
     pt = 1 / (1 + np.exp(-z_t[te]))
     ps = 1 / (1 + np.exp(-zs))
     pj_t, pj_s = pt[:, :n] * pt[:, n:], ps[..., 0] * ps[..., 1]
@@ -342,10 +347,6 @@ def main():
         print(f"  held-out mode {m:16s} {err[k]:.4f}  (teacher mean P {pj_t[:, k].mean():.3f}, cnp {pj_s[:, k].mean():.3f})")
     worst = np.argsort(err)[::-1][:5]
     print("  worst trained:", ", ".join(f"{T.MODES[k]} {err[k]:.4f}" for k in worst if keep[k]))
-    sd = {k: v.detach().cpu().numpy().astype(np.float32) for k, v in net.state_dict().items()}
-    np.savez(a.out, kind=np.array("cnp"), modes=np.array(T.MODES), bands=np.array(T.BANDS), desc=desc, dmean=dmean,
-             dstd=dstd, secs_col=np.array(SECS_COL), energy_inputs=np.array(True), hold=np.array(hold),
-             **{f"p_{k}": v for k, v in sd.items()})
 
 
 if __name__ == "__main__":

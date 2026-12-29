@@ -19,6 +19,7 @@ from data2g import threads  # noqa: E402
 threads.limit(1)
 
 import argparse  # noqa: E402
+import os  # noqa: E402
 import sys  # noqa: E402
 from collections import defaultdict  # noqa: E402
 from multiprocessing import Pool  # noqa: E402
@@ -36,6 +37,9 @@ from data2g.modem import header_samples  # noqa: E402
 
 ARMS = (0.0, 1.0, 2.0, 3.0)
 BLK = FS // 50
+# --band-search: the bands searched without a front (a CAP_NOFRONT session's receiver). Under the universal front the
+# default receiver reads no header without one, so `hold`'s sources (no front) can't lock it: all zeros
+BAND_SEARCH = os.environ.get("FL_BAND_SEARCH") == "1"
 GAP_S = 20.0
 OFDM = [n for n, s in modem.SUBMODES.items()]
 CALLS = ["W1AW", "K2XYZ", "VK2ABC/P", "G4ABC", "JA1XYZ", "N0CALL"]
@@ -46,6 +50,7 @@ def receivers():
     for r_s in ARMS:
         r = N.receiver.Receiver(receive_accept(), list(cpm.GRIDS), True)
         r.release_s = r_s
+        r.band_search = BAND_SEARCH
         out.append(r)
     return out
 
@@ -151,5 +156,8 @@ if __name__ == "__main__":
     ap.add_argument("what", choices=("hold", "valid"))
     ap.add_argument("--jobs", type=int, default=6)
     ap.add_argument("--n", type=int, default=4)
+    ap.add_argument("--band-search", action="store_true", help="also search the bands without a front")
     a = ap.parse_args()
+    if a.band_search:
+        BAND_SEARCH, os.environ["FL_BAND_SEARCH"] = True, "1"  # (pool workers import this afresh)
     {"hold": hold, "valid": valid}[a.what](a)

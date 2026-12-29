@@ -87,6 +87,14 @@ from .waveform.sync import SyncError
 # The receiver's constants are mirrored into native/core/generated/modem.hpp
 # (tools/gen_native_tables.py modem_hpp names them): regenerate after a change.
 REF_REPEATS = 4
+# The header symbols' channel by a time Wiener filter over every preamble repeat and the header's own pilots
+# (_header_wiener), its Doppler spread picked per burst by leave-one-out from HEADER_SPREADS, in place of a straight
+# line from the last REF_REPEATS repeats' mean to the closing pilot. That line spans ~150 ms, which 10 Hz fading
+# outruns: 15-18% of w48 headers lost at 20-25 dB on hilat-m/lowlat-d. Loss study (12 seeds x 600 s, PEP 5): hilat-m
+# 10 dB +17% delivered on two seed sets, lowlat-d +8..19%, slow channels level (#537, PR #539). On for HF; FM's
+# headers have not been studied with it. DATA2G_HEADER_WIENER=0/1 overrides (native reads it too).
+HEADER_WIENER = os.environ.get("DATA2G_HEADER_WIENER", "1" if config.PROFILE == "hf" else "0") == "1"
+HEADER_SPREADS = (0.1, 0.35, 1.0, 2.0, 4.0, 7.0, 10.0, 15.0, 20.0)  # Hz (2 sigma)
 # The header is read before the delay profile is known, at acquisition's
 # timing: window centred in the CP, so timing may be off by +-16 samples
 # either way. (SSTVAE's DEMOD_BACKOFF, 6, allows only 6 late; with 4
@@ -955,6 +963,30 @@ def _demod_frames(
     return raw[:n_f], hp, steps, slips
 
 
+def _header_wiener(t_obs: np.ndarray, obs: np.ndarray, t_out: np.ndarray, bb: np.ndarray, n0_fallback: float):
+    """HEADER_WIENER: the channel at sample times t_out from pilot observations obs (rows at t_obs), each
+    frequency-smoothed onto the header's delay support, then a Gaussian-Doppler time Wiener filter whose spread
+    is the widest of HEADER_SPREADS within equalizer.LOO_TOL of the best leave-one-out error above the noise
+    (equalizer.filter_spread's rule). Noise: the smaller of the smoothing residual's and `n0_fallback` (the
+    preamble's)."""
+    hs, n0, r, _ = equalizer.freq_smooth(obs, (HEADER_BACKOFF, HEADER_BACKOFF + NCP), bb)
+    # each estimate errs high on its own: the residual holds channel past the CP-long support (n10 on mpd4: 4.5 ms
+    # rays), the repeats' differences hold fast fading (10 Hz: rho(20 ms) 0.82)
+    n0 = min(n0, n0_fallback)
+    n0_s = n0 * r / len(bb)
+    p = max(float(np.mean(np.abs(hs) ** 2)) - n0_s, 1e-12)
+    dt = (t_obs[:, None] - t_obs[None, :]) / FS
+    eye = np.eye(len(t_obs))
+    err = []
+    for sp in HEADER_SPREADS:
+        ki = np.linalg.inv(p * equalizer._doppler_corr(dt, sp) + n0_s * eye)
+        err.append(float(np.mean(np.abs((ki @ hs) / np.diag(ki)[:, None]) ** 2)))
+    err = np.array(err)
+    sp = max(v for v, e in zip(HEADER_SPREADS, err) if e <= err.min() + equalizer.LOO_TOL * max(err.min() - n0_s, 0.0))
+    k = p * equalizer._doppler_corr((t_out[:, None] - t_obs[None, :]) / FS, sp)
+    return k @ np.linalg.solve(p * equalizer._doppler_corr(dt, sp) + n0_s * eye, hs)
+
+
 def _read_header(z: np.ndarray, start: int, band: str = "w", accept: Accept | None = None) -> HeaderRead:
     """Header decode assuming the preamble starts at `start`."""
     b = ofdm.band(band)
@@ -990,6 +1022,11 @@ def _read_header(z: np.ndarray, start: int, band: str = "w", accept: Accept | No
     # wide band, -8 dB AWGN 43% -> 14%, mpd 0 dB 4.7% -> 3.2%
     h_p = equalizer.freq_smooth(h_p, (HEADER_BACKOFF, HEADER_BACKOFF + NCP), b.bb)[0]
     ys, hs = y_all[~layout], (1 - a) * h_p[j] + a * h_p[j + 1]
+    if HEADER_WIENER:
+        t_rep = start + PREAMBLE_CP + np.arange(R) * M + M / 2
+        hs = _header_wiener(np.concatenate([t_rep, t_sym[layout], t_end]),
+                            np.concatenate([h_reps, y_all[layout] / b.pilot] + [h[None] for h in h_end]),
+                            t_sym[~layout], b.bb, equalizer.preamble_noise(h_reps))
     soft = constellation.llr(ys, hs, np.ones(ys.shape), QPSK)
     floor = max(HEADER_MIN_SCORE[band], accept.min_score if accept else 0.0)
     word, hdr, score = decode_header(soft, band, accept)
@@ -2437,9 +2474,19 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec, fold=0) -> tuple
         n0, n0_y = n0 + excess * g**2, n0_y + excess * g**2
         extra = np.maximum(extra - excess, 0.0)
         h6, mse6, _, _ = joint(None if kw is None else 1 + extra / (n0_y / g**2))
-    est.update(n0=n0, n0_snr=n0 / quiet, n0_k=np.full(nc, n0))
+    # the mirror of `excess`: pilots' leave-one-out error well under what the estimate predicted (fast fading: 1.3-1.9 dB
+    # at 10 Hz) means the soft bits' variance is too high. Scaled down by that ratio; the filter itself unchanged.
+    var_scale = 1.0
+    if SC_VAR_SCALE and nc >= 24:  # (narrow bands' joint estimate: the ratio misfired there, 500 Hz hilat-m 20 -7.4%)
+        n_cool = int(np.sum(n_p_norm[cool]))
+        ratio = float(np.sum(loo_k[cool])) / max(float(np.sum(model_k[cool])), 1e-30)
+        if n_cool and ratio < 1 - SC_VAR_SIGMAS / np.sqrt(n_cool):
+            var_scale = max(ratio, SC_VAR_FLOOR)
+            est["clip_ratio"] = c.ratio * var_scale
+            extra = extra * var_scale
+    est.update(n0=n0 * var_scale, n0_snr=n0 / quiet, n0_k=np.full(nc, n0 * var_scale))  # (snr_est's noise unscaled: readings as before)
     if hot.any():  # per data cell, as h: a frame's cells (n_f, 5, nc) are in sending order, not by carrier
-        nk_base = n0 + extra * g**2
+        nk_base = n0 * var_scale + extra * g**2
         nk_arr = np.empty((n_f, DATA_SYMS_PER_FRAME, nc))
         for f_ in range(per):
             idx = np.flatnonzero(norm % per == f_)
@@ -2464,10 +2511,17 @@ def _sc_estimate(z, hd, raw, hp, kc, n_f, shift, support, spec, fold=0) -> tuple
     w6 = np.zeros(z6.shape)
     t_rows = (np.arange(n_air)[:, None] * SYMS_PER_FRAME + np.arange(SYMS_PER_FRAME)) * NSYM / FS
     info = dict(z=z6, w=w6, t_rows=t_rows, norm=norm, h=hj, mse=mj, full=full, ls=ls, n0_y=n0_y)
-    est["h"], est["mse"] = g * hj, g**2 * mj
+    est["h"], est["mse"] = g * hj, g**2 * mj * var_scale
     return rv, est, info
 
 
+# _sc_estimate scales the soft bits' variance down when the pilots' leave-one-out error is under its prediction by more
+# than SC_VAR_SIGMAS / sqrt(pilots), by at most SC_VAR_FLOOR; wide bands (24+ carriers) only. Paired sessions,
+# estimator off: hilat-m 10 +10.0%, 20 +4.1%, 10 with carriers +15.0%, nothing down by 2 SE. On for HF; FM not studied.
+# DATA2G_SC_VAR_SCALE=0/1 overrides (native reads it too).
+SC_VAR_SCALE = os.environ.get("DATA2G_SC_VAR_SCALE", "1" if config.PROFILE == "hf" else "0") == "1"
+SC_VAR_SIGMAS = 2.0
+SC_VAR_FLOOR = 0.25
 SC_SPREADS = (2.0, 3.0, 4.5, 7.0, 10.0, 15.0)  # Hz: the fast spread's candidates where no comb measures it (gold)
 SC_SLOW_RHO = 0.35  # frame-apart pilot correlation over this: the spread from it (under ~3.2 Hz)
 SC_WIDEN = 1.25  # that spread, widened: too narrow a filter costs more than too wide (equalizer.filter_spread)

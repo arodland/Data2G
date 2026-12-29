@@ -34,6 +34,7 @@ import numpy as np
 from data2g import agc as AGC
 from data2g import hfchannel as HC
 from data2g import interference as INTF
+from data2g import neural
 from data2g.arq import policy as G
 from data2g.arq import predictor as P
 from data2g.arq.modes import MODES, burst_seconds
@@ -109,7 +110,11 @@ WANDER_DB = 0.0  # --wander: each station's floor wanders (phy_session.Continuou
 # issues #257 and #500); off: no AGC, as before
 AGC_ON = False
 FIELDS = FIELDS + ["agc"]
-# --cells: sessions held at loss-study cells (channel preset, SNR fixed within CELL_DB of the cell's, 600 s), for
+# --estimators: each station's channel estimator (neural.SETTINGS) drawn, off a third of the time (#543). Off: every
+# station's is DATA2G_CHANNEL_ESTIMATOR's. The `estimator` column is the receiving station's: the one that read
+ESTIMATORS = False
+FIELDS = FIELDS + ["estimator"]
+# --cells: sessions held at loss-study cells (channel preset, SNR[, interference.PRESETS name]; SNR fixed within CELL_DB of the cell's, 600 s), for
 # rows where scripts/retrain_regret.py says the ensemble's pick is in doubt (#487)
 CELLS = ()
 CELL_DB = 2.0
@@ -192,6 +197,7 @@ class DataPhy(LS.AuditPhy):
                 row.update(zip(HIST_COLS, (round(v, 4) for v in snap["hist"][:3])))
             row["intf"] = INTF.describe(self.ch.intf[1 - (burst.slots[0].mask_id[1] & 1)].spec)
             row["agc"] = AGC.describe(self.ch.agc[1 - (burst.slots[0].mask_id[1] & 1)])
+            row["estimator"] = self.estimators[1 - (burst.slots[0].mask_id[1] & 1)]
             self.out.append(row)
         return res
 
@@ -204,8 +210,9 @@ def rate(name: str) -> float:
 
 def session(seed):
     rng = np.random.default_rng(seed)
+    cell_intf = ""
     if CELLS:
-        kind, snr = CELLS[int(rng.integers(len(CELLS)))]
+        kind, snr, cell_intf = CELLS[int(rng.integers(len(CELLS)))]
         doppler, delay = PS.PRESETS[kind]
         snr0, drift = float(snr + rng.uniform(-CELL_DB, CELL_DB)), 0.0
     elif FLOOR:
@@ -259,6 +266,8 @@ def session(seed):
     if INTERFERENCE:
         irng = np.random.default_rng(np.random.SeedSequence([seed, 5]))
         intf = (INTF.draw(irng, INTERFERENCE), INTF.draw(irng, INTERFERENCE))
+    if cell_intf:
+        intf = (INTF.PRESETS[cell_intf],) * 2
     agc = None
     if AGC_ON:
         arng = np.random.default_rng(np.random.SeedSequence([seed, 6]))
@@ -269,6 +278,8 @@ def session(seed):
     out = []
     tag = dict(seed=seed, kind=kind, doppler=round(doppler, 3), delay_ms=round(delay, 2), snr=round(snr0, 2), cap=cap)
     phy = DataPhy(ch, tag, pols, snr0, drift, out)
+    if ESTIMATORS:
+        phy.estimators = tuple(str(e) for e in np.random.default_rng(np.random.SeedSequence([seed, 7])).choice(neural.SETTINGS, 2))
     workload = ("chat" if rng.random() < 0.5 else "winlink") if SHORT else "bulk"
     try:
         L.run(pols[0], pols[1], None, L.WORKLOADS[workload](random.Random(seed + 7)), seed=seed, horizon=horizon,
@@ -295,7 +306,8 @@ def main():
                     help="each station's interference drawn from interference.DRAWS[this] (default v1)")
     ap.add_argument("--wander", type=float, default=0.0, help="each station's floor wanders by this (dB)")
     ap.add_argument("--agc", action="store_true", help="each station's receiver AGC drawn from data2g.agc.draw()")
-    ap.add_argument("--cells", default="", help="channel:snr,... sessions held at these loss-study cells (CELLS)")
+    ap.add_argument("--estimators", action="store_true", help="each station's channel estimator drawn: off, lite, full (ESTIMATORS)")
+    ap.add_argument("--cells", default="", help="channel:snr[:interference],... sessions held at these loss-study cells (CELLS)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--average-snr", action="store_true",
                     help="allow SNR against each burst's average power (without DATA2G_PEP_REF_DB)")
@@ -304,14 +316,14 @@ def main():
         ap.error("DATA2G_PEP_REF_DB is unset: set it (5: noise against each burst's peak, as data2g-host "
                  "transmits) or pass --average-snr")
 
-    global SLOW, HIGH, INTERFERENCE, WANDER_DB, KINDS_ONLY, FASTLOW, EXPLORE_FASTER, FLOOR, SEVERE, SHORT, AGC_ON, CELLS
+    global SLOW, HIGH, INTERFERENCE, WANDER_DB, KINDS_ONLY, FASTLOW, EXPLORE_FASTER, FLOOR, SEVERE, SHORT, AGC_ON, CELLS, ESTIMATORS
 
     # set before the pool forks: the workers inherit them
     SLOW, HIGH, INTERFERENCE, WANDER_DB = a.slow, a.high, a.interference, a.wander
     KINDS_ONLY = tuple(filter(None, a.kinds.split(",")))
     FASTLOW, EXPLORE_FASTER, FLOOR = a.fastlow, a.explore_faster, a.floor
-    SEVERE, SHORT, AGC_ON = a.severe, a.short, a.agc
-    CELLS = tuple((k, float(v)) for k, v in (c.split(":") for c in a.cells.split(",") if c))
+    SEVERE, SHORT, AGC_ON, ESTIMATORS = a.severe, a.short, a.agc, a.estimators
+    CELLS = tuple((k, float(v), "".join(i)) for k, v, *i in (c.split(":") for c in a.cells.split(",") if c))
     new = not os.path.exists(a.out) or os.path.getsize(a.out) == 0
     done = set() if new else {int(r["seed"]) for r in csv.DictReader(open(a.out))}
     todo = [s for s in range(a.first, a.first + a.sessions) if s not in done]

@@ -229,6 +229,12 @@ modem::Received received_of(const py::dict& r) {
     rx.cfo = get<double>(r, "cfo", 0.0);
     rx.preamble_start = get<std::int64_t>(r, "preamble_start", 0);
     rx.frames_in = get<int>(r, "frames_in", rx.n_cw * rx.spec->frames_per_cw);
+    rx.p0 = get<std::int64_t>(r, "p0", 0);
+    rx.shift = get<int>(r, "shift", 0);
+    rx.fold = get<int>(r, "fold", 0);
+    rx.phi_ref = get<double>(r, "phi_ref", 0.0);
+    if (r.contains("steps")) rx.steps = vec(r["steps"].cast<In<double>>());
+    if (r.contains("slips")) rx.slips = vec(r["slips"].cast<In<std::int64_t>>());
     rx.sc = sc_of(r);
     return rx;
 }
@@ -295,6 +301,7 @@ using OptStats = std::optional<std::map<std::string, std::optional<In<double>>>>
 // Shared with bind_receiver.cpp (modem_dicts.hpp).
 py::dict modem_lock_dict(const modem::Lock& l) { return lock_dict(l); }
 py::dict modem_received_dict(const modem::Received& r) { return received_dict(r); }
+modem::Received modem_received_of(const py::dict& r) { return received_of(r); }
 std::optional<modem::Accept> modem_accept_of(const py::object& a) { return accept_of(a); }
 std::shared_ptr<const modem::ScInfo> modem_sc_of(const py::dict& r) { return sc_of(r); }
 
@@ -396,6 +403,10 @@ void bind_modem(py::module_& m) {
     }, py::arg("z"), py::arg("p"), py::arg("n_f"), py::arg("shift"), py::arg("phi_ref"),
        py::arg("steps_in") = py::none(), py::arg("band") = "w", py::arg("slips_in") = py::none(),
        py::arg("pil") = py::none(), py::arg("close_at") = py::none(), py::arg("fold") = 0);
+    d.def("header_wiener", &mo::header_wiener);
+    d.def("set_header_wiener", &mo::set_header_wiener);
+    d.def("sc_var_scale", &mo::sc_var_scale);
+    d.def("set_sc_var_scale", &mo::set_sc_var_scale);
     d.def("read_header", [](const In<cd>& z, std::int64_t start, const std::string& band, const py::object& accept) {
         const auto a = accept_of(accept);
         return header_dict(mo::read_header(view(z), start, band, a ? &*a : nullptr));
