@@ -85,6 +85,10 @@ def test_pilot_path(native, py, band, n_p, kind, snr):
     assert ne.delay_support(h, bb=bb) == sup
     n0 = float(np.mean(np.abs(h) ** 2)) * 10 ** (-snr / 10)
     assert ne.delay_support(h, bb=bb, n0=n0) == py.delay_support(h, bb=bb, n0=n0)
+    # Zeroed carrier (hot/noisy tone removed by _sup_rows, #596)
+    hz = h.copy()
+    hz[:, len(bb) // 2] = 0.0
+    assert ne.delay_support(hz, bb=bb, n0=n0) == py.delay_support(hz, bb=bb, n0=n0)
     shift = py.window_shift(sup)
     assert ne.window_shift(sup) == shift
     for s in (sup, (0, 0), (-3, 14), (0, 29), (0, 60)):

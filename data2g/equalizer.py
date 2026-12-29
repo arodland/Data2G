@@ -136,6 +136,26 @@ def delay_profile(h_pilot: np.ndarray, bb: np.ndarray = BB_FREQS) -> np.ndarray:
     return np.mean(np.abs(g) ** 2, axis=0)
 
 
+def _fill_zero_carriers(h_pilot: np.ndarray, bb: np.ndarray) -> np.ndarray:
+    """Fill all-zero carrier columns (e.g. hot/noisy tones zeroed by
+    _sup_rows) by linear interpolation from their kept neighbours after
+    derotating the dominant delay, so the Hann taper in delay_profile
+    keeps its -31 dB sidelobes instead of leaking -12.3 dB on n10 (#596)."""
+    kept = np.any(h_pilot != 0, axis=0)
+    if kept.all() or not kept.any():
+        return h_pilot
+    d0 = int(_DELAYS[int(np.argmax(delay_profile(h_pilot, bb)))])
+    rot = np.exp(2j * np.pi * bb * d0 / FS)
+    hr = h_pilot * rot[None, :]
+    idx_kept = np.flatnonzero(kept)
+    idx_all = np.arange(len(bb))
+    out = np.empty_like(hr)
+    for r in range(hr.shape[0]):
+        out[r] = (np.interp(idx_all, idx_kept, hr[r, idx_kept].real)
+                  + 1j * np.interp(idx_all, idx_kept, hr[r, idx_kept].imag))
+    return out * np.conj(rot)[None, :]
+
+
 def delay_support(h_pilot: np.ndarray, floor_db: float = -15.0, bb: np.ndarray = BB_FREQS,
                   n0: float = np.inf) -> tuple[int, int]:
     """(first, last) delay in samples holding power within `floor_db` of
@@ -145,7 +165,7 @@ def delay_support(h_pilot: np.ndarray, floor_db: float = -15.0, bb: np.ndarray =
     noise floor (n0 sum(w^2), w the profile's taper) by SUPPORT_NOISE_Z
     sigma: a bin's noise is gamma(n_p)/n_p over n_p pilots, its quantile
     by Wilson-Hilferty (within 0.6% of scipy's from 5 pilots)."""
-    p = delay_profile(h_pilot, bb)
+    p = delay_profile(_fill_zero_carriers(h_pilot, bb), bb)
     thr = p.max() * 10 ** (floor_db / 10)
     if np.isfinite(n0) and SUPPORT_NOISE_Z:
         c = 1 / (9 * len(h_pilot))
@@ -205,8 +225,10 @@ def window_fold(support: tuple[int, int], nc: int, snr: float = 0.0) -> int:
 # delay_support's noise gate: at a per-carrier SNR near 0 dB the profile's
 # noise floor is ~10 dB under a lone path, above the -15 dB floor, so noise
 # peaks spread an AWGN support over the whole delay window (rank 20 of 24
-# on w at -5.5 dB). The gate's quantile in sigmas (3.09: 0.999); 0: off.
-SUPPORT_NOISE_Z = 3.09
+# on w at -5.5 dB). The gate's quantile in sigmas; 0: off. 4.25 (up from
+# 3.09, #596) accounts for multiple testing across _DELAYS (~12-30
+# independent bins, called twice on scattered bursts) and n0_pre variance.
+SUPPORT_NOISE_Z = 4.25
 SUPPORT_SLACK = 4  # taps of margin either side of the measured delay support; see freq_smooth
 # The padded order support_slack may pick for a burst's data estimate: past
 # a narrow band's delay resolution (16 samples on n10), so a second path the

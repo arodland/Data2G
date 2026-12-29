@@ -212,6 +212,49 @@ def test_delay_support_noise_gate_keeps_a_lone_path_narrow():
     assert max(narrow) <= 8
 
 
+@pytest.mark.hf_only("HF scattered bursts: 3-5 whole pilot rows, 4 ms CP (#596)")
+def test_delay_support_few_rows_rejects_noise_peaks_and_notched_sidelobes():
+    """Issue #596: (1) with 5 pilot rows (scattered burst's _sc_full), a lone
+    path in AWGN must not pick up edge noise peaks that pull window_shift out
+    of the cyclic prefix; (2) zeroing a middle carrier on n10 (as _sup_rows
+    does for a hot/noisy carrier) must not create a false Hann sidelobe peak,
+    while a real second path is still found."""
+    from data2g import equalizer
+    from data2g.config import FS
+    from data2g.waveform import ofdm
+
+    # (1) 5 rows on w48 at 0 dB per carrier: at z=3.09 ~1% of draws had a false peak
+    bb_w48 = ofdm.band("w48").bb.astype(float)
+    rng = np.random.default_rng(596)
+    sig = np.exp(-2j * np.pi * bb_w48 * 6 / FS)[None, :]
+    bad = 0
+    for _ in range(300):
+        noise = np.sqrt(0.5) * (rng.standard_normal((5, len(bb_w48))) + 1j * rng.standard_normal((5, len(bb_w48))))
+        sup = equalizer.delay_support(sig + noise, bb=bb_w48, n0=1.0)
+        if sup[0] < 0 or sup[1] > 12:
+            bad += 1
+    assert bad == 0
+
+    # (2) n10 with a zeroed middle carrier: lone path stays on delay 6 (no -12.3 dB sidelobe)
+    bb_n10 = ofdm.band("n10").bb.astype(float)
+    h1 = np.repeat(np.exp(-2j * np.pi * bb_n10 * 6 / FS)[None, :], 3, axis=0)
+    for k in range(len(bb_n10)):
+        hz = h1.copy()
+        hz[:, k] = 0.0
+        assert equalizer.delay_support(hz, bb=bb_n10, n0=0.004) == (6, 6)
+
+    # ... while a real second path 40 samples late (-6 dB, past n10's 32-sample Hann mainlobe)
+    # with k=4 zeroed is still seen, and an unresolved one at 32 samples does not spawn false sidelobes
+    h2_unres = h1 + 0.5 * np.exp(-2j * np.pi * bb_n10 * 38 / FS)[None, :]
+    h2_unres[:, 4] = 0.0
+    assert equalizer.delay_support(h2_unres, bb=bb_n10, n0=0.004) == (6, 6)
+
+    h2 = h1 + 0.5 * np.exp(-2j * np.pi * bb_n10 * 46 / FS)[None, :]
+    h2[:, 4] = 0.0
+    d0, d1 = equalizer.delay_support(h2, bb=bb_n10, n0=0.004)
+    assert abs(d0 - 6) <= 2 and abs(d1 - 46) <= 2
+
+
 def test_dd_time_pass_low_rank_matches_the_exact_solve(monkeypatch, reference):
     """refine's time pass in its reduced-rank form (DD_LOWRANK_TOL) against the exact solve (a negative
     tolerance: full rank, which the cost rule sends to the exact solve), on a real fading receive with half

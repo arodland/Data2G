@@ -180,8 +180,57 @@ std::vector<double> delay_profile(const Mat<cd>& h, std::span<const double> bb) 
     return p;
 }
 
+namespace {
+
+// Fill all-zero carrier columns (e.g. hot/noisy tones zeroed by sup_rows) by
+// linear interpolation from their kept neighbours after derotating the dominant
+// delay, preserving the Hann taper's -31 dB sidelobes (#596).
+Mat<cd> fill_zero_carriers(const Mat<cd>& h, std::span<const double> bb) {
+    const size_t nc = bb.size();
+    std::vector<size_t> kept;
+    kept.reserve(nc);
+    for (size_t k = 0; k < nc; ++k)
+        for (size_t f = 0; f < h.rows; ++f)
+            if (h[f][k] != cd(0.0)) {
+                kept.push_back(k);
+                break;
+            }
+    if (kept.size() == nc || kept.empty()) return h;
+    const auto p0 = delay_profile(h, bb);
+    const int d0 = DELAY_MIN + static_cast<int>(std::max_element(p0.begin(), p0.end()) - p0.begin());
+    std::vector<cd> rot(nc);
+    for (size_t k = 0; k < nc; ++k) {
+        const double ph = 2.0 * PI * bb[k] * static_cast<double>(d0) / FS;
+        rot[k] = cd(std::cos(ph), std::sin(ph));
+    }
+    Mat<cd> out(h.rows, nc);
+    for (size_t f = 0; f < h.rows; ++f) {
+        for (size_t k = 0; k < nc; ++k) {
+            cd v;
+            if (k <= kept.front()) {
+                v = h[f][kept.front()] * rot[kept.front()];
+            } else if (k >= kept.back()) {
+                v = h[f][kept.back()] * rot[kept.back()];
+            } else {
+                const auto it = std::lower_bound(kept.begin(), kept.end(), k);
+                if (*it == k) {
+                    v = h[f][k] * rot[k];
+                } else {
+                    const size_t hi = *it, lo = *(it - 1);
+                    const double t = static_cast<double>(k - lo) / static_cast<double>(hi - lo);
+                    v = (1.0 - t) * (h[f][lo] * rot[lo]) + t * (h[f][hi] * rot[hi]);
+                }
+            }
+            out[f][k] = v * std::conj(rot[k]);
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
 Support delay_support(const Mat<cd>& h, std::span<const double> bb, double floor_db, double n0) {
-    const auto p = delay_profile(h, bb);
+    const auto p = delay_profile(fill_zero_carriers(h, bb), bb);
     double thr = *std::max_element(p.begin(), p.end()) * std::pow(10.0, floor_db / 10);
     if (std::isfinite(n0) && SUPPORT_NOISE_Z != 0.0) {  // the profile's noise floor, gamma(n_p)/n_p (Wilson-Hilferty)
         const double nc = static_cast<double>(bb.size()), m = nc + 2, c = 1.0 / (9.0 * static_cast<double>(h.rows));
