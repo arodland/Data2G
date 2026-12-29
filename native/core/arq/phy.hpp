@@ -96,8 +96,8 @@ std::vector<double> tone_scale(std::vector<double> x);
 
 // A received burst: modem::receive's (OFDM), cpm.receive's or a single-carrier one.
 struct Heard {
-    std::shared_ptr<const modem::Received> ofdm;
-    std::shared_ptr<const cpm::Received> cpm;  // reads spec, dup, soft, E
+    std::shared_ptr<const modem::Received> ofdm{};
+    std::shared_ptr<const cpm::Received> cpm{};  // reads spec, dup, soft, E
     std::shared_ptr<const modem::Received> lmmse{};  // `ofdm` with a neural estimate (refined()): the burst without it
     std::shared_ptr<const singlecarrier::Received> single{};
     const Mode& mode() const;

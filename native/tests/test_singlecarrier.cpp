@@ -75,7 +75,7 @@ void receives(int feed, bool worker) {
     std::vector<arq::Bytes> got[2];
     for (auto& b : bursts) {
         if (!b.rx) continue;
-        const arq::Heard heard{nullptr, nullptr, std::make_shared<const sc::Received>(std::move(std::get<sc::Received>(*b.rx)))};
+        const arq::Heard heard{.single = std::make_shared<const sc::Received>(std::move(std::get<sc::Received>(*b.rx)))};
         const auto read = [&heard](std::vector<arq::Bytes>& out) {
             arq::ModemRx m(heard);
             for (int i = 0; i < m.n_cw(); ++i)
@@ -98,7 +98,7 @@ void passes() {
     std::vector<double> y(static_cast<std::size_t>(sc::burst_seconds(mode, 3) * config::FS));
     for (auto& v : y) v = normal(rng);
     const sc::Lock lock{&mode, 3, 0, static_cast<std::int64_t>(y.size()), 2000, 0.0, 1.0};
-    const arq::Heard heard{nullptr, nullptr, std::make_shared<const sc::Received>(sc::Stream(lock, y).finish(y.size()))};
+    const arq::Heard heard{.single = std::make_shared<const sc::Received>(sc::Stream(lock, y).finish(y.size()))};
     arq::ModemRx all(heard);
     check::is_true(all.raw(0).empty() && all.dd_refines() == sc::TURBO - 1, "every pass");
     check::is_true(all.raw(1).empty() && all.dd_refines() == sc::TURBO - 1, "and no more for the next slot");
