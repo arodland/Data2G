@@ -15,6 +15,7 @@ without a retrain.
 from . import session_data as SD  # noqa: I001 (first: it sets the thread caps before numpy loads)
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import torch
@@ -207,6 +208,9 @@ def redescribe(src: str, out: str, add=()):
     np.savez(out, **dict(d, desc=new))
 
 
+TEACHER_THREADS = 10  # of 12 members over 1.3M rows: 36 min on one, 3.4x faster on ten (a desktop's cores)
+
+
 def extend(src: str, out: str, modes: bool):
     """`src`'s CNP with an input and a descriptor column for the band "s24", and with `modes` the
     single-carrier modes' rows. The new weights are w48's, so nothing it says of the old modes changes and a burst
@@ -278,7 +282,7 @@ def main():
     a = ap.parse_args()
     torch.set_num_threads(4)
     if a.device.startswith("cuda"):  # the GPU is shared with the desktop
-        torch.cuda.set_per_process_memory_fraction(0.12)
+        torch.cuda.set_per_process_memory_fraction(0.12 if a.labels else 0.25)  # (--labels: three at a time)
     if a.redescribe:
         return redescribe(a.redescribe, a.out, [m for m in a.add.split(",") if m])
     if a.extend:
@@ -291,7 +295,9 @@ def main():
     x_t = legacy_cpm_spread(x, rows) if a.legacy_cpm_spread else x  # what the teachers see
     if a.legacy_cpm_spread:
         print(f"legacy CPM spread: {np.mean(np.any(x_t != x, axis=1)):.1%} of rows changed for the teachers")
-    z_t = np.concatenate([teach(x_t[i:i + 4096]) for i in range(0, len(x), 4096)])  # (DATA2G_OUTCOME_LCB applies)
+    # (DATA2G_OUTCOME_LCB applies.) TEACHER_THREADS at once, each with its own BLAS threads (OPENBLAS_NUM_THREADS=1)
+    with ThreadPoolExecutor(TEACHER_THREADS) as ex:
+        z_t = np.concatenate(list(ex.map(teach, (x_t[i:i + 4096] for i in range(0, len(x), 4096)))))
     n = len(T.MODES)
     if a.teacher_cpm:  # the CPM modes' columns from another teacher; the rest stay the main teacher's
         tc = P.outcome_model(a.teacher_cpm)
