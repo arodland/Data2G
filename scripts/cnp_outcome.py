@@ -184,6 +184,11 @@ def train_labels(a):
         lc = -(w * (DO * torch.nn.functional.logsigmoid(z[:, 1]) + (DS - DO) * torch.nn.functional.logsigmoid(-z[:, 1]))).mean()
         return lb + lc
 
+    @torch.no_grad()
+    def mean_loss(sel_t, n=65536):  # in parts: a large mix's held-out rows don't fit the memory share in one go
+        size = len(sel_t[0])
+        return sum(loss([t[i:i + n] for t in sel_t]).item() * min(n, size - i) for i in range(0, size, n)) / size
+
     weight = np.ones(len(mode))
     if a.gap_weight:
         assert init is not None, "--gap-weight: the gaps are --init's"
@@ -196,8 +201,7 @@ def train_labels(a):
     tr, vl, ts = pack(trn), pack(va), pack(te)
     best, state = float("inf"), None
     if init is not None:
-        with torch.no_grad():
-            best, state = loss(vl).item(), {k: t.clone() for k, t in net.state_dict().items()}
+        best, state = mean_loss(vl), {k: t.clone() for k, t in net.state_dict().items()}
         print(f"start validation {best:.4f}", flush=True)
     for ep in range(a.epochs):
         perm = torch.randperm(len(tr[0]), device=dev)
@@ -207,15 +211,13 @@ def train_labels(a):
             opt.zero_grad()
             l.backward()
             opt.step()
-        with torch.no_grad():
-            v = loss(vl).item()
+        v = mean_loss(vl)
         if v < best:
             best, state = v, {k: t.clone() for k, t in net.state_dict().items()}
         if ep % 10 == 0:
             print(f"epoch {ep:3d} train {l.item():.4f} validation {v:.4f} (best {best:.4f})", flush=True)
     net.load_state_dict(state)
-    with torch.no_grad():
-        print(f"best validation {best:.4f}; held-out test {loss(ts).item():.4f}")
+    print(f"best validation {best:.4f}; held-out test {mean_loss(ts):.4f}")
     sd = {k: v.detach().cpu().numpy().astype(np.float32) for k, v in net.state_dict().items()}
     np.savez(a.out, kind=np.array("cnp"), modes=np.array(T.MODES), bands=np.array(T.BANDS), desc=desc, dmean=dmean,
              dstd=dstd, secs_col=np.array(SECS_COL), energy_inputs=np.array(True), hold=np.array(hold),
