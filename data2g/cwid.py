@@ -115,7 +115,10 @@ class CwSense:
     floor, flickers over and under it with the noise and reads as keyed: but
     its quiet windows still hold the tone, where a key-up gap is at the floor.
     So the quiet windows' median power in the hits' bin is at most QUIET_MAX
-    times the floor. A strong steady carrier 100-300 Hz off the
+    times the floor. Receive audio may be muted for a while after my own
+    transmission, and the floor from a mute is far under the band's: after
+    JUMP_N windows in a row at JUMP times the floor the sense starts over from
+    there. A window of zeros (a mute, a dropout) leaves the floor alone. A strong steady carrier 100-300 Hz off the
     centre hides an ID (every window reads elsewhere): then the peer's turn
     may cost a timeout. Inside a burst it may read a CW ID now and then
     (narrow ones near their floor); holding then is harmless, the burst
@@ -133,6 +136,10 @@ class CwSense:
     LEAK = 10 ** -1.5  # (a key edge splatters to -20 dB 100 Hz off within a window)
     FLOOR_K = 6  # the floor: the mean of bins 150 Hz and more off the centre, tracked
     FLOOR_DOWN, FLOOR_UP = 0.1, 0.004  # an up step's time constant ~5 s: a 16 s burst still reads elsewhere at its end
+    # the floor starts over: 30 dB over it for 0.2 s is audio back from a mute; a static crash is
+    # shorter (at 1 window, crashes of 20 ms hid an ID). docs/arq.md §7b, 2026-12-28
+    JUMP, JUMP_N = 1000.0, 10
+    FLOOR_MIN = 1e-30  # the floor before any audio: under any that isn't zeros
     WIN_N = 50  # 1 s: past a word gap at 15 wpm. 25 windows (6, 2, 3) heard IDs 2 dB lower, but read n4 at 0 dB as CW
     MIN_HITS, MIN_QUIET, MAX_ELSEWHERE = 12, 4, 6
     # keyed: an ID at MIN_WPM-MAX_WPM puts several elements in WIN_N windows; its
@@ -157,7 +164,9 @@ class CwSense:
         self._buf = np.zeros(0)
         self._hist: list[int] = []  # per window: 1 + the tone's step + TONE_K for a hit, 0 quiet, -1 elsewhere
         self._near: list[np.ndarray] = []  # per window: the +-TONE_K bins' powers over the floor
-        self._floor = 0.0  # 0: none yet
+        self._floor = self.FLOOR_MIN
+        self._over = 0  # windows in a row at JUMP times the floor
+        self._restarted = False  # the floor started over at the last window
         self._tones: list[float] = []  # the latest WIN_N windows' tone powers
         self.active = False
         self.n = 0  # samples classified since reset
@@ -170,13 +179,19 @@ class CwSense:
         near = np.abs(k) <= self.TONE_K
         kt = k[near][np.argmax(p[near])]
         tone = p[near].max()
-        m = max(float(p[np.abs(k) >= self.FLOOR_K].mean()), 1e-30)
-        if not self._floor:
+        m = float(p[np.abs(k) >= self.FLOOR_K].mean())
+        self._over = self._over + 1 if m > self.JUMP * self._floor else 0
+        restart = self._over >= (1 if self._floor == self.FLOOR_MIN else self.JUMP_N)
+        if restart:  # the windows so far had no true floor: a muted one is no key-up gap
+            self._over, self._hist, self._near, self._tones = 0, [], [], []
+        if restart or (self._restarted and m > self._floor):  # the first window back may be part muted
             self._floor = m
+        self._restarted = restart
         thr = self.RATIO * self._floor
         self._near = (self._near + [p[near] / self._floor])[-self.WIN_N:]
-        a = self.FLOOR_DOWN if m < self._floor else self.FLOOR_UP
-        self._floor *= (m / self._floor) ** a
+        if m:  # zeros are a mute or a dropout, not a quieter band
+            a = self.FLOOR_DOWN if m < self._floor else self.FLOOR_UP
+            self._floor *= (m / self._floor) ** a
         # LEAK against the key-down level (the strongest tone of WIN_N windows):
         # a key edge, in a window with part of the tone, splatters to -15 dB of it
         self._tones = (self._tones + [tone])[-self.WIN_N:]
