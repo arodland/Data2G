@@ -202,7 +202,6 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     live_->setChecked(a.live_constellation);
     live_->setToolTip(tr("Fills the constellation plot in as a burst arrives, not only once it is decoded. "
                          "Costs a little CPU on the receive thread"));
-    main_window->addRow(live_);
     busy_sense_ = new QCheckBox(tr("Mid-burst &BUSY"));
     busy_sense_->setObjectName(QStringLiteral("busy_sense"));
     busy_sense_->setChecked(a.busy_sense);
@@ -272,7 +271,13 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     announce_->setObjectName(QStringLiteral("announce"));
     announce_->addItems({tr("Off"), tr("Session and errors"), tr("Session, errors, BUSY and TX")});
     announce_->setCurrentIndex(static_cast<int>(Announce::SESSION));
-    main_window->addRow(tr("Screen reader announcements"), announce_);
+    announce_->setAccessibleName(tr("Screen reader announcements"));
+    auto* main_row = new QHBoxLayout;  // one row, as the log's: this tab may not outgrow the Radio tab
+    main_row->addWidget(live_);
+    main_row->addStretch();
+    main_row->addWidget(new QLabel(tr("Screen reader announcements")));
+    main_row->addWidget(announce_);
+    main_window->addRow(main_row);
     main_window->addRow(QString(), hint("announce_hint", tr("What a screen reader is told as it happens. BUSY and TX change every turn.")));
 
     // The noise rule's weight, 0.00-1.50 in 0.01 steps: a detent at the

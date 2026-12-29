@@ -14,6 +14,7 @@ under `pytest --native` tests/native_subs/base.py substitutes load,
 ace_dirs, modulate, llr and ace_project.
 """
 
+import math
 from functools import lru_cache
 from pathlib import Path
 
@@ -93,10 +94,10 @@ def ace_dirs(name: str) -> np.ndarray:
         for k in range(nv):
             idx = verts[k]
             p, p_prev, p_next = xy[idx], xy[verts[(k - 1) % nv]], xy[verts[(k + 1) % nv]]
-            e1 = p - p_prev
-            n1 = np.array([e1[1], -e1[0]]) / np.linalg.norm(e1)
+            e1 = p - p_prev  # (math.hypot: np.linalg.norm's last bits depend on the BLAS, and native compiles these in)
+            n1 = np.array([e1[1], -e1[0]]) / math.hypot(*e1)
             e2 = p_next - p
-            n2 = np.array([e2[1], -e2[0]]) / np.linalg.norm(e2)
+            n2 = np.array([e2[1], -e2[0]]) / math.hypot(*e2)
             a, b = complex(n1[0], n1[1]), complex(n2[0], n2[1])
             if (a.conjugate() * b).imag < 0:
                 a, b = b, a
