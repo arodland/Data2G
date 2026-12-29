@@ -20,11 +20,14 @@ for s in pilot ctl r2; do D=$D,$A/pilot487/session_data_${s}_train.csv; done
 for s in "" _slow _high _awgnhigh _fastlow _floor _sev _short; do D=$D,$A/r427/session_data_r427$s.csv; done
 D=$D,$A/r427/outcome_data_general_r427.csv,$A/r427/outcome_data_n10top_r427.csv
 wc -l $O/*_train.csv
-for k in $(seq 12); do
-  [ -s $O/${R}l$k.npz ] || OMP_NUM_THREADS=4 $PY -m scripts.cnp_outcome $D --labels --init $A/sc609/r4l$k.npz --seed $k --lr 2e-4 \
-    --gap-weight $GAP --epochs 15 --out $O/${R}l$k.npz > $O/${R}l$k.log 2>&1 &
-  (( k % 3 == 0 )) && wait
-done
+member() {  # again after a failure: the GPU is shared, and another program can fill it
+  for try in $(seq 20); do
+    [ -s $O/${R}l$1.npz ] && return
+    OMP_NUM_THREADS=4 $PY -m scripts.cnp_outcome $D --labels --init $A/sc609/r4l$1.npz --seed $1 --lr 2e-4 \
+      --gap-weight $GAP --epochs 15 --out $O/${R}l$1.npz > $O/${R}l$1.log 2>&1 || sleep 60
+  done
+}
+for k in $(seq 12); do member $k & (( k % 3 == 0 )) && wait; done
 wait
 [ -s $O/${R}le12.npz ] || $PY -m scripts.train_outcome x --ensemble $(printf "$O/${R}l%d.npz," $(seq 11))$O/${R}l12.npz --out $O/${R}le12.npz
 [ -s $O/${R}s.npz ] || OMP_NUM_THREADS=12 DATA2G_OUTCOME_LCB=0.5 $PY -m scripts.cnp_outcome $D --teacher $O/${R}le12.npz --init $A/sc609/r4s.npz \

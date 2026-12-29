@@ -346,10 +346,13 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     auto* port_row = new QHBoxLayout;
     port_row->addWidget(cmd_port_);
     port_row->addWidget(data_port);
-    net->addRow(tr("VARA command port"), port_row);
     kiss_port_ = spin(1, 65535, a.kiss_port);
     kiss_port_->setObjectName(QStringLiteral("kiss_port"));
-    net->addRow(tr("KISS port"), kiss_port_);
+    kiss_port_->setAccessibleName(tr("KISS port"));
+    port_row->addStretch();  // one row, as the log's: this tab may not outgrow the Radio tab
+    port_row->addWidget(new QLabel(tr("KISS port")));
+    port_row->addWidget(kiss_port_);
+    net->addRow(tr("VARA command port"), port_row);
 
     auto* rec = group(machine_top, tr("Recording"));
     record_ = new QCheckBox(tr("Re&cord every burst heard and sent"));
