@@ -620,10 +620,17 @@ def test_harq_credit_holds_mode_on_marginal_loss_and_drops_on_deep_fade():
     a.policy.observe(m_hi, reply.submode, 11.0)
     assert a.handle(FakeRx(reply.submode, reply.slots, set(range(len(reply.slots)))))
     # Force A to stay in cur so it resends without abandon, then decode all slots at B
-    a.peer_recommend = G.encode(cur)
-    tx2 = a.build()
-    b.policy.observe(m_hi, tx2.submode, 13.0)
-    assert b.handle(FakeRx(tx2.submode, tx2.slots, set(range(len(tx2.slots)))))
+    # (reply's size_hint came from m_deep, so a full-size tx1 may take two resends to drain)
+    for t in (13.0, 14.0):
+        a.peer_recommend = G.encode(cur)
+        tx2 = a.build()
+        b.policy.observe(m_hi, tx2.submode, t)
+        assert b.handle(FakeRx(tx2.submode, tx2.slots, set(range(len(tx2.slots)))))
+        if not b.rx.harq:
+            break
+        r2 = b.build()
+        a.policy.observe(m_hi, r2.submode, t + 0.5)
+        assert a.handle(FakeRx(r2.submode, r2.slots, set(range(len(r2.slots)))))
     assert not b.rx.harq and not b.rx.buf and b.rx.submode is None
 
     # Abandon clears rx.harq and rx.submode
