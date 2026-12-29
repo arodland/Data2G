@@ -154,9 +154,6 @@ def substitutions(native):
         def peer_connect_mode(self, cap):
             return A.connect_mode(cap, 0, False, self._n.peer_const_env)
 
-        def single_pick(self, station):
-            return self._n.single_pick(station)
-
         def reply_hold(self, station, burst):
             return self._n.reply_hold(station, burst.submode)
 

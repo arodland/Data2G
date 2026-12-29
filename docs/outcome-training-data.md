@@ -190,7 +190,8 @@ cell 1.5% or more the same way on both sets. The table alone (#533, installed mo
 **#609 rounds (the 2400 Hz single-carrier modes; `runs/sc_outcome/`, archived with the rest).** All with
 `DATA2G_SINGLE_CARRIER=1`, `--agc`, 14 workers. Round 1 (`round1.sh`, commit 079797a) was steered by the installed
 r4s_lcb05 for the old modes and by the stand-in for the new, half of it with no limit on the measured spread
-(`--single-spread 99`, Python shifter; else 4 Hz, native), so the modes are seen where they fail.
+(`--single-spread 99`, Python shifter; else 4 Hz, native), so the modes are seen where they fail. The stand-in and that
+flag are gone since: rebuild them from that commit.
 
 | file | command | the stand-in | rows |
 |---|---|---|---:|
@@ -404,7 +405,7 @@ sent at the same moment; one row per candidate.
   and -0.8% on 17000+. Largest losses on 17000+: `hilat-m` 10 -3.9% (SE 3.6), `mpg` -8 -2.9% (SE 3.3), `mpd` 0
   -1.9%. The installed arm's delivered rates equal the same model's through `DATA2G_OUTCOME_MODEL` (Python
   shifter) on 15000+ and 16000+. The FM profile's predictor holds the same weights and was not judged.
-- **r4le12 / r4s_lcb05 (installed; CNP, no fast region):** the r4 round under Session sets (#533 rounds;
+- **r4le12 / r4s_lcb05 (#533; CNP, no fast region; installed until #609):** the r4 round under Session sets (#533 rounds;
   `runs/retrain533/r4.sh`): r2le12's members continued (`--labels --init`, lr 2e-4, 15 epochs) on round 2's mix plus
   `session_data_r4` (current receiver, CPM floor cells and hilat-m 0/10), with descriptors from #533's re-swept
   `mode_thresholds.json`; a student from r2s_lcb05's weights at LCB 0.5 (20 epochs, lr 2e-4). Installed although
@@ -413,3 +414,16 @@ sent at the same moment; one row per candidate.
   (21000+); against #533 with r2s_lcb05: -0.0% (22000+, `confirm.sh`). Same sign on all three sets, all small:
   `mpd` 20 -13..-57 bps of ~3000, `lowlat-d` 20 -2..-15 of ~520, `mpg` 10 +9..+22 of ~1700. The FM profile's
   predictor holds the same weights and was not judged.
+- **#609's r4le12 / r4s (installed; CNP, knows the `sc24` modes; `runs/sc_outcome/`, models archived in
+  `runs/sc609/`):** #533's r4l1..12 and r4s_lcb05 extended (`cnp_outcome --extend --add single`: an `s24` band column
+  that starts as w48's, and the modes' descriptors), then four rounds of `train.sh`, each on #533's mix plus the #609
+  rounds' rows so far: members `--labels --init` (lr 2e-4, 15 epochs), a student from the last one's weights at LCB 0.5
+  (20 epochs, lr 2e-4). Rounds 1 to 3 without `--gap-weight`; round 4 with 5.
+  - Round 3 changed nothing: 8 of 12 members came out as they went in, no epoch beating the start on the overall
+    validation loss, so 420 sessions at a failing edge were ignored. `--gap-weight` weighs the rows where the
+    last round is off (mode, channel, SNR), whatever the mode, in the stopping score too. Use it before simulating more
+    where rows exist; simulate where they don't (5-8 Hz, round 4).
+  - Judged as `DATA2G_OUTCOME_MODEL`, 36 cells, 12 x 600 s, PEP 5, against no single carrier (r4s_lcb05 of #533). Switch
+    on: +56.0% (seeds 30000+), +55.6% (31000+), +55.2% (32000+, untouched). Switch off: -0.1% on all three.
+    `mpp` -8 -7.0% (SE 1.9) and `mpg` -8 -5.0% (2.4) over 60 seeds with the switch on; the table is in docs/arq.md §8.
+    The FM profile's predictor holds the same weights and was not judged.

@@ -184,19 +184,6 @@ ROBUST_MODES = tuple(dict.fromkeys((ROBUST_CONNECT, ROBUST_FAST, ROBUST_WIDE))) 
 # outcome-model evaluations inside turnaround on a full 63-codeword window.
 HARQ_BOOST_STEP_DB = 0.25
 
-# The stand-in for single carrier (data2g.singlecarrier), until an outcome model knows those modes: data goes in the
-# fastest whose steady-channel 10% threshold (MODE_THRESHOLDS' first column) the peer's last reading clears, at equal
-# peak power, while the reading is over SINGLE_MIN_DB and SINGLE_MAX_SPREAD_HZ or less; else as the model says.
-SINGLE_MIN_DB = 3.0  # PEP SNR in 2500 Hz
-# These modes fail at 10 Hz of Doppler (hilat-m, lowlat-d: 79-97% of the bps lost with no limit) and lose from about 4.
-# ponytail: one limit on a reading that often runs over the truth, so MPD (2 Hz) is mostly kept out too, where they gain
-# 48-69% (arq.md section 8); a trained outcome model replaces it
-SINGLE_MAX_SPREAD_HZ = 4.0
-# Its thresholds are a steady channel's and a reading can be a dB off, so what is asked over them moves with what comes
-# back, toward SINGLE_FAIL of the codewords lost: up by the share lost, down by SINGLE_FAIL of a step a clean burst
-SINGLE_STEP_DB = 1.0
-SINGLE_FAIL = 0.1
-SINGLE_MARGIN_DB = (-2.0, 10.0)  # its bounds
 # A single-carrier burst's readings are kept as this mode's, sent at the same peak, would be: one scale for the shifter's
 # rules. The outcome model is told the band they came from (measured_band)
 SINGLE_AS = "w48-16qam-r1/2"
@@ -424,8 +411,6 @@ class GearShifter(L.Policy):
     # been usable yet: ROBUST_START_DATA_MARGIN_DB bounds what I ask for (robust_started)
     start_bound: bool = False
     single: bool = False  # the peer and I both have the single-carrier modes (frames.CAP_SINGLE; the session sets it)
-    last_delay: float | None = None  # the peer's last delay_est_ms that measured one (CPM's says 0); None: no such burst yet
-    single_margin: float = 0.0  # dB over their thresholds asked for now (SINGLE_STEP_DB)
     log: list = field(default_factory=list)
 
     # -- link.Policy plumbing (native: GearPolicy): forwards to modes and codes -------
@@ -585,8 +570,6 @@ class GearShifter(L.Policy):
 
     def observe(self, measured: dict, submode: str, now: float):
         """The receiver's measurements of a peer burst (predictor inputs)."""
-        if not is_cpm(MODES[submode]):
-            self.last_delay = float(measured.get("delay_est_ms", 0.0))
         if MD.is_single(MODES[submode]):
             down = pep_db(SINGLE_AS) - pep_db(submode)  # what SINGLE_AS, as strong at its peak, would read less
             measured = dict(P.shifted(measured, down), headroom=MODES[SINGLE_AS].headroom)
@@ -682,10 +665,6 @@ class GearShifter(L.Policy):
                     self.ceiling, self.ladder_top = down, MODE_THRESHOLDS[submode]
                 else:
                     self.ceiling = tuple(map(min, down, self.ceiling))
-        if MD.is_single(MODES[submode]) and usable is not None:
-            lost = 1 - decoded / sent if usable and sent else float(not usable)
-            self.single_margin = float(np.clip(self.single_margin + SINGLE_STEP_DB * (lost - SINGLE_FAIL * (lost == 0)),
-                                               *SINGLE_MARGIN_DB))
         p = self.predicted.get(submode)
         if p is None or (sent == 0 and usable is None):
             return
@@ -762,33 +741,6 @@ class GearShifter(L.Policy):
         REPLY_HOLD_MARGIN_S (sims 0.45 s, on air 0.4-0.6 s). A timeout's
         poll or a held reply starts later than this."""
         return self.gap_s if st.tx_end is None else st.tx_end + REPLY_HOLD_MARGIN_S - self.measured_at
-
-    @staticmethod
-    def _as(submode: str) -> str:
-        """The mode whose scale the measurements of a burst in `submode` are kept in (SINGLE_AS)."""
-        return SINGLE_AS if MD.is_single(MODES[submode]) else submode
-
-    def single_pick(self, st: StationView) -> tuple[str, int] | None:
-        """The stand-in's data mode and size hint for the peer's next burst; None: the path or the peer is not one for
-        single carrier, or the outcome model knows those modes."""
-        if (not self.single or self.start_bound or self.peer_const_env or self.last_delay is None
-                or self.measured["spread_est"] > SINGLE_MAX_SPREAD_HZ or any(map(P.outcome_knows, MD.SINGLE))):
-            return None
-        pep = self.measured["snr_est"] + pep_db(self._as(self.heard), st.cap)
-        if pep < SINGLE_MIN_DB:
-            return None
-        ok = [s for s in allowed(st.cap) if MD.is_single(s)
-              and MODE_THRESHOLDS[s.name][0] + pep_db(s.name) + self.single_margin <= pep
-              and (self.ceiling is None or all(t <= c for t, c in zip(MODE_THRESHOLDS[s.name], self.ceiling)))]
-        if not ok:
-            return None
-        best = max(ok, key=lambda s: s.index)  # their order is their rates'
-        if (st.held or any(st.harq)) and st.rx_mode in (s.name for s in ok):
-            best = MODES[st.rx_mode]  # a switch would throw away what I hold of its codewords
-        if not st.chat:
-            return best.name, len(SIZE_S) - 1
-        k = -(-max(F.CHAT_LINE_BYTES, st.peer_queued) // codes.payload_bytes(best)) + ctl_slots(best)
-        return best.name, next((h for h, t in enumerate(SIZE_S) if slots_for(best, t) >= k), len(SIZE_S) - 1)
 
     def recommend(self, station) -> tuple[int, int, int]:
         """-> (data mode, size hint, reply mode) for the peer's next burst:
@@ -974,9 +926,6 @@ class GearShifter(L.Policy):
             if reply:
                 self.predicted[reply] = (q_burst(MODES[reply], 1), q_cw(MODES[reply], 1))
         reply = reply or fb
-        if (pick := self.single_pick(st)) is not None:
-            best, self.want_dup = pick, False
-            self.predicted = {m: p for m, p in self.predicted.items() if m == reply}
         self.log.append((best[0], best[1], reply))
         self.peer_had_data = st.last_rx_data
         return encode(best[0]), best[1], encode(reply)

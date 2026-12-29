@@ -7,8 +7,8 @@
 > is there only if it beats every narrower one, and below about 2400 bps none does.
 > They lose in two cases: 10 Hz of Doppler (hilat-m) leaves them 250 bps, and a CW carrier 20 dB down holds them near
 > 5 kbps. Behind an ordinary SSB filter the 2400 Hz modes are the better ones from 24 dB up.
-> They are a prototype, off by default (`DATA2G_SINGLE_CARRIER=1`), on air three times. The ARQ uses the 2400 Hz ones between
-> two stations that have them on, by a stand-in rule on steady paths ([arq.md](arq.md) §8).
+> They are a prototype, off by default (`DATA2G_SINGLE_CARRIER=1`), on air four times, once in an ARQ session. The ARQ uses the 2400 Hz
+> ones between two stations that have them on, as the outcome model says ([arq.md](arq.md) §8).
 
 The code is `data2g/singlecarrier.py`, whose docstring has the design. The study is `scripts/single_carrier_study.py`.
 

@@ -1,6 +1,7 @@
 """The ARQ with the single-carrier modes (modes.SINGLE), which DATA2G_SINGLE_CARRIER=1 switches on as data2g loads:
 without it these tests run in a pytest of their own."""
 
+import itertools
 import os
 import random
 import subprocess
@@ -48,47 +49,27 @@ def _reading(snr, spread=0.15, delay=0.5):
 def _single(reading, heard="ack-4f", **view):
     sh = G.GearShifter(single=True)
     sh.observe(reading, heard, 0.0)
+    sh.observe_energy(reading["snr_est"], 0.0)  # (as the engine does)
     data, hint, reply = sh.recommend(G.StationView(**view))
     return sh, G.decode(data), hint, G.decode(reply)
 
 
-def test_single_pick_follows_the_threshold():
-    last = -1
-    for snr in range(3, 27, 2):
-        _, mode, hint, reply = _single(_reading(snr))
-        s = MD.MODES[mode]
-        assert MD.is_single(s) and s.index >= last and hint == 3 and not MD.is_single(MD.MODES[reply])
-        assert G.MODE_THRESHOLDS[mode][0] + G.pep_db(mode) <= snr + G.pep_db("ack-4f")
-        last = s.index
-    assert mode == "sc24-64-r5/6"
+def test_the_model_asks_for_single_carrier():
+    modes = [_single(_reading(snr), heard="sc24-4-r1/2")[1] for snr in range(5, 26, 4)]
+    assert all(MD.is_single(MD.MODES[m]) for m in modes)
+    assert [MD.MODES[m].index for m in modes] == sorted(MD.MODES[m].index for m in modes) and modes[-1] == "sc24-64-r5/6"
 
 
-def test_single_pick_falls_back():
+def test_the_model_leaves_it_out():
     good = _reading(12)
-    for reading, view in ((good, dict(cap=1)), (good, dict(cap=0)), (dict(good, spread_est=4.5), {}),
-                          (_reading(0.5), {})):
-        sh, mode, _, _ = _single(reading, **view)
-        plain = G.GearShifter()
-        plain.observe(reading, "ack-4f", 0.0)
-        assert not MD.is_single(MD.MODES[mode]) and G.decode(plain.recommend(G.StationView(**view))[0]) == mode
+    # a w48 burst through hilat-m at 19 dB, measured (session_data_sc2_loss.csv): 10 Hz of Doppler
+    fast = dict(good, snr_est=9.1, spread_est=10.0, delay_est_ms=3.0, headroom=1.0, frames=80,
+                **{f"mi_{c}": v for c, v in zip(P.CONSTS, (0.594, 0.325, 0.208, 0.153))})
+    for reading, view in ((good, dict(cap=1)), (good, dict(cap=0)), (fast, {})):
+        assert not MD.is_single(MD.MODES[_single(reading, heard="w48-16qam-r1/3", **view)[1]])
     sh = G.GearShifter()  # a peer without the modes
     sh.observe(good, "ack-4f", 0.0)
     assert not MD.is_single(MD.MODES[G.decode(sh.recommend(G.StationView())[0])])
-
-
-def test_single_pick_learns_from_losses():
-    sh, first, _, _ = _single(_reading(12))
-    for _ in range(6):  # its control decodes, none of its data does
-        sh.outcome(first, 0, 10, True)
-        assert MD.is_single(MD.MODES[mode := G.decode(sh.recommend(G.StationView())[0])])
-    assert MD.MODES[mode].index < MD.MODES[first].index and sh.single_margin == 6.0
-    sh.outcome(mode, 10, 10, True)
-    assert sh.single_margin == pytest.approx(5.9)
-
-
-def test_single_pick_keeps_the_mode_of_held_codewords():
-    _, mode, _, _ = _single(_reading(12), held=2, rx_mode="sc24-8-r1/2")
-    assert mode == "sc24-8-r1/2"
 
 
 def test_single_reading_is_the_same_signal_in_ofdm():
@@ -141,12 +122,14 @@ def test_the_extended_codes_carry_a_session(monkeypatch):
     """The two slowest modes, whose codes do not fit the core word."""
     import linksim as L
 
-    monkeypatch.setattr(G.GearShifter, "single_pick",
-                        lambda self, st: (("sc24-4-r1/12", "sc24-4-r1/6")[len(self.log) % 2], 3) if self.single else None)
-    shifter = type("Py", (G.GearShifter,), {})
-    if hasattr(shifter(), "_n"):
-        pytest.skip("the C++ shifter does not call back")
-    r = L.run(shifter(), shifter(), None, [("a", 8000, None, 0)], seed=1, horizon=2000.0, phy=LossyPhy(1, 0, 0.1))
+    recommend, turn = G.GearShifter.recommend, itertools.count()
+
+    def slowest(self, station):
+        data, hint, reply = recommend(self, station)
+        return (MD.encode(("sc24-4-r1/12", "sc24-4-r1/6")[next(turn) // 2 % 2]) if self.single else data), hint, reply
+
+    monkeypatch.setattr(G.GearShifter, "recommend", slowest)
+    r = L.run(G.GearShifter(), G.GearShifter(), None, [("a", 8000, None, 0)], seed=1, horizon=2000.0, phy=LossyPhy(1, 0, 0.1))
     assert r["complete"] and {"sc24-4-r1/12", "sc24-4-r1/6"} <= set(r["modes"])
 
 
@@ -194,7 +177,7 @@ def test_on_air_and_back(name, preset, pep):
     assert [rx.decode(i, s.mask_id, 0, None) for i, s in enumerate(burst.slots)] == [s.payload for s in burst.slots]
     m = PHY.measure(r)
     assert set(m) >= {"snr_est", "spread_est", "delay_est_ms", "headroom", "frames", *(f"mi_{c}" for c in P.CONSTS)}
-    assert m["spread_est"] <= G.SINGLE_MAX_SPREAD_HZ
+    assert m["spread_est"] <= 4.0  # (at most 1 Hz)
     if preset is None:
         assert m["snr_est"] + G.pep_db(name) == pytest.approx(pep, abs=1.5)
 

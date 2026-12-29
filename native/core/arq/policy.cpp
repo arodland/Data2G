@@ -46,9 +46,6 @@ double get(const GearShifter::Map& m, std::string_view k) {
 
 int cdiv(std::int64_t a, std::int64_t b) { return static_cast<int>((a + b - 1) / b); }  // a >= 0, b > 0
 
-// the mode whose scale the measurements of a burst in `submode` are kept in (SINGLE_AS)
-std::string_view measured_as(std::string_view submode) { return mode_at(submode).is_single() ? SINGLE_AS : submode; }
-
 }  // namespace
 
 const std::array<double, 4>& mode_thresholds(std::string_view submode) {
@@ -159,7 +156,6 @@ void GearShifter::observe(const Measured& m_in, std::string_view submode, double
     // a burst too short or weak for a Doppler estimate reports the 2.0 Hz
     // default (what MPD measures): it takes the peer's last measured spread
     Measured m = m_in;
-    if (!mode_at(submode).is_cpm()) last_delay = m.delay_est_ms;
     if (mode_at(submode).is_single()) {
         m = shifted(m, pep_db(SINGLE_AS) - pep_db(submode));  // what SINGLE_AS, as strong at its peak, would read less
         m.headroom = mode_at(SINGLE_AS).ofdm->headroom;
@@ -304,10 +300,6 @@ void GearShifter::outcome(std::string_view submode, int decoded, int sent, std::
             ceiling = down;
         }
     }
-    if (mode_at(submode).is_single() && usable) {
-        const double lost = *usable && sent ? 1 - static_cast<double>(decoded) / sent : !*usable;
-        single_margin = std::clamp(single_margin + SINGLE_STEP_DB * (lost - SINGLE_FAIL * (lost == 0)), SINGLE_MARGIN_DB[0], SINGLE_MARGIN_DB[1]);
-    }
     const auto it = predicted.find(submode);
     if (it == predicted.end() || (sent == 0 && !usable)) return;
     const bool ok = usable ? *usable : decoded > 0;
@@ -316,35 +308,6 @@ void GearShifter::outcome(std::string_view submode, int decoded, int sent, std::
     bias_burst[key] = std::clamp(get(bias_burst, key) + BIAS_STEP * (ok - pb), -BIAS_MAX, BIAS_MAX);
     if (!ok || sent == 0) return;
     bias[key] = std::clamp(get(bias, key) + BIAS_STEP * (static_cast<double>(decoded) / sent - p), -BIAS_MAX, BIAS_MAX);
-}
-
-std::optional<std::pair<const Mode*, int>> GearShifter::single_pick(const StationView& st) const {
-    if (!single || start_bound || peer_const_env || !last_delay || measured->spread_est > SINGLE_MAX_SPREAD_HZ)
-        return std::nullopt;
-    for (const Mode* s : allowed(st.cap))
-        if (s->is_single() && outcome_knows(s->name)) return std::nullopt;
-    const double pep = measured->snr_est + pep_db(measured_as(*heard), st.cap);
-    if (pep < SINGLE_MIN_DB) return std::nullopt;
-    const bool holding = st.held || std::any_of(st.harq.begin(), st.harq.end(), [](const auto& h) { return !h.empty(); });
-    const Mode *best = nullptr, *keep = nullptr;
-    for (const Mode* s : allowed(st.cap)) {
-        if (!s->is_single()) continue;
-        const auto& t = mode_thresholds(s->name);
-        if (t[0] + pep_db(s->name) + single_margin > pep) continue;
-        bool ok = true;
-        for (std::size_t i = 0; i < 4; ++i) ok = ok && (!ceiling || t[i] <= (*ceiling)[i]);
-        if (!ok) continue;
-        if (!best || s->single->index > best->single->index) best = s;  // their order is their rates'
-        if (holding && st.rx_mode == s->name) keep = s;  // a switch would throw away what I hold of its codewords
-    }
-    if (!best) return std::nullopt;
-    if (keep) best = keep;
-    const int last = static_cast<int>(SIZE_S.size()) - 1;
-    if (!st.chat) return std::pair{best, last};
-    const int k = cdiv(std::max<std::int64_t>(CHAT_LINE_BYTES, st.peer_queued), arq::payload_bytes(*best)) + ctl_slots(*best);
-    int hint = 0;
-    while (hint < last && slots_for(*best, SIZE_S[static_cast<std::size_t>(hint)]) < k) ++hint;
-    return std::pair{best, hint};
 }
 
 GearRecommendation GearShifter::recommend(const StationView& st) {
@@ -448,7 +411,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     if (!chat && use_harq && std::find(data_cands.begin(), data_cands.end(), cur) != data_cands.end()) {
         std::size_t ci = 0;
         if (!cur->is_cpm()) {
-            const auto cf = const_family(cur->ofdm->constellation);
+            const auto cf = const_family(cur->is_single() ? cur->single->constellation : cur->ofdm->constellation);
             for (std::size_t j = 0; j < CONSTS.size(); ++j)
                 if (CONSTS[j] == cf) {
                     ci = j;
@@ -585,10 +548,6 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
         if (reply) predicted[std::string(reply->name)] = {q_burst(*reply, 1), q_cw(*reply, 1)};
     }
     const std::string_view reply_name = reply ? reply->name : fb_name;
-    if (const auto pick = single_pick(st)) {
-        best_name = pick->first->name, best_hint = pick->second, want_dup = false;
-        std::erase_if(predicted, [&](const auto& p) { return p.first != reply_name; });
-    }
     log.push_back({std::string(best_name), best_hint, std::string(reply_name)});
     peer_had_data = st.last_rx_data;
     return {encode(best_name), best_hint, encode(reply_name)};
