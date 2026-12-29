@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
-from scipy import signal
+from scipy import fft, signal
 
 from . import codes, config, constellation
 from .config import FS
@@ -422,18 +422,19 @@ def without_lines(z: np.ndarray, rate: float) -> np.ndarray:
     """z (complex, `rate` samples/s) less the steady carriers in it (LINES). Under a single carrier they are noise on every
     symbol; an OFDM burst loses the cells they hit."""
     n = len(z)
-    i, near = np.arange(n), max(4, round(LINE_NEAR_HZ * n / rate))
+    N = fft.next_fast_len(n)
+    i, near = np.arange(n), max(4, round(LINE_NEAR_HZ * N / rate))
     win = np.hanning(n + 2)[1:-1]
     hann = np.hanning(2 * round(LINE_S * rate / 2) + 3)[1:-1]
     for _ in range(LINES):
-        p = np.abs(np.fft.fft(z * win)) ** 2
+        p = np.abs(np.fft.fft(z * win, N)) ** 2
         around = lambda m: signal.oaconvolve(np.pad(p, m, "wrap"), np.ones(2 * m + 1), "valid")  # noqa: E731
         mean = (around(near) - around(3)) / (2 * near - 6)  # (3 bins either side: a Hann line's, and a slow fade's)
         k = int(np.argmax(p / np.maximum(mean, 1e-30)))
         if p[k] < LINE_RATIO * mean[k]:
             break
-        a, b, c = np.log(np.maximum(p[[k - 1, k, (k + 1) % n]], 1e-30))
-        tone = np.exp(2j * np.pi * (k + 0.5 * (a - c) / (a - 2 * b + c)) / n * i)  # between bins: a parabola through the logs
+        a, b, c = np.log(np.maximum(p[[k - 1, k, (k + 1) % N]], 1e-30))
+        tone = np.exp(2j * np.pi * (k + 0.5 * (a - c) / (a - 2 * b + c)) / N * i)  # between bins: a parabola through the logs
         there = signal.oaconvolve(z * tone.conj(), hann, "same") / signal.oaconvolve(np.ones(n), hann, "same")
         z = z - there * tone
     return z

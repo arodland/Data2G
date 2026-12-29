@@ -415,10 +415,72 @@ DATA2G_SIMD_CLONES void precondition(const std::vector<cf>& Q, const std::vector
     }
 }
 
-Fit fit(const Observed& o, const Basis& B, std::vector<double> gam, int em, const Air& a) {  // _fit
+// o += (ur + i ui) (re + i im)
+DATA2G_SIMD_CLONES void add_turned(double* __restrict o_re, double* __restrict o_im, const double* __restrict re, const double* __restrict im,
+                                   double ur, double ui, std::size_t n) {
+    for (std::size_t j = 0; j < n; ++j) {
+        o_re[j] += ur * re[j] - ui * im[j];
+        o_im[j] += ur * im[j] + ui * re[j];
+    }
+}
+
+// The observations' normal matrices whitened by the taps' powers, and their mean's eigenvectors: what a step of fit starts from.
+struct Whitened {
+    std::vector<int> on;  // the taps still in
+    std::vector<double> root, mu;
+    std::vector<cf> Gs;
+    std::vector<cd> eq;
+};
+
+// to = from by g and row's elements; sum += to
+DATA2G_SIMD_CLONES void scale_row(float* __restrict to, double* __restrict sum, const float* __restrict from, const float* __restrict row, float g, std::size_t n) {
+    for (std::size_t j = 0; j < n; ++j) {
+        to[j] = from[j] * (g * row[j]);
+        sum[j] += to[j];
+    }
+}
+
+// Into w, whose memory is used again: Gs is a megabyte for a section's data.
+void whiten(const Observed& o, const std::vector<double>& gam, Whitened& w) {
+    w.on.clear();
+    const auto NT = static_cast<std::size_t>(o.nt);
+    const std::size_t nG = o.same ? 1 : static_cast<std::size_t>(o.segs);
+    const double floor = PRUNE * *std::max_element(gam.begin(), gam.end());
+    for (int i = 0; i < o.nt; ++i)
+        if (gam[static_cast<std::size_t>(i)] > floor) w.on.push_back(i);
+    const auto l = w.on.size();
+    w.root.resize(l);
+    for (std::size_t i = 0; i < l; ++i) w.root[i] = std::sqrt(gam[static_cast<std::size_t>(w.on[i])]);
+    w.Gs.resize(nG * l * l);
+    std::vector<cd> mean(l * l, 0.0);
+    const std::vector<float> rf(w.root.begin(), w.root.end());
+    const bool whole = static_cast<std::size_t>(w.on.back() - w.on.front()) + 1 == l;  // no tap missing between the ends
+    std::vector<float> twice;
+    for (const float x : rf) twice.insert(twice.end(), {x, x});
+    for (std::size_t s = 0; s < nG; ++s)
+        for (std::size_t i = 0; i < l; ++i) {
+            const float* from = fl(o.G.data() + (s * NT + static_cast<std::size_t>(w.on[i])) * NT);
+            float* to = fl(w.Gs.data() + (s * l + i) * l);
+            double* sum = reinterpret_cast<double*>(mean.data() + i * l);
+            if (whole) {
+                scale_row(to, sum, from + 2 * w.on[0], twice.data(), rf[i], 2 * l);
+                continue;
+            }
+            for (std::size_t j = 0; j < l; ++j) {
+                const auto k = 2 * static_cast<std::size_t>(w.on[j]);
+                const float g = rf[i] * rf[j];
+                to[2 * j] = from[k] * g, to[2 * j + 1] = from[k + 1] * g;
+            }
+            for (std::size_t j = 0; j < 2 * l; ++j) sum[j] += to[j];
+        }
+    for (auto& g : mean) g /= static_cast<double>(nG);
+    w.mu = linalg::eigh_ql(mean, w.eq, static_cast<int>(l));
+}
+
+// first: whiten(o, gam), if it is at hand
+Fit fit(const Observed& o, const Basis& B, std::vector<double> gam, int em, const Air& a, const Whitened* first = nullptr) {  // _fit
     const int R = B.n, nt = o.nt;
     const auto RR = static_cast<std::size_t>(R), NT = static_cast<std::size_t>(nt);
-    const std::size_t nG = o.same ? 1 : static_cast<std::size_t>(o.segs);
     std::vector<cf> c(RR * NT, cf(0)), Pb(RR * NT, cf(0));  // coefficients; P^T b
     for (int s = 0; s < o.segs; ++s)
         for (int r = 0; r < R; ++r)
@@ -426,37 +488,16 @@ Fit fit(const Observed& o, const Basis& B, std::vector<double> gam, int em, cons
                  B.P[static_cast<std::size_t>(s)][r], 2 * nt);
     std::vector<float> sq(RR);
     for (std::size_t r = 0; r < RR; ++r) sq[r] = static_cast<float>(std::sqrt(B.lam[r]));
-    std::vector<int> on;
-    std::vector<double> root, inv;
-    std::vector<cf> x, Gs, Q, Qt;
-    std::vector<cd> eq;
+    Whitened own;
+    std::vector<double> inv;
+    std::vector<cf> x, Q, Qt;
     double quad = 0.0;
     for (int it = 0; it <= em; ++it) {
-        const double floor = PRUNE * *std::max_element(gam.begin(), gam.end());
-        on.clear();
-        for (int i = 0; i < nt; ++i)
-            if (gam[static_cast<std::size_t>(i)] > floor) on.push_back(i);
+        const bool given = !it && first;
+        if (!given) whiten(o, gam, own);
+        const auto& [on, root, mu, Gs, eq] = given ? *first : own;
         const int L = static_cast<int>(on.size());
         const auto l = static_cast<std::size_t>(L);
-        root.resize(l);
-        for (std::size_t i = 0; i < l; ++i) root[i] = std::sqrt(gam[static_cast<std::size_t>(on[i])]);
-        Gs.resize(nG * l * l);
-        std::vector<cd> mean(l * l, 0.0);
-        std::vector<float> rf(root.begin(), root.end());
-        for (std::size_t s = 0; s < nG; ++s)
-            for (std::size_t i = 0; i < l; ++i) {
-                const float* from = fl(o.G.data() + (s * NT + static_cast<std::size_t>(on[i])) * NT);
-                float* to = fl(Gs.data() + (s * l + i) * l);
-                double* sum = reinterpret_cast<double*>(mean.data() + i * l);
-                for (std::size_t j = 0; j < l; ++j) {
-                    const auto k = 2 * static_cast<std::size_t>(on[j]);
-                    const float g = rf[i] * rf[j];
-                    to[2 * j] = from[k] * g, to[2 * j + 1] = from[k + 1] * g;
-                }
-                for (std::size_t j = 0; j < 2 * l; ++j) sum[j] += to[j];
-            }
-        for (auto& g : mean) g /= static_cast<double>(nG);
-        const auto mu = linalg::eigh_ql(mean, eq, L);
         Q.assign(eq.begin(), eq.end());
         Qt.resize(l * l);
         for (std::size_t i = 0; i < l; ++i)
@@ -515,6 +556,7 @@ Fit fit(const Observed& o, const Basis& B, std::vector<double> gam, int em, cons
     f.ev = quad - o.yy;
     for (const double v : inv) f.ev += std::log(v);
     if (B.Pt.rows == 0) return f;
+    const auto& [on, root, mu, Gs, eq] = own;  // the last step's: em is 1 at least, so never `first`
     const std::size_t l = on.size();
     std::vector<double> err(l, 0.0), e_at(RR, 0.0);
     std::vector<double> row(2 * l);
@@ -547,7 +589,6 @@ Fit fit(const Observed& o, const Basis& B, std::vector<double> gam, int em, cons
 struct Points {
     int n = 0, m = 0;
     std::vector<float> re, im, pow;
-    std::vector<std::uint8_t> bit;  // (m, n): point c's label bit b
 };
 
 Points points(const Mode& mode) {
@@ -561,8 +602,6 @@ Points points(const Mode& mode) {
         p.im.push_back(static_cast<float>(x.imag()));
         p.pow.push_back(static_cast<float>(std::norm(x)));
     }
-    for (int b = 0; b < p.m; ++b)
-        for (int i = 0; i < p.n; ++i) p.bit.push_back(static_cast<std::uint8_t>(i >> (p.m - 1 - b) & 1));
     return p;
 }
 
@@ -571,19 +610,25 @@ Points points(const Mode& mode) {
 inline void point_logs(const Points& p, const float* xr, const float* xi, const float* iv, const float (*L)[LANES],
                        float (*__restrict d)[LANES], float* __restrict best) {
     for (int k = 0; k < LANES; ++k) best[k] = -1e30f;
+    // the priors: a point's is that of the one without its last set bit (c's bits are its label's, the first the highest),
+    // less that bit's LLR
+    float prior[64][LANES];
+    for (int k = 0; k < LANES; ++k) prior[0][k] = 0.0f;
+    for (int c = 1; c < p.n; ++c) {
+        const float* from = prior[c & (c - 1)];
+        const float* bit = L[p.m - 1 - std::countr_zero(static_cast<unsigned>(c))];
+        for (int k = 0; k < LANES; ++k) prior[c][k] = from[k] - bit[k];
+    }
     for (int c = 0; c < p.n; ++c) {
         if (xr) {
             const float a = p.re[static_cast<std::size_t>(c)], b = p.im[static_cast<std::size_t>(c)];
             for (int k = 0; k < LANES; ++k) {
                 const float u = xr[k] - a, w = xi[k] - b;
-                d[c][k] = -(u * u + w * w) * iv[k];
+                d[c][k] = prior[c][k] - (u * u + w * w) * iv[k];
             }
         } else {
-            for (int k = 0; k < LANES; ++k) d[c][k] = 0.0f;
+            for (int k = 0; k < LANES; ++k) d[c][k] = prior[c][k];
         }
-        for (int b = 0; b < p.m; ++b)
-            if (p.bit[static_cast<std::size_t>(b * p.n + c)])
-                for (int k = 0; k < LANES; ++k) d[c][k] -= L[b][k];
         for (int k = 0; k < LANES; ++k) best[k] = simd::pick(d[c][k] > best[k], d[c][k], best[k]);
     }
     for (int c = 0; c < p.n; ++c)
@@ -603,16 +648,6 @@ DATA2G_SIMD_CLONES void demap(const Points& p, const cf* x, const float* v, cons
         for (int c = 0; c < p.n; ++c)
             for (int k = 0; k < LANES; ++k) d[c][k] = fast_exp(d[c][k]);
         const int here = std::min(LANES, n - i);
-        if (ext)
-            for (int b = 0; b < p.m; ++b) {
-                float s0[LANES] = {}, s1[LANES] = {};
-                for (int c = 0; c < p.n; ++c) {
-                    float* s = p.bit[static_cast<std::size_t>(b * p.n + c)] ? s1 : s0;
-                    for (int k = 0; k < LANES; ++k) s[k] += d[c][k];
-                }
-                for (int k = 0; k < here; ++k)
-                    ext[(i + k) * p.m + b] = std::log(std::max(s0[k], 1e-30f) / std::max(s1[k], 1e-30f)) - l[b][k];
-            }
         if (mu) {
             float t[LANES] = {}, re[LANES] = {}, im[LANES] = {}, e[LANES] = {};
             for (int c = 0; c < p.n; ++c) {
@@ -626,6 +661,17 @@ DATA2G_SIMD_CLONES void demap(const Points& p, const cf* x, const float* v, cons
                 pv[i + k] = std::max(e[k] / t[k] - (r * r + j * j), 0.0f);
             }
         }
+        if (ext)  // (d is used up: each bit from the last, its two halves added, half the points for the next)
+            for (int b = p.m - 1, half = p.n / 2; b >= 0; --b, half /= 2) {
+                float s0[LANES] = {}, s1[LANES] = {};
+                for (int c = 0; c < half; ++c)
+                    for (int k = 0; k < LANES; ++k) {
+                        const float lo = d[2 * c][k], hi = d[2 * c + 1][k];
+                        s0[k] += lo, s1[k] += hi, d[c][k] = lo + hi;
+                    }
+                for (int k = 0; k < here; ++k)
+                    ext[(i + k) * p.m + b] = std::log(std::max(s0[k], 1e-30f) / std::max(s1[k], 1e-30f)) - l[b][k];
+            }
     }
 }
 
@@ -850,37 +896,48 @@ std::vector<double> modulate_coded(const Mat<std::uint8_t>& coded, const Mode& m
 constexpr double LINE_RATIO = 16.0, LINE_NEAR_HZ = 60.0, LINE_S = 0.4;
 constexpr int LINES = 4;
 
+DATA2G_SIMD_CLONES void window(cf* __restrict o, const cf* __restrict z, const float* __restrict w, std::size_t n) {
+    for (std::size_t i = 0; i < n; ++i) o[i] = {z[i].real() * w[i], z[i].imag() * w[i]};
+}
+
+DATA2G_SIMD_CLONES void powers(float* __restrict p, const cf* __restrict f, std::size_t n) {
+    for (std::size_t i = 0; i < n; ++i) p[i] = f[i].real() * f[i].real() + f[i].imag() * f[i].imag();
+}
+
 // z less the steady carriers in it (singlecarrier.py without_lines)
 void without_lines(std::vector<cf>& z, double rate) {
-    const auto n = z.size();
-    const auto near = std::max<std::size_t>(4, static_cast<std::size_t>(std::nearbyint(LINE_NEAR_HZ * static_cast<double>(n) / rate)));
+    const auto n = z.size(), N = dsp::next_fast_len(n);
+    const auto near = std::max<std::size_t>(4, static_cast<std::size_t>(std::nearbyint(LINE_NEAR_HZ * static_cast<double>(N) / rate)));
     if (n < 2 * near + 1) return;
     const auto hann = [](std::size_t i, std::size_t m) {  // np.hanning(m + 2)[1:-1][i]
         return 0.5 - 0.5 * std::cos(2 * PI * static_cast<double>(i + 1) / static_cast<double>(m + 1));
     };
-    std::vector<double> p(n), up(n + 1);
+    std::vector<float> win(n), p(N);
+    for (std::size_t i = 0; i < n; ++i) win[i] = static_cast<float>(hann(i, n));
+    std::vector<double> up(N + 1);
+    std::vector<cf> f(N);
     for (int line = 0; line < LINES; ++line) {
-        std::vector<cd> f(n);
-        for (std::size_t i = 0; i < n; ++i) f[i] = cd(z[i]) * hann(i, n);
-        f = dsp::fft(f, true);
-        for (std::size_t i = 0; i < n; ++i) up[i + 1] = up[i] + (p[i] = std::norm(f[i]));
+        window(f.data(), z.data(), win.data(), n);
+        std::fill(f.begin() + static_cast<std::ptrdiff_t>(n), f.end(), cf(0));
+        dsp::fft_rows_into(f.data(), f.data(), 1, N, true);
+        powers(p.data(), f.data(), N);
+        for (std::size_t i = 0; i < N; ++i) up[i + 1] = up[i] + p[i];
         const auto around = [&](std::size_t i, std::size_t m) {  // the sum of p over i - m .. i + m, round the end
-            const std::size_t a = i + n - m, b = i + n + m + 1;
-            const auto to = [&](std::size_t q) { return static_cast<double>(q / n) * up[n] + up[q % n]; };
-            return to(b) - to(a);
+            const auto to = [&](std::size_t q) { return q > N ? up[N] + up[q - N] : up[q]; };
+            return i < m ? up[N] - up[i + N - m] + up[i + m + 1] : to(i + m + 1) - up[i - m];
         };
         std::size_t k = 0;
         double best = -1.0;
-        for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t i = 0; i < N; ++i) {
             const double mean = (around(i, near) - around(i, 3)) / static_cast<double>(2 * near - 6), q = p[i] / std::max(mean, 1e-30);
             if (q > best) best = q, k = i;
         }
         if (best < LINE_RATIO) return;
-        const auto lg = [&](std::size_t i) { return std::log(std::max(p[i % n], 1e-30)); };
-        const double a = lg(k + n - 1), b = lg(k), c = lg(k + 1);
-        const double turn = (static_cast<double>(k) + 0.5 * (a - c) / (a - 2 * b + c)) / static_cast<double>(n);
+        const auto lg = [&](std::size_t i) { return std::log(std::max(static_cast<double>(p[i % N]), 1e-30)); };
+        const double a = lg(k + N - 1), b = lg(k), c = lg(k + 1);
+        const double turn = (static_cast<double>(k) + 0.5 * (a - c) / (a - 2 * b + c)) / static_cast<double>(N);
         // there: the carrier, followed over LINE_S; `sum`: what of that window is in
-        const auto half = static_cast<std::size_t>(std::nearbyint(LINE_S * rate / 2)), taps = 2 * half + 1, len = n + taps - 1;
+        const auto half = static_cast<std::size_t>(std::nearbyint(LINE_S * rate / 2)), taps = 2 * half + 1, len = dsp::next_fast_len(n + taps - 1);
         std::vector<cd> x(len), h(len), tone(n);
         for (std::size_t i = 0; i < n; ++i) {
             tone[i] = std::polar(1.0, 2 * PI * turn * static_cast<double>(i));
@@ -1107,19 +1164,22 @@ void Rx::find_words(const Seen* like) {  // _words, _word_model
     auto observed = [&](double n0, double leak, const std::vector<double>& g) {
         Observed o{static_cast<int>(nw), nt, true, std::vector<cf>(NT * NT), std::vector<cf>(nw * NT), 0.0};
         std::vector<cd> G(NT * NT), b(nw * NT);
+        std::vector<double> Gr(NT * NT), Gi(NT * NT), br(nw * NT), bi(nw * NT);
         for (std::size_t k = 0; k < OBS; ++k) {
             double v = n0;
             for (std::size_t l = 0; l < NT; ++l) v += leak * air_.leak[k][l + static_cast<std::size_t>(l0)] * g[l];
             const double w = 1 / v;
-            std::vector<cd> row(NT);
-            for (std::size_t l = 0; l < NT; ++l) row[l] = {air_.S_re[k][l + static_cast<std::size_t>(l0)], air_.S_im[k][l + static_cast<std::size_t>(l0)]};
-            for (std::size_t i = 0; i < NT; ++i) {
-                const cd u = std::conj(row[i]) * w;
-                for (std::size_t j = i; j < NT; ++j) G[i * NT + j] += u * row[j];
-                for (std::size_t s_ = 0; s_ < nw; ++s_) b[s_ * NT + i] += u * cd(Y[s_][k]);
+            const double *re = air_.S_re[k] + l0, *im = air_.S_im[k] + l0;
+            for (std::size_t i = 0; i < NT; ++i)
+                add_turned(Gr.data() + i * NT + i, Gi.data() + i * NT + i, re + i, im + i, re[i] * w, -im[i] * w, NT - i);
+            for (std::size_t s_ = 0; s_ < nw; ++s_) {  // conj(S) Y
+                const cd y = cd(Y[s_][k]) * w;
+                add_turned(br.data() + s_ * NT, bi.data() + s_ * NT, re, im, y.real(), -y.imag(), NT);
             }
             for (std::size_t s_ = 0; s_ < nw; ++s_) o.yy += w * std::norm(Y[s_][k]) - std::log(w);
         }
+        for (std::size_t i = 0; i < G.size(); ++i) G[i] = {Gr[i], Gi[i]};
+        for (std::size_t i = 0; i < b.size(); ++i) b[i] = {br[i], -bi[i]};
         for (std::size_t i = 0; i < NT; ++i)
             for (std::size_t j = i; j < NT; ++j) o.G[i * NT + j] = cf(G[i * NT + j]), o.G[j * NT + i] = std::conj(cf(G[i * NT + j]));
         for (std::size_t i = 0; i < b.size(); ++i) o.b[i] = cf(b[i]);
@@ -1127,8 +1187,14 @@ void Rx::find_words(const Seen* like) {  // _words, _word_model
     };
     struct Try { double spread, n0; Fit f; };
     auto best_of = [&](std::vector<Try>& tries) {  // (fills in their fits)
+        // the spreads share a noise level, and with it all but the basis
+        const bool shared = std::all_of(tries.begin(), tries.end(), [&](const Try& a) { return a.n0 == tries[0].n0; });
+        Observed one;
+        Whitened first;
+        if (shared) one = observed(tries[0].n0, 1.0, gam), whiten(one, gam, first);
         pool::parallel_for(tries.size(), [&](std::size_t i) {
-            tries[i].f = fit(observed(tries[i].n0, 1.0, gam), basis(t, tries[i].spread, {}), gam, WORD_EM, air_);
+            const auto B = basis(t, tries[i].spread, {});
+            tries[i].f = shared ? fit(one, B, gam, WORD_EM, air_, &first) : fit(observed(tries[i].n0, 1.0, gam), B, gam, WORD_EM, air_);
         });
         return *std::max_element(tries.begin(), tries.end(), [](const Try& a, const Try& b) { return a.f.ev < b.f.ev; });
     };
@@ -1952,6 +2018,14 @@ constexpr Near PAIR_NEAR{22, 23};
 constexpr double PAIR_MIN = 0.25, PAIR_HDR_MIN = 0.25, PAIR_HDR_LIKE = 0.5;
 constexpr int PAIR_TRIES = 3;
 
+// o += (wr + i wi) (re + i im)
+DATA2G_SIMD_CLONES void add_word(float* __restrict o_re, float* __restrict o_im, const float* __restrict re, const float* __restrict im, float wr, float wi, std::size_t n) {
+    for (std::size_t j = 0; j < n; ++j) {
+        o_re[j] += wr * re[j] - wi * im[j];
+        o_im[j] += wr * im[j] + wi * re[j];
+    }
+}
+
 struct Pairs {
     std::vector<double> s, cfo;
 };
@@ -1969,17 +2043,11 @@ Pairs pair_scores(std::span<const double> y, std::int64_t a0, std::int64_t a1, d
             f[static_cast<std::size_t>(j)] += z[static_cast<std::size_t>(j + i - OS * SPAN)] * a.gf[static_cast<std::size_t>(i)];
     std::vector<double> up(f.size() + 1);
     for (std::size_t i = 0; i < f.size(); ++i) up[i + 1] = up[i] + static_cast<double>(std::norm(f[i])) / OS;
-    std::array<cf, NU> w;
-    for (std::size_t i = 0; i < NU; ++i) w[i] = std::conj(cf(word()[i]));
-    std::vector<cd> c(static_cast<std::size_t>(n + gap));
-    for (std::size_t i = 0; i < c.size(); ++i) {
-        cf q = 0;
-        for (std::size_t k = 0; k < NU; ++k) {  // (no std::complex product: its NaN checks)
-            const cf x = f[i + k * OS];
-            q += cf(x.real() * w[k].real() - x.imag() * w[k].imag(), x.real() * w[k].imag() + x.imag() * w[k].real());
-        }
-        c[i] = q;
-    }
+    const auto m = static_cast<std::size_t>(n + gap);
+    std::vector<float> re(f.size()), im(f.size()), cr(m), ci(m);
+    for (std::size_t i = 0; i < f.size(); ++i) re[i] = f[i].real(), im[i] = f[i].imag();
+    for (std::size_t k = 0; k < NU; ++k)
+        add_word(cr.data(), ci.data(), re.data() + k * OS, im.data() + k * OS, static_cast<float>(word()[k].real()), static_cast<float>(-word()[k].imag()), m);
     std::array<cd, PAIR_CFO_HZ.size()> turn;
     for (std::size_t i = 0; i < turn.size(); ++i) turn[i] = std::polar(1.0, -2 * PI * PAIR_CFO_HZ[i] * PAIR / rate(b));
     const auto energy = [&](int i) {
@@ -1991,7 +2059,8 @@ Pairs pair_scores(std::span<const double> y, std::int64_t a0, std::int64_t a1, d
     Pairs out{std::vector<double>(static_cast<std::size_t>(n)), std::vector<double>(static_cast<std::size_t>(n))};
     for (int i = 0; i < n; ++i) {
         const auto I = static_cast<std::size_t>(i);
-        const cd p = std::conj(c[I]) * c[I + gap];
+        const cd p{static_cast<double>(cr[I]) * cr[I + gap] + static_cast<double>(ci[I]) * ci[I + gap],
+                   static_cast<double>(cr[I]) * ci[I + gap] - static_cast<double>(ci[I]) * cr[I + gap]};
         double best = -std::numeric_limits<double>::infinity();
         for (std::size_t k = 0; k < turn.size(); ++k)
             if (const double v = p.real() * turn[k].real() - p.imag() * turn[k].imag(); v > best) best = v, out.cfo[I] = cfo + PAIR_CFO_HZ[k];
