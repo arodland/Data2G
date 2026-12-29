@@ -564,7 +564,7 @@ The web UI's Settings tab has the same fields on one page, under the same four h
 
 - **Callsign**: your station's callsign.
 - **Mid-burst BUSY**: detects ongoing Data2G transmissions whose start was missed, lights BUSY and holds KISS broadcasts. Leave on; turn it off if passband interference keeps BUSY stuck on.<!-- FM, unhide when it ships: It is off by default on FM, where it hasn't been tested yet. -->
-- **TX audio path**: used only by the FM build of Data2G. HF ignores it.
+<!-- FM, unhide when it ships: - **TX audio path**: Mic for a microphone input, Flat for a 9600 or data port. -->
 - **CW ID**: adds a Morse ID (`DE` and your callsign, on 1500 Hz) to the normal ID bursts, or sends it in their place. The box beside it sets the speed, from 15 to 40 words per minute.
 
 ### Session

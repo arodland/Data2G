@@ -121,9 +121,10 @@ test("settings come in the guidelines' four parts, with visible help", async () 
   assert.deepEqual(parts, ["Station", "Radio", "Modem", "Computer"]);
   const legends = await page.locator("#part-computer ~ .groups legend").allTextContents();
   assert.deepEqual(legends, ["Main window", "Ports", "Recording", "Log"]);
+  assert.ok(!await page.isVisible("#tx_path") && !await page.isVisible("#tx_path-hint"), "the TX audio path is FM's");
   const modem = await page.locator("#part-modem ~ .groups legend").allTextContents();
   assert.deepEqual(modem, ["Session", "Decoding"]);
-  for (const id of ["decoder_effort", "channel_estimator", "tx_path", "noise_rule", "nods", "drop_fronts", "single_carrier", "tx_prebuffer_ms", "announce"]) {
+  for (const id of ["decoder_effort", "channel_estimator", "noise_rule", "nods", "drop_fronts", "single_carrier", "tx_prebuffer_ms", "announce"]) {
     const hint = await page.getAttribute(`#${id}`, "aria-describedby");
     assert.ok(hint && (await text(page, hint)).length > 10, `${id} has visible help`);
     assert.ok(await page.isVisible(`#${hint}`), `${id}'s help shows`);

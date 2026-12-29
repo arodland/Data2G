@@ -270,7 +270,9 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     tx_path_->setCurrentIndex(std::max(0, tx_path_->findData(qs(a.tx_path))));
     tx_path_->setToolTip(tr("The radio's TX audio path, on the FM profile. Mic: the mic input (pre-emphasis and the radio's limiter); the top modes go out quieter. Flat: a 9600 data port; a fixed tilt and no clipping. Mic is safe on either; flat on a mic input overdrives the limiter."));
     station->addRow(tr("TX audio path"), tx_path_);
-    station->addRow(QString(), hint("tx_path_hint", tr("FM only. Flat for a 9600 or data port, Mic for a microphone input.")));
+    auto* tx_path_hint = hint("tx_path_hint", tr("Flat for a 9600 or data port, Mic for a microphone input."));
+    station->addRow(QString(), tx_path_hint);
+    for (QWidget* w : {static_cast<QWidget*>(tx_path_), static_cast<QWidget*>(tx_path_hint)}) set_row_visible(station, w, config::PROFILE == "fm");  // HF ignores it
     announce_ = new QComboBox;  // Announce, in order; the GUI's own, so last in the group
     announce_->setObjectName(QStringLiteral("announce"));
     announce_->addItems({tr("Off"), tr("Session and errors"), tr("Session, errors, BUSY and TX")});

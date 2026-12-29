@@ -1271,6 +1271,13 @@ void test_burst_log_scroll(const QTemporaryDir& dir) {
 
 }  // namespace
 
+// The TX audio path is FM's: HF ignores it, so its row is hidden there.
+void test_tx_path_fm_only() {
+    gui::SettingsDialog d(app::Args{}, {}, {}, false);
+    auto* path = d.findChild<QComboBox*>(QStringLiteral("tx_path"));
+    check::is_true(path && path->isHidden() == (config::PROFILE != "fm"), "tx_path: shown on FM only");
+}
+
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");  // never on the user's display
     qputenv("QT_FORCE_STDERR_LOGGING", "1");   // Windows: a qFatal to stderr, not OutputDebugString
@@ -1290,6 +1297,7 @@ int main(int argc, char** argv) {
     test_channel_estimator();
     test_settings_fit_small_screen();
     test_restart_warning();
+    test_tx_path_fm_only();
     test_waterfall_tx();
     test_sounding(dir);
 #ifdef DATA2G_HAVE_RIG
