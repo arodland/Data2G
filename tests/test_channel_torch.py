@@ -24,6 +24,7 @@ def test_transmit_matches_numpy_modulator():
     np.testing.assert_allclose(got, ref, atol=1e-9)
 
 
+@pytest.mark.hf_only("FM sends its ACE modes plain (modem.modulate_bits): none is chosen there")
 def test_ace_transmit_matches_numpy_and_keeps_points_in_their_regions():
     """ACE in both clippers alike; after it, each 16-QAM cell's error has
     no inward part left along its outer axes, and less clip error overall."""

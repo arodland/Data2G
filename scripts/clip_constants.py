@@ -5,7 +5,12 @@ transmitted burst. Prints a config.CLIP entry.
 
     uv run python scripts/clip_constants.py --band w --headroom 1.0 --overshoot 1.0 1.5 2.0
     uv run python scripts/clip_constants.py --headroom 0 1 2 3 4 5 6 \\
-        --write data2g/codes_data/clip_constants.json   # the table the modem reads
+        --write data2g/codes_data/clip_constants.json   # the table the modem reads, the ACE modes' entries too
+
+Gains are against whole pilot symbols, which ACE leaves unshaped: measured on
+bursts with frame pilot rows (modem.SC_BANDS empty) on every band. Against a
+scattered-pilot band's own pilots, shaped with the data, ACE's gain reads 1.07
+for 0.70, and _sc_estimate's snr_est 3.6 dB low.
 
 PAPR matters because SNR here is average power after clipping, while a
 transmitter is limited by peak (PEP): a setting with more headroom and a
@@ -24,12 +29,20 @@ import torch
 
 torch.set_num_threads(4)
 
-from data2g import constellation  # noqa: E402
+from data2g import constellation, modem  # noqa: E402
 from data2g.channel_torch import CHANNELS, BurstChannel, _analytic  # noqa: E402
 from data2g.config import LEADIN_SAMPLES, LEADOUT_SAMPLES, SubmodeSpec  # noqa: E402
 
 
 def measure(band, headroom, overshoot, device, const="gray-qam16", ace=()):
+    sc, modem.SC_BANDS = modem.SC_BANDS, ()  # whole pilot symbols: the gains' reference (module docstring)
+    try:
+        return _measure(band, headroom, overshoot, device, const, ace)
+    finally:
+        modem.SC_BANDS = sc
+
+
+def _measure(band, headroom, overshoot, device, const, ace):
     spec = SubmodeSpec(0, "clip", "ldpc", const, 1, band=band)
     pts = constellation.load(const)
     m = constellation.bits_per_symbol(pts)
@@ -69,16 +82,18 @@ def main():
     if a.write:
         import json
 
-        from data2g.config import BANDS
+        from data2g.config import BANDS, SUBMODES, clip_key
 
         table = {}
-        for band in BANDS:
-            for hr in a.headroom:
-                r = measure(band, hr, a.overshoot, a.device)
-                (g1, _, _, _), (g8, sdr, papr, peak) = r[1], r[8]
-                table[f"{band}@{hr:g}"] = dict(gain_1f=round(g1, 4), gain=round(g8, 4), sdr_db=round(sdr, 2),
-                                              papr_db=round(papr, 2), peak_db=round(peak, 2))
-                print(band, hr, table[f"{band}@{hr:g}"], flush=True)
+        jobs = [(band, hr, (), "gray-qam16") for band in BANDS for hr in a.headroom]
+        jobs += [(s.band, s.headroom, s.ace, s.constellation) for s in SUBMODES.values() if s.ace]
+        for band, hr, ace, const in dict.fromkeys(jobs):
+            r = measure(band, hr, a.overshoot, a.device, const, ace)
+            (g1, _, _, _), (g8, sdr, papr, peak) = r[1], r[8]
+            key = clip_key(band, hr, ace, const)
+            table[key] = dict(gain_1f=round(g1, 4), gain=round(g8, 4), sdr_db=round(sdr, 2),
+                              papr_db=round(papr, 2), peak_db=round(peak, 2))
+            print(key, table[key], flush=True)
         with open(a.write, "w") as f:
             json.dump({"overshoot": list(a.overshoot), "entries": table}, f, indent=1)
         return

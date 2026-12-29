@@ -119,8 +119,10 @@ def substitutions(native):
         return N.modulate_bits(np.asarray(bits, dtype=np.uint8).reshape(-1), spec, tx_path or modem.TX_PATH,
                                connect_hash)
 
-    @guarded("burst_waveform", lambda data, spec, connect_hash=None: own(spec))
-    def burst_waveform(data, spec, connect_hash=None):
+    @guarded("burst_waveform",
+             lambda data, spec, connect_hash=None, ace_dirs=None, headroom=None, bits_per_sym=0:
+                 own(spec) and ace_dirs is None)
+    def burst_waveform(data, spec, connect_hash=None, ace_dirs=None, headroom=None, bits_per_sym=0):
         return N.burst_waveform(np.asarray(data, dtype=complex), spec, connect_hash)
 
     @guarded("ace_cells", lambda spec, n_f: own(spec))

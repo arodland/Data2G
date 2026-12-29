@@ -18,6 +18,7 @@ Rerun to change the file; `data2g/codes_data/README.md` has the readers.
 | `design_pilot.py` | low-PAPR pilot phases (`config.PILOT_*`) |
 | `clip_constants.py` | `codes_data/clip_constants.json` (what the clipper does, as the receiver sees it) |
 | `clip_study.py`, `pick_headroom.py` | each submode's clip headroom |
+| `ace_bb_gain.py` | `config.ACE_BB_GAIN` (baseband ACE's clip gain per pass), measured beside the table |
 | `ace_study.py`, `pick_ace.py` | which submodes use ACE (`pick_ace.py --json` updates the clip constants) |
 | `train_constellation.py`, `retest_constellations.py` | `data2g/constellations/*.npy`, and whether a retrained set is kept |
 | `build_zdict.py` | `data2g/arq/zdict.bin` (the ARQ's deflate dictionary) |
