@@ -369,7 +369,7 @@ everywhere (Python too) for A/B runs.
 | 7 | peer cumulative | the next peer seq this station expects; all below received |
 | 1 | reply lost | the peer's last burst repeated one this station already had (§6), or its ACK holds my abandon back (§4) |
 | 6 | K | resends in this burst |
-| 6 | recommend | the submode the peer should use next: flat index in `modes.RECOMMEND_TABLE` (`0..52` on HF: `0..5` 500 Hz CPM floor, `6..8` 2300 Hz CPM, `9..19` `w` + low `w48` interleaved by threshold, `20..29` high `w48`, `30..39` `n10`, `40..44` `n4`, `45..52` polar & ACK-only; `0..47` on FM). Value `63` (`modes.REC_EXT`) is reserved as an escape: the actual mode code rides in `T_REC_EXT` (§5) |
+| 6 | recommend | the submode the peer should use next: flat index in `modes.RECOMMEND_TABLE` (`0..52` on HF: `0..5` 500 Hz CPM floor, `6..8` 2300 Hz CPM, `9..19` `w` + low `w48` interleaved by threshold, `20..29` high `w48`, `30..39` `n10`, `40..44` `n4`, `45..52` polar & ACK-only; `0..47` on FM; `53..62` the 2400 Hz single-carrier modes by rate, only to a `CAP_SINGLE` peer (`modes.SINGLE_RECOMMEND`, whose two slowest are `64` and `65`, in `T_REC_EXT`)). Value `63` (`modes.REC_EXT`) is reserved as an escape: the actual mode code rides in `T_REC_EXT` (§5) |
 | 2 | size hint | peer burst length: shrink / hold / grow / max |
 
 Where the rest comes from:
@@ -786,7 +786,7 @@ type-1 control codeword; CQ, ID and ping frames keep 6-bit callsign packing (8 B
 
 | frame | contents |
 |---|---|
-| CONNECT (20 B) | version (4 bits), caller (54 bits, base-40), callee (54 bits, base-40), nonce (16 bits), bandwidth cap (2 bits), `T_turn` (6 bits, tenths of a second), `caps` (16 bits, optional capabilities: bit 0 `CAP_NODS`, bit 1 `CAP_NOFRONT`, bit 15 `CAP_EXT`), `req` (8 bits, mandatory peer constraints: bit 0 `REQ_TX_CONST_ENV`) |
+| CONNECT (20 B) | version (4 bits), caller (54 bits, base-40), callee (54 bits, base-40), nonce (16 bits), bandwidth cap (2 bits), `T_turn` (6 bits, tenths of a second), `caps` (16 bits, optional capabilities: bit 0 `CAP_NODS`, bit 1 `CAP_NOFRONT`, bit 2 `CAP_SINGLE`, bit 15 `CAP_EXT`), `req` (8 bits, mandatory peer constraints: bit 0 `REQ_TX_CONST_ENV`) |
 | CONNECT_ACK (8 B) | subtype, nonce echo (2 B), accepted cap (1 B, minimum of both), `T_turn` (1 B), `caps` (2 B), `req` (1 B) |
 | CONNECT_NAK (5 B) | subtype, nonce echo (2 B), reason (1 B: 1 version, 2 not listening, 3 busy, 4 refused by the host, 5 caps), detail (1 B: `(MIN_VERSION << 4) | MAX_VERSION` for reason 1, unsupported `req` bitmask for reason 5, 0 otherwise) |
 | DISC / DISC_ACK (1 B) | graceful close; DISC is retried 3 times |
@@ -803,6 +803,12 @@ That station transmits only CPM/FSK modes (including `CONNECT`, cross-mode `CONN
 `DISC`/`DISC_ACK`, CQ and ID frames), while still receiving OFDM normally. Its peer constrains its gear-shifter
 recommendations (`policy.peer_const_env`) to CPM/FSK modes for that direction while continuing to send OFDM
 in the other direction. On FM (which has no CPM modes), `SUPPORTED_REQ` excludes `REQ_TX_CONST_ENV`.
+
+`CAP_SINGLE` says a station takes the 2400 Hz single-carrier modes and follows their recommendation codes. It is
+advertised only by a station that has them on (`Session.single`: the host's "Single-carrier modes",
+`--single-carrier`, `Engine.set_single`; off by default). A session uses them, as data
+modes, only if both ends advertised it. No version changes: an old station ignores the bit and is never sent such a
+burst, and one that overhears it finds an unknown front.
 
 CONNECT retries: 6 tries, 3-5 s apart with jitter, then fail to the host.
 A CONNECT_NAK ends them at once: the caller closes with `refused: <reason>`.
@@ -1059,6 +1065,31 @@ As built (data2g/arq/policy.py):
     (1.5, 7/2); `mpd -6/0/+8` +1.2..+1.5%; steady `awgn -8..+8` and floor `mpp/mpd -10`
     +0.0% (no cell negative).
 
+- **Single carrier (issue #609).** In a session where both ends have them (`CAP_SINGLE`, §7) the `sc24` modes are
+  candidates like any other: the outcome model knows them, and nothing else treats them apart.
+  - A single-carrier burst's readings are kept as `w48-16qam-r1/2`'s sent at the same peak would be (`SINGLE_AS`), one
+    scale for the shifter's rules. The model is told the band they came from (`s24`).
+  - Measured (`scripts/loss_study.py`, native modem, `DATA2G_PEP_REF_DB=5`, `--dd-budget inf`, 12 paired seeds
+    32000..32011 x 600 s that nothing was tuned on; delivered bps with the switch on against off, standard error in
+    brackets):
+
+    | Channel | Gain by cell SNR |
+    |---|---|
+    | awgn | -18: -5% (3), -14: 0% (1), -8: +44% (9), 0: +67% (0.5), +4: +101% (0.6), +10: +70% (0.2), +20: +30% (0.6) |
+    | mpg | -4: +68% (6), 0: +86% (5), +10: +56% (2), +20: +33% (2) |
+    | mpp | -12: -2% (4), -6: +105% (10), 0: +118% (5), +10: +54% (2), +20: +46% (1) |
+    | mpd | -13: +3% (1), 0: +116% (6), +5: +128% (2), +10: +70% (0.9), +20: +102% (5) |
+    | nvis-d | 0: +183% (9), +10: +170% (6), +20: +369% (7) |
+    | 3 / 4 / 6 Hz, 3 ms | +4: +96% (7) / +63% (2) / 0% (1); +12: +3% (2) / +1% (0.5) / -1% (2) |
+    | hilat-m, hilat-d, lowlat-d (10 to 30 Hz) | within 2 standard errors of 0 at 0, +10 and +20 |
+  - It loses on `mpp` and `mpg` at -8: -7.0% (1.9) and -5.0% (2.4) over 60 seeds, 6 to 8 bps of 113 to 124.
+    `sc24-4-r1/6` goes from working to failing within about 2 dB there, less than the readings tell on a fading path,
+    and a lost burst costs 11 s and a robust poll.
+  - Chat messages of 2 to 60 bytes: 1.4 to 1.8 s each on average (`scripts/chat_probe.py`, 12 seeds, awgn, mpg, mpp
+    and mpd at 8 and 14), against 1.7 to 1.8 s with the switch off, and 1.8 to 2.6 s on `nvis-d` against 5.2 to 5.4.
+  - Those chat figures are without fronts (`docs/universal-front.md` §4). The table is with them: leaving them off adds 0.9%
+    on average (36 cells, seeds 30000+), and takes 0.1 to 0.4 s off a chat message.
+  - How it was trained: `docs/outcome-training-data.md` (r4s, #609).
 - **Nod probe (`NOD_PROBE_AFTER`, issue #460).** A CPM reply recommendation the peer nods
   in brings back no measurement to revisit it. Measured in a CPM band, the shifter recommends
   the fsk32r62 reply where the same reading in an OFDM band gives ack-4f. One CPM data burst

@@ -35,14 +35,14 @@ import logging
 import os
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import frames as F
 from . import nod as nodmod
 # the PHY abstraction; named here too, for link's callers
 from .burst import COMPACT_CONNECT, EPOCH_MOD, RxBurst, Slot, TxBurst, ctl_mask, data_mask, dup_ctl  # noqa: F401
 from .frames import SEQ_MOD, WINDOW
-from .modes import MODES, REC_EXT, decode as decode_rec, is_cpm
+from .modes import MODES, REC_EXT, decode as decode_rec, is_cpm, is_single
 
 NO_PROGRESS_TURNS = 8
 RESYNCS_BEFORE_FAIL = 3
@@ -1140,6 +1140,9 @@ class Station:
             log.info("TX b%d repeat: timeout %d", self._latest % F.BURST_MOD, self.misses)
             self.stats["cw_resend"] += len(self._sent_seqs.get(self._latest, []))
             self._repeated = True
+            if not self.last_sent.front and is_single(MODES[self.last_sent.submode]):
+                # its opening words may be what went unheard: their CFO, say, is looked for only near my last
+                self.last_sent = replace(self.last_sent, front=True)
             return self.last_sent  # identical, same burst seq (§6 step 1)
         return self.build(fresh=False)
 

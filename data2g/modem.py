@@ -50,7 +50,7 @@ from typing import NotRequired, TypedDict
 
 import numpy as np
 
-from . import codes, config, constellation, equalizer
+from . import codes, config, constellation, equalizer, singlecarrier
 from .config import (
     BANDS,
     BY_INDEX,
@@ -503,6 +503,7 @@ class Accept:
 
     max_cw: tuple  # ((submode name, most codewords per burst), ...)
     min_score: float = 0.0
+    single_s: float = 0.0  # the longest single-carrier burst taken, seconds (data2g.singlecarrier; 0: none)
 
     @classmethod
     def of(cls, names=None, max_secs: float | None = None, min_score: float = 0.0) -> "Accept":
@@ -631,6 +632,8 @@ def modulate(payloads: list[bytes], submode: str | SubmodeSpec, rvs=None, tx_pat
     audio (FM, mic path: the top modes quieter, config.FM_MIC_GAIN). `rvs`:
     each codeword's redundancy version (codes.rv_positions), all 0 by
     default. `tx_path`: FM's radio path (default TX_PATH)."""
+    if isinstance(submode, singlecarrier.Spec) or singlecarrier.HF and submode in singlecarrier.MODES:
+        return singlecarrier.modulate(payloads, singlecarrier.MODES.get(submode, submode), rvs)
     spec = SUBMODES[submode] if isinstance(submode, str) else submode
     if not 1 <= len(payloads) <= max_codewords(spec.sync_band):
         raise ValueError(f"1..{max_codewords(spec.sync_band)} codewords per burst, got {len(payloads)}")
@@ -3152,6 +3155,10 @@ def demodulate(x: np.ndarray, bands=None, accept: Accept | None = None) -> Burst
 def decode_received(r: Received) -> Burst:
     """receive()'s result -> the decoded Burst (plain modem use: no CRC masks)."""
     spec = r["spec"]
+    if r.get("family") == "single":
+        got = singlecarrier.decode(r)
+        return Burst(submode=spec, payloads=[p for p, _ in got], crc_ok=[ok for _, ok in got], freq_offset=r["cfo"],
+                     preamble_start=r["preamble_start"], snr_db=float("nan"), soft=np.empty(0))
     soft = burst_soft(r)
     decoded = codes.decode_many(spec, soft)
     return Burst(

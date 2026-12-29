@@ -35,7 +35,7 @@ from data2g import codes, cpm, cwid, front, modem
 from data2g.arq import burst as B
 from data2g.arq import phy as PHY
 from data2g.arq.engine import receive_accept
-from data2g.arq.modes import CAP_HZ, MODES, SELECTABLE, ctl_spec, is_cpm, width_hz
+from data2g.arq.modes import CAP_HZ, MODES, SELECTABLE, ctl_spec, is_cpm, is_single, width_hz
 from data2g.arq.policy import MODE_CHANNELS, MODE_THRESHOLDS
 from data2g.config import FS, LEADIN_SAMPLES, NSYM, PROFILE, RS, SNR_REF_BW_HZ, SYMS_PER_FRAME, max_codewords
 from data2g.receiver import Receiver
@@ -77,7 +77,7 @@ def order(modes=None) -> list[str]:
     each family is spread over the round and one fade takes one of each."""
     # the modes the ARQ may name (FM: no w48 or CPM, and only its thresholds' modes)
     names = [n for n in MODES if n in MODE_THRESHOLDS and (modes is None or n in modes)
-             and (not FM or n in SELECTABLE)]
+             and (not FM or n in SELECTABLE) and not is_single(MODES[n])]  # (single carrier: scripts/single_carrier_air.py)
     fams = {}
     for n in sorted(names, key=lambda n: MODE_THRESHOLDS[n][0]):
         fams.setdefault(family(MODES[n]), []).append(n)

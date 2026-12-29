@@ -54,6 +54,8 @@ inline constexpr int CAP_NODS = 1 << 0;  // this station listens for nods (docs/
 // this station also runs its band searches in a session, so the peer may send it OFDM bursts without the
 // universal front (front.hpp, docs/universal-front.md section 6)
 inline constexpr int CAP_NOFRONT = 1 << 1;
+// this station takes the single-carrier modes and may be told to send them (Session::single)
+inline constexpr int CAP_SINGLE = 1 << 2;
 inline constexpr int CAP_EXT = 1 << 15;  // escape hatch: extended capability/constraint TLV (T_CAPS) follows
 inline constexpr int DEFAULT_CAPS = CAP_NODS;
 // Mandatory peer-constraint bits (req, 8 bits): a receiver that does not support a bit replies NAK_CAPS.

@@ -98,6 +98,17 @@ inline void fft_rows_into(const cdouble* in, cdouble* out, std::size_t rows, std
     pocketfft::c2c(shape, stride, stride, pocketfft::shape_t{1}, forward, in, out, scale);
 }
 
+// The same in single precision, twice as many lines to a vector op (singlecarrier's equalizer). In place if in == out.
+inline void fft_rows_into(const std::complex<float>* in, std::complex<float>* out, std::size_t rows, std::size_t n,
+                          bool forward) {
+    if (n == 0 || rows == 0) return;
+    const pocketfft::shape_t shape{rows, n};
+    const pocketfft::stride_t stride{static_cast<std::ptrdiff_t>(n * sizeof(std::complex<float>)),
+                                     static_cast<std::ptrdiff_t>(sizeof(std::complex<float>))};
+    pocketfft::c2c(shape, stride, stride, pocketfft::shape_t{1}, forward, in, out,
+                   forward ? 1.0f : 1.0f / static_cast<float>(n));
+}
+
 // A rectangle of same-length transforms over a strided view of one buffer:
 // row (a,b) starts at `in` + a*sa + b*sb, for a < na and b < nb, n samples
 // each and contiguous within a row; they go out contiguously, na*nb rows.

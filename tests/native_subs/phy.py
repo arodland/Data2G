@@ -9,7 +9,7 @@ def substitutions(native):
     phy.DD when made, and its store stays the caller's dict."""
     import time
 
-    from data2g import codes, config, kisslink, modem
+    from data2g import codes, config, kisslink, modem, singlecarrier
     from data2g.arq import modes
     from data2g.arq import phy as PHY
 
@@ -23,8 +23,12 @@ def substitutions(native):
 
     rotate0 = config.CELL_ROTATE  # native's is compiled in: a test that clears it (protocol < 16) stays in Python
 
-    def own(spec):
-        return modes.MODES.get(spec.name) == spec and config.CELL_ROTATE == rotate0
+    def own(spec):  # (a single-carrier burst: native_turbo's)
+        return modes.MODES.get(spec.name) == spec and not modes.is_single(spec) and config.CELL_ROTATE == rotate0
+
+    def native_turbo(r):
+        """A single-carrier burst's C++ decoder, every symbol looked at once; None if it has none."""
+        return getattr(singlecarrier.turbo(r), "n", None) if r.get("family") == "single" else None
 
     def substituted(f):  # the codes provider's, not a test's patch
         return getattr(f, "__module__", None) == f"{__package__}.codes"
@@ -38,17 +42,19 @@ def substitutions(native):
         python = py_rx
 
         def __new__(cls, r, store, dd_budget=None):
-            if (not own(r["spec"]) or not all(substituted(getattr(codes, f)) for f in watched)
+            if (not (own(r["spec"]) or native_turbo(r)) or not all(substituted(getattr(codes, f)) for f in watched)
                     or ("sc" in r and not sc_same())):
                 return cls.python(r, store, dd_budget)
             return super().__new__(cls)
 
         def __init__(self, r, store, dd_budget=None):
-            self._n = P.ModemRx(r, store, dd_budget, bool(PHY.DD))
+            t = native_turbo(r)
+            self._n = P.ModemRx(dict(r, turbo=t, _soft=soft_bits(r)) if t else r, store, dd_budget, bool(PHY.DD))
             self.spec, self.n_cw, self.submode = r["spec"], r["n_cw"], r["spec"].name
             self.n_ctl_slots, self.store, self.r = r.get("n_ctl_slots", 0), store, r
 
         _spec = py_rx._spec
+        _passes = property(lambda s: s._n.dd_refines)  # a single-carrier burst's
 
         def decode(self, slot, mask_id, rv, key):
             return self._n.decode(slot, mask_id, rv, key)
@@ -97,6 +103,8 @@ def substitutions(native):
         return P.soft_bits(r) if own(r["spec"]) else py_soft(r)
 
     def measure(r):
+        if t := native_turbo(r):
+            return P.measure(dict(r, turbo=t))
         return P.measure(r) if own(r["spec"]) else py_measure(r)
 
     def parse_ax25(frame):

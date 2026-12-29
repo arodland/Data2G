@@ -124,6 +124,7 @@ The exceptions:
 | `config.py` | `core/generated/config.hpp` (generated) and `core/config` (lookups) |
 | `arq/policy.py` | `GearShifter` (the model) and `GearPolicy` (its link.Policy) in `core/arq/policy` |
 | `bulk.py` | none (experimental, Python only) |
+| `singlecarrier.py` | `core/singlecarrier`: transmitter, lock, turbo decoder; `core/receiver` and `arq::ModemRx` read its bursts. The 2400 Hz modes are in the ARQ's table (`arq/modes`, arq.md §8); a station uses them if its host has them on (`--single-carrier`) |
 | none | `core/rig`, `core/monitor`, `core/util`, `gui/` |
 
 `native/README.md` has the full table, with each area's binding, parity

@@ -232,11 +232,12 @@ std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
 bool has_front(const TxBurst& burst) {
     const Mode& md = mode_at(burst.submode);
     if (!front::enabled()) return false;
-    return md.is_cpm() ? front::is_light(md.cpm->grid) : burst.front;
+    return md.is_cpm() ? front::is_light(md.cpm->grid) : burst.front || keeps_front(md);
 }
 
 double full_level(const TxBurst& burst) {
     const Mode& md = mode_at(burst.submode);
+    if (md.is_single()) return singlecarrier::full_level(*md.single);  // its front is built at that level
     double level = md.is_cpm() ? cpm::full_level(*md.cpm, burst.cap) : modem::full_level(*md.ofdm);
     if (has_front(burst)) {  // the front just under the limiter's target: never trimmed
         const double fl = md.is_cpm() ? cpm::front_level(*md.cpm, burst.cap) : modem::front_level(*md.ofdm);
@@ -269,12 +270,17 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
                 ch = config::connect_hash(burst.connect_callee, info->bits);
         return cpm::tx_audio(*md.cpm, coded, n_ctl == 2, burst.cap, ch);
     }
-    const auto& s = codes::spec(*md.ofdm);
+    const auto& s = arq::code(md);
     std::vector<std::uint8_t> bits;
     for (std::size_t i = 0; i < n; ++i) {
         const auto c = codes::encode(s, burst.slots[i].payload, burst.slots[i].rv, mask_value(burst.slots[i].mask_id),
                                      static_cast<int>(i));
         bits.insert(bits.end(), c.begin(), c.end());
+    }
+    if (md.is_single()) {
+        Mat<std::uint8_t> coded(n, static_cast<std::size_t>(s.coded_bits));
+        coded.data = std::move(bits);
+        return singlecarrier::modulate_coded(coded, *md.single, has_front(burst));
     }
     std::optional<int> ch;
     if (!burst.connect_callee.empty() && n == 1)
@@ -295,8 +301,8 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
     return x;
 }
 
-const Mode& Heard::mode() const { return mode_at(ofdm ? ofdm->spec->name : cpm->spec->name); }
-int Heard::n_cw() const { return ofdm ? ofdm->n_cw : static_cast<int>(cpm->soft.size()); }
+const Mode& Heard::mode() const { return mode_at(ofdm ? ofdm->spec->name : single ? single->mode->name : cpm->spec->name); }
+int Heard::n_cw() const { return ofdm ? ofdm->n_cw : single ? single->n_cw : static_cast<int>(cpm->soft.size()); }
 
 Heard refined(Heard h, std::span<const double> audio, std::string_view setting) {
     if (!h.ofdm) return h;
@@ -307,12 +313,17 @@ Heard refined(Heard h, std::span<const double> audio, std::string_view setting) 
     return h;
 }
 
-std::shared_ptr<const SlotSoft> soft_bits(const Heard& r) {
-    if (r.cpm) return std::make_shared<const SlotSoft>(r.cpm->soft);
-    const auto soft = modem::burst_soft(*r.ofdm);
+namespace {
+std::shared_ptr<const SlotSoft> slots_of(const Mat<double>& soft) {
     auto out = std::make_shared<SlotSoft>();
     for (std::size_t c = 0; c < soft.rows; ++c) out->emplace_back(soft[c], soft[c] + soft.cols);
     return out;
+}
+}  // namespace
+
+std::shared_ptr<const SlotSoft> soft_bits(const Heard& r) {
+    if (r.cpm) return std::make_shared<const SlotSoft>(r.cpm->soft);
+    return slots_of(r.single ? r.single->turbo.soft() : modem::burst_soft(*r.ofdm));
 }
 
 namespace {
@@ -335,6 +346,17 @@ Measured measure(const Heard& r) {
         for (std::size_t i = 0; i < h.size(); ++i) h[i] = std::sqrt(m.snr[i]);
         const std::vector<double> ones(h.size(), 1.0);
         for (std::size_t c = 0; c < CONSTS.size(); ++c) out.mi[c] = effective_mi(h, ones, CONSTS[c]);
+        return out;
+    }
+    if (r.single) {  // phy._measure_single: as an OFDM burst in its band would read them
+        const auto& s = *r.single;
+        const auto m = s.turbo.measure();
+        out.snr_est = m.snr_est;
+        out.spread_est = m.spread_hz;
+        out.delay_est_ms = m.delay_ms;
+        out.headroom = s.mode->headroom;
+        out.frames = singlecarrier::burst_seconds(*s.mode, s.n_cw) * config::FS / config::FRAME_SAMPLES;
+        out.mi = effective_mi_all(m.snr, std::vector<double>(m.snr.size(), 1.0));
         return out;
     }
     // effective MI against thermal noise and estimation error, not the
@@ -602,10 +624,15 @@ ModemRx::ModemRx(Heard r, SoftStore* store, std::optional<double> dd_budget, std
     // a partial burst's soft bits are made per ready slot as asked
     if (!soft_ && !(r_.ofdm && r_.ofdm->partial())) soft_ = soft_bits(r_);
     if (dd_budget) dd_until_ = clock_() + *dd_budget;
-    const Mode& md = r_.mode();
-    submode_ = std::string(md.name);
     n_cw_ = r_.n_cw();
     n_ctl_slots_ = r_.cpm ? 1 + r_.cpm->dup : 0;
+    if (r_.single) {
+        submode_ = std::string(r_.single->mode->name);
+        data_spec_ = ctl_spec_ = &codes::spec(*r_.single->mode);
+        return;
+    }
+    const Mode& md = r_.mode();
+    submode_ = std::string(md.name);
     data_spec_ = &data_code(md);
     ctl_spec_ = &ctl_code(md);
 }
@@ -636,10 +663,13 @@ const codes::Spec& ModemRx::spec(int slot) const { return slot < n_ctl_slots_ ? 
 bool ModemRx::dd(const codes::Spec& s) const {
     if (n_ctl_slots_)  // CPM: data slots (GF(M)), on the burst's complex bins
         return dd_ && cpm_dd_default() && r_.cpm && r_.cpm->Z.rows && s.gf;
+    if (r_.single) return dd_;
     return dd_ && r_.ofdm && r_.ofdm->hp.rows && !s.polar;
 }
 
-bool ModemRx::late() const { return dd_until_ && clock_() >= *dd_until_; }
+bool ModemRx::late() const {
+    return passes_ >= singlecarrier::TURBO - 1 || (dd_until_ && clock_() + pass_s_ >= *dd_until_);
+}
 
 // The slot's soft bits on the estimate in use. A refined estimate's are
 // made per slot as asked (modem::slot_soft; CPM: its coherent metric, cpm::dd_metric).
@@ -1053,6 +1083,7 @@ std::optional<Bytes> ModemRx::stored_read(int slot, const MaskId& mask, int rv, 
     const int top = std::max(stored ? stored->top : 0, rv);
     const DdState saved = cur_;
     const std::vector<double>* kept = stored ? &stored->buf : nullptr;
+    if (r_.single) asked_[slot] = {rv, stored ? std::optional(stored->buf) : std::nullopt, top};
     std::vector<double> buf;
     for (int i = 0; i <= iters(); ++i) {
         DecodePass ps;
@@ -1168,6 +1199,10 @@ std::optional<Measured> ModemRx::measure_data(const Measured& m) {
 // as soft pilots, the channel is re-estimated and the soft bits remade.
 bool ModemRx::refine(int slot, const codes::Spec& s, std::vector<double> post) {
     ++refines_;
+    if (r_.single) {
+        another_pass(slot, s, std::move(post));
+        return true;
+    }
     post_[slot] = std::move(post);
     // The budget holds inside the work, not just between passes: a pass can cost seconds on a slow machine.
     const cancel::Expired expired = [this] { return late(); };
@@ -1180,6 +1215,69 @@ bool ModemRx::refine(int slot, const codes::Spec& s, std::vector<double> post) {
         dd_until_ = clock_();  // spent
         return false;
     }
+}
+
+// phy.ModemRx._pass, a single-carrier burst's refine: another pass over all of it (singlecarrier::Turbo::again), from
+// what every slot decodes to now: with what was kept of it, if it was asked for so; else as sent at RV 0, which parity
+// checks bear out or not. What a pass got wrong the next one weighs, so nothing is undone.
+// split: a slot's decode each.
+void ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> post) {
+    const double t0 = clock_();
+    std::vector<int> todo;
+    for (int k = 0; k < n_cw_; ++k)
+        if (k != slot && !post_.count(k)) todo.push_back(k);
+    struct Got {
+        codes::Posterior p;
+        bool alone;
+    };
+    std::vector<Got> got(todo.size());
+    pool::parallel_for(todo.size(), [&](std::size_t t) {
+        const int k = todo[t];
+        const auto& soft = (*soft_)[static_cast<std::size_t>(k)];
+        const auto a = asked_.find(k);
+        if (a == asked_.end() || (a->second.rv == 0 && !a->second.buf)) {
+            got[t] = {codes::decode_posterior(s, soft), true};
+            return;
+        }
+        const auto& [rv, kept, top] = a->second;
+        got[t] = {codes::decode_posterior(s, {}, combined_buffer(s, k, rv, soft, kept ? &*kept : nullptr), top, rv), false};
+        got[t].p.post = codes::plain(s, got[t].p.post, k, rv);  // the codeword as sent
+    });
+    Mat<double> P(static_cast<std::size_t>(n_cw_), static_cast<std::size_t>(s.coded_bits));
+    for (std::size_t t = 0; t < todo.size(); ++t) {
+        const int k = todo[t];
+        auto& [p, alone] = got[t];
+        if (p.ok) {
+            if (alone) {
+                raw_[k] = Raw{codes::descramble(s, p.bits, k), {1}};
+                early_.insert(k);
+            }
+            for (double& v : p.post) v = v < 0 ? -singlecarrier::LLR_SURE : singlecarrier::LLR_SURE;
+            post_[k] = std::move(p.post);
+        } else {
+            std::copy(p.post.begin(), p.post.end(), P[static_cast<std::size_t>(k)]);
+        }
+    }
+    std::vector<std::uint8_t> ok(static_cast<std::size_t>(n_cw_), 0);
+    for (const auto& [k, v] : post_) {
+        std::copy(v.begin(), v.end(), P[static_cast<std::size_t>(k)]);
+        ok[static_cast<std::size_t>(k)] = 1;
+    }
+    std::copy(post.begin(), post.end(), P[static_cast<std::size_t>(slot)]);
+    ok[static_cast<std::size_t>(slot)] = 0;
+    if (!turbo_) turbo_ = r_.single->turbo;
+    turbo_->again(r_.single->audio, r_.single->at, P, ok);
+    soft_ = slots_of(turbo_->soft());
+    // what failed on the soft bits before may be asked again
+    std::erase_if(raw_, [](const auto& kv) {
+        return std::none_of(kv.second.usable.begin(), kv.second.usable.end(), [](auto u) { return u != 0; });
+    });
+    std::erase_if(memo_, [](const auto& kv) { return !kv.second; });
+    std::erase_if(prepared_, [](const auto& kv) { return !kv.second.pass.ok; });
+    pinned_.clear();
+    pairs_.clear();
+    ++passes_;
+    pass_s_ = clock_() - t0;
 }
 
 // The blind pass (once), then the estimate re-made from every posterior held.

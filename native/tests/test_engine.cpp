@@ -364,6 +364,16 @@ void nofront_setting() {
     check::is_true(e.nofront() && !e.session().nofront, "on mid-session: from the next one");
 }
 
+// The host's single-carrier setting (--single-carrier, Session::single: CAP_SINGLE): as nods, the next session's.
+void single_setting() {
+    check::current_step = "single carrier setting";
+    Engine e("W1AW");
+    e.set_single(false);  // (whatever DATA2G_SINGLE_CARRIER says)
+    check::is_true(!e.session().single && !(e.session().local_caps() & CAP_SINGLE) && e.accept().single_s == 0, "off");
+    e.set_single(true);
+    check::is_true(e.session().single && (e.session().local_caps() & CAP_SINGLE) && e.accept().single_s > 0, "on: the idle session too");
+}
+
 // The host's tx-const-env setting (--tx-const-env, Session::tx_const_env: REQ_TX_CONST_ENV, #211):
 // default off, updates the idle session at once, mid-session change takes effect on the next session.
 void tx_const_env_setting() {
@@ -915,6 +925,7 @@ int main() {
     if constexpr (config::PROFILE == "hf") sounding_tx();
     noise_rule_config();
     nods_setting();
+    if (config::PROFILE == "hf") single_setting();
     nofront_setting();
     tx_const_env_setting();
     busy_sense_setting();

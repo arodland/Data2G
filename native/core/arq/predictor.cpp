@@ -23,6 +23,7 @@
 #include "modem/modem.hpp"
 #include "util/pool.hpp"
 #include "util/simd.hpp"
+#include "singlecarrier/singlecarrier.hpp"
 #include "waveform/ofdm.hpp"
 
 namespace data2g::arq {
@@ -52,6 +53,8 @@ double sigmoid(double z) { return 1 / (1 + std::exp(-z)); }
 }  // namespace
 
 std::string_view const_family(std::string_view name) {
+    if (name.starts_with("c8-") || name.starts_with("c16-")) return "gray-qam16";  // single carrier's
+    if (name.starts_with("c32-")) return "c64-snr18";
     if (name.starts_with("c64")) return "c64-snr18";
     if (name.starts_with("c256")) return "c256-snr26";
     return name;
@@ -96,6 +99,11 @@ double peak_db(std::string_view mode, int cap) {
 }
 
 std::array<double, 2> band_span_hz(std::string_view band) {
+    for (const auto& b : tables::SC_BANDS)
+        if (b.name == band) {
+            const double half = singlecarrier::rate(b) * (1 + b.rolloff) / 2;
+            return {b.fc - half, b.fc + half};
+        }
     if (const auto* g = cpm::grid(band)) return {g->f0 - g->bp, g->f0 + (g->m - 1) * g->rate + g->bp};
     auto f = waveform::band(band).freqs;
     std::sort(f.begin(), f.end());
@@ -142,7 +150,8 @@ Measured shifted(const Measured& m, double shift_db) {
 
 double harq_boost_db(const Mode& m, std::span<const std::pair<int, double>> txs, double cur_mi) {
     if (txs.empty()) return 0.0;
-    const auto cf = m.is_cpm() ? std::string_view("gray-qam4") : const_family(m.ofdm->constellation);
+    const auto cf = m.is_cpm() ? std::string_view("gray-qam4")
+                    : const_family(m.is_single() ? m.single->constellation : m.ofdm->constellation);
     const auto& tab = table(cf).mi;
     const double lo = tab.front() + HARQ_MI_FLOOR, hi = tab.back() - HARQ_MI_CEIL_MARGIN;
     const double snr_cur = interp(std::clamp(cur_mi, lo, hi), tab, tables::CAPACITY_GRID);

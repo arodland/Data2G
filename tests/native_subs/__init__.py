@@ -34,16 +34,16 @@ from pathlib import Path
 
 from data2g import config
 
-from . import arq, audio, base, codes, cpm, engine, gear, host, modem, neural, phy, receiver, tnc, waveform
+from . import arq, audio, base, codes, cpm, engine, gear, host, modem, neural, phy, receiver, singlecarrier, tnc, waveform
 
 # tools/build_native.sh: native/build for HF, native/build-<profile> for another
 MODULE_DIR = (Path(__file__).resolve().parents[2] / "native"
               / ("build" if config.PROFILE == "hf" else f"build-{config.PROFILE}") / "python")
 # native/bindings/module.cpp's __abi__: bumped with the Python-facing signatures
-ABI = 19
+ABI = 20
 
 PROVIDERS = {m.__name__.rpartition(".")[2]: m.substitutions
-             for m in (base, waveform, cpm, codes, gear, audio, arq, modem, neural, tnc, receiver, phy, engine, host)}
+             for m in (base, waveform, cpm, codes, gear, audio, arq, modem, neural, singlecarrier, tnc, receiver, phy, engine, host)}
 
 originals = {}
 

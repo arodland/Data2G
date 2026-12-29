@@ -182,6 +182,7 @@ def substitutions(native):
         (P, "predict_outcome"): predict_outcome,
         (G, "allowed"): lambda cap: [modes.MODES[n] for n in A.allowed(cap)],
         (G, "width_hz"): by_spec(A.width_hz, py["G.width_hz"]),
+        (G, "pep_db"): A.pep_db,
         (G, "encode"): A.encode,
         (G, "decode"): decode,
         (G, "ctl_slots"): by_spec(A.ctl_slots, py["G.ctl_slots"]),

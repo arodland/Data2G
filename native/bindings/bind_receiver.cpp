@@ -59,10 +59,38 @@ py::dict cpm_lock_dict(const cpm::Lock& l) {
 
 namespace {
 
-py::dict pending_dict(const receiver::Pending& p) { return p.is_cpm() ? cpm_lock_dict(p.cpm()) : modem_lock_dict(p.ofdm()); }
+py::dict single_dict(const singlecarrier::Mode& m, int n_cw, std::int64_t at, double cfo, double score) {
+    py::dict d;
+    d["family"] = "single";
+    d["spec"] = std::string(m.name);
+    d["n_cw"] = n_cw;
+    d["band"] = std::string(singlecarrier::band(m).name);
+    d["at"] = at;
+    d["cfo"] = cfo;
+    d["score"] = score;
+    return d;
+}
+
+py::dict pending_dict(const receiver::Pending& p) {
+    if (!p.is_single()) return p.is_cpm() ? cpm_lock_dict(p.cpm()) : modem_lock_dict(p.ofdm());
+    const auto& l = p.single();
+    py::dict d = single_dict(*l.mode, l.n_cw, l.at, l.cfo, l.score);
+    d["start"] = l.start;
+    d["head"] = l.start;
+    d["end"] = l.end;
+    if (!l.with_front) d["front"] = false;
+    return d;
+}
 
 py::dict rx_dict(const receiver::Rx& rx) {
     if (const auto* r = std::get_if<modem::Received>(&rx)) return modem_received_dict(*r);
+    if (const auto* s = std::get_if<singlecarrier::Received>(&rx)) {
+        py::dict d = single_dict(*s->mode, s->n_cw, s->at, s->cfo, s->score);
+        d["preamble_start"] = s->preamble_start;
+        d["audio"] = np(s->audio);
+        d["turbo"] = py::cast(std::make_unique<singlecarrier::Turbo>(s->turbo));
+        return d;
+    }
     const auto& r = std::get<cpm::Received>(rx);
     py::dict d;
     d["family"] = "cpm";
@@ -128,16 +156,17 @@ void bind_receiver(py::module_& m) {
         return receiver::search_span(band_views(bands), grid_views(grids));
     }, py::arg("bands"), py::arg("cpm_grids") = std::vector<std::string>{});
     rcv.def("receive_any", [](const In<double>& y, std::int64_t lead,
-                            const std::optional<std::vector<std::string>>& grids, bool band_search) -> py::object {
+                            const std::optional<std::vector<std::string>>& grids, bool band_search, bool single) -> py::object {
         std::optional<std::vector<std::string_view>> g;
         if (grids) g = grid_views(*grids);
         std::optional<receiver::Rx> r;
         {
             py::gil_scoped_release nogil;
-            r = receiver::receive_any({y.data(), static_cast<std::size_t>(y.size())}, lead, g, band_search);
+            r = receiver::receive_any({y.data(), static_cast<std::size_t>(y.size())}, lead, g, band_search, single);
         }
         return r ? py::object(rx_dict(*r)) : py::object(py::none());
-    }, py::arg("y"), py::arg("lead") = 0, py::arg("cpm_grids") = py::none(), py::arg("band_search") = false);
+    }, py::arg("y"), py::arg("lead") = 0, py::arg("cpm_grids") = py::none(), py::arg("band_search") = false,
+       py::arg("single") = false);
 
     py::class_<receiver::NoiseProfile>(rcv, "NoiseProfile")
         .def(py::init<>())
@@ -191,6 +220,7 @@ void bind_receiver(py::module_& m) {
         .def_readwrite("sense", &receiver::Receiver::sense)
         .def_readwrite("calls", &receiver::Receiver::calls)
         .def_readwrite("band_search", &receiver::Receiver::band_search)
+        .def_readwrite("words_cfo", &receiver::Receiver::words_cfo)
         .def_property_readonly("busy", &receiver::Receiver::busy)
         .def_property_readonly("channel_busy", &receiver::Receiver::channel_busy)
         .def_property_readonly("data2g_on_air", &receiver::Receiver::data2g_on_air)

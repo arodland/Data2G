@@ -1,5 +1,6 @@
 #include "util/linalg.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 
@@ -171,5 +172,156 @@ std::vector<double> hermitian_eigen(std::vector<cd>& a, std::vector<cd>& v, int 
     for (int i = 0; i < n; ++i) lam[static_cast<std::size_t>(i)] = at(a, i, i).real();
     return lam;
 }
+
+namespace {
+
+inline double re(double x) { return x; }
+inline double re(const cd& x) { return x.real(); }
+inline double cj(double x) { return x; }
+inline cd cj(const cd& x) { return std::conj(x); }
+inline double sq(double x) { return x * x; }
+inline double sq(const cd& x) { return std::norm(x); }
+
+// y += s x, plain loops over doubles, so they vectorize.
+inline void axpy(double* __restrict y, const double* __restrict x, double s, int n) {
+    for (int i = 0; i < n; ++i) y[i] += s * x[i];
+}
+inline void axpy(cd* yc, const cd* xc, cd s, int n) {
+    double* __restrict y = reinterpret_cast<double*>(yc);
+    const double* __restrict x = reinterpret_cast<const double*>(xc);
+    const double a = s.real(), b = s.imag();
+    for (int i = 0; i < n; ++i) {
+        y[2 * i] += a * x[2 * i] - b * x[2 * i + 1];
+        y[2 * i + 1] += a * x[2 * i + 1] + b * x[2 * i];
+    }
+}
+
+}  // namespace
+
+template <typename T>
+std::vector<double> eigh_ql(std::vector<T>& a, std::vector<T>& v, int n) {
+    const auto N = static_cast<std::size_t>(n);
+    auto A = [&](int i) { return a.data() + static_cast<std::size_t>(i) * N; };
+    std::vector<double> d(N), e(N, 0.0);
+    std::vector<T> tau(N, T(0)), p(N);
+    // A = H_0 .. H_{n-3} T H_{n-3} .. H_0, H_k = I - u u^H (u kept in row k past the diagonal, conjugated)
+    std::vector<T> sub(N, T(0));  // T's subdiagonal, still with its phase
+    for (int k = 0; k + 1 < n; ++k) {
+        T* rk = A(k);  // row k: conj of column k
+        double norm2 = 0.0;
+        for (int j = k + 1; j < n; ++j) norm2 += sq(rk[j]);
+        const T x0 = cj(rk[k + 1]);
+        double rest = 0.0;
+        for (int j = k + 2; j < n; ++j) rest += sq(rk[j]);
+        if (rest <= 0.0) {
+            sub[static_cast<std::size_t>(k)] = x0;
+            for (int j = k + 1; j < n; ++j) rk[j] = T(0);
+            continue;
+        }
+        const double norm = std::sqrt(norm2), ax = std::sqrt(sq(x0));
+        const T ph = ax > 0.0 ? x0 / ax : T(1);
+        // u = (x + ph |x| e1) / sqrt(|x| (|x| + |x0|)): H x = -ph |x| e1
+        const double s = 1.0 / std::sqrt(norm * (norm + ax));
+        std::vector<T> u(N, T(0));
+        for (int j = k + 1; j < n; ++j) u[static_cast<std::size_t>(j)] = cj(rk[j]) * s;
+        u[static_cast<std::size_t>(k) + 1] = ph * ((ax + norm) * s);
+        sub[static_cast<std::size_t>(k)] = ph * -norm;
+        // A' = H A H on the trailing block: p = A u, w = p - u (u^H p) / 2, A -= u w^H + w u^H
+        std::fill(p.begin(), p.end(), T(0));
+        for (int i = k + 1; i < n; ++i)  // p = sum over rows: A is Hermitian, so column i is conj of row i
+            axpy(p.data() + k + 1, A(i) + k + 1, cj(u[static_cast<std::size_t>(i)]), n - k - 1);
+        T h = T(0);
+        for (int i = k + 1; i < n; ++i) h += cj(p[static_cast<std::size_t>(i)] * u[static_cast<std::size_t>(i)]);
+        // (p holds conj(A u))
+        std::vector<T> w(N, T(0));
+        for (int i = k + 1; i < n; ++i) w[static_cast<std::size_t>(i)] = cj(p[static_cast<std::size_t>(i)]) - u[static_cast<std::size_t>(i)] * (0.5 * re(h));
+        std::vector<T> uc(N), wc(N);
+        for (int i = k + 1; i < n; ++i) uc[static_cast<std::size_t>(i)] = cj(u[static_cast<std::size_t>(i)]), wc[static_cast<std::size_t>(i)] = cj(w[static_cast<std::size_t>(i)]);
+        for (int i = k + 1; i < n; ++i) {
+            axpy(A(i) + k + 1, wc.data() + k + 1, -u[static_cast<std::size_t>(i)], n - k - 1);
+            axpy(A(i) + k + 1, uc.data() + k + 1, -w[static_cast<std::size_t>(i)], n - k - 1);
+        }
+        for (int j = k + 1; j < n; ++j) rk[j] = uc[static_cast<std::size_t>(j)];
+        tau[static_cast<std::size_t>(k)] = T(1);
+    }
+    for (int i = 0; i < n; ++i) d[static_cast<std::size_t>(i)] = re(A(i)[i]);
+    // the subdiagonal made real by a diagonal of phases D: T = D R D^H
+    std::vector<T> phase(N, T(1));
+    for (int k = 0; k + 1 < n; ++k) {
+        const auto K = static_cast<std::size_t>(k);
+        const double m = std::sqrt(sq(sub[K]));
+        phase[K + 1] = m > 0.0 ? phase[K] * (sub[K] / m) : phase[K];
+        e[K] = m;
+    }
+    // R = Z diag(d) Z^T by implicit QL; Z transposed (rows rotated), real
+    std::vector<double> z(N * N, 0.0);
+    for (std::size_t i = 0; i < N; ++i) z[i * N + i] = 1.0;
+    for (int l = 0; l < n; ++l)
+        for (int iter = 0;; ++iter) {
+            int m = l;
+            for (; m + 1 < n; ++m) {
+                const double dd = std::abs(d[static_cast<std::size_t>(m)]) + std::abs(d[static_cast<std::size_t>(m) + 1]);
+                if (std::abs(e[static_cast<std::size_t>(m)]) <= 2.3e-16 * dd) break;
+            }
+            if (m == l) break;
+            if (iter == 60) throw std::runtime_error("eigh_ql: no convergence");
+            const auto L = static_cast<std::size_t>(l), M = static_cast<std::size_t>(m);
+            double g = (d[L + 1] - d[L]) / (2.0 * e[L]), r = std::hypot(g, 1.0);
+            g = d[M] - d[L] + e[L] / (g + std::copysign(r, g));
+            double s = 1.0, c = 1.0, q = 0.0;
+            int i = m - 1;
+            for (; i >= l; --i) {
+                const auto I = static_cast<std::size_t>(i);
+                const double f = s * e[I], b = c * e[I];
+                r = std::hypot(f, g);
+                e[I + 1] = r;
+                if (r == 0.0) {
+                    d[I + 1] -= q;
+                    e[M] = 0.0;
+                    break;
+                }
+                s = f / r;
+                c = g / r;
+                g = d[I + 1] - q;
+                r = (d[I] - g) * s + 2.0 * c * b;
+                q = s * r;
+                d[I + 1] = g + q;
+                g = c * r - b;
+                double* __restrict z0 = z.data() + I * N;
+                double* __restrict z1 = z0 + N;
+                for (std::size_t k = 0; k < N; ++k) {
+                    const double t = z1[k];
+                    z1[k] = s * z0[k] + c * t;
+                    z0[k] = c * z0[k] - s * t;
+                }
+            }
+            if (r == 0.0 && i >= l) continue;
+            d[L] -= q;
+            e[L] = g;
+            e[M] = 0.0;
+        }
+    // V = H_0 .. H_{n-3} D Z, kept transposed (a row an eigenvector) while the reflections go on
+    std::vector<T> vt(N * N);
+    for (std::size_t i = 0; i < N; ++i)
+        for (std::size_t j = 0; j < N; ++j) vt[i * N + j] = phase[j] * z[i * N + j];
+    for (int k = n - 2; k >= 0; --k) {
+        if (tau[static_cast<std::size_t>(k)] == T(0)) continue;
+        const T* uh = A(k);  // u^H
+        std::vector<T> u(N);
+        for (int j = k + 1; j < n; ++j) u[static_cast<std::size_t>(j)] = cj(uh[j]);
+        for (std::size_t i = 0; i < N; ++i) {
+            T* r = vt.data() + i * N;
+            T s = T(0);
+            for (int j = k + 1; j < n; ++j) s += uh[j] * r[j];
+            axpy(r + k + 1, u.data() + k + 1, -s, n - k - 1);
+        }
+    }
+    v.resize(N * N);
+    for (std::size_t i = 0; i < N; ++i)
+        for (std::size_t j = 0; j < N; ++j) v[j * N + i] = vt[i * N + j];
+    return d;
+}
+template std::vector<double> eigh_ql(std::vector<double>&, std::vector<double>&, int);
+template std::vector<double> eigh_ql(std::vector<cd>&, std::vector<cd>&, int);
 
 }  // namespace data2g::linalg

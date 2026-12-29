@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from data2g import agc as AGC
-from data2g import hfchannel, modem, neural
+from data2g import front, hfchannel, modem, neural, singlecarrier
 from data2g import interference as INTF
 from data2g.arq import phy as PHY
 from data2g.config import BANDS, FS, LEADIN_SAMPLES, SNR_REF_BW_HZ, SUBMODES
@@ -52,6 +52,8 @@ def header_time(r: dict, t0: float) -> float:
     """When the receiver knew a burst's mode and length (its header read)."""
     if r.get("family") == "cpm":
         return t0 + (r["header_end"] - int(PAD_S * FS)) / FS
+    if r.get("family") == "single":
+        return t0 + (front.ofdm_samples() * r.get("front", True) + r["spec"].air.samples(2 * singlecarrier.SPAN + singlecarrier.NU + singlecarrier.HDR)) / FS
     sb = BANDS[r["spec"].sync_band]
     return t0 + (LEADIN_SAMPLES + sb.preamble_samples + modem.header_samples(r["spec"].sync_band)) / FS
 CFO_HZ = 4.5  # the two rigs' frequency offset, both directions
@@ -360,8 +362,14 @@ class RealPhy:
 
             s = self.sessions.get(rx) if rx is not None and front.ENABLED else None
             kw = dict(band_search=s.band_search()) if s is not None else {}
-            r = receive_any(y, lead=int(PAD_S * FS) + FS // 2, **kw)
-            r = neural.refine(r, y, self.estimators[rx or 0])
+            lead = int(PAD_S * FS) + FS // 2
+            r = None
+            if kw.get("band_search") and s.policy.single:  # as the engine: fronts, then words, then the bands' searches
+                r = receive_any(y, lead=lead)
+                if r is None:
+                    w = singlecarrier.find_words(y, 0, lead, CFO_HZ, singlecarrier.BANDS["s24"], np.inf)
+                    r = w and dict(w, audio=y, preamble_start=w["start"])
+            r = neural.refine(r or receive_any(y, lead=lead, **kw), y, self.estimators[rx or 0])
         except modem.SyncError:  # ponytail: an OFDM header read past the audio
             r = None
         if r is None and rx is not None:

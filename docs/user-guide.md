@@ -438,6 +438,8 @@ The first four are OFDM modes: many slow carriers side by side, 4 of them in a 2
 
 The `fsk` modes work differently. They send one tone at a time, like a faster, denser RTTY. Because there is only one tone, the transmitter runs at constant full power, and that makes them the modes that get through when nothing else does. The name gives the number of tones and the speed: `fsk16r25` uses 16 tones at 25 symbols per second. `fsk8r50` and `fsk16r25` fit in 500 Hz, and `fsk32r62` needs 2300 Hz.
 
+The `sc24` modes, if you turn on **Single-carrier modes** (section 8), send one fast stream of symbols that fills 2400 Hz. A single stream keeps the transmitter closer to full power than OFDM does, so it reaches further at the same speed. The price is a receiver that works much harder to undo echoes. Their names give the number of points in the constellation and the code rate: `sc24-16-r3/4`.
+
 **Code rate** is the share of the transmitted bits that are your data. The rest are error correction. `r1/5` is one part data to four parts protection: slow and very hard to break. `r5/6` is almost all data: fast and fragile.
 
 A few short modes don't follow the pattern. `ack-1f`, `n10-ack-4f`, `polar-k96-f4` and their relatives are tiny, heavily protected bursts used for acknowledgments, polls and keep-alives when there is little or no data to carry. The number after `f` is their length, so `ack-1f` is the shortest reply there is.
@@ -552,7 +554,7 @@ The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
-Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, noise rule, nods, dropping fronts, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
+Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, noise rule, nods, dropping fronts, single-carrier modes, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
 
 The web UI's Settings tab has the same fields on one page, under the same three headings: Station, Radio and Computer.
 
@@ -569,7 +571,8 @@ The web UI's Settings tab has the same fields on one page, under the same three 
 
 - **Noise rule**: how cautious the gear shifter is about using parts of the passband where your receiver has recently heard interference. At 1.00, the default, a mode whose band has been noisy is treated as if the signal were weaker there. Slide it to 0 to turn the rule off. Most stations should leave it alone.
 - **Nods**: on the slowest modes, lets a station answer with a nod, a very short reply, in place of a full acknowledgment burst (section 6). Leave it on. Turn it off if the log shows nods repeatedly going unheard, which unsteady audio timing at either station can cause. Turning it off at either station stops nods in both directions. A change takes effect at the next session.
-- **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send its OFDM bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi 3B, or if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
+- **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send most of its bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi 3B, or if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
+- **Single-carrier modes** (`--single-carrier`): lets the gear shifter use the `sc24` modes (section 6) in sessions of 2300 Hz or wider. They carry more than the other modes on most paths, and take more work to receive. Both stations must have the setting on. Off by default. HF only. A change takes effect at the next session.
 - **Constant-envelope TX only (QDX / QMX DIGI)** (`--tx-const-env`): restricts your station's transmissions to constant-envelope FSK/CPM modes, for Class-E or direct-synthesis transceivers such as the QDX or a QMX in DIGI mode. Your station still receives OFDM from linear-rig peers, and tells the other station at connect time to recommend only FSK/CPM modes to you. HF only. A change takes effect at the next session.
 
 ### Decoding

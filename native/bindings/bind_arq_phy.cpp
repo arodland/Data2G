@@ -59,6 +59,14 @@ Heard heard_of(const py::dict& r) {
         return h;
     }
     if (r.contains("lmmse")) h.lmmse = heard_of(r["lmmse"].cast<py::dict>()).ofdm;  // neural.refine's
+    if (r.contains("family") && r["family"].cast<std::string>() == "single") {  // "turbo": a singlecarrier.Turbo's
+        const auto t = r["turbo"].cast<singlecarrier::Turbo>();
+        const auto audio = r["audio"].cast<In<double>>();
+        h.single = std::make_shared<const singlecarrier::Received>(singlecarrier::Received{
+            &t.mode(), t.n_cw(), r["cfo"].cast<double>(), r["score"].cast<double>(), r["preamble_start"].cast<std::int64_t>(),
+            r["at"].cast<std::int64_t>(), vec(audio), t});
+        return h;
+    }
     auto o = std::make_shared<modem::Received>();
     o->spec = &spec(name_of(r["spec"]));
     o->n_cw = r["n_cw"].cast<int>();
@@ -244,6 +252,7 @@ public:
         return out ? py::object(pyb(*out)) : py::none();
     }
     int n_ctl_slots() const { return rx_->n_ctl_slots(); }
+    int dd_refines() const { return rx_->dd_refines(); }
     void forget(const py::object& key) { store_.attr("pop")(key, py::none()); }
     const std::string& submode() const { return rx_->submode(); }
     int n_cw() const { return rx_->n_cw(); }
@@ -416,6 +425,7 @@ void bind_arq_phy(py::module_& m) {
              py::arg("tmask"), py::arg("pair") = false)
         .def("measure_data", &PyModemRx::measure_data)
         .def_property_readonly("n_ctl_slots", &PyModemRx::n_ctl_slots)
+        .def_property_readonly("dd_refines", &PyModemRx::dd_refines)
         .def("forget", &PyModemRx::forget)
         .def_property_readonly("submode", &PyModemRx::submode)
         .def_property_readonly("n_cw", &PyModemRx::n_cw);

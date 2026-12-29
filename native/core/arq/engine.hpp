@@ -381,6 +381,10 @@ public:
     // CAP_NOFRONT (Session::nofront, docs/universal-front.md) from the next session, as set_nods.
     void set_nofront(bool on);
     bool nofront() const { return nofront_; }
+    // The single-carrier modes (Session::single: CAP_SINGLE, docs/arq.md §8) from the next session, as set_nods; heard
+    // from now on. Off by default. No effect on FM.
+    void set_single(bool on);
+    bool single() const { return single_; }
     // REQ_TX_CONST_ENV (Session::tx_const_env, issue #211) from the next session, as set_nods.
     void set_tx_const_env(bool on);
     bool tx_const_env() const { return tx_const_env_; }
@@ -492,6 +496,7 @@ private:
     bool idle() const;
     Done process(Block& b);  // the session stage
     Done process_safe(Block& b);  // process(); a throw drops the session and plays silence
+    void store_searches();
     void hear(std::vector<receiver::Receiver::Item>& items, double t);
     std::vector<TxBurstPtr> kiss_burst(std::int64_t k, bool busy, bool stated);
     bool clear(std::int64_t k, bool busy, bool stated);
@@ -593,6 +598,7 @@ private:
     void hear_partial(const receiver::PartialRequest& q);
     std::optional<Span> heard_span_;  // ... being decoded: its energy once measured (hear_burst)
     std::optional<double> session_snr_;
+    std::optional<double> peer_cfo_;  // ... its CFO, Hz (Receiver::words_cfo)
     std::optional<double> tx_end_;  // when my last burst ended
     // the receiver's expected slot (engine.py's slot, _expect_reply; docs/arq.md §3a): the session stage
     // learns it, and leaves the window for the receiver stage to set with the reset it asks for
@@ -627,6 +633,7 @@ private:
     // the session's band_search() (CAP_NOFRONT, front::enabled()), from the worker for the receiver's thread; a
     // block late, as the session's state is
     std::atomic<bool> band_search_{false};
+    std::atomic<double> words_cfo_{std::numeric_limits<double>::quiet_NaN()};  // NaN: none (Receiver::words_cfo)
     // the receiving thread's: the burst being previewed, keyed by its lock's start
     struct Preview {
         std::int64_t start = -1;
@@ -698,6 +705,7 @@ private:
     std::optional<NodWatch> nod_watch_;
     bool nods_ = true;
     bool nofront_ = true;
+    bool single_ = singlecarrier::default_on();
     bool tx_const_env_ = false;
     void watch_nods(std::int64_t end);
     void nod_collect(std::span<const double> x, double t);

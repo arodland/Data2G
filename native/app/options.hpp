@@ -67,6 +67,7 @@ struct Args {
     std::string pending = "all";  // arq::Engine::pending: off, fsk, ofdm, all
     bool nods = true;             // arq::Engine::set_nods: short keyed CPM replies (docs/arq.md §3b)
     bool drop_fronts = true;      // arq::Engine::set_nofront: CAP_NOFRONT, the peer's OFDM bursts without the front
+    bool single_carrier = false;  // arq::Engine::set_single: CAP_SINGLE, the 2400 Hz single-carrier modes
     bool tx_const_env = false;    // arq::Engine::set_tx_const_env: REQ_TX_CONST_ENV, constant-envelope TX only (#211)
     // additions
     bool decode_worker = true;

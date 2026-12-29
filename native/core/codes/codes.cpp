@@ -119,6 +119,8 @@ std::vector<Spec> build_specs() {
                          polar ? polar::ga_info_pos(s.k, s.coded_bits) : std::span<const std::uint16_t>{},
                          s.code == "gf" ? &s.gf : nullptr});
         }
+    for (const auto& s : tables::SC_MODES)
+        v.push_back({s.name, false, s.k, s.coded_bits, s.bits_per_cu, crc_bits(s), payload_bytes(s), s.perm, {}});
     return v;
 }
 
@@ -292,6 +294,10 @@ const Spec& spec(const tables::CpmSpec& s) {
         at += table.size();
     }
     throw std::invalid_argument(std::string(s.name) + ": not a tables::CPM_* spec row");
+}
+
+const Spec& spec(const tables::ScMode& s) {  // specs() ends with SC_MODES
+    return specs().at(specs().size() - tables::SC_MODES.size() + static_cast<std::size_t>(&s - tables::SC_MODES.data()));
 }
 
 const gfldpc::Code& gf_code(const Spec& s) {

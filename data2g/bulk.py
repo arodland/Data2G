@@ -42,8 +42,8 @@ from . import audio, codes, cpm, modem  # noqa: E402
 from .arq import frames as F  # noqa: E402
 from .arq import phy as PHY  # noqa: E402
 from .arq.burst import Slot, TxBurst  # noqa: E402
-from .arq.modes import MODES, ctl_payload_bytes, ctl_spec, is_cpm  # noqa: E402
-from .config import FS, MAX_CODEWORDS, PROFILE, max_codewords  # noqa: E402
+from .arq.modes import MODES, ctl_payload_bytes, ctl_spec, is_cpm, max_slots  # noqa: E402
+from .config import FS, MAX_CODEWORDS, PROFILE  # noqa: E402
 from .receiver import Receiver  # noqa: E402
 from .waveform import dsp  # noqa: E402
 
@@ -80,7 +80,7 @@ def n_ctl(spec) -> int:
 
 def max_h(spec) -> int:
     """New blocks per burst at most: each goes twice, beside the control (n10: 32 codewords a burst)."""
-    return CPM_MAX_H if is_cpm(spec) else (max_codewords(spec.sync_band) - CTL_SLOTS) // 2
+    return CPM_MAX_H if is_cpm(spec) else (max_slots(spec) - CTL_SLOTS) // 2
 
 
 def airtime(spec, n_cw: int) -> int:

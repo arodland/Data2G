@@ -25,9 +25,9 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .. import codes, modem
+from .. import codes, config, modem
 from .. import cpm
-from ..config import DEFAULT_SPREAD_HZ, PROFILE, data_path, max_codewords
+from ..config import DEFAULT_SPREAD_HZ, PROFILE, data_path
 # the bandwidth and recommendation-code helpers are modes'; named here too,
 # where the shifter and its callers (and tests/native_subs/gear.py) find them
 from .modes import (CAP_HZ, MODES, burst_seconds, ctl_payload_bytes, decode, encode, is_cpm, max_ctl, min_cw,  # noqa: F401 (CAP_HZ, width_hz: re-exported as policy.CAP_HZ / policy.width_hz)
@@ -184,6 +184,10 @@ ROBUST_MODES = tuple(dict.fromkeys((ROBUST_CONNECT, ROBUST_FAST, ROBUST_WIDE))) 
 # outcome-model evaluations inside turnaround on a full 63-codeword window.
 HARQ_BOOST_STEP_DB = 0.25
 
+# A single-carrier burst's readings are kept as this mode's, sent at the same peak, would be: one scale for the shifter's
+# rules. The outcome model is told the band they came from (measured_band)
+SINGLE_AS = "w48-16qam-r1/2"
+
 # --- study toggles (Python only; native has the defaults) --------------------
 # Set any and tests/native_subs/gear.py's GEAR_STUDY_ENV keeps the shifter in Python.
 
@@ -257,6 +261,18 @@ def allowed(cap: int) -> list:
     return [s for s in MD.allowed(cap) if s.name not in DROP]
 
 
+def pep_db(submode: str, cap: int = 0) -> float:
+    """A burst's SNR at its peak over what measure() reads as its snr_est (dB). OFDM's reads from the pilots, which the
+    clipper takes nothing from: over the unclipped power, so the peak is the clipper's (1.9 dB nearer than phy.peak_db
+    has it on w48-qpsk-r1/2, 0.2 on w48-64l-r3/4). The others' is over the average power."""
+    from .phy import peak_db
+
+    s = MODES[submode]
+    if is_cpm(s) or MD.is_single(s):
+        return peak_db(submode, cap)
+    return s.headroom + (config.tx_regrowth_db(submode, cap) or 0.0)
+
+
 CTL_BYTES = 12  # a data burst's typical control: core 4, new 3, rv 3, a flag or two
 
 
@@ -274,7 +290,7 @@ def slots_for(spec, seconds: float, data: bool = True, dup: bool = False, front:
     longer (a CPM data codeword is 3-10 s). `front`: as burst_seconds'."""
     if is_cpm(spec):
         seconds = min(seconds * CPM_SIZE_SCALE, CPM_MAX_S)
-    n, lim = 1, 64 if is_cpm(spec) else max_codewords(spec.sync_band)
+    n, lim = 1, MD.max_slots(spec)
     while n < lim and burst_seconds(spec, n + 1, front=front) <= seconds:
         n += 1
     n = max(n, min_cw(spec, data), ctl_slots(spec) + data)
@@ -394,6 +410,7 @@ class GearShifter(L.Policy):
     # the session started at the robust floor and no data burst of the peer's has
     # been usable yet: ROBUST_START_DATA_MARGIN_DB bounds what I ask for (robust_started)
     start_bound: bool = False
+    single: bool = False  # the peer and I both have the single-carrier modes (frames.CAP_SINGLE; the session sets it)
     log: list = field(default_factory=list)
 
     # -- link.Policy plumbing (native: GearPolicy): forwards to modes and codes -------
@@ -553,6 +570,9 @@ class GearShifter(L.Policy):
 
     def observe(self, measured: dict, submode: str, now: float):
         """The receiver's measurements of a peer burst (predictor inputs)."""
+        if MD.is_single(MODES[submode]):
+            down = pep_db(SINGLE_AS) - pep_db(submode)  # what SINGLE_AS, as strong at its peak, would read less
+            measured = dict(P.shifted(measured, down), headroom=MODES[SINGLE_AS].headroom)
         s = measured.get("spread_est")
         self.heard_spread = float(s) if s is not None and s != UNMEASURED_SPREAD_HZ else None
         if s is not None and s != UNMEASURED_SPREAD_HZ:
@@ -733,7 +753,7 @@ class GearShifter(L.Policy):
             return encode(fb), 1, encode(fb)
         # only modes the outcome model has learned (a mode added since is
         # left out until a model trained with it ships)
-        cands = [s for s in allowed(st.cap) if P.outcome_knows(s.name)
+        cands = [s for s in allowed(st.cap) if P.outcome_knows(s.name) and (self.single or not MD.is_single(s))
                  and (is_cpm(s) if pce else (not is_cpm(s) or self.use_cpm))]
         m = dict(self.measured, link=self.link_now, energy=self.energy_features(), hist=self.hist_features())
         prev = None

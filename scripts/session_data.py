@@ -213,7 +213,8 @@ def session(seed):
     cell_intf = ""
     if CELLS:
         kind, snr, cell_intf = CELLS[int(rng.integers(len(CELLS)))]
-        doppler, delay = PS.PRESETS[kind]
+        # f<Hz>: a path of that Doppler spread and any delay (between MPD's 2 Hz and the 10 Hz ITU presets)
+        doppler, delay = PS.PRESETS[kind] if kind in PS.PRESETS else (float(kind[1:]), float(rng.uniform(0.5, 5)))
         snr0, drift = float(snr + rng.uniform(-CELL_DB, CELL_DB)), 0.0
     elif FLOOR:
         kinds = [k for k, _ in O.KINDS]
@@ -307,7 +308,7 @@ def main():
     ap.add_argument("--wander", type=float, default=0.0, help="each station's floor wanders by this (dB)")
     ap.add_argument("--agc", action="store_true", help="each station's receiver AGC drawn from data2g.agc.draw()")
     ap.add_argument("--estimators", action="store_true", help="each station's channel estimator drawn: off, lite, full (ESTIMATORS)")
-    ap.add_argument("--cells", default="", help="channel:snr[:interference],... sessions held at these loss-study cells (CELLS)")
+    ap.add_argument("--cells", default="", help="channel:snr[:interference],... sessions held at these loss-study cells (CELLS), or f<Hz>:snr")
     ap.add_argument("--out", required=True)
     ap.add_argument("--average-snr", action="store_true",
                     help="allow SNR against each burst's average power (without DATA2G_PEP_REF_DB)")

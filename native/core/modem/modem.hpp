@@ -52,6 +52,7 @@ double pilot_pattern(std::string_view band);     // PILOT_PATTERN[band]
 struct Accept {
     std::vector<std::pair<const Spec*, int>> max_cw;  // (submode, most codewords per burst)
     double min_score = 0.0;
+    double single_s = 0.0;  // the longest single-carrier burst taken, seconds (singlecarrier::; 0: none)
 
     // names empty: every submode. A submode that can't fit one codeword in max_secs is left out.
     static Accept of(std::span<const std::string_view> names = {}, std::optional<double> max_secs = {},

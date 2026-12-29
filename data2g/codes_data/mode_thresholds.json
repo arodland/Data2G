@@ -1,5 +1,5 @@
 {
- "_source": "runs/ladder_dd_10pct.csv: every mode rerun 2026-12-23 on master d1f9ff8 plus 49d537d (starts searched past the end of the lead), scripts/ladder_study.py --fail 0.1 --seed 0, native, DD unbudgeted. SNR against the payload: an OFDM burst is sent with its universal front and the receiver must find it, but the front's power is not counted, as snr_est leaves it out. Each trial's fade drawn over 32 s (paired across burst-length changes), 800 trials a point on fading channels, 200 on AWGN. 10% codeword failure SNR (dB) per channel; 99: never reached in the study. The eight w48 16-QAM and 64-point modes with ACE (16qam-r1/2 to r5/6, 64l-r1/2 to r3/4): rerun 2026-12-25 on baseband ACE (#565, 280cddc), same script, seed and settings.",
+ "_source": "runs/ladder_dd_10pct.csv: every mode rerun 2026-12-23 on master d1f9ff8 plus 49d537d (starts searched past the end of the lead), scripts/ladder_study.py --fail 0.1 --seed 0, native, DD unbudgeted. SNR against the payload: an OFDM burst is sent with its universal front and the receiver must find it, but the front's power is not counted, as snr_est leaves it out. Each trial's fade drawn over 32 s (paired across burst-length changes), 800 trials a point on fading channels, 200 on AWGN. 10% codeword failure SNR (dB) per channel; 99: never reached in the study. The eight w48 16-QAM and 64-point modes with ACE (16qam-r1/2 to r5/6, 64l-r1/2 to r3/4): rerun 2026-12-25 on baseband ACE (#565, 280cddc), same script, seed and settings. The sc24-* rows (single carrier, #609): runs/sc24_awgn.csv and sc24_fading.csv, the same command and seed 2026-12-28 on branch sc-arq (f875b33), their front's power not counted either.",
  "channels": [
   "awgn",
   "mpg",
@@ -324,6 +324,78 @@
    -0.875,
    -2.25,
    -1.9375
+  ],
+  "sc24-4-r1/12": [
+   -7.0625,
+   -1.0625,
+   -3.875,
+   -3.875
+  ],
+  "sc24-4-r1/6": [
+   -4.25,
+   1.5625,
+   -1.0625,
+   -1.4375
+  ],
+  "sc24-4-r1/4": [
+   -2.5625,
+   3.25,
+   0.625,
+   0.25
+  ],
+  "sc24-4-r1/3": [
+   -1.25,
+   4.75,
+   2.3125,
+   1.9375
+  ],
+  "sc24-4-r1/2": [
+   1.1875,
+   7.75,
+   5.3125,
+   5.125
+  ],
+  "sc24-8-r1/2": [
+   4.1875,
+   10.5625,
+   8.875,
+   8.6875
+  ],
+  "sc24-8-r2/3": [
+   6.625,
+   13.5625,
+   11.6875,
+   11.5
+  ],
+  "sc24-16-r2/3": [
+   9.25,
+   17.3125,
+   15.4375,
+   15.0625
+  ],
+  "sc24-16-r3/4": [
+   10.5625,
+   18.625,
+   16.9375,
+   16.5625
+  ],
+  "sc24-32-r3/4": [
+   13.0,
+   22.0,
+   20.3125,
+   20.5
+  ],
+  "sc24-64-r3/4": [
+   15.625,
+   25.0,
+   23.5,
+   24.4375
+  ],
+  "sc24-64-r5/6": [
+   17.875,
+   27.25,
+   26.3125,
+   29.6875
   ]
  }
 }

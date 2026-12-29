@@ -30,6 +30,7 @@ std::optional<modem::Accept> accept_of(const py::object& a) {
         out.max_cw.emplace_back(&spec(t[0].cast<std::string>()), t[1].cast<int>());
     }
     out.min_score = a.attr("min_score").cast<double>();
+    out.single_s = a.attr("single_s").cast<double>();
     return out;
 }
 

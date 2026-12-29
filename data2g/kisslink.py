@@ -75,12 +75,11 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import codes, cpm
-from .config import max_codewords
 from .arq import frames as F
 from .arq import phy as PHY
 from .arq import policy as G
 from .arq.burst import Slot, TxBurst, ctl_mask, data_mask
-from .arq.modes import MODES, ctl_payload_bytes, is_cpm, max_ctl
+from .arq.modes import MODES, ctl_payload_bytes, is_cpm, max_ctl, max_slots
 
 log = logging.getLogger("data2g.kiss")
 VERSION = 3
@@ -677,7 +676,7 @@ class KissLink:
         # the size class is a preference: a burst grows to carry its first frame
         # (a 256-byte PACLEN I frame outgrew a 12 s qpsk-r1/5 burst), up to what
         # its header can say
-        limit = start + cpm.MAX_DATA if is_cpm(spec) else max_codewords(spec.sync_band)
+        limit = start + cpm.MAX_DATA if is_cpm(spec) else max_slots(spec)
         need = start + -(-len(_framed(first, 0, pb, first_cmd)) // pb)
         n_max = min(limit, max(G.slots_for(spec, seconds), need))
         room = (n_max - start) * pb

@@ -16,13 +16,13 @@ from functools import lru_cache
 
 import numpy as np
 
-from .. import codes, config, constellation, cpm, equalizer, modem
+from .. import codes, config, constellation, cpm, equalizer, modem, singlecarrier
 from ..config import FM_FLAT_NOCLIP_BITS, FM_TX_PEAK, PROFILE, RS, SNR_REF_BW_HZ
 from ..waveform import dsp, ofdm
 from . import predictor as P
 from .burst import COMPACT_CONNECT
 from .frames import MAX_CTL, SEQ_MOD
-from .modes import MODES, ctl_spec, is_cpm
+from .modes import MODES, ctl_spec, is_cpm, is_single, keeps_front
 
 log = logging.getLogger(__name__)
 
@@ -119,11 +119,16 @@ def _peak_db(submode: str, cap: int) -> float:
     rand = lambda sp: bytes(rng.integers(0, 256, codes.payload_bytes(sp), dtype=np.uint8))  # noqa: E731
     # an OFDM burst without the universal front (data2g.front): the burst's own peak over average, which the
     # energy reading over it (engine: the span from the burst, not its front) and its PEP SNR mean as today
+    # (a single-carrier one with it, as the installed outcome model's rows were measured: up to 0.3 dB less)
     burst = TxBurst(submode, [Slot(ctl_mask(0, 0, 5), 0, rand(ctl_spec(spec))), Slot(data_mask(0, 1, 5), 0, rand(spec))], 0, cap,
-                    front=False)
+                    front=is_single(spec))
     x = tx_audio(burst)
     if PROFILE == "hf":  # as sent: full_scale's limiter trims the peaks past the mode's level
         x = full_scale(x, burst)
+    if is_single(spec):  # (its front is part of tx_audio, whatever burst.front says)
+        from .. import front
+
+        x = x[front.ofdm_samples():]
     return round(float(10 * np.log10(np.max(dsp.envelope(x) ** 2) / 2 / dsp.active_power(x))), 3)
 
 
@@ -151,14 +156,17 @@ def full_scale(x: np.ndarray, burst=None) -> np.ndarray:
 
 
 def has_front(burst) -> bool:
-    """HF: whether tx_audio(burst) carries the universal front (data2g.front): an OFDM burst unless
-    burst.front is off (a CAP_NOFRONT peer in session), a CPM burst on a LIGHT_GRIDS grid."""
+    """HF: whether tx_audio(burst) carries the universal front (data2g.front): an OFDM or
+    single-carrier burst unless burst.front is off (a CAP_NOFRONT peer in session) and its mode allows it
+    (modes.keeps_front), a CPM burst on a LIGHT_GRIDS grid."""
     from .. import front
 
     spec = MODES[burst.submode]
     if not front.ENABLED:
         return False
-    return spec.grid in front.LIGHT_GRIDS if is_cpm(spec) else getattr(burst, "front", True)
+    if is_cpm(spec):
+        return spec.grid in front.LIGHT_GRIDS
+    return keeps_front(spec) or getattr(burst, "front", True)
 
 
 def full_level(burst) -> float:
@@ -166,6 +174,8 @@ def full_level(burst) -> float:
     cpm.full_level: its clip threshold plus the mode's TX regrowth). With a front (has_front), at least
     the front's peak over the limiter's target, so the limiter never trims the front."""
     spec = MODES[burst.submode]
+    if is_single(spec):
+        return singlecarrier.full_level(spec)  # its front is built at that level
     level = cpm.full_level(spec, burst.cap) if is_cpm(spec) else modem.full_level(spec)
     if has_front(burst):
         fl = cpm.front_level(spec, burst.cap) if is_cpm(spec) else modem.front_level(spec)
@@ -207,6 +217,8 @@ def tx_audio(burst, tx_path: str | None = None, level: float | None = None) -> n
                 ch = config.connect_hash(burst.connect_callee, info[2])
         return cpm.modulate(spec, coded, dup=n_ctl == 2, cap=burst.cap, connect_hash=ch)
     bits = np.stack([codes.encode(spec, s.payload, s.rv, mask_value(s.mask_id), i) for i, s in enumerate(burst.slots)])
+    if is_single(spec):
+        return singlecarrier.modulate_coded(bits, spec, has_front(burst))
     ch = None
     if getattr(burst, "connect_callee", "") and len(burst.slots) == 1:
         info = modem.connect_header_for(spec.name)
@@ -234,7 +246,21 @@ def measure(r: dict) -> dict:
         for c in P.CONSTS:
             out[f"mi_{c}"] = P.effective_mi(np.sqrt(snr), np.ones_like(snr), c)
         return out
+    if r.get("family") == "single":
+        return _measure_single(r)
     return _measure_ofdm(r)
+
+
+def _measure_single(r: dict) -> dict:
+    """The same from a single-carrier burst's first look (singlecarrier.Turbo): its SNR and effective MI as an OFDM burst
+    in its band would read them."""
+    m = singlecarrier.measure(r)
+    snr = m.pop("snr")
+    out = dict(m, headroom=r["spec"].headroom, n0_spread_db=0.0,
+               frames=singlecarrier.burst_seconds(r["spec"], r["n_cw"]) * modem.FS / config.FRAME_SAMPLES)
+    for c in P.CONSTS:
+        out[f"mi_{c}"] = P.effective_mi(np.sqrt(snr), np.ones_like(snr), c)
+    return out
 
 
 def _measure_ofdm(r: modem.Received) -> dict:
@@ -377,6 +403,8 @@ def soft_bits(r: dict):
     list, control and data lengths differing, for CPM)."""
     if r.get("family") == "cpm":
         return r["soft"]
+    if r.get("family") == "single":
+        return singlecarrier.turbo(r).soft()
     return modem.burst_soft(r)
 
 
@@ -497,6 +525,9 @@ class ModemRx:
         # made from it, per slot as asked: remaking the whole burst's on each
         # refine cost 0.53 s of a 12 s 256l burst's 0.73 s
         self._est, self._soft_dd = None, {}
+        # a single-carrier burst (data2g.singlecarrier): its passes past the first, what the latest took, and the slots
+        # asked for with a key: slot -> (RV, the buffer kept before, highest RV)
+        self._passes, self._pass_s, self._asked = 0, 0.0, {}
         self.dd_total = dd_budget  # advance(): the whole burst's DD budget, shared out per window
         self._dd_spent = 0.0
         self._early = set()  # slots advance() decoded: a keyed read at RV 0 checks that decode first
@@ -589,6 +620,7 @@ class ModemRx:
                         self.submode, slot, rv)
             buf0, top = None, 0
         top = max(top, rv)
+        self._asked[slot] = rv, buf0, top
         soft0 = (self._est, self._soft_dd)
         # the buffer holds unscrambled soft bits: each slot's flipped by its
         # own scrambling, so a resend in any slot combines
@@ -843,15 +875,58 @@ class ModemRx:
                     self._post.setdefault(s, p)
 
     def _dd(self, spec) -> bool:
+        if self._single:
+            return DD
         if self.n_ctl_slots:  # CPM: data slots (GF(M)), on the burst's complex bins
             return DD and CPM_DD and "Z" in self.r and spec.code == "gf"
         return DD and "hp" in self.r and spec.code == "ldpc"
 
     def _iters(self) -> int:
-        return CPM_DD_ITERS if self.n_ctl_slots else DD_ITERS
+        return singlecarrier.TURBO if self._single else CPM_DD_ITERS if self.n_ctl_slots else DD_ITERS
 
     def _late(self) -> bool:
-        return self.dd_until is not None and time.monotonic() >= self.dd_until
+        """No more refines: out of time, or (single carrier) out of passes, or one as long as the last would be."""
+        return (self._passes >= singlecarrier.TURBO - 1
+                or self.dd_until is not None and time.monotonic() + self._pass_s >= self.dd_until)
+
+    @property
+    def _single(self) -> bool:
+        return self.r.get("family") == "single"
+
+    def _pass(self, slot: int, post: np.ndarray) -> None:
+        """A single-carrier burst's _refine: another pass over all of it (singlecarrier.Turbo.again), from what every slot
+        decodes to now: with what was kept of it, if it was asked for so; else as sent at RV 0, which parity checks bear
+        out or not. What a pass got wrong the next one weighs (singlecarrier.trust), so nothing is undone."""
+        t0, spec = time.monotonic(), self.spec
+        P, ok = np.zeros((self.n_cw, spec.coded_bits)), np.zeros(self.n_cw, bool)
+        for s in range(self.n_cw):
+            if s == slot:
+                P[s] = post
+                continue
+            if s not in self._post:
+                rv, buf, top = self._asked.get(s, (0, None, 0))
+                if rv == 0 and buf is None:
+                    bits, conv, P[s] = codes.decode_posterior(spec, self.soft[s])
+                    if conv:
+                        self._raw[s] = codes.descramble(spec, bits, s)[None], np.array([True])
+                        self._early.add(s)
+                else:
+                    buf = codes.combine(spec, None if buf is None else buf.copy(), codes.plain(spec, self.soft[s], s, rv), rv)
+                    _, conv, p = codes.decode_posterior(spec, buf=buf, max_rv=top, rv=rv)
+                    P[s] = codes.plain(spec, p, s, rv)
+                if conv:
+                    self._post[s] = _sure(spec, P[s] < 0)
+            if s in self._post:
+                P[s], ok[s] = self._post[s], True
+        turbo = singlecarrier.turbo(self.r)
+        turbo.again(self.r["audio"], self.r["at"], P, ok)
+        self.soft = turbo.soft()
+        # what failed on the soft bits before may be asked again
+        self._raw = {s: v for s, v in self._raw.items() if v[1].any()}
+        self._memo = {k: v for k, v in self._memo.items() if v is not None}
+        self._pin, self._pairs = {}, {}
+        self._passes += 1
+        self._pass_s = time.monotonic() - t0
 
     def _learn(self, slot: int, spec, payload: bytes, rv: int, m: int) -> None:
         is_ofdm = not self.n_ctl_slots and self.r.get("family") != "cpm"
@@ -865,7 +940,7 @@ class ModemRx:
     def measure_data(self, measured: dict) -> dict | None:
         """Refine `measured` with post-decode data-cell MER (data_mer).
         Returns None for CPM bursts or when DATA2G_DATA_MER=0."""
-        if not P.DATA_MER or self.n_ctl_slots or self.r.get("family") == "cpm":
+        if not P.DATA_MER or self.n_ctl_slots or self.r.get("family") in ("cpm", "single"):
             return None
         key = (len(self._coded), measured.get("snr_est"))
         if self._mer_cache is not None and self._mer_cache[0] == key:
@@ -878,6 +953,8 @@ class ModemRx:
         """DD after a failed decode of `slot`: its decoder's a-posteriori
         LLRs `post` join the other slots' as soft pilots, the channel is
         re-estimated and the soft bits remade."""
+        if self._single:
+            return self._pass(slot, post)
         self._post[slot] = post
         if not self._blind:
             # RV 0 slots the link has not asked about yet: parity checks
