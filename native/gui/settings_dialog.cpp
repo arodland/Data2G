@@ -168,18 +168,20 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     auto* outer = new QVBoxLayout(this);
     auto* tabs = new QTabWidget;
     outer->addWidget(tabs);
-    // Three tabs, from the air inward: Station (what goes on the air and how
-    // the station behaves there), Radio (the hardware), Computer (this
-    // computer and its programs: decoding, the main window, ports, recording).
-    // Station and Computer were one tab, which with its help text grew past
-    // every screen; now the Radio tab is the tallest.
+    // Four tabs, from the air inward (docs/ui-guidelines.md section 5): Station
+    // (who is on the air), Radio (the hardware), Modem (what trades speed, reach
+    // and CPU: the session's modes and decoding), Computer (this computer and its
+    // programs: the main window, ports, recording). The Radio tab is the tallest.
     auto* general = new QWidget;
     auto* top = new QVBoxLayout(general);
+    auto* modem = new QWidget;
+    auto* modem_top = new QVBoxLayout(modem);
     auto* machine = new QWidget;
     auto* machine_top = new QVBoxLayout(machine);
     tabs->addTab(new Scroll(general), tr("&Station"));
     tabs->addTab(new Scroll(rig_tab(a, inputs, outputs)), tr("&Radio"));
-    tabs->addTab(new Scroll(machine), tr("Co&mputer"));
+    tabs->addTab(new Scroll(modem), tr("&Modem"));
+    tabs->addTab(new Scroll(machine), tr("Comp&uter"));
     const auto group = [](QVBoxLayout* page, const QString& title) {
         auto* g = new QGroupBox(title);
         auto* f = new QFormLayout(g);
@@ -188,7 +190,8 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     };
 
     auto* station = group(top, tr("Station"));
-    auto* decoding = group(machine_top, tr("Decoding"));
+    auto* link = group(modem_top, tr("Session"));
+    auto* decoding = group(modem_top, tr("Decoding"));
     auto* main_window = group(machine_top, tr("Main window"));
     mycall_ = new QLineEdit(qs(a.mycall));
     mycall_->setPlaceholderText(QStringLiteral("NOCALL"));
@@ -202,7 +205,6 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     live_->setChecked(a.live_constellation);
     live_->setToolTip(tr("Fills the constellation plot in as a burst arrives, not only once it is decoded. "
                          "Costs a little CPU on the receive thread"));
-    main_window->addRow(live_);
     busy_sense_ = new QCheckBox(tr("Mid-burst &BUSY"));
     busy_sense_->setObjectName(QStringLiteral("busy_sense"));
     busy_sense_->setChecked(a.busy_sense);
@@ -244,6 +246,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
                               " HF only."));
     decoding->addRow(tr("Channel estimator"), estimator_);
     decoding->addRow(QString(), hint("channel_estimator_hint", tr("Helps when HF signals fade fast.")));
+    decoding->addRow(live_);
     cw_id_ = new QComboBox;
     cw_id_->setObjectName(QStringLiteral("cw_id"));
     cw_id_->addItem(tr("Off (ID frames only)"), QStringLiteral("off"));
@@ -277,7 +280,6 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
 
     // The noise rule's weight, 0.00-1.50 in 0.01 steps: a detent at the
     // default (1.00) while dragging; 0 is off.
-    auto* link = group(top, tr("Session"));
     noise_rule_ = new QSlider(Qt::Horizontal);
     noise_rule_->setObjectName(QStringLiteral("noise_rule"));
     noise_rule_->setRange(0, NOISE_RULE_MAX);
@@ -346,13 +348,10 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     auto* port_row = new QHBoxLayout;
     port_row->addWidget(cmd_port_);
     port_row->addWidget(data_port);
+    net->addRow(tr("VARA command port"), port_row);
     kiss_port_ = spin(1, 65535, a.kiss_port);
     kiss_port_->setObjectName(QStringLiteral("kiss_port"));
-    kiss_port_->setAccessibleName(tr("KISS port"));
-    port_row->addStretch();  // one row, as the log's: this tab may not outgrow the Radio tab
-    port_row->addWidget(new QLabel(tr("KISS port")));
-    port_row->addWidget(kiss_port_);
-    net->addRow(tr("VARA command port"), port_row);
+    net->addRow(tr("KISS port"), kiss_port_);
 
     auto* rec = group(machine_top, tr("Recording"));
     record_ = new QCheckBox(tr("Re&cord every burst heard and sent"));
@@ -433,6 +432,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     web_row->addWidget(web_pw2_, 1);
     web->addRow(tr("New password"), web_row);
     top->addStretch();
+    modem_top->addStretch();
     machine_top->addStretch();
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);

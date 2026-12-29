@@ -550,13 +550,13 @@ The bottom line of the GUI window (the top bar in the web UI) shows your callsig
 
 ## 8. Settings reference
 
-The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio** and **Computer**) and the web UI's **Settings** tab. Each has a matching command-line flag, listed by `data2g-host --help`. In the GUI, Station and Session below are on the **Station** tab; Decoding, Main window, Ports, Recording and Web UI password are on the **Computer** tab. Radio settings are covered in section 4.
+The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio**, **Modem** and **Computer**) and the web UI's **Settings** tab. Each has a matching command-line flag, listed by `data2g-host --help`. In the GUI, Station below is on the **Station** tab; Session and Decoding are on the **Modem** tab; Main window, Ports, Recording, Log and Web UI password are on the **Computer** tab. Radio settings are covered in section 4.
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
 Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, channel estimator, noise rule, nods, dropping fronts, single-carrier modes, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
 
-The web UI's Settings tab has the same fields on one page, under the same three headings: Station, Radio and Computer.
+The web UI's Settings tab has the same fields on one page, under the same four headings: Station, Radio, Modem and Computer.
 
 ![The web UI's Settings tab](user-guide-img/web-settings.png)
 
@@ -583,10 +583,10 @@ The web UI's Settings tab has the same fields on one page, under the same three 
   - **Off**: Data2G's ordinary estimate.
   - **Lite**, the default: the small network. It suits a Raspberry Pi 4 or better, where it adds about 0.25 s to the decode of a long burst.
   - **Full**: a larger network that does a little more. It needs a desktop computer. On a Raspberry Pi 4 it takes seconds per burst, too long to reply in time, and the link will stall.
+- **Live constellation**: fills in the constellation plot while a burst is still arriving, at a small cost in CPU. Turn it off on a slow machine.
 
 ### Main window
 
-- **Live constellation**: fills in the constellation plot while a burst is still arriving, at a small cost in CPU. Turn it off on a slow machine.
 - **Screen reader announcements**: what a screen reader is told as it happens. The web UI keeps this choice in each browser, and uses it at once. **Session and errors**, the default, announces changes of the Link state and the modem stopping. **Session, errors, BUSY and TX** adds the BUSY and TX lamps going on and off, which happens every turn. **Off** announces nothing. Whatever you choose, the BUSY and TX lamps report their state ("TX: on") when your screen reader reads them.
 
 ### Ports
@@ -784,7 +784,7 @@ To let applications on other computers use the Pi's modem, also set the listen a
 
 Start with the first three changes. If the audio counters still climb or fast links stall, go on to the others. A Pi 4 or 5 shouldn't need any of them.
 
-1. **Turn off Drop fronts in sessions** (Settings, Station), or start Data2G with `--no-drop-fronts`. With it on, the Pi searches every band for the whole of a session, which costs far more CPU than listening does otherwise. With it off, the other station's bursts are 0.32 s longer.
+1. **Turn off Drop fronts in sessions** (Settings, Modem), or start Data2G with `--no-drop-fronts`. With it on, the Pi searches every band for the whole of a session, which costs far more CPU than listening does otherwise. With it off, the other station's bursts are 0.32 s longer.
 2. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades. Set **Channel estimator** to **Off**.
 3. **Lower the DD budget.** Start Data2G with `--dd-budget 0.5`, then `--dd-budget 0` if that isn't enough. This limits an extra decoding pass that helps in fast fading. In a session the pass already stops when your reply is due, so a lower budget helps most with broadcast (KISS) traffic. At 0 you give up a decibel or two of sensitivity on fading signals.
 4. **Run headless.** Use `web` or `host` instead of the GUI. If you do run the GUI, right-click the waterfall and choose 1 or 2 fps, and turn off **Live constellation**.

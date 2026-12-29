@@ -319,11 +319,11 @@ platform doesn't have, but don't reorder:
 5. Status bar (desktop: the window's status bar; web: the header; Android: the
    notification and the status line).
 
-Settings are grouped and ordered the same way in every front end, in three
-parts from the air inward. Station: the Station and Session groups (what goes
-on the air, and how the station behaves there). Radio: Audio, Rig control, PTT,
-Transmit. Computer: Decoding, Main window (the Android app: Modem screen),
-Ports, Recording, Log, Web UI password.
+Settings are grouped and ordered the same way in every front end, in four
+parts from the air inward. Station: the Station group (who you are, and what
+the radio is given). Radio: Audio, Rig control, PTT, Transmit. Modem: Session
+and Decoding (everything that trades speed, reach and CPU). Computer: Main
+window (the Android app: Modem screen), Ports, Recording, Log, Web UI password.
 The desktop shows the parts as tabs; a front end with room for one page may run
 them together in that order. A setting that applies only to one front end goes
 at the end of the group it belongs to, never in a group of its own.

@@ -4,7 +4,7 @@
 // at real time: silence, or full-scale noise to latch CLIP. README.md says
 // how to run them; they are not in CI yet.
 //
-// What they hold the page to is docs/ui-guidelines.md: the settings in three
+// What they hold the page to is docs/ui-guidelines.md: the settings in four
 // parts with visible help, the tabs and the waterfall menu from the keyboard,
 // names and announcements for screen readers, reflow at 320 px and at 200%
 // text, and no unsaved settings lost without a question.
@@ -114,13 +114,15 @@ test("a wrong password is refused, with a message, and so is a retry within a se
   }
 });
 
-test("settings come in the guidelines' three parts, with visible help", async () => {
+test("settings come in the guidelines' four parts, with visible help", async () => {
   const page = await open();
   await page.click("#tab-btn-settings");
   const parts = await page.locator(".part-title").allTextContents();
-  assert.deepEqual(parts, ["Station", "Radio", "Computer"]);
+  assert.deepEqual(parts, ["Station", "Radio", "Modem", "Computer"]);
   const legends = await page.locator("#part-computer ~ .groups legend").allTextContents();
-  assert.deepEqual(legends, ["Decoding", "Main window", "Ports", "Recording", "Log"]);
+  assert.deepEqual(legends, ["Main window", "Ports", "Recording", "Log"]);
+  const modem = await page.locator("#part-modem ~ .groups legend").allTextContents();
+  assert.deepEqual(modem, ["Session", "Decoding"]);
   for (const id of ["decoder_effort", "channel_estimator", "tx_path", "noise_rule", "nods", "drop_fronts", "single_carrier", "tx_prebuffer_ms", "announce"]) {
     const hint = await page.getAttribute(`#${id}`, "aria-describedby");
     assert.ok(hint && (await text(page, hint)).length > 10, `${id} has visible help`);
