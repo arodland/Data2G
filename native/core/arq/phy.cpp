@@ -1340,7 +1340,7 @@ void ModemRx::undo(int slot, const DdState& saved) {
 
 // phy._dd_estimate: the burst's estimate re-made by equalizer::refine with
 // post_'s soft symbols as pilots.
-ModemRx::Est ModemRx::dd_estimate() const {
+ModemRx::Est ModemRx::dd_estimate() {
     const auto& R = *r_.ofdm;
     const auto& spec = *R.spec;
     const auto& est = R.est;
@@ -1348,13 +1348,16 @@ ModemRx::Est ModemRx::dd_estimate() const {
     const int m = pts.m;
     const std::size_t M = pts.points.size(), cb = static_cast<std::size_t>(spec.coded_bits);
     const bool want_dar = dar_default() && spec.bits_per_cu >= 4 && est.clip_ratio > 0.0
-                          && static_cast<int>(post_.size()) * 2 >= n_cw_;
+                          && !R.partial() && static_cast<int>(post_.size()) * 2 >= n_cw_;
     std::vector<double> llr(static_cast<std::size_t>(n_cw_) * cb, 0.0);
     std::vector<std::uint8_t> have(llr.size(), 0);
-    if (want_dar && soft_) {
-        for (int s = 0; s < n_cw_; ++s) {
-            if (post_.count(s)) continue;
-            const auto& v = (*soft_)[static_cast<std::size_t>(s)];
+    if (want_dar) {
+        std::vector<int> rest;
+        for (int s = 0; s < n_cw_; ++s)
+            if (!post_.count(s)) rest.push_back(s);
+        make_soft(rest);  // (a burst decoded as it came in has them as asked)
+        for (int s : rest) {
+            const auto& v = made(s);
             std::copy(v.begin(), v.end(), llr.begin() + static_cast<std::ptrdiff_t>(s * cb));
         }
     }

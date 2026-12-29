@@ -301,7 +301,7 @@ private:
     bool refine(int slot, const codes::Spec& s, std::vector<double> post);  // false: the budget ran out inside it
     void remake_estimate(const codes::Spec& s);
     void undo(int slot, const DdState& saved);
-    Est dd_estimate() const;
+    Est dd_estimate();
 
     Heard r_;
     SoftStore* store_;

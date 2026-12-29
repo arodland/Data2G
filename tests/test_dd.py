@@ -46,7 +46,7 @@ def test_dd_budget_spent():
     assert [rx.decode(i, m, 0, None) for i, m in enumerate(mids)] == [pays[0], None]
 
 
-def _clipped_burst(snr_db: float = 4.5, seed: int = 0):
+def _clipped_burst(snr_db: float = 4.2, seed: int = 0):
     spec = SUBMODES["16qam-r1/2"]
     rng = np.random.default_rng(7)
     mids = [(7, 1, i) for i in range(4)]
@@ -59,7 +59,7 @@ def _clipped_burst(snr_db: float = 4.5, seed: int = 0):
 
 def test_dar_rescues_clipped_codeword(monkeypatch):
     """Baseband DAR (#566) rescues clipped 16-QAM codewords that fail under DD alone."""
-    r, mids, pays = _clipped_burst(snr_db=4.5, seed=0)
+    r, mids, pays = _clipped_burst(snr_db=4.2, seed=0)  # (4.5 before #581's window: DD alone reads them all there now)
     rx = phy.ModemRx({k: v for k, v in r.items() if k != "_soft"}, {})
     assert [rx.decode(i, m, 0, None) for i, m in enumerate(mids)] == pays
     if phy.ModemRx.__module__ == "data2g.arq.phy":

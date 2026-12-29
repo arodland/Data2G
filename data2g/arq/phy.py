@@ -474,6 +474,11 @@ def _dar_clip_noise(r: modem.Received, x_dar: np.ndarray) -> np.ndarray:
     return C_full.reshape(x_dar.shape)
 
 
+def _whole(r: dict) -> bool:
+    """Every data frame of the burst is in (modem.receive(partial=True)'s last, or any other's)."""
+    return r.get("frames_in", -1) < 0 or r["frames_in"] >= r["n_cw"] * r["spec"].frames_per_cw
+
+
 def _dd_estimate(r: modem.Received, post: dict, init_soft=None) -> modem.DataEstimate:
     """r["est"] re-made by equalizer.refine with soft symbols as pilots:
     `post` {slot: a-posteriori LLRs of its coded bits, mapping order}
@@ -482,8 +487,9 @@ def _dd_estimate(r: modem.Received, post: dict, init_soft=None) -> modem.DataEst
     pts = constellation.load(spec.constellation)
     m = constellation.bits_per_symbol(pts)
     n_cw = r["n_cw"]
+    # (a whole burst: before that, a codeword still coming in has no soft bits to rebuild the clipping from)
     want_dar = (DAR and spec.bits_per_cu >= DAR_MIN_BITS and est.get("clip_ratio", 0.0) > 0
-                and len(post) * 2 >= n_cw)
+                and _whole(r) and len(post) * 2 >= n_cw)
     llr = np.zeros((n_cw, spec.coded_bits))
     have = np.zeros(llr.shape, dtype=np.uint8)
     if want_dar and init_soft is not None:
@@ -648,7 +654,7 @@ class ModemRx:
         # a slot that failed mid-burst waits for the whole burst: its window's estimate
         # barely changes as later windows arrive, and retrying on each one was 110-128
         # LDPC tries for 39 slots of a failing 256l burst on a Pi (runs/pi-fmstream)
-        whole = r.get("frames_in", -1) < 0 or r["frames_in"] >= r["n_cw"] * r["spec"].frames_per_cw
+        whole = _whole(r)
         new = [s for s in modem.ready_slots(r) if s not in self._raw and (whole or s not in self._early)]
         for s in new:
             self._decoded(s, self._spec(s))
