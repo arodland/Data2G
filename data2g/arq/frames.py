@@ -69,7 +69,7 @@ CAP_NODS = 1 << 0   # this station listens for nods (docs/arq.md §3b; cleared b
 # this station also runs its band searches in a session, so the peer may send it OFDM bursts without the
 # universal front (data2g.front, docs/universal-front.md section 6; HF)
 CAP_NOFRONT = 1 << 1
-# this station sends and receives the single-carrier modes (data2g.singlecarrier, modes.SINGLE; HF, off by default):
+# this station sends and receives the single-carrier modes (data2g.singlecarrier, modes.SINGLE; HF):
 # they are recommended only to a station that says so
 CAP_SINGLE = 1 << 2
 CAP_EXT = 1 << 15   # escape hatch: extended capability/constraint TLV (T_CAPS) follows

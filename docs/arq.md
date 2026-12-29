@@ -806,7 +806,7 @@ in the other direction. On FM (which has no CPM modes), `SUPPORTED_REQ` excludes
 
 `CAP_SINGLE` says a station takes the 2400 Hz single-carrier modes and follows their recommendation codes. It is
 advertised only by a station that has them on (`Session.single`: the host's "Single-carrier modes",
-`--single-carrier`, `Engine.set_single`; off by default). A session uses them, as data
+`--single-carrier`, `Engine.set_single`; on by default). A session uses them, as data
 modes, only if both ends advertised it. No version changes: an old station ignores the bit and is never sent such a
 burst, and one that overhears it finds an unknown front.
 

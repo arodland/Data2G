@@ -258,7 +258,7 @@ void test_nods() {
 
 void test_channel_estimator() {
     check::current_step = "channel estimator";
-    check::equal(parse({}).channel_estimator, std::string("off"), "off by default");
+    check::equal(parse({}).channel_estimator, std::string("lite"), "lite by default");
     for (const char* v : {"off", "lite", "full"})
         check::is_true(!app::check(parse({"--channel-estimator", v})) && parse({"--channel-estimator", v}).channel_estimator == v, v);
     check::is_true(app::check(parse({"--channel-estimator", "on"})).has_value(), "anything else is refused");
@@ -273,9 +273,9 @@ void test_drop_fronts() {
 
 void test_single_carrier() {
     check::current_step = "single carrier";
-    check::is_true(!parse({}).single_carrier && parse({"--single-carrier"}).single_carrier &&
-                       !parse({"--single-carrier", "--no-single-carrier"}).single_carrier,
-                   "default off, --single-carrier, the last wins");
+    check::is_true(parse({}).single_carrier && !parse({"--no-single-carrier"}).single_carrier &&
+                       parse({"--no-single-carrier", "--single-carrier"}).single_carrier,
+                   "default on, --no-single-carrier, the last wins");
 }
 
 void test_tx_const_env() {

@@ -134,15 +134,15 @@ test("the channel estimator saves without a restart", async () => {
   const page = await open();
   await page.click("#tab-btn-settings");
   await page.waitForFunction(() => document.getElementById("mycall").value !== "");  // loaded
-  assert.equal(await page.inputValue("#channel_estimator"), "off");
-  await page.selectOption("#channel_estimator", "lite");
+  assert.equal(await page.inputValue("#channel_estimator"), "lite");
+  await page.selectOption("#channel_estimator", "off");
   assert.equal(await page.textContent("#save"), "Save", "not Save and restart");
   await page.click("#save");
   await page.waitForFunction(() => document.getElementById("save").disabled);
   await page.close();
   const again = await open();
   await again.click("#tab-btn-settings");
-  await again.waitForFunction(() => document.getElementById("channel_estimator").value === "lite");
+  await again.waitForFunction(() => document.getElementById("channel_estimator").value === "off");
   assert.deepEqual(again.errors, []);
   await again.close();
 });

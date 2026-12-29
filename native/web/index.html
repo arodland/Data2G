@@ -218,7 +218,7 @@ input[type=range] { flex: 1; min-width: 120px; }
       <div class="check"><input type="checkbox" id="drop_fronts" aria-describedby="drop_fronts-hint" data-kind="bool"><label for="drop_fronts" title="Lets the station you are connected to send most of its bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session.">Drop fronts in sessions</label></div>
       <div class="hint under-check" id="drop_fronts-hint">The other station's bursts get shorter, and this computer works harder. Turn off on a slow computer.</div>
       <div class="check"><input type="checkbox" id="single_carrier" aria-describedby="single_carrier-hint" data-kind="bool"><label for="single_carrier" title="Faster modes for a 2300 Hz or wider session, used when both stations have them on. They take more work to receive. HF only. Takes effect at the next session.">Single-carrier modes</label></div>
-      <div class="hint under-check" id="single_carrier-hint">Faster on most paths, if the other station has them on too. Leave off on a slow computer.</div>
+      <div class="hint under-check" id="single_carrier-hint">Faster on most paths, if the other station has them on too. Turn off on a slow computer.</div>
       <div class="check"><input type="checkbox" id="tx_const_env" data-kind="bool"><label for="tx_const_env" title="Transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis radios such as the QDX or QMX in DIGI mode. Still receives OFDM from the other station and asks it to recommend only constant-envelope modes. HF only. Takes effect at the next session.">Constant-envelope TX only (QDX / QMX DIGI)</label></div>
     </fieldset>
   </div>
@@ -273,7 +273,7 @@ input[type=range] { flex: 1; min-width: 120px; }
       <div class="hint" id="decoder_effort-hint">How hard the decoder works on each burst. Lower it on a slow computer.</div>
       <div class="row"><label for="channel_estimator">Channel estimator</label>
         <select id="channel_estimator" aria-describedby="channel_estimator-hint" data-kind="str" title="A small neural network corrects the receiver's estimate of the path, burst by burst, so more of a burst decodes in fast fading, such as polar and near-vertical paths. On a Raspberry Pi 4, Lite adds about 0.25 s to a long burst's decode; Full takes seconds, too long to reply in time. HF only.">
-          <option value="off">Off (default)</option><option value="lite">Lite (Raspberry Pi 4 or better)</option><option value="full">Full (desktop computers)</option></select></div>
+          <option value="off">Off</option><option value="lite">Lite (default; Raspberry Pi 4 or better)</option><option value="full">Full (desktop computers)</option></select></div>
       <div class="hint" id="channel_estimator-hint">Helps when HF signals fade fast.</div>
     </fieldset>
 

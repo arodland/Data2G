@@ -153,11 +153,11 @@ app::Args persisted() {
     a.busy_sense = false;
     a.nods = false;
     a.drop_fronts = false;
-    a.single_carrier = true;
+    a.single_carrier = false;
     a.tx_const_env = true;
     a.noise_rule = 0.5;
     a.decoder_effort = 35;
-    a.channel_estimator = "lite";
+    a.channel_estimator = "full";
     return a;
 }
 
@@ -347,10 +347,10 @@ void test_channel_estimator() {
     {
         gui::SettingsDialog d(a, {}, {});
         auto* box = d.findChild<QComboBox*>(QStringLiteral("channel_estimator"));
-        check::is_true(box && box->count() == 3 && box->currentText() == QStringLiteral("Off (default)"), "three choices, off by default");
-        box->setCurrentIndex(box->findData(QStringLiteral("lite")));
+        check::is_true(box && box->count() == 3 && box->currentText() == QStringLiteral("Lite (default; Raspberry Pi 4 or better)"), "three choices, lite by default");
+        box->setCurrentIndex(box->findData(QStringLiteral("off")));
         d.apply_to(e);
-        check::equal(e.channel_estimator, std::string("lite"), "lite applied");
+        check::equal(e.channel_estimator, std::string("off"), "off applied");
         check::is_true(!app::check(e), "and a value the modem takes");
     }
     a.channel_estimator = "full";
@@ -373,7 +373,7 @@ void test_restart_warning() {
     b.busy_sense = false;
     b.nods = false;
     b.drop_fronts = false;
-    b.single_carrier = true;
+    b.single_carrier = false;
     b.tx_const_env = true;
     b.ptt_on_delay_ms = 200;
     check::is_true(!app::needs_restart(a, b), "live settings: no restart");

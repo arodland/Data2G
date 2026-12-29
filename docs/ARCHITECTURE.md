@@ -52,7 +52,7 @@ sound card -> audio.Decimator           device rate -> FS (8 kHz)
                                         modem.find_copy; BUSY while the burst arrives
   -> modem.receive or cpm.receive       acquisition, header, equalizer.estimate (2-D LMMSE from the
                                         pilots), raw data symbols
-  -> neural.refine                      off by default: a net corrects an HF OFDM burst's estimate
+  -> neural.refine                      lite by default: a net corrects an HF OFDM burst's estimate
   -> arq.phy.ModemRx                    the burst's soft bits (modem.burst_soft, constellation.llr),
                                         decodes per slot and CRC mask: codes.decode_raw /
                                         decode_buffer (HARQ combining) / decode_posterior;

@@ -23,7 +23,7 @@ at the time, with names that may since have moved.
 | [universal-front.md](universal-front.md) | Proposal | #375 for 1.0: one FSK front family that names the burst's band, a 12-bit floor header, idle listening on those templates alone. Measurements and open items. |
 | [neural-estimator-plan.md](neural-estimator-plan.md) | Proposal | A small neural channel estimator in the receiver: what the study found, distillation, and the gates to a release. |
 | [bicm-id-study.md](bicm-id-study.md) | Study (shelved) | Iterative demapping: up to 0.6 dB on the learned 64/256-point modes, not worth its CPU for now. |
-| [single-carrier-study.md](single-carrier-study.md) | Study (prototype) | #555: single-carrier modes in 2400 and 2800 Hz with a turbo receiver, against the OFDM and FSK modes at equal PEP. Off by default, Python only. |
+| [single-carrier-study.md](single-carrier-study.md) | Study (prototype) | #555: single-carrier modes in 2400 and 2800 Hz with a turbo receiver, against the OFDM and FSK modes at equal PEP. The 2400 Hz ones are on by default. |
 
 Elsewhere: [native/README.md](../native/README.md) (the port's layout),
 [data2g/codes_data/README.md](../data2g/codes_data/README.md) (committed

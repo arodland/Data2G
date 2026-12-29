@@ -572,7 +572,7 @@ The web UI's Settings tab has the same fields on one page, under the same three 
 - **Noise rule**: how cautious the gear shifter is about using parts of the passband where your receiver has recently heard interference. At 1.00, the default, a mode whose band has been noisy is treated as if the signal were weaker there. Slide it to 0 to turn the rule off. Most stations should leave it alone.
 - **Nods**: on the slowest modes, lets a station answer with a nod, a very short reply, in place of a full acknowledgment burst (section 6). Leave it on. Turn it off if the log shows nods repeatedly going unheard, which unsteady audio timing at either station can cause. Turning it off at either station stops nods in both directions. A change takes effect at the next session.
 - **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send most of its bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi 3B, or if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
-- **Single-carrier modes** (`--single-carrier`): lets the gear shifter use the `sc24` modes (section 6) in sessions of 2300 Hz or wider. They carry more than the other modes on most paths, and take more work to receive. Both stations must have the setting on. Off by default. HF only. A change takes effect at the next session.
+- **Single-carrier modes** (`--single-carrier`): lets the gear shifter use the `sc24` modes (section 6) in sessions of 2300 Hz or wider. They carry more than the other modes on most paths, and take more work to receive. Both stations must have the setting on. On by default; turn it off on a slow computer such as a Raspberry Pi 3B. HF only. A change takes effect at the next session.
 - **Constant-envelope TX only (QDX / QMX DIGI)** (`--tx-const-env`): restricts your station's transmissions to constant-envelope FSK/CPM modes, for Class-E or direct-synthesis transceivers such as the QDX or a QMX in DIGI mode. Your station still receives OFDM from linear-rig peers, and tells the other station at connect time to recommend only FSK/CPM modes to you. HF only. A change takes effect at the next session.
 
 ### Decoding
@@ -580,8 +580,8 @@ The web UI's Settings tab has the same fields on one page, under the same three 
 - **Decode on a worker thread**: leave on. It lets Data2G keep listening for new signals while it decodes a long burst.
 - **Decoder effort**: how hard the error-correction decoder works on each burst before giving up. Higher values recover slightly more in deep fades and take longer on bursts that fail anyway. The default is 25. On a slow machine such as a Raspberry Pi 3B, try 15 or 20.
 - **Channel estimator**: a small neural network that corrects Data2G's estimate of the path for each burst, so that more of it decodes. It helps most when the signal fades fast, as on polar and near-vertical paths, and does little on a steady path. It changes only how your station receives, so the other station doesn't need it. HF only. A change applies from the next burst.
-  - **Off**, the default: Data2G's ordinary estimate.
-  - **Lite**: the small network. It suits a Raspberry Pi 4 or better, where it adds about 0.25 s to the decode of a long burst.
+  - **Off**: Data2G's ordinary estimate.
+  - **Lite**, the default: the small network. It suits a Raspberry Pi 4 or better, where it adds about 0.25 s to the decode of a long burst.
   - **Full**: a larger network that does a little more. It needs a desktop computer. On a Raspberry Pi 4 it takes seconds per burst, too long to reply in time, and the link will stall.
 
 ### Main window
@@ -785,7 +785,7 @@ To let applications on other computers use the Pi's modem, also set the listen a
 Start with the first three changes. If the audio counters still climb or fast links stall, go on to the others. A Pi 4 or 5 shouldn't need any of them.
 
 1. **Turn off Drop fronts in sessions** (Settings, Station), or start Data2G with `--no-drop-fronts`. With it on, the Pi searches every band for the whole of a session, which costs far more CPU than listening does otherwise. With it off, the other station's bursts are 0.32 s longer.
-2. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades. If you turned **Channel estimator** on, turn it off.
+2. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades. Set **Channel estimator** to **Off**.
 3. **Lower the DD budget.** Start Data2G with `--dd-budget 0.5`, then `--dd-budget 0` if that isn't enough. This limits an extra decoding pass that helps in fast fading. In a session the pass already stops when your reply is due, so a lower budget helps most with broadcast (KISS) traffic. At 0 you give up a decibel or two of sensitivity on fading signals.
 4. **Run headless.** Use `web` or `host` instead of the GUI. If you do run the GUI, right-click the waterfall and choose 1 or 2 fps, and turn off **Live constellation**.
 5. **Try fewer threads.** Data2G decodes on all four cores. If the Pi also runs other programs, `--threads 2` leaves them room, at the cost of slower decodes.

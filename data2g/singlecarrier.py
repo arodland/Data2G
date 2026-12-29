@@ -42,7 +42,7 @@ from . import codes, config, constellation
 from .config import FS
 
 HF = config.PROFILE == "hf"  # FM has no single carrier
-# Whether a station has them on unless told (Engine.set_single, Session.single): off. Studies: DATA2G_SINGLE_CARRIER=1
+# Whether an Engine or Session has them on unless told (set_single; the apps tell it, on by default): off. Studies: DATA2G_SINGLE_CARRIER=1
 DEFAULT_ON = HF and os.environ.get("DATA2G_SINGLE_CARRIER", "0") == "1"
 
 

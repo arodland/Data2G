@@ -234,8 +234,8 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     decoding->addRow(QString(), hint("decoder_effort_hint", tr("How hard the decoder works on each burst. Lower it on a slow computer.")));
     estimator_ = new QComboBox;
     estimator_->setObjectName(QStringLiteral("channel_estimator"));
-    estimator_->addItem(tr("Off (default)"), QStringLiteral("off"));
-    estimator_->addItem(tr("Lite (Raspberry Pi 4 or better)"), QStringLiteral("lite"));
+    estimator_->addItem(tr("Off"), QStringLiteral("off"));
+    estimator_->addItem(tr("Lite (default; Raspberry Pi 4 or better)"), QStringLiteral("lite"));
     estimator_->addItem(tr("Full (desktop computers)"), QStringLiteral("full"));
     estimator_->setCurrentIndex(std::max(0, estimator_->findData(qs(a.channel_estimator))));
     estimator_->setToolTip(tr("A small neural network corrects the receiver's estimate of the path, burst by burst, so more of"
@@ -330,7 +330,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     link->addRow(drop_fronts_);
     link->addRow(hint("drop_fronts_hint", tr("The other station's bursts get shorter, and this computer works harder. Turn off on a slow computer."), true));
     link->addRow(single_carrier_);
-    link->addRow(hint("single_carrier_hint", tr("Faster on most paths, if the other station has them on too. Leave off on a slow computer."), true));
+    link->addRow(hint("single_carrier_hint", tr("Faster on most paths, if the other station has them on too. Turn off on a slow computer."), true));
     link->addRow(tx_const_env_);
 
     auto* net = group(machine_top, tr("Ports"));

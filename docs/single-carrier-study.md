@@ -7,7 +7,7 @@
 > is there only if it beats every narrower one, and below about 2400 bps none does.
 > They lose where the Doppler spread is 10 Hz (hilat-m: 250 bps). A steady carrier in the band is taken out; one keyed in
 > Morse still stops the fastest mode. Behind an ordinary SSB filter the 2400 Hz modes are the better ones from 24 dB up.
-> They are off by default (`--single-carrier`), on air four times, once in an ARQ session. The ARQ uses the 2400 Hz
+> They are on by default (`--single-carrier`), on air four times, once in an ARQ session. The ARQ uses the 2400 Hz
 > ones between two stations that have them on, as the outcome model says ([arq.md](arq.md) §8).
 
 The code is `data2g/singlecarrier.py`, whose docstring has the design. The study is `scripts/single_carrier_study.py`.
