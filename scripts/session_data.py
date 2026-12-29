@@ -206,7 +206,8 @@ def session(seed):
     rng = np.random.default_rng(seed)
     if CELLS:
         kind, snr = CELLS[int(rng.integers(len(CELLS)))]
-        doppler, delay = PS.PRESETS[kind]
+        # f<Hz>: a path of that Doppler spread and any delay (between MPD's 2 Hz and the 10 Hz ITU presets)
+        doppler, delay = PS.PRESETS[kind] if kind in PS.PRESETS else (float(kind[1:]), float(rng.uniform(0.5, 5)))
         snr0, drift = float(snr + rng.uniform(-CELL_DB, CELL_DB)), 0.0
     elif FLOOR:
         kinds = [k for k, _ in O.KINDS]
@@ -295,7 +296,7 @@ def main():
                     help="each station's interference drawn from interference.DRAWS[this] (default v1)")
     ap.add_argument("--wander", type=float, default=0.0, help="each station's floor wanders by this (dB)")
     ap.add_argument("--agc", action="store_true", help="each station's receiver AGC drawn from data2g.agc.draw()")
-    ap.add_argument("--cells", default="", help="channel:snr,... sessions held at these loss-study cells (CELLS)")
+    ap.add_argument("--cells", default="", help="channel:snr,... sessions held at these loss-study cells (CELLS), or f<Hz>:snr")
     ap.add_argument("--single-spread", type=float, help="the single-carrier stand-in's spread limit (Hz), so its modes are "
                     "also seen where they fail; the Python shifter only (with_native --skip gear)")
     ap.add_argument("--out", required=True)

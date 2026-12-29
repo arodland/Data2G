@@ -15,5 +15,6 @@ for a in "$@"; do
   name=${a%%=*}; v=${a#*=}; sw=${v%%:*}; m=${v#*:}
   env=(DATA2G_SINGLE_CARRIER=$sw); [ "$m" = - ] || env+=(DATA2G_OUTCOME_MODEL=$m)
   [ -s $O/judge_${name}${TAG}_s$S.csv ] || env "${env[@]}" $PY tools/with_native.py --dd-budget inf $STUDY --seeds 12 \
-    --seed0 $S --horizon 600 --jobs $J --policy shift+cpm --cells "$CELLS" --out $O/judge_${name}${TAG}_s$S.csv > $O/judge_${name}${TAG}_s$S.log 2>&1
+    --seed0 $S --horizon 600 --jobs $J --policy shift+cpm --cells "$CELLS" --out $O/judge_${name}${TAG}_s$S.part > $O/judge_${name}${TAG}_s$S.log 2>&1
+  [ -s $O/judge_${name}${TAG}_s$S.csv ] || mv $O/judge_${name}${TAG}_s$S.part $O/judge_${name}${TAG}_s$S.csv  # (a killed run leaves no csv)
 done
