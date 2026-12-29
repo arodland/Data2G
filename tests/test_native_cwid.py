@@ -11,7 +11,7 @@ from data2g import hfchannel as H
 from data2g.arq import engine as E
 from data2g.arq import session as S
 from data2g.config import FS
-from test_cwid import _cw_id_peak
+from test_cwid import MUTES, _cw_id_peak, muted
 from test_engine import link
 
 
@@ -65,6 +65,22 @@ def test_sense_matches_under_a_fading_carrier(native, preset, inr):
     py, cc = cwid.CwSense(), native.cwid.CwSense()
     for i in range(0, len(y), 80):
         assert py.feed(y[i:i + 80]) == cc.feed(y[i:i + 80]) and py.hits_from == cc.hits_from, i
+
+
+@pytest.mark.parametrize("level,n", MUTES)
+def test_sense_matches_after_a_mute(native, level, n):
+    """Window by window: a mute, noise with a CW ID, a 20 ms dropout to
+    zeros, then a weak steady carrier."""
+    y, x = np.random.default_rng(8).normal(size=12 * FS), cwid.audio("DE VK2ABC", 20)
+    y[n + FS // 4:n + FS // 4 + len(x)] += np.sqrt(2 * 2500 / (FS / 2)) * x
+    y[7 * FS:7 * FS + 160] = 0.0
+    t = np.arange(8 * FS, 12 * FS)
+    y[t] += np.sqrt(2 * 50 / (FS / 2) * 10 ** 1.2) * np.sin(2 * np.pi * 1500 * t / FS)
+    y = muted(y, level, n)
+    py, cc = cwid.CwSense(), native.cwid.CwSense()
+    for i in range(0, len(y), 80):
+        assert py.feed(y[i:i + 80]) == cc.feed(y[i:i + 80]) and py.hits_from == cc.hits_from, i
+    assert py.hits_from > 0
 
 
 def _cw_tx(path):

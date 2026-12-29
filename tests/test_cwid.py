@@ -126,6 +126,55 @@ def test_a_carrier_does_not_hold_the_connect_retry(fading):
     assert len(keyed) >= 2 and keyed[1] < 16.0, keyed
 
 
+MUTES = [(0.0, 3600), (0.0, 3745), (1e-4, 3600), (1e-4, 3745)]  # (level, samples): zeros and -80 dB; 3745 ends inside a window
+
+
+def muted(y, level, n):
+    """`y` as heard after my own transmission: its first `n` samples zeros,
+    or noise `level` times as strong."""
+    y = y.copy()
+    y[:n] *= level
+    return y
+
+
+@pytest.mark.parametrize("level,n", MUTES)
+def test_cwsense_after_a_mute(level, n):
+    """Receive audio muted 0.45 s after my own transmission, then band noise
+    and a peer's CW ID: heard within its first 1.5 s. The floor started at the
+    mute's level and rose too slowly, so the ID was never heard and the
+    station keyed over it. A steady carrier in place of the ID is still not
+    one, from the first window back: the muted windows are no key-up gaps."""
+    noise = np.random.default_rng(8).normal(size=8 * FS)
+    x, at = cwid.audio("DE VK2ABC", 20), n + FS // 4
+    y = noise.copy()
+    y[at:at + len(x)] += np.sqrt(2 * 2500 / (FS / 2)) * x  # 0 dB in 2500 Hz
+    on = np.flatnonzero(_active(muted(y, level, n))) * 80 / FS
+    assert len(on) and on[0] < at / FS + 1.5
+    for freq in (1500.0, 1573.4):
+        for inr in (8, 10, 12, 14, 25):  # over the noise in 50 Hz
+            a = np.sqrt(2 * 50 / (FS / 2) * 10 ** (inr / 10))
+            z = noise + a * np.sin(2 * np.pi * freq * np.arange(len(noise)) / FS)
+            assert not _active(muted(z, level, n)).any(), (freq, inr)
+
+
+def test_cwsense_static_crashes_and_dropouts():
+    """What is no mute leaves the floor alone: an ID is heard through static
+    crashes (60 ms, 40 dB over the noise, one a second: a floor that started
+    over at one hid it) and a 20 ms dropout
+    to zeros just ahead of it."""
+    rng = np.random.default_rng(8)
+    y, x = rng.normal(size=8 * FS), cwid.audio("DE VK2ABC", 20)
+    y[FS:FS + len(x)] += np.sqrt(2 * 2500 / (FS / 2) * 10 ** -0.4) * x  # -4 dB in 2500 Hz
+    crashes = y.copy()
+    for i in range(0, len(y), FS):
+        crashes[i:i + 480] += rng.normal(0, 100, 480)
+    dropout = y.copy()
+    dropout[FS - 800:FS - 640] = 0.0
+    for z in (crashes, dropout):
+        on = np.flatnonzero(_active(z)) * 80 / FS
+        assert len(on) and on[0] < 2.5
+
+
 def _cw_tx(path):
     return [e for e in map(json.loads, open(path / "events.jsonl")) if e["kind"] == "tx" and e["submode"] == "cw"]
 

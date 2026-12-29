@@ -899,7 +899,9 @@ data2g/arq/engine.py). Off by default.
   100 Hz or more from it), quiet, or elsewhere (a burst: OFDM fills the
   bins, n4's other carriers, a CPM tone off the centre). Active when the last
   50 windows (1 s) hold 12 hits on one tone, 4 quiet ones and at most 6
-  elsewhere.
+  elsewhere. Receive audio may be muted for a while after the station's own
+  transmission: 10 windows in a row 30 dB over the floor start the floor and
+  the 1 s over, and a window of zeros leaves the floor alone.
   While active:
   - a waiting caller's reply deadline is at least `REPLY_START_S` away
     (`Session.on_cw`), as an ID frame's is: the turn follows the ID at once;
@@ -974,6 +976,25 @@ data2g/arq/engine.py). Off by default.
     3.9 (AWGN) and 7.0 (MPG) s at 5 dB, now 1.4-2.4 and 3.7; about 10 s at
     -5 dB, now about 7: noise splits the tone into short runs, which the rule
     can't tell from keying. ID holding and every mode's burst cells unchanged.
+  - Floor after a mute (2026-12-28): on a station whose receive audio is zeros
+    for 0.4-0.5 s after its own transmission, the floor started at nothing and
+    rose too slowly, so no ID was heard and the station keyed over two of them.
+    Synthetic, on the same audio (48 IDs a cell, 0.45 s of zeros or of noise
+    40-80 dB down, the ID 0.3 s later): held through 0 before; now 88-92% at
+    -8 dB key-down on AWGN (98% without a mute) and 90-100% from -4 to 50 dB
+    (the same without).
+    - Steady carriers at 1500-1650 Hz, 6-40 dB over the noise in 50 Hz: active
+      0.03% of the time with a mute, 0.04% without. Fading ones (MPP, MPD):
+      3.9 and 5.5% with, 4.0 and 5.6% without, 1.1 and 1.2% before.
+    - 477 bursts (53 modes, AWGN/MPP/MPD) a cell, after a mute: active 4.3 s in
+      all at -5 dB (4.0 without a mute), 0.2-0.3 s at 0 and 10 dB, 0.7 s at 30
+      and 1.2 s at 50. A strong burst starts the floor over too, mute or not:
+      without one, 0 -> 0.9 s at 30 dB and 0 -> 1.2 s at 50, all inside the
+      burst.
+    - The jump must last 0.2 s: at one window, crashes of static 35 dB over the
+      noise, one a second, hid 94% of IDs at -4 dB. At 0.2 s nothing changes
+      under crashes of 20-150 ms.
+    - A mute less than 30 dB under the band noise is not covered.
 
 ## 8. Gear-shift loop (summary; details in data2g/arq/policy.py)
 

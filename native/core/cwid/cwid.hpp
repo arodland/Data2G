@@ -34,7 +34,9 @@ double seconds(std::string_view text, double wpm = WPM);
 // WIN_N windows hold MIN_HITS hits, MIN_QUIET quiet ones and at most MAX_ELSEWHERE elsewhere, the hits
 // keyed: at least MIN_RUNS separate runs, none longer than MAX_RUN (a steady carrier's edge is one run),
 // and the quiet windows' median power in the hits' bin at most QUIET_MAX times the floor (a weak steady
-// carrier flickers about RATIO, but its quiet windows still hold the tone).
+// carrier flickers about RATIO, but its quiet windows still hold the tone). JUMP_N windows in a row at JUMP
+// times the floor (receive audio back from a mute) start the sense over from there; a window of zeros leaves
+// the floor alone.
 class CwSense {
 public:
     static constexpr int WIN = config::FS / 50;
@@ -42,6 +44,9 @@ public:
     static constexpr int K = 12, TONE_K = 2, APART_K = 4, FLOOR_K = 6;
     static constexpr double RATIO = 10.0, LEAK = 0.031622776601683794;  // 10^-1.5
     static constexpr double FLOOR_DOWN = 0.1, FLOOR_UP = 0.004;
+    static constexpr double JUMP = 1000.0;      // the floor starts over: 30 dB over it ...
+    static constexpr int JUMP_N = 10;           // ... for 0.2 s (cwid.py)
+    static constexpr double FLOOR_MIN = 1e-30;  // the floor before any audio
     static constexpr int WIN_N = 50, MIN_HITS = 12, MIN_QUIET = 4, MAX_ELSEWHERE = 6;
     static constexpr int MIN_RUNS = 2, MAX_RUN = 16;  // a dash at MIN_WPM is 12 windows
     static constexpr double QUIET_MAX = 3.0;  // key-up gaps at the floor (cwid.py)
@@ -60,7 +65,9 @@ private:
     std::vector<double> buf_;
     std::deque<int> hist_;
     std::deque<std::array<double, 2 * TONE_K + 1>> near_;  // per window: the +-TONE_K bins' powers over the floor
-    double floor_ = 0.0;
+    double floor_ = FLOOR_MIN;
+    int over_ = 0;            // windows in a row at JUMP times the floor
+    bool restarted_ = false;  // the floor started over at the last window
     bool active_ = false;
     std::int64_t n_ = 0;
     std::deque<std::int64_t> hits_;
