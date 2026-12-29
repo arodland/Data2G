@@ -403,6 +403,33 @@ def _frame_pulse(band: Band) -> np.ndarray:
     return np.fft.fft(np.roll(np.pad(g, (0, OS * FRAME - len(g))), -OS * SPAN))
 
 
+LINE_RATIO = 16.0  # a line: a bin this far over the mean round it. The burst's own are exponential: 1e-7 a bin
+LINE_NEAR_HZ = 60.0  # what is round it, either side: the channel is flat over that at 5 ms of delay
+LINE_S = 0.4  # the carrier is followed over this long, so about 5 Hz go with it: 0.2% of the burst's
+LINES = 4  # at most
+
+
+def without_lines(z: np.ndarray, rate: float) -> np.ndarray:
+    """z (complex, `rate` samples/s) less the steady carriers in it (LINES). Under a single carrier they are noise on every
+    symbol; an OFDM burst loses the cells they hit."""
+    n = len(z)
+    i, near = np.arange(n), max(4, round(LINE_NEAR_HZ * n / rate))
+    win = np.hanning(n + 2)[1:-1]
+    hann = np.hanning(2 * round(LINE_S * rate / 2) + 3)[1:-1]
+    for _ in range(LINES):
+        p = np.abs(np.fft.fft(z * win)) ** 2
+        around = lambda m: signal.oaconvolve(np.pad(p, m, "wrap"), np.ones(2 * m + 1), "valid")  # noqa: E731
+        mean = (around(near) - around(3)) / (2 * near - 6)  # (3 bins either side: a Hann line's, and a slow fade's)
+        k = int(np.argmax(p / np.maximum(mean, 1e-30)))
+        if p[k] < LINE_RATIO * mean[k]:
+            break
+        a, b, c = np.log(np.maximum(p[[k - 1, k, (k + 1) % n]], 1e-30))
+        tone = np.exp(2j * np.pi * (k + 0.5 * (a - c) / (a - 2 * b + c)) / n * i)  # between bins: a parabola through the logs
+        there = signal.oaconvolve(z * tone.conj(), hann, "same") / signal.oaconvolve(np.ones(n), hann, "same")
+        z = z - there * tone
+    return z
+
+
 class Rx:
     """One burst body. y: real audio; at: the (float) sample its first symbol is at; cfo: Hz. blocks: only its data blocks
     [first, last), and the words round them. like: the burst's Rxs so far, to look near the last one's spread and noise."""
@@ -439,6 +466,7 @@ class Rx:
         z = _resample(seg * np.exp(-2j * np.pi * (self.band.fc + cfo) * t) * np.sqrt(2), self.band)[:n]
         if not z.any():  # digital silence (a sound card's dropout): noise in its place, for the fits' sake
             z = np.exp(2j * np.pi * (0.6180339887 * np.arange(n) ** 2 % 1))
+        z = without_lines(z, OS * self.band.rate)
         self.scale = np.sqrt(np.mean(np.abs(z) ** 2) * OS)
         self.r = (z / self.scale).astype(np.complex64)
         self.n = n

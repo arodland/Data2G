@@ -58,13 +58,16 @@ def test_read_header(native, reference, name, n_cw, pep, fading):
     assert native.singlecarrier.read_header(y[: at + 100], at, 0.0, band.front) is None  # (not in yet)
 
 
-@pytest.mark.parametrize("name,n_cw,pep,fading", [
-    ("sc24-4-r1/12", 2, 3, "mpp"), ("sc24-4-r1/2", 5, 10, "mpp"), ("sc24-8-r2/3", 11, 18, "mpd"), ("sc24-16-r3/4", 9, 24, "mpp"),
-    ("sc24-64-r3/4", 40, 30, "mpg"), ("sc28-32-r3/4", 12, 40, None)])
-def test_turbo_passes(native, reference, name, n_cw, pep, fading):
+@pytest.mark.parametrize("name,n_cw,pep,fading,carriers", [
+    ("sc24-4-r1/12", 2, 3, "mpp", ()), ("sc24-4-r1/2", 5, 10, "mpp", ()), ("sc24-8-r2/3", 11, 18, "mpd", ()),
+    ("sc24-16-r3/4", 9, 24, "mpp", ()), ("sc24-64-r3/4", 40, 30, "mpg", ()), ("sc28-32-r3/4", 12, 40, None, ()),
+    ("sc24-16-r3/4", 9, 24, "mpp", (1043.3, 1810.7))])
+def test_turbo_passes(native, reference, name, n_cw, pep, fading, carriers):
     """The first look and three more passes: the same estimates and LLRs, whatever is decoded."""
     spec = sc.MODES[name]
     coded, y, at = _heard(name, n_cw, pep, fading, 5)
+    for f in carriers:  # 20 dB under full scale (without_lines)
+        y = y + 0.1 * np.sin(2 * np.pi * f * np.arange(len(y)) / FS)
     ours, port = reference(sc, "Turbo")(dict(spec=spec, n_cw=n_cw, cfo=2.0)), native.singlecarrier.Turbo(name, n_cw, 2.0)
     ours.first(y, at), port.first(y, at)
     assert port.looked == ours.looked and port.spread == ours.seen[-1].spread

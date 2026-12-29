@@ -54,6 +54,21 @@ def test_the_equalizer_wins_back_equal_fading_paths(switched_on):
     assert len(trace) > 1 and not trace[0]["ok"].all()
 
 
+def test_steady_carriers_are_taken_out(switched_on, monkeypatch, request):
+    """One 20 dB under full scale, and a second: noise on every symbol of 64-QAM, or nothing once they are followed."""
+    sent, x = _burst("sc24-64-r3/4", 4)
+    y = _heard(x, sc.MODES["sc24-64-r3/4"], 28)
+    y += 0.1 * sum(np.sin(2 * np.pi * f * np.arange(len(y)) / FS) for f in (1043.3, 1810.7))
+
+    def good():
+        return [p for p, ok in sc.decode(receive_any(y, lead=FS)) if ok]
+
+    assert good() == sent
+    if not request.config.getoption("--native"):  # (the C++ has its own LINES)
+        monkeypatch.setattr(sc, "LINES", 0)
+        assert good() == []
+
+
 def test_occupied_bandwidth_and_peak(switched_on):
     """2800 Hz (FCC 97.307(f)) and 2400: what is outside is 26 dB under the mean power, here by a wide margin."""
     assert [round(b.width) for b in sc.BANDS.values()] == [2800, 2400]

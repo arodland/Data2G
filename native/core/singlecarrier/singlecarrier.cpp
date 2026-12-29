@@ -844,6 +844,58 @@ std::vector<double> modulate_coded(const Mat<std::uint8_t>& coded, const Mode& m
 
 // --- a section of a burst ---------------------------------------------------------------
 
+// singlecarrier.py LINE_RATIO, LINE_NEAR_HZ, LINE_S, LINES
+constexpr double LINE_RATIO = 16.0, LINE_NEAR_HZ = 60.0, LINE_S = 0.4;
+constexpr int LINES = 4;
+
+// z less the steady carriers in it (singlecarrier.py without_lines)
+void without_lines(std::vector<cf>& z, double rate) {
+    const auto n = z.size();
+    const auto near = std::max<std::size_t>(4, static_cast<std::size_t>(std::nearbyint(LINE_NEAR_HZ * static_cast<double>(n) / rate)));
+    if (n < 2 * near + 1) return;
+    const auto hann = [](std::size_t i, std::size_t m) {  // np.hanning(m + 2)[1:-1][i]
+        return 0.5 - 0.5 * std::cos(2 * PI * static_cast<double>(i + 1) / static_cast<double>(m + 1));
+    };
+    std::vector<double> p(n), up(n + 1);
+    for (int line = 0; line < LINES; ++line) {
+        std::vector<cd> f(n);
+        for (std::size_t i = 0; i < n; ++i) f[i] = cd(z[i]) * hann(i, n);
+        f = dsp::fft(f, true);
+        for (std::size_t i = 0; i < n; ++i) up[i + 1] = up[i] + (p[i] = std::norm(f[i]));
+        const auto around = [&](std::size_t i, std::size_t m) {  // the sum of p over i - m .. i + m, round the end
+            const std::size_t a = i + n - m, b = i + n + m + 1;
+            const auto to = [&](std::size_t q) { return static_cast<double>(q / n) * up[n] + up[q % n]; };
+            return to(b) - to(a);
+        };
+        std::size_t k = 0;
+        double best = -1.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const double mean = (around(i, near) - around(i, 3)) / static_cast<double>(2 * near - 6), q = p[i] / std::max(mean, 1e-30);
+            if (q > best) best = q, k = i;
+        }
+        if (best < LINE_RATIO) return;
+        const auto lg = [&](std::size_t i) { return std::log(std::max(p[i % n], 1e-30)); };
+        const double a = lg(k + n - 1), b = lg(k), c = lg(k + 1);
+        const double turn = (static_cast<double>(k) + 0.5 * (a - c) / (a - 2 * b + c)) / static_cast<double>(n);
+        // there: the carrier, followed over LINE_S; `sum`: what of that window is in
+        const auto half = static_cast<std::size_t>(std::nearbyint(LINE_S * rate / 2)), taps = 2 * half + 1, len = n + taps - 1;
+        std::vector<cd> x(len), h(len), tone(n);
+        for (std::size_t i = 0; i < n; ++i) {
+            tone[i] = std::polar(1.0, 2 * PI * turn * static_cast<double>(i));
+            x[i] = cd(z[i]) * std::conj(tone[i]);
+        }
+        std::vector<double> sum(taps + 1);
+        for (std::size_t i = 0; i < taps; ++i) h[i] = hann(i, taps), sum[i + 1] = sum[i] + h[i].real();
+        x = dsp::fft(x, true), h = dsp::fft(h, true);
+        for (std::size_t i = 0; i < len; ++i) x[i] *= h[i];
+        x = dsp::fft(x, false);
+        for (std::size_t i = 0; i < n; ++i) {
+            const double in = sum[std::min(taps, i + half + 1)] - sum[i + half + 1 > n ? i + half + 1 - n : 0];
+            z[i] -= cf(x[i + half] / in * tone[i]);
+        }
+    }
+}
+
 class Rx {
 public:
     // blocks: its data blocks [b0, b1). like: the chunk before's (null: none); after: take the channel's shape from
@@ -879,8 +931,10 @@ public:
         for (const cf& c : z) e += std::norm(c);
         if (!(e > 0)) {  // digital silence (a sound card's dropout): noise in its place, for the fits' sake
             for (int j = 0; j < n_; ++j) z[static_cast<std::size_t>(j)] = cf(std::polar(1.0, 2 * PI * std::fmod(0.6180339887 * j * j, 1.0)));
-            e = n_;
         }
+        without_lines(z, OS * rate(band_));
+        e = 0.0;
+        for (const cf& c : z) e += std::norm(c);
         scale_ = std::sqrt(2 * e / n_ * OS);  // (baseband leaves sqrt(2) out)
         r_.resize(z.size());
         const auto k = static_cast<float>(std::sqrt(2.0) / scale_);

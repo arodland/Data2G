@@ -50,6 +50,7 @@ SNR_BW_HZ = 2500
 RAPP_P = 2.2  # a solid-state amplifier's knee (issue #554)
 SSB_HZ, SSB_TAPS = (300, 2700), 201
 TONE_DB, TONE_HZ = -20.0, (600.0, 2400.0)  # `tone`: a steady carrier under full scale's PEP, somewhere in the band
+CW_WPM = 20
 CLOCK_PPM = 50.0  # `clock`: two sound cards' worst ordinary difference
 CHANNELS = {"awgn": None}
 
@@ -121,8 +122,13 @@ def trial(job) -> tuple[int, float]:
                                 fading_preset=CHANNELS.get(channel, hfchannel.ITU_PRESETS.get(channel, channel)))
     noise = 0.5 * 10 ** (-snr / 10) * (FS / 2) / SNR_BW_HZ  # a full-scale sine's power is 0.5
     y = y + np.random.default_rng((seed, 2)).normal(scale=np.sqrt(noise), size=len(y))
-    if how == "tone":
-        y = y + 10 ** (TONE_DB / 20) * np.sin(2 * np.pi * path.uniform(*TONE_HZ) * np.arange(len(y)) / FS)
+    if how in ("tone", "cw"):
+        key = 1.0
+        if how == "cw":  # dits and dahs at random, CW_WPM, 5 ms edges
+            dit = int(1.2 / CW_WPM * FS)
+            key = np.concatenate([np.r_[np.ones(dit * k), np.zeros(dit)] for k in path.choice([1, 3], len(y) // dit)])[:len(y)]
+            key = signal.oaconvolve(key, np.hanning(FS // 100) / np.hanning(FS // 100).sum(), "same")
+        y = y + key * 10 ** (TONE_DB / 20) * np.sin(2 * np.pi * path.uniform(*TONE_HZ) * np.arange(len(y)) / FS)
     try:
         r = receive_any(y, lead=int((LEAD_S[1] + 0.1) * FS))
     except modem.SyncError:
@@ -236,7 +242,7 @@ if __name__ == "__main__":
     s.add_argument("--snr", default="34,32,30,28,26,24,22,20,18")
     s.add_argument("--seeds", default="700022:40")
     s.add_argument("--estimator", default="", help="w48's neural channel estimator: lite or full")
-    s.add_argument("--impair", default="", choices=["", "pa", "filter", "tone", "clock"], help="impair_tx, TONE_DB, CLOCK_PPM")
+    s.add_argument("--impair", default="", choices=["", "pa", "filter", "tone", "cw", "clock"], help="impair_tx, TONE_DB, CLOCK_PPM")
     s.add_argument("--seconds", type=float, default=SECONDS, help="longest burst (not FSK's)")
     s.add_argument("--jobs", type=int, default=8)
     t = sub.add_parser("table")

@@ -5,8 +5,8 @@
 > to about -4 dB, where FSK takes over.
 > 16 modes: 12 in 2400 Hz (259 to 8056 bps) and 4 in 2800 Hz (to 9517 bps), where w48-256l-r5/8 nets 6538. A 2800 Hz mode
 > is there only if it beats every narrower one, and below about 2400 bps none does.
-> They lose in two cases: 10 Hz of Doppler (hilat-m) leaves them 250 bps, and a CW carrier 20 dB down holds them near
-> 5 kbps. Behind an ordinary SSB filter the 2400 Hz modes are the better ones from 24 dB up.
+> They lose where the Doppler spread is 10 Hz (hilat-m: 250 bps). A steady carrier in the band is taken out; one keyed in
+> Morse still stops the fastest mode. Behind an ordinary SSB filter the 2400 Hz modes are the better ones from 24 dB up.
 > They are a prototype, off by default (`DATA2G_SINGLE_CARRIER=1`), on air four times, once in an ARQ session. The ARQ uses the 2400 Hz
 > ones between two stations that have them on, as the outcome model says ([arq.md](arq.md) §8).
 
@@ -122,9 +122,21 @@ MPP, 24 fades (720000-720023), best net rate, 2800 Hz modes / 2400 Hz modes / w4
 - PA: a Rapp amplifier (p = 2.2) driven so that full scale is its saturation, 1.4 dB of compression at the peak. This is
   the model #554 asks for, in the study only.
 - Filter: 6 dB down at 300 and 2700 Hz, as an ordinary SSB filter. The 2800 Hz modes want a rig that passes 125 to 2925 Hz.
-- CW tone: a steady carrier 20 dB under full scale, between 600 and 2400 Hz. This is a weak spot. w48 drops the carriers
-  it hits, and a single carrier has none to drop, so it gains nothing from more SNR. The receiver would need a notch or a
-  coloured-noise model.
+- CW tone: a steady carrier 20 dB under full scale, between 600 and 2400 Hz. The table is from before the receiver took
+  steady carriers out (`without_lines`), when it was noise on every symbol. Now (native, 16 fades from 720000, codewords read
+  with no carrier / a steady one / one keyed at 20 wpm, each 20 dB under full scale):
+
+  | Mode | Channel | PEP dB | Clean / steady / keyed |
+  |---|---|---:|---:|
+  | sc24-8-r2/3 | mpp | 12 | 81 / 81 / 78% |
+  | sc24-16-r3/4 | mpp | 16 | 43 / 31 / 19% |
+  | sc24-16-r3/4 | mpp | 20 | 100 / 100 / 98% |
+  | sc24-64-r5/6 | mpp | 28 | 99 / 84 / 0% |
+  | sc24-64-r5/6 | mpd | 28, 32 | 89 / 39 / 0%, 100 / 88 / 5% |
+  | w48-64l-r1/2 | mpp | 20 | 60 / 35 / 39% |
+
+  The carrier is found in each chunk's spectrum, followed over 0.4 s and subtracted, which takes about 5 Hz of the burst
+  with it. Up to four. A keyed one is wider than that: only the top mode still minds.
 - Sound card clocks 50 ppm apart cost nothing (measured on the first 2800 Hz modes).
 
 Fast fading, hilat-m (3 ms, 10 Hz), 24 fades, 2400 Hz modes to 8-r2/3 / the best OFDM or FSK mode tried:
