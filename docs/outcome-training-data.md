@@ -187,6 +187,37 @@ cell under 3.1% before), but the student r4s_lcb05 against master: +0.5% / -0.6%
 cell 1.5% or more the same way on both sets. The table alone (#533, installed model) against master: +0.1% /
 +0.1% and -0.1% / -0.1% on all four sets. r4s_lcb05 installed later as a flat baseline (the models list).
 
+**#609 rounds (the 2400 Hz single-carrier modes; `runs/sc_outcome/`, archived with the rest).** All with
+`DATA2G_SINGLE_CARRIER=1`, `--agc`, 14 workers. Round 1 (`round1.sh`, commit 079797a) was steered by the installed
+r4s_lcb05 for the old modes and by the stand-in for the new, half of it with no limit on the measured spread
+(`--single-spread 99`, Python shifter; else 4 Hz, native), so the modes are seen where they fail.
+
+| file | command | the stand-in | rows |
+|---|---|---|---:|
+| `session_data_sc1_open_sev.csv` | `--severe --sessions 800 --first 28000000` | no spread limit | 27,166 |
+| `session_data_sc1_open.csv` | `--sessions 700 --first 28100000` | no spread limit | 32,341 |
+| `session_data_sc1.csv` | `--sessions 700 --first 28200000` | as shipped | 32,250 |
+| `session_data_sc1_open_fastlow.csv` | `--fastlow --sessions 250 --first 28300000` | no spread limit | 24,301 |
+| `session_data_sc1_fastlow.csv` | `--fastlow --sessions 250 --first 28350000` | as shipped | 23,867 |
+| `session_data_sc1_open_high.csv` | `--high --sessions 250 --first 28400000` | no spread limit | 11,790 |
+| `session_data_sc1_high.csv` | `--high --sessions 250 --first 28450000` | as shipped | 11,840 |
+| `session_data_sc1_awgnhigh.csv` | `--high --kinds awgn --sessions 200 --first 28500000` | as shipped | 9,337 |
+| `session_data_sc1_slow.csv` | `--slow --sessions 300 --first 28550000` | as shipped | 25,140 |
+| `session_data_sc1_short.csv` | `--short --sessions 300 --first 28600000` | as shipped | 10,896 |
+| `session_data_sc1_floor.csv` | `--floor --sessions 200 --first 28650000` | as shipped | 11,086 |
+| `session_data_sc1_sev.csv` | `--severe --sessions 200 --first 28700000` | as shipped | 7,146 |
+
+Rounds 2 to 4 (`round2.sh a` to `d`): 600 s sessions held at cells (`--cells`), each steered by the student before it
+(`DATA2G_OUTCOME_MODEL`, Python shifter).
+
+| file | command | steering | why | rows |
+|---|---|---|---|---:|
+| `session_data_sc2_loss.csv` | `--sessions 420 --first 28800000`, mpg -8, mpp -8, hilat-m 10/20, lowlat-d 10, awgn -8 | r1s | round 1's losses | 31,039 |
+| `session_data_sc2_chat.csv` | `--short --sessions 280 --first 28820000`, nvis-d 8/14, mpg 8/14, mpp 8, mpd 8, awgn 8 | r1s | chat on nvis-d took the stand-in's 2.6 s a message to 5.3 s | 9,629 |
+| `session_data_sc2_regret.csv` | `--sessions 500 --first 28840000`, hilat-d 10/20, hilat-m 0, lowlat-d 0/20, nvis-d 0/20, mpp -12/-6 | r1s | `retrain_regret`'s highest | 35,538 |
+| `session_data_sc3_edge.csv` | `--sessions 420 --first 28860000`, mpg and mpp -8/-9/-10, mpd -9, awgn -10, lowlat-d 10 | r2s | the edge of sc24-4-r1/6 | 26,862 |
+| `session_data_sc4_doppler.csv` | `--sessions 420 --first 28880000`, f5, f6, f8 (5, 6, 8 Hz, any delay) at 0/4/8/12/16 | r3s | 6 to 83 rows a mode at 5-7 Hz | 36,794 |
+
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
 
