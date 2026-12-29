@@ -29,6 +29,11 @@ def is_single(spec) -> bool:
     return getattr(spec, "family", "ofdm") == "single"
 
 
+def keeps_front(spec) -> bool:
+    """Its bursts have their front even toward a CAP_NOFRONT peer (HF)."""
+    return is_cpm(spec) or is_single(spec) and spec.name not in singlecarrier.FRONTLESS
+
+
 def max_slots(spec) -> int:
     """The codewords a header can announce."""
     if is_single(spec):
@@ -48,8 +53,8 @@ def burst_seconds(spec, n_cw: int, dup: bool = False, front: bool = True) -> flo
     carries the universal front (data2g.front), as it does but in a CAP_NOFRONT session."""
     if is_cpm(spec):
         return cpm.burst_seconds(spec, n_cw, dup)
-    if is_single(spec):  # its front is its own: never left out
-        return singlecarrier.burst_seconds(spec, n_cw)
+    if is_single(spec):
+        return singlecarrier.burst_seconds(spec, n_cw, front or keeps_front(spec))
     s = modem.burst_seconds(spec, n_cw)
     return s if front or not _front.ENABLED else s - _front.ofdm_samples() / modem.FS
 

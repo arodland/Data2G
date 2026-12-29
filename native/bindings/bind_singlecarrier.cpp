@@ -21,15 +21,26 @@ void bind_singlecarrier(py::module_& m) {
     s.def("known_symbols", [](const std::string& name, int n_cw) { return np(sc::known_symbols(mode_of(name), n_cw)); });
     s.def("burst_seconds", [](const std::string& name, int n_cw) { return sc::burst_seconds(mode_of(name), n_cw); });
     s.def("full_level", [](const std::string& name) { return sc::full_level(mode_of(name)); });
-    s.def("modulate_coded", [](const In<std::uint8_t>& coded, const std::string& name) {
+    s.def("modulate_coded", [](const In<std::uint8_t>& coded, const std::string& name, bool with_front) {
         const auto c = mat(coded);
         const auto& mode = mode_of(name);
         std::vector<double> x;
         {
             py::gil_scoped_release go;
-            x = sc::modulate_coded(c, mode);
+            x = sc::modulate_coded(c, mode, with_front);
         }
         return np(x);
+    }, py::arg("coded"), py::arg("name"), py::arg("with_front") = true);
+    s.def("find_words", [](const In<double>& y, std::int64_t lo, std::int64_t hi, double cfo, int front, double max_s) -> py::object {
+        const auto* b = sc::band_of_front(front);
+        if (!b) throw std::invalid_argument("not a single-carrier front");
+        std::optional<sc::Lock> l;
+        {
+            py::gil_scoped_release go;
+            l = sc::find_words(view(y), lo, hi, cfo, *b, max_s);
+        }
+        if (!l) return py::none();
+        return py::make_tuple(std::string(l->mode->name), l->n_cw, l->start, l->end, l->at, l->cfo, l->score);
     });
     s.def("read_header", [](const In<double>& y, std::int64_t at, double cfo, int front) -> py::object {
         const auto* b = sc::band_of_front(front);

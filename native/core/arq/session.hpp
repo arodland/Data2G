@@ -140,6 +140,7 @@ public:
         return (state == SessionState::CONNECTED || state == SessionState::DISCONNECTING) &&
                (local_caps() & CAP_NOFRONT);
     }
+    bool single_agreed() const { return (local_caps() & peer_caps & CAP_SINGLE) != 0; }  // both have the single-carrier modes on
     std::vector<std::string> aliases;
     // before a CONNECT is answered: false refuses it (host ACCEPT)
     std::function<bool(const std::string& caller, const std::string& callee)> accept_connect;

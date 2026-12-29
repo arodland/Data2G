@@ -53,7 +53,7 @@ def header_time(r: dict, t0: float) -> float:
     if r.get("family") == "cpm":
         return t0 + (r["header_end"] - int(PAD_S * FS)) / FS
     if r.get("family") == "single":
-        return t0 + (front.ofdm_samples() + r["spec"].air.samples(2 * singlecarrier.SPAN + singlecarrier.NU + singlecarrier.HDR)) / FS
+        return t0 + (front.ofdm_samples() * r.get("front", True) + r["spec"].air.samples(2 * singlecarrier.SPAN + singlecarrier.NU + singlecarrier.HDR)) / FS
     sb = BANDS[r["spec"].sync_band]
     return t0 + (LEADIN_SAMPLES + sb.preamble_samples + modem.header_samples(r["spec"].sync_band)) / FS
 CFO_HZ = 4.5  # the two rigs' frequency offset, both directions
@@ -339,7 +339,14 @@ class RealPhy:
 
             s = self.sessions.get(rx) if rx is not None and front.ENABLED else None
             kw = dict(band_search=s.band_search()) if s is not None else {}
-            r = receive_any(y, lead=int(PAD_S * FS) + FS // 2, **kw)
+            lead = int(PAD_S * FS) + FS // 2
+            r = None
+            if kw.get("band_search") and s.policy.single:  # as the engine: fronts, then words, then the bands' searches
+                r = receive_any(y, lead=lead)
+                if r is None:
+                    w = singlecarrier.find_words(y, 0, lead, CFO_HZ, singlecarrier.BANDS["s24"], np.inf)
+                    r = w and dict(w, audio=y, preamble_start=w["start"])
+            r = r or receive_any(y, lead=lead, **kw)
         except modem.SyncError:  # ponytail: an OFDM header read past the audio
             r = None
         if r is None and rx is not None:

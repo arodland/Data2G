@@ -136,7 +136,7 @@ const char* HELP =
     "                        that. Takes effect at the next session.\n"
     "                        (default: on)\n"
     "  --drop-fronts, --no-drop-fronts\n"
-    "                        let the connected station send its OFDM bursts without the universal front\n"
+    "                        let the connected station send most of its bursts without the universal front\n"
     "                        (0.32 s a burst); this station then searches every band during the session,\n"
     "                        which costs more CPU. HF only. Takes effect at the next session. (default: on)\n"
     "  --single-carrier, --no-single-carrier\n"

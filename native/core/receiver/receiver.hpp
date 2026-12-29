@@ -56,6 +56,7 @@ struct Pending {
     bool is_ofdm() const { return lock.index() == 0; }
     bool is_cpm() const { return lock.index() == 1; }
     bool is_single() const { return lock.index() == 2; }
+    bool with_front() const { return !is_single() || std::get<2>(lock).with_front; }  // false: found by its words
     const modem::Lock& ofdm() const { return std::get<0>(lock); }
     const cpm::Lock& cpm() const { return std::get<1>(lock); }
     const singlecarrier::Lock& single() const { return std::get<2>(lock); }
@@ -176,6 +177,8 @@ public:
     bool calls = false;  // lock on Hand calls (hand/handcall.hpp; arq::Engine turns it on)
     // Under the universal front (front::enabled()): the band searches too (a CAP_NOFRONT session; the engine sets it).
     bool band_search = false;
+    // The CFO near which single-carrier bursts are looked for without their fronts (as band_search; nullopt: they aren't).
+    std::optional<double> words_cfo;
 
     explicit Receiver(modem::Accept accept, std::vector<std::string_view> cpm_grids = {}, bool blank = true);
 
@@ -273,6 +276,7 @@ private:
     // before it (supersede: a later burst's stays waiting)
     void find_narrow();
     std::optional<Pending> find_front(std::optional<std::int64_t> before = std::nullopt);
+    std::optional<Pending> find_words();  // a single-carrier burst that a session's peer sent without its front
     std::optional<cpm::Lock> primed();  // expect()'s lock in its next grid, buffer indices, once its window is complete
     std::int64_t decided(std::string_view key) const;
     std::int64_t decided_mid(const cpm::Grid& g) const;
@@ -331,6 +335,7 @@ private:
     // the universal front: starts before this stream index have been scanned, and the hits waiting for their
     // header (stream indices)
     std::int64_t front_lo_ = 0;
+    std::int64_t words_lo_ = 0;  // ... and by find_words
     std::vector<front::Hit> front_wait_;
     // ... and the 200 Hz head's (front::NARROW), its own scan
     std::int64_t narrow_lo_ = 0;

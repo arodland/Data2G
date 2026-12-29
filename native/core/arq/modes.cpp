@@ -118,10 +118,12 @@ const Mode& mode_at(std::string_view name) {
 
 double burst_seconds(const Mode& m, int n_cw, bool dup, bool front) {
     if (m.is_cpm()) return cpm::burst_seconds(*m.cpm, n_cw, dup);
-    if (m.is_single()) return singlecarrier::burst_seconds(*m.single, n_cw);  // its front is its own: never left out
+    if (m.is_single()) return singlecarrier::burst_seconds(*m.single, n_cw, front || keeps_front(m));
     const double s = modem::burst_seconds(*m.ofdm, n_cw);
     return front || !front::enabled() ? s : s - static_cast<double>(front::ofdm_samples()) / config::FS;
 }
+
+bool keeps_front(const Mode& m) { return m.is_cpm() || (m.is_single() && !singlecarrier::frontless(*m.single)); }
 
 int max_slots(const Mode& m) {
     return m.is_single() ? singlecarrier::MAX_CODEWORDS : m.is_cpm() ? 64 : config::max_codewords(m.ofdm->sync_band);

@@ -657,15 +657,14 @@ class Session:
 
     def _airtime(self, submode: str, n_cw: int, dup: bool = False, front: bool | None = None) -> float | None:
         """policy.airtime (my link's bursts: policy.front), for a burst with or without the universal front
-        (data2g.front; None: as policy.front): an OFDM burst's front added or taken off."""
+        (data2g.front; None: as policy.front): the front added or taken off, in a mode that can go without."""
         from .. import front as FR
         from ..config import FS
-        from .modes import MODES, is_cpm, is_single
+        from .modes import MODES, keeps_front
 
         t = self.policy.airtime(submode, n_cw, dup) if dup else self.policy.airtime(submode, n_cw)
         if (t is None or front is None or not hasattr(self.policy, "front") or front == self.policy.front
-                or not FR.ENABLED or submode not in MODES or is_cpm(MODES[submode])
-                or is_single(MODES[submode])):
+                or not FR.ENABLED or submode not in MODES or keeps_front(MODES[submode])):
             return t  # (a policy without the flag: its own lengths)
         return t + (FR.ofdm_samples() if front else -FR.ofdm_samples()) / FS
 

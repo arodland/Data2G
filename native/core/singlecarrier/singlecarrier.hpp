@@ -45,6 +45,7 @@ bool default_on();  // singlecarrier.py DEFAULT_ON: HF, and DATA2G_SINGLE_CARRIE
 const Mode* mode(std::string_view name);  // nullptr if none
 const Band& band(const Mode& m);
 const Band* band_of_front(int family_index);  // nullptr: not a single-carrier front
+inline constexpr int S24_FRONT = 5;           // the 2400 Hz modes' (singlecarrier.BANDS["s24"].front)
 double rate(const Band& b);                   // symbols/s
 std::int64_t samples(const Band& b, double symbols);  // at FS
 
@@ -54,12 +55,13 @@ struct Layout {
     std::vector<int> starts, lens, heads;  // the data blocks; the header's copies
 };
 Layout layout(int n_data);
-double burst_seconds(const Mode& m, int n_cw);
+bool frontless(const Mode& m);  // singlecarrier.py FRONTLESS: it goes without its front toward a CAP_NOFRONT peer in session
+double burst_seconds(const Mode& m, int n_cw, bool with_front = true);
 int header_value(const Mode& m, int n_cw);
 std::vector<cf> known_symbols(const Mode& m, int n_cw);  // words and headers, 0 where data go
 
-// (n_cw, coded_bits) -> the burst's audio, front and head included: its envelope reaches full_level.
-std::vector<double> modulate_coded(const Mat<std::uint8_t>& coded, const Mode& m);
+// (n_cw, coded_bits) -> the burst's audio, front (if with_front) and head included: its envelope reaches full_level.
+std::vector<double> modulate_coded(const Mat<std::uint8_t>& coded, const Mode& m, bool with_front = true);
 double full_level(const Mode& m);  // the envelope level that goes out at full scale
 
 struct Header {
@@ -75,14 +77,19 @@ std::optional<Header> read_header(std::span<const double> y, std::int64_t at, do
 struct Lock {
     const Mode* mode;
     int n_cw;
-    std::int64_t start, end;  // the front's first sample; after the last symbol
+    std::int64_t start, end;  // the front's first sample (its audio's, without); after the last symbol
     std::int64_t at;          // the first symbol's
     double cfo, score;
+    bool with_front = true;
 };
 // The audio read_header takes for a burst behind `hit` (a band_of_front's): to its first header, or (copies 2) the second.
 std::int64_t header_end(const front::Hit& hit, int copies);
 // The burst behind `hit` in y; nullopt: no header there, or more than max_s of it.
 std::optional<Lock> lock(std::span<const double> y, const front::Hit& hit, double max_s);
+// The burst that starts in y[lo, hi) without its front, found by its opening words, its CFO within 8 Hz of `cfo`; it takes
+// words_end of audio past a start (singlecarrier.py find_words).
+std::optional<Lock> find_words(std::span<const double> y, std::int64_t lo, std::int64_t hi, double cfo, const Band& b, double max_s);
+std::int64_t words_end(const Band& b);
 
 // What a burst's first look says of the channel (singlecarrier.measure).
 struct Reading {

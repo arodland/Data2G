@@ -37,15 +37,25 @@ def substitutions(native):
     from data2g import singlecarrier as sc
 
     n = native.singlecarrier
-    py_modulate = sc.modulate_coded
+    py_modulate, py_read = sc.modulate_coded, sc.read_header
 
-    def modulate_coded(coded, spec):
+    def modulate_coded(coded, spec, with_front=True):
         if sc.MODES.get(spec.name) != spec:
-            return py_modulate(coded, spec)
-        return n.modulate_coded(np.asarray(coded, np.uint8), spec.name)
+            return py_modulate(coded, spec, with_front)
+        return n.modulate_coded(np.asarray(coded, np.uint8), spec.name, bool(with_front))
 
-    def read_header(y, at, cfo, band):
+    def read_header(y, at, cfo, band, near=sc.LOOK, copies=2):
+        if near != sc.LOOK or copies != 2:  # find_words', whose own is in C++
+            return py_read(y, at, cfo, band, near, copies)
         got = n.read_header(np.asarray(y, float), int(at), float(cfo), band.front)
         return None if got is None else (sc.MODES[got[0]], *got[1:])
 
-    return {(sc, "Turbo"): Turbo, (sc, "modulate_coded"): modulate_coded, (sc, "read_header"): read_header}
+    def find_words(y, lo, hi, cfo, band, max_s):
+        got = n.find_words(np.asarray(y, float), int(lo), int(hi), float(cfo), band.front, float(max_s))
+        if got is None:
+            return None
+        name, n_cw, start, end, at, cfo, score = got
+        return dict(family="single", spec=sc.MODES[name], n_cw=n_cw, band=band.name, at=at, cfo=cfo, score=score, start=start,
+                    head=start, end=end, front=False)
+
+    return {(sc, "find_words"): find_words, (sc, "Turbo"): Turbo, (sc, "modulate_coded"): modulate_coded, (sc, "read_header"): read_header}

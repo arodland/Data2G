@@ -361,6 +361,7 @@ void Receiver::reset() {
     cpm_wait_.clear();
     expected_.reset();
     front_lo_ = 0;
+    words_lo_ = 0;
     front_wait_.clear();
     narrow_lo_ = 0;
     narrow_wait_.clear();
@@ -932,6 +933,16 @@ void Receiver::hear_unknown(const front::NarrowHead& r, bool narrow) {
     unknown_.push_back({r.header, narrow, std::max<int64_t>(0, to - stream_end())});
 }
 
+std::optional<Pending> Receiver::find_words() {
+    const auto& band = *singlecarrier::band_of_front(singlecarrier::S24_FRONT);
+    // from before the buffer: right behind another burst, that one's end may have taken this one's pulse edge with it
+    const int64_t lo = std::max(words_lo_, off_ - singlecarrier::samples(band, singlecarrier::SPAN)), hi = off_ + len() - singlecarrier::words_end(band);
+    if (hi <= lo || !(accept_.single_s > 0)) return std::nullopt;
+    words_lo_ = hi;
+    const auto l = singlecarrier::find_words(buf_, lo - off_, hi - off_, *words_cfo, band, accept_.single_s);
+    return l ? std::optional(Pending{*l}) : std::nullopt;
+}
+
 std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
     const int64_t end = off_ + len();
     const int64_t lo = std::max(front_lo_, off_), hi = end - front::front_tail();
@@ -1237,6 +1248,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             std::optional<Pending> p;
             if (front::enabled()) {
                 p = find_front();
+                if (!p && words_cfo) p = find_words();
                 if (!p && band_search) {  // a session peer's OFDM bursts without their fronts
                     try {
                         const auto st = stats();

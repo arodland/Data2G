@@ -232,7 +232,7 @@ std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
 bool has_front(const TxBurst& burst) {
     const Mode& md = mode_at(burst.submode);
     if (!front::enabled()) return false;
-    return md.is_single() ? true : md.is_cpm() ? front::is_light(md.cpm->grid) : burst.front;
+    return md.is_cpm() ? front::is_light(md.cpm->grid) : burst.front || keeps_front(md);
 }
 
 double full_level(const TxBurst& burst) {
@@ -280,7 +280,7 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
     if (md.is_single()) {
         Mat<std::uint8_t> coded(n, static_cast<std::size_t>(s.coded_bits));
         coded.data = std::move(bits);
-        return singlecarrier::modulate_coded(coded, *md.single);
+        return singlecarrier::modulate_coded(coded, *md.single, has_front(burst));
     }
     std::optional<int> ch;
     if (!burst.connect_callee.empty() && n == 1)

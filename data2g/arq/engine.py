@@ -218,7 +218,7 @@ def _heard_span(h: dict, t: float, spec) -> tuple[float, float]:
         start = t - (h["stream_end"] - h["start"] + LEADIN_SAMPLES) / FS
     if spec is None:
         return start, 0.0
-    secs = burst_seconds(spec, h["n_cw"], h.get("dup", False))
+    secs = burst_seconds(spec, h["n_cw"], h.get("dup", False), h.get("front", True))
     if front.ENABLED and "head" not in h and not is_cpm(spec):
         secs -= front.ofdm_samples() / FS
     return start, secs
@@ -400,6 +400,7 @@ class Engine:
             self.session.policy.tx_const_env = self.tx_const_env and bool(F.SUPPORTED_REQ & F.REQ_TX_CONST_ENV)
         self.store = {}
         self.session_snr = None  # the last of its peer's bursts claimed: snr_est (host SN)
+        self.peer_cfo = None  # ... its CFO, Hz (Receiver.words_cfo)
 
     def listen(self, on: bool = True):
         """Answer calls to this station (on), or stop (an idle session)."""
@@ -1139,6 +1140,8 @@ class Engine:
             self._nod_feed(x, t)
         if front.ENABLED:  # (CAP_NOFRONT: the peer may drop its fronts)
             self.receiver.band_search = self.session.band_search()
+            single = self.receiver.band_search and getattr(self.session.policy, "single", False)
+            self.receiver.words_cfo = self.peer_cfo if single else None  # ... and its single-carrier ones
         for kind, ev in self.receiver.feed(x):
             if "call" in (ev if kind == "header" else ev["header"]):
                 self._hear_call(kind, ev, t)
@@ -1204,6 +1207,9 @@ class Engine:
             # decodes per ARQ burst: ~10% of a Pat exchange's CPU). Asked
             # with or without KISS: its decode comes first either way
             ours = self.session.claims(rx)
+            cfo, station = r["turbo"].cfo if "turbo" in r else r["cfo"], self.session.station
+            if ours:
+                self.peer_cfo = cfo
             if not ours and self._aborted_disc(rx, t):
                 continue
             if ours:
@@ -1228,6 +1234,8 @@ class Engine:
             # the noise profile too (a model with its inputs reads it; recorded apart, with the rx event)
             self.session.policy.observe(dict(meas, noise=self.noise.snapshot()), r["spec"].name, t)
             self.session.on_rx(rx, t)
+            if self.session.station is not station:  # its CONNECT or CONNECT_ACK, under no session key: the next may have no front
+                self.peer_cfo = cfo
 
     def _add_ref(self, end: float, cfo: float, snr: float | None, lost: bool) -> int:
         """A burst heard as a Hand reference, and its REF line; -> its id."""

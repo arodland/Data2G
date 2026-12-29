@@ -169,6 +169,10 @@ def test_on_air_and_back(name, preset, pep):
     burst = TxBurst(name, [Slot(ctl_mask(0, 0, 5) if i == 0 else data_mask(0, i, 5), 0, rng.bytes(codes.payload_bytes(spec)))
                            for i in range(6)], 0, 2)
     assert PHY.has_front(burst)
+    bare = TxBurst(name, burst.slots, 0, 2, front=False)  # toward a CAP_NOFRONT peer
+    assert PHY.has_front(bare) == MD.keeps_front(spec) == (spec.index < 4)
+    for b in (burst, bare):
+        assert len(PHY.tx_audio(b)) == pytest.approx(MD.burst_seconds(spec, 6, front=b.front) * config.FS, abs=1)
     x = PHY.full_scale(PHY.tx_audio(burst), burst)
     assert len(x) == pytest.approx(MD.burst_seconds(spec, 6) * config.FS, abs=1) and 0.97 < np.max(np.abs(x)) <= 1
     y = hfchannel.apply_channel(np.pad(x, 4000), snr_db=None, fading_preset=preset, seed=4)
@@ -183,8 +187,10 @@ def test_on_air_and_back(name, preset, pep):
         assert m["snr_est"] + G.pep_db(name) == pytest.approx(pep, abs=1.5)
 
 
-def test_engines_stream_a_transfer(tmp_path):
-    """Two stations sample by sample (engine, streaming receiver, the turnaround's decode budget)."""
+@pytest.mark.parametrize("nofront", [True, False])
+def test_engines_stream_a_transfer(tmp_path, monkeypatch, nofront):
+    """Two stations sample by sample (engine, streaming receiver, the turnaround's decode budget), the bursts toward b
+    without their fronts if it says so."""
     import json
 
     from data2g.arq import session as S
@@ -192,17 +198,25 @@ def test_engines_stream_a_transfer(tmp_path):
     from test_engine import link
 
     a, b = Engine("W1AW", record_dir=tmp_path / "a", seed=1), Engine("K2XYZ", record_dir=tmp_path / "b", seed=2)
+    a.set_nofront(nofront), b.set_nofront(nofront)
+    sent = []
+    tx_audio = PHY.tx_audio
+    monkeypatch.setattr(PHY, "tx_audio", lambda burst, *x, **k: (sent.append((burst.submode, PHY.has_front(burst))), tx_audio(burst, *x, **k))[1])
     b.listen()
     a.connect("K2XYZ", 2)
     assert link(a, b, 12, 30, lambda: a.session.state == b.session.state == S.CONNECTED, seed=1)
-    data, got = np.random.default_rng(3).bytes(12000), bytearray()
+    data, got, back = np.random.default_rng(3).bytes(12000), bytearray(), bytearray()
     a.session.write(data)
+    b.session.write(data[:3000])  # (a, the caller, has heard no session burst before the first of these)
 
     def done():
         got.extend(b.session.read())
-        return len(got) >= len(data)
+        back.extend(a.session.read())
+        return len(got) >= len(data) and len(back) >= 3000
 
     assert link(a, b, 12, 90, done, seed=2) and bytes(got) == data
+    assert bytes(back) == data[:3000] and a.session.station.stats.get("timeouts", 0) == 0
     heard = [json.loads(line) for line in open(tmp_path / "b" / "events.jsonl") if '"kind": "rx"' in line]
     single = [e for e in heard if e["submode"].startswith("sc24")]
+    assert {f for m, f in sent if m.startswith("sc24")} == {not nofront}
     assert single and not any(e["lost"] for e in single) and {e["lock"] if isinstance(e["lock"], str) else e["lock"]["kind"] for e in single} == {"single"}

@@ -296,7 +296,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     drop_fronts_ = new QCheckBox(tr("Drop &fronts in sessions"));
     drop_fronts_->setObjectName(QStringLiteral("drop_fronts"));
     drop_fronts_->setChecked(a.drop_fronts);
-    drop_fronts_->setToolTip(tr("Lets the station you are connected to send its OFDM bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session."));
+    drop_fronts_->setToolTip(tr("Lets the station you are connected to send most of its bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session."));
     single_carrier_ = new QCheckBox(tr("Sin&gle-carrier modes"));
     single_carrier_->setObjectName(QStringLiteral("single_carrier"));
     single_carrier_->setChecked(a.single_carrier);

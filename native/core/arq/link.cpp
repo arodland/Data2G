@@ -840,6 +840,11 @@ TxBurstPtr Station::on_timeout(bool allow_repeat) {
         auto it = sent_seqs.find(latest);
         stats["cw_resend"] += it == sent_seqs.end() ? 0 : static_cast<std::int64_t>(it->second.size());
         repeated_ = true;
+        if (const Mode* m = arq::mode(last_sent->submode); !last_sent->front && m && m->is_single()) {  // link.py on_timeout
+            auto b = std::make_shared<TxBurst>(*last_sent);
+            b->front = true;
+            last_sent = std::move(b);
+        }
         return last_sent;  // identical, same burst seq (§6 step 1)
     }
     return build(false);

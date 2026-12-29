@@ -1064,8 +1064,10 @@ As built (data2g/arq/policy.py):
   - It loses on `mpp` and `mpg` at -8: -7.0% (1.9) and -5.0% (2.4) over 60 seeds, 6 to 8 bps of 113 to 124.
     `sc24-4-r1/6` goes from working to failing within about 2 dB there, less than the readings tell on a fading path,
     and a lost burst costs 11 s and a robust poll.
-  - Chat messages of 2 to 60 bytes (`scripts/chat_probe.py`, 12 seeds) take 0.1 s less to 0.3 s more on average, and
-    2.1 to 2.6 s for 5.2 to 5.4 on `nvis-d`.
+  - Chat messages of 2 to 60 bytes: 1.4 to 1.8 s each on average (`scripts/chat_probe.py`, 12 seeds, awgn, mpg, mpp
+    and mpd at 8 and 14), against 1.7 to 1.8 s with the switch off, and 1.8 to 2.6 s on `nvis-d` against 5.2 to 5.4.
+  - Those chat figures are without fronts (`docs/universal-front.md` §4). The table is with them: leaving them off adds 0.9%
+    on average (36 cells, seeds 30000+), and takes 0.1 to 0.4 s off a chat message.
   - How it was trained: `docs/outcome-training-data.md` (r4s, #609).
 - **Nod probe (`NOD_PROBE_AFTER`, issue #460).** A CPM reply recommendation the peer nods
   in brings back no measurement to revisit it. Measured in a CPM band, the shifter recommends

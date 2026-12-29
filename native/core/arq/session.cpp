@@ -309,7 +309,7 @@ double Session::airtime_of(const std::string& submode, int n_cw, bool dup, bool 
     const double t = policy->airtime(submode, n_cw, dup);
     const auto own = policy->front();
     const arq::Mode* md = arq::mode(submode);
-    if (!own || *own == with_front || !front::enabled() || !md || md->is_cpm() || md->is_single()) return t;  // (no flag: its own lengths)
+    if (!own || *own == with_front || !front::enabled() || !md || keeps_front(*md)) return t;  // (no flag: its own lengths)
     return t + (with_front ? 1.0 : -1.0) * static_cast<double>(front::ofdm_samples()) / config::FS;
 }
 

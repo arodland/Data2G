@@ -108,6 +108,28 @@ What all the 2800 Hz modes tried are worth over everything narrower, average dB:
 - 2000 Bd with roll-off 0.2 against 2133 in 2400 Hz, through an SSB filter (32 fades, 750000): 2000 needs 0.4 dB less on average
   at 10% loss and is 7% slower, which is worth about 0.7 dB. Close.
 
+## Without its front
+
+A session's receiver can ask its peer to leave the fronts off (`CAP_NOFRONT`, 0.32 s a burst). A single-carrier burst opens
+with a known word, its header and the word again, so it can be found by those: the two are 60 ms apart, all later ones 120 or
+more (but the last two, if the last data block is as long as a header, so other candidates are tried too).
+`singlecarrier.find_words` looks near the CFO of the peer's last burst. `scripts/single_carrier_frontless.py`, paired: the
+same burst, fades and noise.
+
+Bursts missed, %, with the front / by the words (100 a cell, seeds 863000+; 862000+ for the first row):
+
+| Mode | PEP dB | awgn | mpg | mpp | mpd | nvis-d |
+|---|---:|---:|---:|---:|---:|---:|
+| sc24-4-r1/3, 1 codeword | 3 | 0 / 0 | 1 / 3 | 0 / 4 | 0 / 4 | 0 / 10 |
+| sc24-4-r1/2, 1 codeword | 6 | 0 / 0 | 1 / 1 | 0 / 5 | 0 / 0 | 0 / 8 |
+| sc24-4-r1/2, 1 codeword | 12 | 0 / 0 | 0 / 0 | 0 / 1 | 0 / 1 | 0 / 1 |
+| sc24-8-r2/3, 1 codeword | 10 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+| sc24-8-r2/3, 3 codewords | 10 | 0 / 0 | 1 / 1 | 0 / 0 | 0 / 2 | 0 / 0 |
+| sc24-32-r3/4, 1 or 3 codewords | 20 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
+
+- The four slowest modes keep their front. `sc24-4-r1/2` needs 7 to 9 dB on fading paths, so 6 dB is under where it is used.
+- Two hours each of noise and of OFDM bursts at 30 dB gave no false lock.
+
 ## With a real station's faults
 
 MPP, 24 fades (720000-720023), best net rate, 2800 Hz modes / 2400 Hz modes / w48:

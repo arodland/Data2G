@@ -468,6 +468,8 @@ class Receiver:
         self.sense_combs = {b: (modem.CombStream(b), modem.FoldTrack()) for b in sense_sc}
         self.blanker = audio.Blanker() if blank else None
         self.band_search = False  # under the front: the band searches too (a CAP_NOFRONT session; the engine sets it)
+        # the CFO near which single-carrier bursts are looked for without their fronts (as band_search; None: they aren't)
+        self.words_cfo: float | None = None
         self.sense = False  # read data2g_on_air (arq.engine turns it on; offline searches leave it off)
         self.calls = False  # lock on Hand calls (data2g.handcall; arq.engine turns it on)
         # the block powers the sense gate reads (_sense_gate): kept across resets, so the floor after our own
@@ -519,6 +521,7 @@ class Receiver:
         # the universal front (data2g.front): starts before this stream index have been scanned, and the hits
         # waiting for their header (front.Hit, stream indices)
         self.front_lo = 0
+        self.words_lo = 0  # ... and by _find_words
         self.front_wait: list = []
         self.narrow_lo = 0  # ... and the 200 Hz head's (front.NARROW), its own scan
         self.narrow_wait: list = []
@@ -1207,6 +1210,17 @@ class Receiver:
                 return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"])
         return None
 
+    def _find_words(self) -> dict | None:
+        """A single-carrier burst that a session's peer sent without its front (singlecarrier.find_words)."""
+        band = singlecarrier.BANDS["s24"]
+        # (from before the buffer: right behind another burst, that one's end may have taken this one's pulse edge with it)
+        lo = max(self.words_lo, self.off - band.samples(singlecarrier.SPAN))
+        hi = self.off + len(self.buf) - singlecarrier.words_end(band)
+        if hi <= lo or not self.accept.single_s:
+            return None
+        self.words_lo = hi
+        return singlecarrier.find_words(self.buf, lo - self.off, hi - self.off, self.words_cfo, band, self.accept.single_s)
+
     def _find_cpm(self) -> dict | None:
         """A lock on any listened-for CPM grid, as find_burst's dict: a
         waiting candidate's (both header copies) once its second copy is in,
@@ -1295,6 +1309,8 @@ class Receiver:
 
                 if front.ENABLED:
                     p = self._find_front()
+                    if p is None and self.words_cfo is not None:
+                        p = self._find_words()
                     if p is None and self.band_search:  # a session peer's OFDM bursts without their fronts
                         try:
                             p = modem.find_burst(self.buf, self.bands, self.accept, stats=self._stats())

@@ -22,7 +22,7 @@ from ..waveform import dsp, ofdm
 from . import predictor as P
 from .burst import COMPACT_CONNECT
 from .frames import MAX_CTL, SEQ_MOD
-from .modes import MODES, ctl_spec, is_cpm, is_single
+from .modes import MODES, ctl_spec, is_cpm, is_single, keeps_front
 
 log = logging.getLogger(__name__)
 
@@ -119,8 +119,9 @@ def _peak_db(submode: str, cap: int) -> float:
     rand = lambda sp: bytes(rng.integers(0, 256, codes.payload_bytes(sp), dtype=np.uint8))  # noqa: E731
     # an OFDM burst without the universal front (data2g.front): the burst's own peak over average, which the
     # energy reading over it (engine: the span from the burst, not its front) and its PEP SNR mean as today
+    # (a single-carrier one with it, as the installed outcome model's rows were measured: up to 0.3 dB less)
     burst = TxBurst(submode, [Slot(ctl_mask(0, 0, 5), 0, rand(ctl_spec(spec))), Slot(data_mask(0, 1, 5), 0, rand(spec))], 0, cap,
-                    front=False)
+                    front=is_single(spec))
     x = tx_audio(burst)
     if PROFILE == "hf":  # as sent: full_scale's limiter trims the peaks past the mode's level
         x = full_scale(x, burst)
@@ -155,8 +156,9 @@ def full_scale(x: np.ndarray, burst=None) -> np.ndarray:
 
 
 def has_front(burst) -> bool:
-    """HF: whether tx_audio(burst) carries the universal front (data2g.front): an OFDM burst unless
-    burst.front is off (a CAP_NOFRONT peer in session), a CPM burst on a LIGHT_GRIDS grid, a single-carrier one."""
+    """HF: whether tx_audio(burst) carries the universal front (data2g.front): an OFDM or
+    single-carrier burst unless burst.front is off (a CAP_NOFRONT peer in session) and its mode allows it
+    (modes.keeps_front), a CPM burst on a LIGHT_GRIDS grid."""
     from .. import front
 
     spec = MODES[burst.submode]
@@ -164,7 +166,7 @@ def has_front(burst) -> bool:
         return False
     if is_cpm(spec):
         return spec.grid in front.LIGHT_GRIDS
-    return is_single(spec) or getattr(burst, "front", True)
+    return keeps_front(spec) or getattr(burst, "front", True)
 
 
 def full_level(burst) -> float:
@@ -216,7 +218,7 @@ def tx_audio(burst, tx_path: str | None = None, level: float | None = None) -> n
         return cpm.modulate(spec, coded, dup=n_ctl == 2, cap=burst.cap, connect_hash=ch)
     bits = np.stack([codes.encode(spec, s.payload, s.rv, mask_value(s.mask_id), i) for i, s in enumerate(burst.slots)])
     if is_single(spec):
-        return singlecarrier.modulate_coded(bits, spec)
+        return singlecarrier.modulate_coded(bits, spec, has_front(burst))
     ch = None
     if getattr(burst, "connect_callee", "") and len(burst.slots) == 1:
         info = modem.connect_header_for(spec.name)

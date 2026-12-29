@@ -107,6 +107,17 @@ def substitutions(native):
         on_air = property(lambda s: PyReceiver.on_air.fget(s) if s._n is None else s._n.on_air)
 
         @property
+        def words_cfo(self):
+            return self.__dict__.get("_words_cfo") if self._n is None else self._n.words_cfo
+
+        @words_cfo.setter
+        def words_cfo(self, v):
+            if self._n is None:
+                self.__dict__["_words_cfo"] = v
+            else:
+                self._n.words_cfo = v
+
+        @property
         def band_search(self):
             return self.__dict__.get("_band_search", False) if self._n is None else self._n.band_search
 
