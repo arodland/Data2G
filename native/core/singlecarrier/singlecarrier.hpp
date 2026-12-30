@@ -16,6 +16,7 @@
 #include <complex>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -135,7 +136,8 @@ public:
     double spread_hz() const { return seen_.empty() ? 0.0 : seen_.back().spread; }
     Reading measure() const;  // needs a first look
     double n0() const { return seen_.empty() ? 0.0 : seen_.back().n0; }
-    std::span<const cf> x() const { return x_; }
+    std::span<const cf> x() const { return x_; }  // a data symbol each, in time order: symbol j is codeword j % n_cw's
+    std::size_t x_looked() const;                 // how many of them looked() covers
     std::span<const float> var() const { return var_; }
 
 private:
@@ -182,10 +184,13 @@ public:
     void feed(std::span<const double> x);              // the audio since
     Received finish(std::size_t n);  // the burst is in audio[:n]
     double dark_s() const { return dark_s_.load(std::memory_order_relaxed); }  // Turbo::dark_s, as of the latest feed
+    std::vector<cf> symbols(std::size_t from) const;  // Turbo::x from there on, as of the latest feed; from any thread
 
 private:
     Received r_;
     std::atomic<double> dark_s_{0.0};
+    mutable std::mutex seen_mu_;
+    std::vector<cf> seen_;  // symbols()'s
 };
 
 }  // namespace data2g::singlecarrier

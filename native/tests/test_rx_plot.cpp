@@ -149,6 +149,54 @@ void test_failed() {
     check::is_true(!app::rx_constellation(other), "none of it ours: not marked");
 }
 
+// A single-carrier burst: its first look's symbols on the mode's points, and a codeword that didn't decode marked.
+void test_single() {
+    check::current_step = "constellation: single carrier";
+    if (config::PROFILE != "hf") return;
+    const auto& m = arq::mode_at("sc24-16-r3/4");
+    constexpr int CW = 6;
+    arq::TxBurst b;
+    b.submode = m.name;
+    for (int i = 0; i < CW; ++i) b.slots.push_back({{7, 0, i}, 0, arq::Bytes(static_cast<std::size_t>(arq::payload_bytes(m)), static_cast<std::uint8_t>(0x35 + i))});
+    std::vector<double> y(config::FS / 2, 0.0);
+    const auto x = arq::tx_audio(b);
+    y.insert(y.end(), x.begin(), x.end());
+    y.insert(y.end(), config::FS / 2, 0.0);
+    std::mt19937 rng(1);
+    std::normal_distribution<double> noise(0.0, 0.01);
+    for (auto& v : y) v += noise(rng);
+    auto rx = receiver::receive_any(y, config::FS, std::nullopt, false, true);
+    std::optional<arq::Heard> heard;
+    if (rx) heard = arq::heard_of(std::move(*rx));
+    check::is_true(heard && heard->single, "the single-carrier burst received");
+    if (!heard || !heard->single) return;
+    arq::BurstHeard h;
+    h.submode = b.submode;
+    h.heard = *heard;
+    const auto plot = app::rx_constellation(h);
+    check::is_true(plot && !plot->tones && app::plot_visible(*plot), "an IQ plot");
+    if (!plot) return;
+    check::equal(plot->points.size(), std::size_t{16}, "the mode's 16 points");
+    check::equal(plot->weights.size(), plot->symbols.size(), "a weight per symbol");
+    double err = 0;
+    for (const auto& z : plot->symbols) {
+        double d = 1e9;
+        for (const auto& q : plot->points) d = std::min(d, double(std::norm(z - q)));
+        err += d / double(plot->symbols.size());
+    }
+    check::is_true(err < 0.02, "symbols on the points: mean square " + std::to_string(err));
+
+    arq::ModemRx r(*heard);
+    for (int i = 0; i < CW; ++i) r.decode(i, {i == 2 ? 8 : 7, 0, i}, 0, nullptr);  // the third under another station's key
+    const auto part = app::rx_constellation(r);
+    check::is_true(part && part->n_failed == 1 && part->n_cw == CW, "one of six failed");
+    if (!part) return;
+    const auto n = heard->single->turbo.x().size(), step = n / app::RxConstellation::MAX_SYMBOLS + 1;
+    bool right = part->failed.size() == part->symbols.size();
+    for (std::size_t i = 0; i < part->failed.size(); ++i) right &= part->failed[i] == (i * step % CW == 2);
+    check::is_true(right, "its symbols marked, and only those");
+}
+
 void test_visible() {
     check::current_step = "constellation: visible";
     app::RxConstellation c;
@@ -166,6 +214,7 @@ int main() {
     test_cpm();
     test_weights();
     test_failed();
+    test_single();
     test_visible();
     return check::report("rx_plot");
 }
