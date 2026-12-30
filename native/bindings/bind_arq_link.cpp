@@ -317,7 +317,8 @@ protected:
         policy->set_rx_front((local_caps() & CAP_NOFRONT) == 0);
         policy->set_tx_const_env((local_req() & REQ_TX_CONST_ENV) != 0);
         policy->set_peer_const_env((peer_req & REQ_TX_CONST_ENV) != 0);
-        policy->set_single((local_caps() & peer_caps & CAP_SINGLE) != 0);
+        st->single = (local_caps() & peer_caps & CAP_SINGLE) != 0;
+        policy->set_single(st->single);
         st->nod_peer = (peer_caps & CAP_NODS) != 0;
         st->nofront_peer = (peer_caps & CAP_NOFRONT) != 0;
         return st;
@@ -564,18 +565,20 @@ void bind_arq_link(py::module_& m) {
 
     py::class_<Station, std::shared_ptr<Station>>(a, "Station", py::dynamic_attr())
         .def(py::init([](int direction, py::object policy, bool master, int key, std::optional<int> max_misses, int cap, bool chat,
-                         bool nod, bool nod_peer, bool nofront_peer) {
+                         bool nod, bool nod_peer, bool nofront_peer, bool single) {
                  auto s = std::make_shared<PyStation>(direction, policy_of(std::move(policy)), master, key, max_misses, cap, chat);
                  s->nod = nod;
                  s->nod_peer = nod_peer;
                  s->nofront_peer = nofront_peer;
+                 s->single = single;
                  return std::shared_ptr<Station>(s);
              }),
              py::arg("direction"), py::arg("policy"), py::arg("master") = false, py::arg("key") = 0,
              py::arg("max_misses") = LINK_LOST_MISSES, py::arg("cap") = 2, py::arg("chat") = false, py::arg("nod") = false,
-             py::arg("nod_peer") = false, py::arg("nofront_peer") = false)
+             py::arg("nod_peer") = false, py::arg("nofront_peer") = false, py::arg("single") = false)
         .def_readwrite("nod", &Station::nod)
         .def_readwrite("nofront_peer", &Station::nofront_peer)
+        .def_readwrite("single", &Station::single)
         .def("_said", [](const Station& s, std::int64_t bn) -> py::object {
             const int v = s.said(bn);
             return v == REPLY_NONE ? py::object(py::none()) : py::object(py::int_(v));

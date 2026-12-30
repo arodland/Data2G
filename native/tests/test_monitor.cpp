@@ -79,6 +79,40 @@ void nods() {
     check::is_true(h.head.find("unidentified") == std::string::npos, "heard: read as its control: " + h.head);
 }
 
+// A recommendation code names a mode by the session's CONNECT and CONNECT_ACK; unheard, only the CPM floor's are certain.
+void recommendations() {
+    check::current_step = "recommendation codes";
+    const auto ask = [](monitor::Monitor& m, int key, int code) {
+        Core core;
+        core.ftype = ARQ;
+        core.recommend = code;
+        TxBurst b;
+        b.submode = "fsk16r25-r1/2";
+        b.slots.push_back({ctl_mask(1, 0, key), 0, Control{core, {}}.pack(20)[0]});
+        return m.sent(b, "12:00:00").head;
+    };
+    const auto says = [](const std::string& head, const std::string& mode) { return head.find(" rec " + mode + " ") != std::string::npos; };
+    monitor::Monitor none;
+    check::is_true(says(ask(none, 0x1234, 12), "code 12") && says(ask(none, 0x1234, 5), "fsk8r50-r1/2"), "no CONNECT heard");
+    for (const bool single : {false, true}) {
+        monitor::Monitor m;
+        const int caps = CAP_NODS | (single ? CAP_SINGLE : 0);
+        TxBurst c;
+        c.submode = "fsk16r25-r1/2";
+        c.slots.push_back({COMPACT_CONNECT, 0, Connect{VERSION, "W1AW", "K2XYZ", 0x4242, 2, 10, CAP_NODS | CAP_SINGLE, 0}.pack()});
+        m.sent(c, "12:00:00");
+        const int key = session_key("W1AW", "K2XYZ", 0x4242);
+        check::is_true(says(ask(m, key, 12), "code 12"), "CONNECT alone");
+        Core core;
+        core.ftype = SESSION;
+        TxBurst k;
+        k.submode = "fsk16r25-r1/2";
+        k.slots.push_back({ctl_mask(1, 0, 0), 0, Control{core, {{T_SESS, ConnectAck{0x4242, 2, 10, caps, 0}.pack()}}}.pack(20)[0]});
+        m.sent(k, "12:00:02");
+        check::is_true(says(ask(m, key, 12), single ? "sc24-4-r1/3" : "qpsk-r1/2"), "both heard: " + ask(m, key, 12));
+    }
+}
+
 // T_SESS carries only CONNECT_ACK, CONNECT_NAK, DISC and DISC_ACK: CONNECT or an unknown subtype in T_SESS
 // is reported malformed and never teaches the monitor a session key or nonce.
 void malformed_session_frames() {
@@ -574,6 +608,7 @@ int main() {
     check::Watchdog dog(900, "test_monitor");
     units();
     nods();
+    if (config::PROFILE == "hf") recommendations();
     malformed_session_frames();
     if (config::PROFILE == "hf") {  // FM has no Hand calls
         show_of_hands(false, false);

@@ -329,6 +329,8 @@ public:
     // My last nod's fate, on the peer's next decoded burst (link.Station._nod_fate).
     void nod_fate(int seq, std::int64_t acted);
     // the peer runs its band searches in this session (CAP_NOFRONT): my OFDM bursts go without the front
+    // CAP_SINGLE agreed: Core::recommend by the cap's own table (modes.py SINGLE_TABLES)
+    bool single = false;
     bool nofront_peer = false;
     // The reply recommendation the peer holds once it has my burst bn (link.Station._said): a mode code,
     // REPLY_NONE (virtual burst -1 starts at none) or REPLY_UNKNOWN.
@@ -468,6 +470,7 @@ private:
     void forget_all(RxBurst& rx);
     void fail(const std::string& why);
     void watchdog(bool progress);
+    std::optional<int> recommended(const Core& core, const Ext& ext) const;  // the mode number it recommends for data
     std::string mode(std::optional<int> rec);
     std::string burst_desc(const std::string& submode, int n_cw, bool dup = false);
     std::string snr();

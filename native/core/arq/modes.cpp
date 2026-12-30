@@ -74,11 +74,20 @@ constexpr std::array<std::string_view, 48> FM_RECOMMEND = {
     "ack-4f", "ack-1f", "n10-ack-4f",
 };
 
-// single carrier by rate, the last of the core word's codes; the two slowest take extended ones (T_REC_EXT)
-constexpr std::pair<int, std::string_view> SINGLE_RECOMMEND[] = {
-    {53, "sc24-4-r1/4"}, {54, "sc24-4-r1/3"}, {55, "sc24-4-r1/2"}, {56, "sc24-8-r1/2"}, {57, "sc24-8-r2/3"},
-    {58, "sc24-16-r2/3"}, {59, "sc24-16-r3/4"}, {60, "sc24-32-r3/4"}, {61, "sc24-64-r3/4"}, {62, "sc24-64-r5/6"},
-    {64, "sc24-4-r1/12"}, {65, "sc24-4-r1/6"}};
+// modes.py SINGLE_IDS: single carrier's mode numbers, from 64, by rate
+constexpr int SINGLE_ID0 = 64;
+constexpr std::array<std::string_view, 12> SINGLE_IDS = {
+    "sc24-4-r1/12", "sc24-4-r1/6", "sc24-4-r1/4", "sc24-4-r1/3", "sc24-4-r1/2", "sc24-8-r1/2",
+    "sc24-8-r2/3", "sc24-16-r2/3", "sc24-16-r3/4", "sc24-32-r3/4", "sc24-64-r3/4", "sc24-64-r5/6"};
+
+// modes.py SINGLE_TABLES[2]: Core.recommend's codes in a 2300 Hz session with CAP_SINGLE on both sides, as mode numbers
+constexpr auto SINGLE_TABLE = [] {
+    std::array<std::uint8_t, 62> t{};
+    std::size_t n = 0;
+    for (const auto& [a, b] : {std::pair{0, 9}, {64, 69}, {9, 30}, {69, 76}, {30, 49}, {50, 51}})
+        for (int id = a; id < b; ++id) t.at(n++) = static_cast<std::uint8_t>(id);
+    return t;
+}();
 
 std::span<const std::string_view> recommend_table() {
     if constexpr (FM) return FM_RECOMMEND;
@@ -201,17 +210,28 @@ int encode(std::string_view submode) {
     const auto table = recommend_table();
     for (std::size_t i = 0; i < table.size(); ++i)
         if (table[i] == submode) return static_cast<int>(i);
-    for (const auto& [rec, name] : SINGLE_RECOMMEND)
-        if (name == submode) return rec;
+    for (std::size_t i = 0; i < SINGLE_IDS.size(); ++i)
+        if (SINGLE_IDS[i] == submode) return SINGLE_ID0 + static_cast<int>(i);
     throw std::out_of_range(std::string(submode) + (FM ? ": no recommendation code on FM" : ": no recommendation code on HF"));
 }
 
 const Mode* decode(int rec) {
-    for (const auto& [r, name] : SINGLE_RECOMMEND)
-        if (r == rec) return mode(name);  // (nullptr where they are not enabled)
+    if (rec >= SINGLE_ID0 && rec < SINGLE_ID0 + static_cast<int>(SINGLE_IDS.size()))
+        return mode(SINGLE_IDS[static_cast<std::size_t>(rec - SINGLE_ID0)]);  // (nullptr where they are not enabled)
     const auto table = recommend_table();
     if (rec < 0 || static_cast<std::size_t>(rec) >= table.size()) return nullptr;
     return mode(table[static_cast<std::size_t>(rec)]);
+}
+
+int rec_code(int rec, int cap, bool single) {
+    if (FM || !single || cap != 2) return std::min(rec, REC_EXT);
+    const auto it = std::find(SINGLE_TABLE.begin(), SINGLE_TABLE.end(), rec);
+    return it == SINGLE_TABLE.end() ? REC_EXT : static_cast<int>(it - SINGLE_TABLE.begin());
+}
+
+int rec_number(int code, int cap, bool single) {
+    if (FM || !single || cap != 2) return code;
+    return code >= 0 && static_cast<std::size_t>(code) < SINGLE_TABLE.size() ? SINGLE_TABLE[static_cast<std::size_t>(code)] : REC_EXT;
 }
 
 }  // namespace data2g::arq

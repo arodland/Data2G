@@ -319,6 +319,23 @@ def test_cross_band_nods_and_bounds(nodding):
         assert p is not None and F.Control.unpack([p]).core.recommend == r1
         assert a.handle(a.nod_rx(r.nod[0])) and a.peer_recommend == r1
 
+    # single carrier on both sides: its slowest modes sit next to the CPM floor's fastest (modes.SINGLE_TABLES)
+    if M.SINGLE:
+        for src, dst in (("fsk32r62-r2/3", "sc24-4-r1/6"), ("sc24-4-r1/12", "fsk32r62-r1/2")):
+            pb = FixedRecPolicy(random.Random(2), 0.0, ("fsk16r25-r1/2",), p_kept=0.0)
+            pb.idx = M.encode(src)
+            a = L.Station(0, FixedRecPolicy(random.Random(1), 0.0, ("fsk16r25-r1/2",), p_kept=0.0), master=True, nod=True,
+                          nod_peer=True, single=True)
+            b = L.Station(1, pb, nod=True, nod_peer=True, single=True)
+            a.write(payload(random.Random(3), 2000, "mixed"))
+            for _ in range(3):
+                assert b.handle(FullRx(a.build(nod=True)))
+                assert a.handle(FullRx(b.build(nod=True)))
+            assert b.handle(FullRx(a.build(nod=True)))
+            pb.idx = M.encode(dst)
+            r = b.build(nod=True)
+            assert r.nod is not None and a.handle(a.nod_rx(r.nod[0])) and M.decode(a.peer_recommend) == dst, (src, dst)
+
     # Out-of-table step (+1 past the last valid HF mode in the core word) is rejected by nod_payload
     pa = FixedRecPolicy(random.Random(1), 0.0, ("fsk16r25-r1/2",), p_kept=0.0)
     pb = FixedRecPolicy(random.Random(2), 0.0, ("fsk16r25-r1/2",), p_kept=0.0)

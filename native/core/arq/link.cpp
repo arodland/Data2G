@@ -340,6 +340,13 @@ Bytes Station::read() {
     return out;
 }
 
+std::optional<int> Station::recommended(const Core& core, const Ext& ext) const {
+    if (core.recommend != REC_EXT) return rec_number(core.recommend, cap, single);
+    const auto e = ext.find(T_REC_EXT);
+    if (e == ext.end() || (e->second.size() != 1 && e->second.size() != 2)) return std::nullopt;
+    return e->second.size() == 1 ? e->second[0] : (e->second[0] << 8 | e->second[1]);
+}
+
 std::string Station::mode(std::optional<int> rec) { return rec ? policy->mode_name(*rec) : "-"; }
 
 std::string Station::burst_desc(const std::string& submode, int n_cw, bool dup) {
@@ -390,9 +397,8 @@ TxBurstPtr Station::build(bool fresh, bool nod_ok) {
     const int rec = r ? r->rec : 0, hint = r ? r->hint : 1;
     const std::optional<int> reply = r ? r->reply : std::nullopt;
     auto [ext, reply_same] = control_tlvs(bn, reply);
-    int core_rec = rec;
-    if (rec >= REC_EXT) {
-        core_rec = REC_EXT;
+    const int core_rec = rec_code(rec, cap, single);
+    if (core_rec == REC_EXT) {
         if (rec < 256)
             ext[T_REC_EXT] = Bytes{static_cast<std::uint8_t>(rec)};
         else
@@ -728,7 +734,7 @@ void Station::log_tx(std::int64_t bn, const TxBurst& burst, bool fresh, const Co
     if (inl) parts.push_back("inline " + str(inl->seq) + " " + str(inl->length) + " B" + (inl->comp ? " compressed" : ""));
     if (tx.pending()) parts.push_back("unacked " + str(tx.next - tx.base) + ", queued " + str(new_available()) + " B");
     parts.push_back("ack cum " + str(rx.cum) + (rx.buf.empty() ? "" : " +" + str(rx.buf.size()) + " held"));
-    parts.push_back("ask data " + mode(core.recommend) + " size " + str(hint) + ", reply " + mode(reply));
+    parts.push_back("ask data " + mode(recommended(core, ext)) + " size " + str(hint) + ", reply " + mode(reply));
     if (escalation) parts.push_back("escalated " + str(escalation));
     if (misses) parts.push_back("timeout " + str(misses));
     if (ext.count(T_ABANDON)) parts.push_back("abandon at " + str(tx.base));
@@ -809,7 +815,7 @@ std::optional<Bytes> Station::nod_payload(int meaning) const {
         core.cum = r->second.cum;
     }
     const int rec = r->second.rec + m.step;
-    if (rec < 0 || rec >= REC_EXT || !arq::decode(rec)) return std::nullopt;
+    if (rec < 0 || rec >= REC_EXT || !arq::decode(rec_number(rec, cap, single))) return std::nullopt;
     core.ftype = ARQ;
     core.burst_seq = static_cast<int>(pmod(mine->second.acted + 1, BURST_MOD));
     core.acted_on = static_cast<int>(pmod(latest, BURST_MOD));
@@ -1265,14 +1271,7 @@ std::pair<Station::PeerAsk, bool> Station::note_peer(const Core& core, const Ext
     const bool escalated = misses || reply_escalation;
     misses = 0;
     const PeerAsk was{peer_recommend, peer_size_hint};
-    if (core.recommend == REC_EXT) {
-        if (auto e = ext.find(T_REC_EXT); e != ext.end() && (e->second.size() == 1 || e->second.size() == 2))
-            peer_recommend = e->second.size() == 1 ? e->second[0] : (e->second[0] << 8 | e->second[1]);
-        else
-            peer_recommend.reset();
-    } else {
-        peer_recommend = core.recommend;
-    }
+    peer_recommend = recommended(core, ext);
     peer_size_hint = core.size_hint;
     auto e_reply = ext.find(T_REPLY);
     peer_reply_recommend = (e_reply != ext.end() && !e_reply->second.empty()) ? std::optional<int>(e_reply->second[0]) : std::nullopt;

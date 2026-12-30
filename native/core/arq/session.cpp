@@ -139,7 +139,8 @@ std::shared_ptr<Station> Session::make_station(int direction, bool master_, int 
     policy->set_rx_front((local_caps() & CAP_NOFRONT) == 0);  // (the peer's to me)
     policy->set_tx_const_env((local_req() & REQ_TX_CONST_ENV) != 0);
     policy->set_peer_const_env((peer_req & REQ_TX_CONST_ENV) != 0);
-    policy->set_single((local_caps() & peer_caps & CAP_SINGLE) != 0);
+    st->single = (local_caps() & peer_caps & CAP_SINGLE) != 0;
+    policy->set_single(st->single);
     return st;
 }
 
