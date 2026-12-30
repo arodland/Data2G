@@ -73,8 +73,10 @@ PREAMBLE_DIFFS = 7
 # estimate (issue #330). On-carrier tones cancel in preamble_noise_k (integer
 # cycles per M-sample repeat) so pilot power catches them; off-carrier tones
 # leak across neighbours below HOT_CARRIER x median power, where preamble noise
-# sees them at 5-160x median. 0/500 clean bursts (w48, w, ack-1f, n10, n4;
-# awgn/mpp/mpd) and 0/2000 Gamma(7) draws flag either check.
+# sees them at 5-160x median. preamble_noise_k averages 7 consecutive
+# differences (correlated, effective shape ~4.7 rather than 7), so clean
+# AWGN occasionally trips noisy_carriers (~0.38% on 10 carriers, ~0.76% on 48;
+# #596); delay_support's _fill_zero_carriers keeps that harmless.
 HOT_CARRIER = 8.0
 HOT_PREAMBLE_NOISE = 4.0
 # Per-carrier pilot innovation |h[p] - e^{j phi0} h[p-1]|^2 over HOT_INNOV x
@@ -136,6 +138,26 @@ def delay_profile(h_pilot: np.ndarray, bb: np.ndarray = BB_FREQS) -> np.ndarray:
     return np.mean(np.abs(g) ** 2, axis=0)
 
 
+def _fill_zero_carriers(h_pilot: np.ndarray, bb: np.ndarray) -> np.ndarray:
+    """Fill all-zero carrier columns (e.g. hot/noisy tones zeroed by
+    _sup_rows) by linear interpolation from their kept neighbours after
+    derotating the dominant delay, so the Hann taper in delay_profile
+    keeps its -31 dB sidelobes instead of leaking -12.3 dB on n10 (#596)."""
+    kept = np.any(h_pilot != 0, axis=0)
+    if kept.all() or not kept.any():
+        return h_pilot
+    d0 = int(_DELAYS[int(np.argmax(delay_profile(h_pilot, bb)))])
+    rot = np.exp(2j * np.pi * bb * d0 / FS)
+    hr = h_pilot * rot[None, :]
+    idx_kept = np.flatnonzero(kept)
+    idx_all = np.arange(len(bb))
+    out = np.empty_like(hr)
+    for r in range(hr.shape[0]):
+        out[r] = (np.interp(idx_all, idx_kept, hr[r, idx_kept].real)
+                  + 1j * np.interp(idx_all, idx_kept, hr[r, idx_kept].imag))
+    return out * np.conj(rot)[None, :]
+
+
 def delay_support(h_pilot: np.ndarray, floor_db: float = -15.0, bb: np.ndarray = BB_FREQS,
                   n0: float = np.inf) -> tuple[int, int]:
     """(first, last) delay in samples holding power within `floor_db` of
@@ -143,20 +165,32 @@ def delay_support(h_pilot: np.ndarray, floor_db: float = -15.0, bb: np.ndarray =
     mainlobe is ~10 samples wide and must not read as spread). Given the
     thermal noise `n0` (per carrier), a peak must also clear the profile's
     noise floor (n0 sum(w^2), w the profile's taper) by SUPPORT_NOISE_Z
-    sigma: a bin's noise is gamma(n_p)/n_p over n_p pilots, its quantile
-    by Wilson-Hilferty (within 0.6% of scipy's from 5 pilots)."""
-    p = delay_profile(h_pilot, bb)
-    thr = p.max() * 10 ** (floor_db / 10)
+    sigma within NCP + 4 samples of the strongest path (all paths that can
+    share the cyclic prefix), and SUPPORT_NOISE_Z_FAR sigma beyond that so
+    a noise peak at the edge of _DELAYS cannot pull window_shift outside
+    the CP (#596): a bin's noise is gamma(n_p)/n_p over n_p pilots, its
+    quantile by Wilson-Hilferty (within 0.6% of scipy's from 5 pilots at
+    3.09 sigma, ~2% at 4.5)."""
+    p = delay_profile(_fill_zero_carriers(h_pilot, bb), bb)
+    i_max = int(np.argmax(p))
+    thr_fl = float(p[i_max]) * 10 ** (floor_db / 10)
+    thr_near = thr_far = thr_fl
     if np.isfinite(n0) and SUPPORT_NOISE_Z:
         c = 1 / (9 * len(h_pilot))
         w = np.hanning(len(bb) + 2)[1:-1]
-        thr = max(thr, n0 * float(np.sum(w**2)) * (1 - c + SUPPORT_NOISE_Z * np.sqrt(c)) ** 3)
+        nw2 = n0 * float(np.sum(w**2))
+        thr_near = max(thr_fl, nw2 * (1 - c + SUPPORT_NOISE_Z * np.sqrt(c)) ** 3)
+        # n4's 4-carrier mainlobe is ~80 samples wide (wider than NCP+4), so two
+        # 4 ms MPD paths separate to ~45-55 samples; keep thr_near there
+        z_far = SUPPORT_NOISE_Z_FAR if len(bb) >= 8 else SUPPORT_NOISE_Z
+        thr_far = max(thr_fl, nw2 * (1 - c + z_far * np.sqrt(c)) ** 3)
     peaks = [
         i for i in range(1, len(p) - 1)
-        if p[i] >= thr and p[i] >= p[i - 1] and p[i] >= p[i + 1]
+        if p[i] >= (thr_near if abs(i - i_max) <= NCP + 4 else thr_far)
+        and p[i] >= p[i - 1] and p[i] >= p[i + 1]
     ]
     if not peaks:
-        peaks = [int(np.argmax(p))]
+        peaks = [i_max]
     return int(_DELAYS[peaks[0]]), int(_DELAYS[peaks[-1]])
 
 
@@ -206,7 +240,11 @@ def window_fold(support: tuple[int, int], nc: int, snr: float = 0.0) -> int:
 # noise floor is ~10 dB under a lone path, above the -15 dB floor, so noise
 # peaks spread an AWGN support over the whole delay window (rank 20 of 24
 # on w at -5.5 dB). The gate's quantile in sigmas (3.09: 0.999); 0: off.
+# Raising it everywhere hid real 4 ms echoes on n10 MPD (-1.17 dB at 4.25),
+# so SUPPORT_NOISE_Z_FAR applies only beyond NCP + 4 samples from the
+# strongest path, where a false peak pulls window_shift outside the CP (#596).
 SUPPORT_NOISE_Z = 3.09
+SUPPORT_NOISE_Z_FAR = 4.5
 SUPPORT_SLACK = 4  # taps of margin either side of the measured delay support; see freq_smooth
 # The padded order support_slack may pick for a burst's data estimate: past
 # a narrow band's delay resolution (16 samples on n10), so a second path the

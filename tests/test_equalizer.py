@@ -212,6 +212,80 @@ def test_delay_support_noise_gate_keeps_a_lone_path_narrow():
     assert max(narrow) <= 8
 
 
+@pytest.mark.hf_only("HF scattered bursts: 3-5 whole pilot rows, 4 ms CP (#596)")
+def test_delay_support_few_rows_rejects_noise_peaks_and_notched_sidelobes():
+    """Issue #596: (1) with 5 pilot rows (scattered burst's _sc_full), a lone
+    path in AWGN must not pick up edge noise peaks that pull window_shift out
+    of the cyclic prefix; (2) zeroing a middle carrier on n10 (as _sup_rows
+    does for a hot/noisy carrier) must not create a false Hann sidelobe peak,
+    while a real second path is still found."""
+    from data2g import equalizer
+    from data2g.config import FS
+    from data2g.waveform import ofdm
+
+    # (1) 5 rows on w48 at 0 dB per carrier: at z=3.09 edge noise peaks past NCP+4
+    # pulled window_shift out of the cyclic prefix; SUPPORT_NOISE_Z_FAR rejects them
+    bb_w48 = ofdm.band("w48").bb.astype(float)
+    rng = np.random.default_rng(596)
+    sig = np.exp(-2j * np.pi * bb_w48 * 6 / FS)[None, :]
+    bad = 0
+    for _ in range(300):
+        noise = np.sqrt(0.5) * (rng.standard_normal((5, len(bb_w48))) + 1j * rng.standard_normal((5, len(bb_w48))))
+        sup = equalizer.delay_support(sig + noise, bb=bb_w48, n0=1.0)
+        sh = equalizer.window_shift(sup)
+        if not (0 <= 6 - sh <= config.NCP):
+            bad += 1
+    assert bad == 0
+
+    # (2) n10 with a zeroed middle carrier: lone path stays on delay 6 (no -12.3 dB sidelobe)
+    bb_n10 = ofdm.band("n10").bb.astype(float)
+    h1 = np.repeat(np.exp(-2j * np.pi * bb_n10 * 6 / FS)[None, :], 3, axis=0)
+    for k in range(len(bb_n10)):
+        hz = h1.copy()
+        hz[:, k] = 0.0
+        assert equalizer.delay_support(hz, bb=bb_n10, n0=0.004) == (6, 6)
+
+    # ... while a real second path 40 samples late (-6 dB, past n10's 32-sample Hann mainlobe)
+    # with k=4 zeroed is still seen, and an unresolved one at 32 samples does not spawn false sidelobes
+    h2_unres = h1 + 0.5 * np.exp(-2j * np.pi * bb_n10 * 38 / FS)[None, :]
+    h2_unres[:, 4] = 0.0
+    assert equalizer.delay_support(h2_unres, bb=bb_n10, n0=0.004) == (6, 6)
+
+    h2 = h1 + 0.5 * np.exp(-2j * np.pi * bb_n10 * 46 / FS)[None, :]
+    h2[:, 4] = 0.0
+    d0, d1 = equalizer.delay_support(h2, bb=bb_n10, n0=0.004)
+    assert abs(d0 - 6) <= 2 and abs(d1 - 46) <= 2
+
+
+@pytest.mark.hf_only("HF 3-row n10 MPD near-gate pin (#596)")
+def test_delay_support_near_gate_keeps_weak_mpd_echo_on_n10():
+    """Issue #596: raising SUPPORT_NOISE_Z globally to 4.25 hid real 4 ms
+    (32-sample) echoes on low-SNR n10 MPD (-1.17 dB on n10-qpsk-r1/3). With
+    3 pilot rows on n10 at ~5 dB/carrier, a second path 32 samples late
+    (~4.5 dB below the main path) must still clear the near gate (<= NCP+4)."""
+    from data2g import equalizer
+    from data2g.config import FS
+    from data2g.waveform import ofdm
+
+    bb = ofdm.band("n10").bb.astype(float)
+    rng = np.random.default_rng(5960)
+    # Two paths 32 samples apart, total power 1, per-carrier SNR ~5 dB (n0 = 0.316)
+    s0 = np.exp(-2j * np.pi * bb * 6 / FS)
+    s1 = np.exp(-2j * np.pi * bb * 38 / FS)
+    n0 = 10 ** (-5.0 / 10)
+    seen_both = 0
+    for _ in range(100):
+        # Second path ~4.5 dB below first (typical Rayleigh fade on MPD)
+        ph = np.exp(1j * rng.uniform(0, 2 * np.pi, size=(3, 2)))
+        h = (0.86 * ph[:, 0:1] * s0 + 0.51 * ph[:, 1:2] * s1)
+        h += np.sqrt(n0 / 2) * (rng.standard_normal(h.shape) + 1j * rng.standard_normal(h.shape))
+        d0, d1 = equalizer.delay_support(h, bb=bb, n0=n0)
+        if d1 - d0 >= 24:
+            seen_both += 1
+    # At SUPPORT_NOISE_Z=3.09 this sees both paths 88/100 times; at 4.25 only 61/100
+    assert seen_both >= 75
+
+
 def test_dd_time_pass_low_rank_matches_the_exact_solve(monkeypatch, reference):
     """refine's time pass in its reduced-rank form (DD_LOWRANK_TOL) against the exact solve (a negative
     tolerance: full rank, which the cost rule sends to the exact solve), on a real fading receive with half

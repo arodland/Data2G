@@ -180,9 +180,60 @@ std::vector<double> delay_profile(const Mat<cd>& h, std::span<const double> bb) 
     return p;
 }
 
+namespace {
+
+// Fill all-zero carrier columns (e.g. hot/noisy tones zeroed by sup_rows) by
+// linear interpolation from their kept neighbours after derotating the dominant
+// delay, preserving the Hann taper's -31 dB sidelobes (#596).
+Mat<cd> fill_zero_carriers(const Mat<cd>& h, std::span<const double> bb) {
+    const size_t nc = bb.size();
+    std::vector<size_t> kept;
+    kept.reserve(nc);
+    for (size_t k = 0; k < nc; ++k)
+        for (size_t f = 0; f < h.rows; ++f)
+            if (h[f][k] != cd(0.0)) {
+                kept.push_back(k);
+                break;
+            }
+    if (kept.size() == nc || kept.empty()) return h;
+    const auto p0 = delay_profile(h, bb);
+    const int d0 = DELAY_MIN + static_cast<int>(std::max_element(p0.begin(), p0.end()) - p0.begin());
+    std::vector<cd> rot(nc);
+    for (size_t k = 0; k < nc; ++k) {
+        const double ph = 2.0 * PI * bb[k] * static_cast<double>(d0) / FS;
+        rot[k] = cd(std::cos(ph), std::sin(ph));
+    }
+    Mat<cd> out(h.rows, nc);
+    for (size_t f = 0; f < h.rows; ++f) {
+        for (size_t k = 0; k < nc; ++k) {
+            cd v;
+            if (k <= kept.front()) {
+                v = h[f][kept.front()] * rot[kept.front()];
+            } else if (k >= kept.back()) {
+                v = h[f][kept.back()] * rot[kept.back()];
+            } else {
+                const auto it = std::lower_bound(kept.begin(), kept.end(), k);
+                if (*it == k) {
+                    v = h[f][k] * rot[k];
+                } else {
+                    const size_t hi = *it, lo = *(it - 1);
+                    const double t = static_cast<double>(k - lo) / static_cast<double>(hi - lo);
+                    v = (1.0 - t) * (h[f][lo] * rot[lo]) + t * (h[f][hi] * rot[hi]);
+                }
+            }
+            out[f][k] = v * std::conj(rot[k]);
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
 Support delay_support(const Mat<cd>& h, std::span<const double> bb, double floor_db, double n0) {
-    const auto p = delay_profile(h, bb);
-    double thr = *std::max_element(p.begin(), p.end()) * std::pow(10.0, floor_db / 10);
+    const auto p = delay_profile(fill_zero_carriers(h, bb), bb);
+    const int i_max = static_cast<int>(std::max_element(p.begin(), p.end()) - p.begin());
+    const double thr_fl = p[static_cast<size_t>(i_max)] * std::pow(10.0, floor_db / 10);
+    double thr_near = thr_fl, thr_far = thr_fl;
     if (std::isfinite(n0) && SUPPORT_NOISE_Z != 0.0) {  // the profile's noise floor, gamma(n_p)/n_p (Wilson-Hilferty)
         const double nc = static_cast<double>(bb.size()), m = nc + 2, c = 1.0 / (9.0 * static_cast<double>(h.rows));
         double w2 = 0.0;
@@ -190,15 +241,20 @@ Support delay_support(const Mat<cd>& h, std::span<const double> bb, double floor
             const double w = 0.5 + 0.5 * std::cos(PI * (1.0 - m + 2.0 * static_cast<double>(k + 1)) / (m - 1));
             w2 += w * w;
         }
-        thr = std::max(thr, n0 * w2 * std::pow(1.0 - c + SUPPORT_NOISE_Z * std::sqrt(c), 3));
+        const double nw2 = n0 * w2;
+        thr_near = std::max(thr_fl, nw2 * std::pow(1.0 - c + SUPPORT_NOISE_Z * std::sqrt(c), 3));
+        const double z_far = bb.size() >= 8 ? SUPPORT_NOISE_Z_FAR : SUPPORT_NOISE_Z;
+        thr_far = std::max(thr_fl, nw2 * std::pow(1.0 - c + z_far * std::sqrt(c), 3));
     }
     int first = -1, last = -1;
-    for (size_t i = 1; i + 1 < p.size(); ++i)
+    for (size_t i = 1; i + 1 < p.size(); ++i) {
+        const double thr = std::abs(static_cast<int>(i) - i_max) <= config::NCP + 4 ? thr_near : thr_far;
         if (p[i] >= thr && p[i] >= p[i - 1] && p[i] >= p[i + 1]) {
             if (first < 0) first = static_cast<int>(i);
             last = static_cast<int>(i);
         }
-    if (first < 0) first = last = static_cast<int>(std::max_element(p.begin(), p.end()) - p.begin());
+    }
+    if (first < 0) first = last = i_max;
     return {DELAY_MIN + first, DELAY_MIN + last};
 }
 
