@@ -24,7 +24,7 @@ from data2g.arq.modes import SINGLE
 HIDDEN = 64
 MODES = tuple(m for m in P.OUTCOME_MODES + tuple(cpm.SPECS) + tuple(SINGLE) if m not in G.DROP)  # DATA2G_DROP_MODES: a pruned set
 SUBMODES_BAND = {m: s.sync_band for m, s in SUBMODES.items()}  # the model's outputs, saved with it
-BANDS = P.BANDS + tuple(cpm.GRIDS) + (("s24",) if SINGLE else ())  # (SINGLE: DATA2G_SINGLE_CARRIER=1)
+BANDS = P.BANDS + tuple(cpm.GRIDS) + (("s24", "s5") if SINGLE else ())
 MEAS = ("snr_est", "spread_est", "delay_est_ms", "headroom", "frames") + tuple(f"mi_{c}" for c in P.CONSTS)
 
 

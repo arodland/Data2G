@@ -120,6 +120,10 @@ CELLS = ()
 CELL_DB = 2.0
 
 
+# --caps: the sessions' bandwidth caps in turn (modes.CAP_HZ codes); empty: 500 Hz a quarter of the time, else 2300
+CAPS = ()
+
+
 class Explorer(G.GearShifter):
     """The shifter, snapshotting its inputs at each recommendation and
     sometimes recommending at random."""
@@ -262,6 +266,8 @@ def session(seed):
                      else rng.uniform(22, 40) if u < 0.01 else rng.uniform(-8, 22))
         drift = float(rng.normal(0, 1.0))  # dB per 30 s
     cap = 0 if rng.random() < 0.25 else 2
+    if CAPS:
+        cap = int(CAPS[seed % len(CAPS)])
     horizon = 600.0 if SLOW or FASTLOW or FLOOR or CELLS else 300.0
     intf = None
     if INTERFERENCE:
@@ -309,6 +315,7 @@ def main():
     ap.add_argument("--agc", action="store_true", help="each station's receiver AGC drawn from data2g.agc.draw()")
     ap.add_argument("--estimators", action="store_true", help="each station's channel estimator drawn: off, lite, full (ESTIMATORS)")
     ap.add_argument("--cells", default="", help="channel:snr[:interference],... sessions held at these loss-study cells (CELLS), or f<Hz>:snr")
+    ap.add_argument("--caps", default="", help="bandwidth caps in turn, comma-separated codes: 0 (500 Hz), 1 (1200), 2 (2300) (CAPS)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--average-snr", action="store_true",
                     help="allow SNR against each burst's average power (without DATA2G_PEP_REF_DB)")
@@ -317,9 +324,10 @@ def main():
         ap.error("DATA2G_PEP_REF_DB is unset: set it (5: noise against each burst's peak, as data2g-host "
                  "transmits) or pass --average-snr")
 
-    global SLOW, HIGH, INTERFERENCE, WANDER_DB, KINDS_ONLY, FASTLOW, EXPLORE_FASTER, FLOOR, SEVERE, SHORT, AGC_ON, CELLS, ESTIMATORS
+    global SLOW, HIGH, INTERFERENCE, WANDER_DB, KINDS_ONLY, FASTLOW, EXPLORE_FASTER, FLOOR, SEVERE, SHORT, AGC_ON, CELLS, ESTIMATORS, CAPS
 
     # set before the pool forks: the workers inherit them
+    CAPS = tuple(filter(None, a.caps.split(",")))
     SLOW, HIGH, INTERFERENCE, WANDER_DB = a.slow, a.high, a.interference, a.wander
     KINDS_ONLY = tuple(filter(None, a.kinds.split(",")))
     FASTLOW, EXPLORE_FASTER, FLOOR = a.fastlow, a.explore_faster, a.floor

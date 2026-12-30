@@ -63,8 +63,8 @@ def descriptor(name: str, bands=None) -> list:
         tones, rate = g.m, g.baud
         bits, nc = np.log2(tones), 0.0
         band = s.grid
-    elif name in SINGLE:  # nc: as wide as w48; copies: a lower rate
-        bits, nc, tones, rate, band = s.bits_per_cu, 48, 0, 0.0, s.band
+    elif name in SINGLE:  # nc: that of the OFDM band as wide; copies: a lower rate
+        bits, nc, tones, rate, band = s.bits_per_cu, BANDS[{"s24": "w48", "s5": "n10"}[s.band]].nc, 0, 0.0, s.band
     else:
         bits, nc = constellation.bits_per_symbol(constellation.load(s.constellation)), BANDS[s.band].nc
         tones, rate, band = 0, 0.0, s.band
@@ -249,18 +249,19 @@ TEACHER_THREADS = 10  # of 12 members over 1.3M rows: 36 min on one, 3.4x faster
 
 
 def extend(src: str, out: str, modes: bool):
-    """`src`'s CNP with an input and a descriptor column for the band "s24", and with `modes` the
-    single-carrier modes' rows. The new weights are w48's, so nothing it says of the old modes changes and a burst
-    heard in s24 reads as one heard in w48: where training starts from (--init)."""
-    def one(d: dict) -> dict:
+    """`src`'s CNP with an input and a descriptor column for each single-carrier band it lacks, and with `modes` the
+    rows of the single-carrier modes it lacks. The new weights are another band's (w48's for s24, s24's for s5), so nothing it
+    says of the old modes changes and a burst heard in the new band reads as one heard in the other: where training starts from
+    (--init)."""
+    def one(d: dict, band: str, like: str) -> dict:
         bands = [str(b) for b in d["bands"]]
-        assert str(d["kind"]) == "cnp" and "s24" not in bands
-        nb, w48 = len(bands), bands.index("w48")
+        assert str(d["kind"]) == "cnp" and band not in bands
+        nb, col = len(bands), bands.index(like)
         # inputs: the band one-hot's place, from two inputs that differ in it alone
         m = dict({k: 0.0 for k in T.MEAS}, frames=16.0)
-        at = np.flatnonzero(P.outcome_inputs(m, "w48", 0.0, 1.0, (m, "", 0.0), bands, energy=True)
+        at = np.flatnonzero(P.outcome_inputs(m, like, 0.0, 1.0, (m, "", 0.0), bands, energy=True)
                             != P.outcome_inputs(m, "", 0.0, 1.0, (m, "", 0.0), bands, energy=True))
-        at = int(at[0]) - w48
+        at = int(at[0]) - col
         d = dict(d)
 
         def grow(weight, mean, std, col, new):
@@ -269,19 +270,24 @@ def extend(src: str, out: str, modes: bool):
             d[mean], d[std] = np.insert(d[mean], new, 0.0), np.insert(d[std], new, 1.0)
 
         assert int(d["secs_col"]) > at + nb
-        grow("p_enc.0.weight", "p_mean", "p_std", at + w48, at + nb)
+        grow("p_enc.0.weight", "p_mean", "p_std", at + col, at + nb)
         d["secs_col"] = np.array(int(d["secs_col"]) + 1)
         z, nd = d["p_enc.4.weight"].shape[0], d["desc"].shape[1]
         w = d["p_head.0.weight"]
-        d["p_head.0.weight"] = np.insert(w, z + nd, w[:, z + nd - nb + w48] / d["dstd"][nd - nb + w48], axis=1).astype(np.float32)
+        d["p_head.0.weight"] = np.insert(w, z + nd, w[:, z + nd - nb + col] / d["dstd"][nd - nb + col], axis=1).astype(np.float32)
         d["dmean"], d["dstd"] = np.append(d["dmean"], 0.0), np.append(d["dstd"], 1.0)
-        d["desc"], d["bands"] = np.insert(d["desc"], nd, 0.0, axis=1), np.array([*bands, "s24"])
-        if modes:
-            d["desc"] = np.concatenate([d["desc"], [descriptor(m, [*bands, "s24"]) for m in SINGLE]])
-            d["modes"] = np.array([*map(str, d["modes"]), *SINGLE])
+        d["desc"], d["bands"] = np.insert(d["desc"], nd, 0.0, axis=1), np.array([*bands, band])
         return d
 
-    np.savez(out, **one(dict(np.load(src))))
+    d = dict(np.load(src))
+    for band, like in (("s24", "w48"), ("s5", "s24")):
+        if band not in d["bands"]:
+            d = one(d, band, like)
+    more = [m for m in SINGLE if modes and m not in d["modes"]]
+    if more:
+        d["desc"] = np.concatenate([d["desc"], [descriptor(m, [str(b) for b in d["bands"]]) for m in more]])
+        d["modes"] = np.array([*map(str, d["modes"]), *more])
+    np.savez(out, **d)
 
 
 def main():
@@ -289,7 +295,7 @@ def main():
     ap.add_argument("data", nargs="?")
     ap.add_argument("--redescribe", metavar="NPZ", help="rewrite NPZ's descriptors (no training) into --out")
     ap.add_argument("--add", default="", help="--redescribe: modes to append a descriptor row for (zero-shot)")
-    ap.add_argument("--extend", metavar="NPZ", help="NPZ with the band s24 (extend), and the modes with --add single, into --out")
+    ap.add_argument("--extend", metavar="NPZ", help="NPZ with the single-carrier bands (extend), and the modes with --add single, into --out")
     ap.add_argument("--teacher", default=str(P.DATA / "outcome_predictor.npz"))
     ap.add_argument("--teacher-cpm", default="", help="the CPM modes' targets from this model instead")
     ap.add_argument("--teacher-polar", action="store_true",
