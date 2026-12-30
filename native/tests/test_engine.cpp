@@ -689,14 +689,15 @@ void worker_session() {
 void live_preview() {
     // FM's engine listens for no CPM grid (no CPM modes, plan Q2)
     const std::vector<const char*> names =
-        config::PROFILE == "fm" ? std::vector<const char*>{"qpsk-r1/5"} : std::vector<const char*>{"qpsk-r1/5", "fsk8r50-r1/2"};
+        config::PROFILE == "fm" ? std::vector<const char*>{"qpsk-r1/5"} : std::vector<const char*>{"qpsk-r1/5", "fsk8r50-r1/2", "sc24-16-r3/4"};
     for (const char* name : names) {
         check::current_step = "live preview";
         TxBurst burst;
         burst.submode = name;
         const auto pb = static_cast<std::size_t>(payload_bytes(mode_at(name)));
         const bool is_cpm = mode_at(name).is_cpm();
-        const int slots = is_cpm ? 2 : 4;  // fsk8r50 x4 is 29 s
+        const bool is_single = std::string_view(name).starts_with("sc24");
+        const int slots = is_cpm ? 2 : is_single ? 24 : 4;  // fsk8r50 x4 is 29 s
         // a CPM burst leads with its control codeword (phy's tx_audio): two data slots were sent as
         // control + data, the header claimed one codeword fewer, and the unclaimed 3 s of tones
         // read as an n4 header (score 0.30, CRC-6 passing by chance at protocol 14)
@@ -714,6 +715,7 @@ void live_preview() {
 
         for (const bool on : {true, false}) {
             Engine e("W1AW", {});
+            e.set_single(true);
             e.set_preview(on);
             int previews = 0, before = 0;
             BurstPreview last;
@@ -749,6 +751,12 @@ void live_preview() {
                     near += d < 0.5;
                 }
                 check::is_true(near > last.iq.size() * 9 / 10, "previewed symbols land on the constellation");
+            } else if (const auto& single = heard->heard.single) {  // its last blocks are looked at once it is over
+                const auto x_all = single->turbo.x();
+                check::is_true(last.single && last.iq.size() > x_all.size() / 2 && last.iq.size() <= x_all.size(), "most data symbols previewed");
+                bool same = true;
+                for (std::size_t i = 0; i < std::min(last.iq.size(), x_all.size()); ++i) same &= last.iq[i] == modem::cd(x_all[i]);
+                check::is_true(same, "the first look's own symbols, in order");
             } else {
                 const auto final_shares = cpm::shares(heard->heard.cpm->E);
                 check::equal(last.shares.rows, final_shares.rows, "every data symbol previewed");
@@ -761,6 +769,7 @@ void live_preview() {
         // a reset mid-burst (our abort, a TX's end) lets the lock go with no burst event: the
         // preview says so, or a live view waits for an on_burst that never comes
         Engine e("W1AW", {});
+        e.set_single(true);
         e.set_preview(true);
         int previews = 0, dropped = 0;
         e.set_on_preview([&](const BurstPreview& p) { ++(p.dropped ? dropped : previews); });

@@ -144,6 +144,8 @@ void run(StreamFeed& f);
 // energy say it is really there).
 class Receiver {
 public:
+    // last_start_ before any burst: under any start, one before the stream's own too (singlecarrier::find_words)
+    static constexpr std::int64_t NO_START = -(std::int64_t{1} << 62);
     static constexpr int HOP = config::FS / 4;
     static constexpr int MARGIN = 320;  // audio kept either side of an OFDM burst's span (receiver.Receiver.MARGIN)
     static constexpr double ON_AIR_DB = 3.0;
@@ -234,6 +236,10 @@ public:
         return std::span<const double>(buf_).subspan(static_cast<std::size_t>(from - off_), static_cast<std::size_t>(n));
     }
     const modem::Accept& accept() const { return accept_; }
+    // The pending single-carrier burst's symbols from the from-th on, as far as its first looks have come (Stream::symbols)
+    std::vector<singlecarrier::cf> single_symbols(std::size_t from) const {
+        return single_ ? single_->symbols(from) : std::vector<singlecarrier::cf>{};
+    }
     void set_single(double seconds) { accept_.single_s = seconds; }  // Accept::single_s from the next front on
     std::int64_t n_blanked() const { return blanker_ ? blanker_->n_blanked : 0; }
 
@@ -312,7 +318,7 @@ private:
     std::vector<double> blk_;  // the block being summed's audio (its GATE_CORE_HZ power, gate_core_)
     double ps_ = 0.0;
     int pn_ = 0;
-    std::int64_t fresh_ = HOP, last_start_ = -1;
+    std::int64_t fresh_ = HOP, last_start_ = NO_START;
     bool present_ = false;      // data2g_on_air's latest reading with nothing locked
     bool blind_ = false;        // receiver.Receiver._blind: data2g_on_air held after a reset until SENSE_BLIND_S is in
     std::int64_t heard_to_ = 0; // stream index where the last burst handled ended (sense_on_air reads past it)

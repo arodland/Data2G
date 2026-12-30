@@ -407,6 +407,10 @@ void Monitor::connect_frame(ByteView body, Dump& d) {
     connects_[nonce] = {caller, callee};
     if (connects_.size() > MAX_KEYS) connects_.erase(connects_.begin());  // ponytail: by nonce, not age
     learn(k, caller, callee);
+    Pair& pair = keys_[k];
+    pair.cap = c.cap;
+    pair.caps = c.caps;
+    if (!(c.caps & CAP_SINGLE)) pair.single = false;
     for (int dir : {0, 1})  // a retry, or a late copy, leaves a stream under way alone
         if (Side& x = sides_[{k, dir}]; !x.started) {
             x.fresh = true;
@@ -432,6 +436,11 @@ void Monitor::session_frame(const Bytes& body, int key, int dir, Dump& d) {
             (sub == CONNECT_ACK ? " cap " : " reason ") + std::to_string(body[3]);
         if (sub == CONNECT_ACK) {
             const ConnectAck a = ConnectAck::unpack(body);
+            if (it != connects_.end())
+                if (const auto p = keys_.find(session_key(it->second.first, it->second.second, nonce)); p != keys_.end()) {
+                    p->second.cap = std::min(p->second.cap, a.cap);
+                    p->second.single = (p->second.caps & a.caps & CAP_SINGLE) != 0;
+                }
             char t[48];
             std::snprintf(t, sizeof t, " caps %04x req %02x", a.caps, a.req);
             s += t;
@@ -450,11 +459,22 @@ void Monitor::arq_burst(PlainRx& rx, const Control& ctl, int key, int dir, int d
     const Core& c = ctl.core;
     const Ext& ext = ctl.ext;
     static const char* hints[] = {"shrink", "hold", "grow", "max"};
-    const Mode* rec = decode(c.recommend);
+    // what the code names depends on the session: a name only where that is known, or the same in every one (the CPM floor)
+    std::string rec = "code " + std::to_string(c.recommend);
+    const auto e = ext.find(T_REC_EXT);
+    const auto known = keys_.find(key);
+    std::optional<int> number;
+    if (c.recommend == REC_EXT)
+        number = e != ext.end() && e->second.size() == 1 ? std::optional<int>(e->second[0]) : std::nullopt;
+    else if (known != keys_.end() && known->second.single)
+        number = rec_number(c.recommend, known->second.cap, *known->second.single);
+    else if (rec_number(c.recommend, 2, true) == c.recommend)
+        number = c.recommend;
+    if (const Mode* m = number ? decode(*number) : nullptr) rec = m->name;
     char t[200];
     std::snprintf(t, sizeof t, "  %s %s key %04x  b%d acted %d cum %d K %d rec %s %s%s\n",
                   c.ftype == PROBE ? "POLL" : c.ftype == ARQ_DUP ? "ARQ (dup ctl)" : "ARQ", who(key, dir).c_str(), key,
-                  c.burst_seq, c.acted_on, c.cum, c.k, rec ? std::string(rec->name).c_str() : "?", hints[c.size_hint],
+                  c.burst_seq, c.acted_on, c.cum, c.k, rec.c_str(), hints[c.size_hint],
                   c.reply_lost ? " reply-lost" : "");
     d.head += t;
     if (!ext.empty()) d.head += "  ext: " + ext_desc(ext) + "\n";

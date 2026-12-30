@@ -83,7 +83,41 @@ def test_single_reading_is_the_same_signal_in_ofdm():
 
 def test_single_codes():
     assert all(MD.decode(MD.encode(m)) == m for m in MD.MODES)
-    assert MD.encode("sc24-64-r5/6") == 62 and MD.encode("sc24-4-r1/12") > MD.REC_EXT and MD.decode(MD.REC_EXT) is None
+    assert MD.encode("sc24-4-r1/12") > MD.REC_EXT and MD.decode(MD.REC_EXT) is None
+    for cap in MD.CAP_HZ:  # without CAP_SINGLE on both sides: 1.0's codes
+        assert all(MD.rec_code(i, cap, False) == i == MD.rec_number(i, cap, False) for i in range(len(MD.RECOMMEND_TABLE)))
+    # with it, every mode data is sent in has a code of its own; the CPM floor's are 1.0's
+    no_code = [n for n in map(MD.decode, map(MD.encode, MD.MODES)) if MD.rec_code(MD.encode(n), 2, True) == MD.REC_EXT]
+    assert sorted(no_code) == ["ack-1f", "n4-ack-2f", "n4-ack-8f"]
+    assert all(MD.rec_code(i, 2, True) == i for i in range(9))
+    assert all(MD.rec_number(MD.rec_code(MD.encode(n), 2, True), 2, True) == MD.encode(n) for n in MD.MODES if n not in no_code)
+
+
+@pytest.mark.parametrize("cap", [0, 1, 2])
+@pytest.mark.parametrize("single", [False, True])
+def test_every_mode_reaches_the_peer_as_itself(cap, single):
+    """Core.recommend, or T_REC_EXT: whatever the session's table, the peer reads the mode that was meant."""
+    from test_arq import FakeRx
+
+    from data2g.arq import link as L
+
+    class Asks(G.GearShifter):
+        rec = 0
+
+        def recommend(self, station):
+            return self.rec, 1, None
+
+    pb = Asks()
+    a = L.Station(0, Asks(), master=True, cap=cap, single=single)
+    b = L.Station(1, pb, cap=cap, single=single)
+    for m in MD.allowed(cap):
+        if MD.is_single(m) and not single:
+            continue
+        pb.rec = MD.encode(m.name)
+        for tx, rx in ((a, b), (b, a)):
+            burst = tx.build()
+            assert rx.handle(FakeRx(burst, random.Random(0), 0.0, {}, dict(mismatch=0)))
+        assert MD.decode(a.peer_recommend) == m.name
 
 
 class LossyPhy:
@@ -119,8 +153,7 @@ def test_sessions_deliver_through_losses(seed):
     assert any(MD.is_single(MD.MODES[m]) for m in used)
 
 
-def test_the_extended_codes_carry_a_session(monkeypatch):
-    """The two slowest modes, whose codes do not fit the core word."""
+def test_the_slowest_modes_carry_a_session(monkeypatch):
     import linksim as L
 
     recommend, turn = G.GearShifter.recommend, itertools.count()
@@ -160,7 +193,7 @@ def test_only_a_peer_that_has_the_modes_is_asked_for_them(caps, monkeypatch):
     assert seen[-1] == ((True, True) if caps is None else (False, False))
 
 
-@pytest.mark.parametrize("name,preset,pep", [("sc24-4-r1/3", None, 6), ("sc24-16-r2/3", "mpg", 22), ("sc24-8-r1/2", "mpp", 20)])
+@pytest.mark.parametrize("name,preset,pep", [("sc24-4-r1/6", None, 4), ("sc24-4-r1/3", None, 6), ("sc24-16-r2/3", "mpg", 22), ("sc24-8-r1/2", "mpp", 20)])
 def test_on_air_and_back(name, preset, pep):
     """A burst as the engine sends it: at full scale, its codewords decoded, the path read for what it is."""
     from data2g import codes, hfchannel
@@ -170,7 +203,7 @@ def test_on_air_and_back(name, preset, pep):
                            for i in range(6)], 0, 2)
     assert PHY.has_front(burst)
     bare = TxBurst(name, burst.slots, 0, 2, front=False)  # toward a CAP_NOFRONT peer
-    assert PHY.has_front(bare) == MD.keeps_front(spec) == (spec.index < 4)
+    assert PHY.has_front(bare) == MD.keeps_front(spec) == (spec.index < 2)
     for b in (burst, bare):
         assert len(PHY.tx_audio(b)) == pytest.approx(MD.burst_seconds(spec, 6, front=b.front) * config.FS, abs=1)
     x = PHY.full_scale(PHY.tx_audio(burst), burst)
@@ -201,6 +234,8 @@ def test_engines_stream_a_transfer(tmp_path, monkeypatch, nofront):
     a.set_nofront(nofront), b.set_nofront(nofront)
     sent = []
     tx_audio = PHY.tx_audio
+    for m in MD.MODES:  # each mode's peak is measured once, on a burst of its own: not one of those sent
+        G.pep_db(m)
     monkeypatch.setattr(PHY, "tx_audio", lambda burst, *x, **k: (sent.append((burst.submode, PHY.has_front(burst))), tx_audio(burst, *x, **k))[1])
     b.listen()
     a.connect("K2XYZ", 2)

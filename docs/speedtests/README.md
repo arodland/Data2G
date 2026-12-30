@@ -31,11 +31,15 @@ the new values with the release.
 
        tools/build_native.sh
 
-3. Run all 60 points of `scripts/cpu_profile/paper_points.txt` (each point:
-   seeds from 0 until 5 transfers complete or 10 fail; ~1.1 GB a job):
+3. Run all 60 points of `scripts/cpu_profile/paper_points.txt` with the
+   apps' defaults, single-carrier modes on and channel estimator `lite` (the
+   scripts' own defaults are both off). Each point: seeds from 0 until 5
+   transfers complete or 10 fail; ~1.1 GB a job:
 
-       JOBS=12 scripts/cpu_profile/speed_sweep.sh . runs/speedtrials
+       CHANNEL_ESTIMATOR=lite SINGLE_CARRIER=1 JOBS=12 scripts/cpu_profile/speed_sweep.sh . runs/speedtrials
 
+   The reports are named `..._lite_sc.txt`. Without the two settings, or with
+   one, the same folder gets `....txt`, `..._sc.txt` or `..._lite.txt`.
    It finds the main checkout's `.venv` when the worktree has none. A point
    with a finished report is skipped, so a stopped sweep resumes. `NATIVE=0`
    runs the Python reference instead (much slower; not what is published).
@@ -46,11 +50,11 @@ the new values with the release.
 4. Compare with the published values; `--arrays` prints the new `data2g`
    lists for `make_charts.py`:
 
-       python docs/speedtests/compare.py runs/speedtrials --arrays
+       python docs/speedtests/compare.py runs/speedtrials --suffix _lite_sc --arrays
 
-   A sweep with `CHANNEL_ESTIMATOR=lite` (or `full`) writes `..._lite.txt`
-   reports beside the plain ones; `compare.py runs/speedtrials --suffix _lite
-   --against ""` sets it against the plain sweep in the same folder.
+   To attribute a change, sweep with a setting off too and compare within the
+   folder: `--suffix _lite_sc --against _lite` is single carrier's part,
+   `--suffix _lite --against ""` the estimator's.
 
    Seeds are fixed, so a point whose code path did not change repeats to the
    byte. Points marked `<--` moved 5% or more, or had a failed transfer:

@@ -109,6 +109,6 @@ rig::HamlibConfig hamlib_config(const Args& a);
 // --list-rigs: Hamlib's models (number, manufacturer, model, status). False
 // when built without Hamlib.
 bool list_rigs();
-void list_modes(int kiss_bw);
+void list_modes(int kiss_bw, bool single);  // single: the single-carrier ones too (Args::single_carrier)
 
 }  // namespace data2g::app

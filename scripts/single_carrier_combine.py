@@ -11,7 +11,6 @@ import numpy as np
 from data2g import codes, config, front, hfchannel, modem
 from data2g import singlecarrier as sc
 from data2g.config import FS
-sc.HEAD2 = 2
 # 10% points, dB PEP, awgn mpg mpp mpd
 M = {"sc24-4-r1/12": (1, (-5.6, .4, -2.4, -2.4)), "sc24-4-r1/6": (2, (-2.8, 3.1, .4, .1)), "sc24-4-r1/4": (1, (-1.1, 4.8, 2.1, 1.8)),
      "sc24-4-r1/3": (1, (.2, 6.2, 3.8, 3.4)), "sc5-4-r1/5": (3, (-7, -1, -5, -4)), "sc5-4-r1/3": (3, (-6.6, .5, -4.2, -4.3))}
@@ -33,7 +32,7 @@ def cfos(f, band, cfo):
 
 def scores(y, cfo, band, lo, hi):
     """for starts of the first symbol in y[lo:hi]: [(pair, header, its (mode, n, at))] of the opening, the second copy, both"""
-    D = band.nu + band.hdr + band.copy_at * (band.nu + band.nd)
+    D = band.copy
     s, f = sc.pair_scores(y, cfo, band); d = D * sc.OS
     k = lambda t: int(round(t / FS * band.rate * sc.OS))
     i0, i1 = max(0, k(lo)), min(k(hi), len(s) - d - 1)

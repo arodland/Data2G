@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
     std::setlocale(LC_NUMERIC, "C");  // Qt set it from the environment; the protocol's numbers use "." (#164)
     const Args a = parse(argc, argv, load_settings(*open_config(argc, argv)));
     if (a.list_modes) {
-        list_modes(a.kiss_bw);
+        list_modes(a.kiss_bw, a.single_carrier);
         return 0;
     }
     if (a.list_rigs) {

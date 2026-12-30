@@ -356,6 +356,7 @@ Engine::Engine(std::string call, EngineConfig cfg, EngineHooks hooks)
       tx_prebuffer_(cfg_.tx_prebuffer_s) {
     if (!cfg_.record_dir.empty()) rec_.emplace(cfg_.record_dir, call_, cfg_.record_async);
     receiver_.calls = front::enabled();  // (FM has no fronts, so no Hand calls)
+    if (cfg_.kiss) cfg_.kiss->single = single_;  // (no port moved: the host may yet turn them on)
     receiver_.sense = true;  // data2g_on_air: BUSY (channel_busy) and the KISS hold (kiss_burst)
     hand::slot_ms();  // a bad DATA2G_HAND_SLOT_MS throws here, not in a round
     // CPM bursts decode as they arrive (cpm::Stream): refine, then each data slot's pass. The same results as
@@ -433,6 +434,7 @@ void Engine::set_single(bool on) {
     accept_.single_s = config::PROFILE == "hf" && on ? MAX_BURST_S : 0.0;
     receiver_.set_single(accept_.single_s);
     if (!session_->station) session_->single = on;  // no station yet: this session's too
+    if (cfg_.kiss) cfg_.kiss->set_single(on);
 }
 
 void Engine::set_tx_const_env(bool on) {
@@ -1171,7 +1173,7 @@ void Engine::preview_dropped() {
 // handed on. A new lock (a new burst, or a superseding one) starts over.
 void Engine::preview() {
     const auto& p = receiver_.pending();
-    if (!p || p->call() || p->is_single()) return;  // (a Hand call has no codewords to show; ponytail: single carrier's not shown yet)
+    if (!p || p->call()) return;  // (a Hand call has no codewords to show)
     if (preview_.start != p->start()) {
         preview_ = {};
         preview_.start = p->start();
@@ -1180,7 +1182,13 @@ void Engine::preview() {
     const std::int64_t end = receiver_.stream_end();
     auto& out = preview_.out;
     bool added = false;
-    if (!p->is_cpm()) {
+    if (p->is_single()) {
+        out.single = p->single().mode;
+        const auto x = receiver_.single_symbols(static_cast<std::size_t>(preview_.done));
+        out.iq.insert(out.iq.end(), x.begin(), x.end());
+        preview_.done += static_cast<int>(x.size());
+        added = !x.empty();
+    } else if (!p->is_cpm()) {
         const auto& l = p->ofdm();
         const int n_f = l.n_cw * l.spec->frames_per_cw;
         const auto kc = modem::copy_frame(l.spec->sync_band, n_f);

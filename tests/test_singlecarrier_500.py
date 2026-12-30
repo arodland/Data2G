@@ -98,3 +98,17 @@ def test_no_words_in_noise():
     y = np.random.default_rng(0).normal(size=20 * FS)
     band = sc.BANDS["s5"]
     assert all(sc.find_words(y, lo, lo + 2000, 0.0, band, 60.0) is None for lo in range(0, 18 * FS, 2000))
+
+
+@on
+@pytest.mark.parametrize("heard_from", [0.0, 0.3, 1.2])
+def test_a_missed_opening_is_found_by_its_second_copy(heard_from):
+    """As the wide bands' (test_singlecarrier.py). The words are 16 symbols of 112 here: only the sign tells the copies apart."""
+    payloads, y = _burst("sc5-8-r2/3", 5, 24, seed=5, bare=True)
+    cut = FS + front.ofdm_samples() + int(heard_from * FS)
+    a = modem.Accept.of()
+    rx = Receiver(modem.Accept(a.max_cw, a.min_score, single_s=16.0))
+    rx.words_band, rx.words_cfo = "s5", 15.0
+    got = [ev for at in range(cut, len(y), 800) for k, ev in rx.feed(y[at : at + 800]) if k == "burst"]
+    assert len(got) == 1 and abs(got[0]["header"]["start"] + int(heard_from * FS)) < 80
+    assert sum(ok for _, ok in sc.decode(got[0]["rx"])) == 5

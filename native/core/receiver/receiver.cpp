@@ -352,7 +352,7 @@ void Receiver::reset() {
     blk_.clear();
     pn_ = 0;
     fresh_ = HOP;  // search at once
-    last_start_ = -1;
+    last_start_ = NO_START;
     present_ = false;
     blind_ = sense;  // receiver.Receiver._blind
     heard_to_ = 0;

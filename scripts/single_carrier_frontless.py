@@ -53,7 +53,7 @@ def trial(job) -> list:
         a = None if lk is None else (lk["spec"], lk["n_cw"], lk["at"], lk["score"])
     w, y = None, out[1]
     prior = true_cfo + float(rng.normal(0, 2))  # the peer's last CFO: 2 Hz off
-    for lo in range(0, lead + nf + HOP, HOP):  # as a stream searches
+    for lo in range(0, lead + nf + BAND.samples(BAND.copy) + HOP, HOP):  # as a stream searches, past the header's second copy
         w = w or sc.find_words(y[: lo + HOP + sc.words_end(BAND)], lo, lo + HOP, prior, BAND, np.inf)
     words = (w["spec"], w["n_cw"], w["at"], w["score"]) if w else None
     return [mode, n_cw, chan, snr, seed, right(a), right(words), int(words is not None and not right(words))]
@@ -64,7 +64,11 @@ COLS = "mode n_cw channel snr seed front words wrong".split()
 
 def sweep(a):
     s0, n = map(int, a.seeds.split(":"))
-    jobs = [(m, int(n_cw), c, float(s), k) for m in a.modes.split(",") for n_cw in a.codewords.split(",") for c in a.channels.split(",") for s in a.snr.split(",")
+    from data2g.arq import policy
+
+    # "+0": dB over the mode's own 10% point there (nvis-d: mpd's), PEP
+    limit = lambda m, c: policy.pep_db(m) + policy.MODE_THRESHOLDS[m][("awgn", "mpg", "mpp", "mpd").index("mpd" if c == "nvis-d" else c)]  # noqa: E731
+    jobs = [(m, int(n_cw), c, float(s) + (limit(m, c) if s[0] == "+" else 0), k) for m in a.modes.split(",") for n_cw in a.codewords.split(",") for c in a.channels.split(",") for s in a.snr.split(",")
             for k in range(s0, s0 + n)]
     with Pool(a.jobs) as pool, open(a.out, "w", newline="") as f:
         w = csv.writer(f)

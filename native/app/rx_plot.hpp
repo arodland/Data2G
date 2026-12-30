@@ -1,8 +1,8 @@
 // A received burst as constellation-plot points: the engine's
 // arq::BurstHeard (once received) or arq::BurstPreview (live, as it arrives)
 // turned into what gui/constellation.hpp draws. OFDM through
-// modem::equalized and the mode's constellation::find; CPM through
-// cpm::shares. Called on the session stage (heard) and the receive thread
+// modem::equalized and single carrier through its first look (singlecarrier::Turbo::x),
+// with the mode's constellation::find; CPM through cpm::shares. Called on the session stage (heard) and the receive thread
 // (live); pure functions, no Qt.
 #pragma once
 
@@ -22,20 +22,20 @@ class ModemRx;
 
 namespace data2g::app {
 
-// The newest burst's data symbols, for a constellation plot. OFDM: equalized
+// The newest burst's data symbols, for a constellation plot. OFDM and single carrier: equalized
 // IQ. CPM (tones): a tone wheel, tone k at exp(2 pi i k / M) and each symbol
 // its shares' centroid there, so a clean one sits on its tone and noise pulls
 // it to the centre (the median tone, the noise floor, taken off first), a frequency offset turns it toward the next tone, a carrier
 // drags every symbol toward its own.
 // live: the burst is still arriving (--live-constellation), OFDM frames
-// equalized one at a time (modem::preview_frame); lost: it ended undecoded,
+// equalized one at a time (modem::preview_frame), single carrier's blocks as they are looked at; lost: it ended undecoded,
 // the live view all there is.
-// weights (a decoded OFDM burst's only, else empty): how well each symbol was
+// weights (a decoded OFDM or single-carrier burst's only, else empty): how well each symbol was
 // received, its |h|^2 / noise over twice the burst's median, at most 1: 0.5
 // is the median. Equalizing divides by h, so a faded carrier's symbols
 // scatter widely though the decoder counts them for little: drawn dim
 // (dot_alpha), they read as a fade.
-// failed, n_failed, n_cw: an OFDM burst read only in part (the burst log's
+// failed, n_failed, n_cw: an OFDM or single-carrier burst read only in part (the burst log's
 // "Incomplete data"), the symbols of the codewords that did not decode.
 struct RxConstellation {
     std::string mode;

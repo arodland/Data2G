@@ -106,6 +106,8 @@ void bind_kisslink(py::module_& m) {
              py::arg("broadcast") = py::none(), py::arg("persist") = 63, py::arg("slot_s") = kisslink::SLOT_S,
              py::arg("busy_limit_s") = 60.0)
         .def_readonly("cap", &KissLink::cap)
+        .def_readwrite("single", &KissLink::single)
+        .def("set_single", &KissLink::set_single)
         .def_property_readonly("queue", [ack_objs](const py::object& self) {
             const auto& l = self.cast<const KissLink&>();
             py::dict d = ack_objs(self);

@@ -266,21 +266,21 @@ Tried on tuning seeds and not taken:
 
 ## The header's second copy, its sign turned
 
-After the frozen run, behind `DATA2G_SC_HEAD2` (0: as frozen, 1: a second copy is passed by, 2: the burst is taken from where it
-says it began). `Band.pair_hdr` is 0.30 for `sc5` from here on.
+After the frozen run. `Band.pair_hdr` is 0.30 for `sc5` from here on. In the tables, "before" is a second copy like the first, "now"
+a turned one from which the burst's start is found.
 
 - The sign alone is not enough for `sc5`: its words are 16 symbols of 112, so a turned copy still scores 0.51 as an opening. The
   search tries both signs and takes the better.
-- `scripts/single_carrier_copy.py`, seeds 994000 on, 5 codewords, `sc5-4-r1/2`, `8-r2/3` and `16-r3/4` on awgn, mpg, mpp and mpd:
+- `scripts/single_carrier_copy.py` (removed since, in 200dcc3), seeds 994000 on, 5 codewords, `sc5-4-r1/2`, `8-r2/3` and `16-r3/4` on awgn, mpg, mpp and mpd:
 
-| Bursts | SNR about the mode's 10% point | Opening missed | Codewords decoded of those, 0 | 2 |
+| Bursts | SNR about the mode's 10% point | Opening missed | Codewords decoded of those, before | Now |
 |---|---:|---:|---:|---:|
 | As sent | -3 dB | 46 of 960 | 0 of 230 | 11 |
 | As sent | 0 | 13 of 960 | 0 of 65 | 60 |
 | First 0.3 s not heard | 0 | 180 of 180 | 0 of 900 | 775 |
 | First 0.3 s not heard | +4 dB | 180 of 180 | 0 of 900 | 900 |
 
-- False locks by the words, 2: none in 10 h of noise, none in 10 h of `n10` bursts the receiver was not looking for.
+- False locks by the words now: none in 10 h of noise, none in 10 h of `n10` bursts the receiver was not looking for.
 
 ### Both copies' scores added, and the slow modes without their fronts
 

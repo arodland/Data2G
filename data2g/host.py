@@ -122,8 +122,9 @@ CWID_MODES = {"OFF": "off", "ON": "add", "ONLY": "only"}  # the host's CWID word
 IGNORED = {"COMPRESSION", "PUBLIC", "P2P", "WINLINK", "REGISTERED", "ENCRYPTION", "IGNOREKISSDCD"}
 
 
-def mode_lines(cap: int) -> list[str]:
-    """MODES: one line per mode within the cap, narrowest first: name,
+def mode_lines(cap: int, single: bool = True) -> list[str]:
+    """MODES: one line per mode within the cap (`single`: the single-carrier
+    ones too, as the station has them on), narrowest first: name,
     bandwidth (Hz), bytes per codeword, max codewords (what a receiver
     takes: engine.receive_accept), and airtime (s) at 1 and at max codewords.
     Then CHANNELS (the threshold columns) and, per mode in the same order,
@@ -132,10 +133,10 @@ def mode_lines(cap: int) -> list[str]:
     from . import codes, cpm
     from .arq import policy as G
     from .arq.engine import MAX_BURST_S, receive_accept
-    from .arq.modes import burst_seconds, is_cpm
+    from .arq.modes import burst_seconds, is_cpm, is_single
 
     rx = dict(receive_accept().max_cw)
-    ms = sorted(G.allowed(cap), key=lambda s: (G.width_hz(s), s.name))
+    ms = sorted((s for s in G.allowed(cap) if single or not is_single(s)), key=lambda s: (G.width_hz(s), s.name))
     out = []
     for s in ms:
         n = 1 + cpm.MAX_DATA if is_cpm(s) else rx.get(s.name) or G.slots_for(s, MAX_BURST_S)  # (none: single carrier)
@@ -340,7 +341,7 @@ class Host:
             self.out_cmd.append(reply or "WRONG")
             return
         elif cmd == "MODES" and e.kiss is not None:
-            self.out_cmd += mode_lines(e.kiss.cap)
+            self.out_cmd += mode_lines(e.kiss.cap, e.single)
         elif cmd in IGNORED:
             log.info("accepted, not implemented: %s", line.strip())
         elif cmd == "VERSION":

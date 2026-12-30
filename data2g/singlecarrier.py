@@ -15,7 +15,8 @@ root-raised-cosine pulse:
 
 `word` is NU known constant-modulus symbols. Data are the burst's codewords, their symbols dealt round-robin
 (deal), so each sees the whole burst, twice over in a mode that sends it in two copies (repeat). The header (HDR
-symbols: mode, codewords, version) is one of 2^HDR_BITS known sequences, sent again after COPY_AT blocks. The envelope
+symbols: mode, codewords, version) is one of 2^HDR_BITS known sequences, sent again after COPY_AT blocks with its sign turned,
+so that a search which missed the opening knows it for what it is (read_header). The envelope
 is then clipped and filtered PASSES times.
 
 Receiver (Rx): audio to complex baseband at two samples a symbol, then in turn
@@ -47,10 +48,6 @@ SC500 = HF and os.environ.get("DATA2G_SC500", "0") == "1"
 # Whether an Engine or Session has them on unless told (set_single; the apps tell it, on by default): off. Studies: DATA2G_SINGLE_CARRIER=1
 DEFAULT_ON = HF and os.environ.get("DATA2G_SINGLE_CARRIER", "0") == "1"
 
-
-# Study switch: the header's second copy as the first (0); with its sign turned, and a search that meets it passes it by (1) or
-# takes the burst from where that says it began (2)
-HEAD2 = int(os.environ.get("DATA2G_SC_HEAD2", "0"))
 
 OS = 2  # receiver samples a symbol
 # The 2400 and 2800 Hz bands' lengths, Band's defaults
@@ -113,6 +110,11 @@ class Band:
     pair_hdr: float = 0.25  # the least of the header's score, the opening words' found
     pair_like: float = 0.5  # the least of the header's score against the words'
     pair_tries: int = 3  # places tried
+
+    @property
+    def copy(self) -> int:
+        """Symbols from the header's first copy's leading word to its second's."""
+        return self.pair + self.copy_at * (self.nu + self.nd)
 
     @property
     def rate(self) -> float:
@@ -314,7 +316,7 @@ def known_symbols(spec, n_cw: int) -> np.ndarray:
     a = np.zeros(len(is_data), complex)
     rest = ~is_data
     for h in heads:
-        a[h : h + band.hdr] = header_words(band.hdr)[header_value(spec, n_cw)] * (-1 if HEAD2 and h != heads[0] else 1)
+        a[h : h + band.hdr] = header_words(band.hdr)[header_value(spec, n_cw)] * (1 if h == heads[0] else -1)
         rest[h : h + band.hdr] = False
     a[rest] = np.tile(word(band), rest.sum() // band.nu)
     return a
@@ -422,9 +424,9 @@ def full_level(spec: Spec) -> float:
 
 
 # The modes that go without their front in a session whose receiver allows it (arq.frames.CAP_NOFRONT): the opening words
-# find them as surely (docs/single-carrier-study.md, `scripts/single_carrier_frontless.py`). Not the four slowest, which
-# are used where the words miss 3 to 10% more.
-FRONTLESS = frozenset(n for n, s in MODES.items() if s.index >= (2 if s.band == "s5" else 4))
+# find them nearly as surely (docs/single-carrier-study.md, `scripts/single_carrier_frontless.py`). Not the two slowest of a band, which
+# are used where the words miss 4 to 19% (scripts/single_carrier_combine.py).
+FRONTLESS = frozenset(n for n, s in MODES.items() if s.index >= 2)
 
 
 def burst_seconds(spec: Spec, n_cw: int, with_front: bool = True) -> float:
@@ -548,7 +550,8 @@ class Rx:
         n_fs = n * down // up + 8
         a0 = at - lead
         seg = np.zeros(n_fs)
-        lo, hi = max(a0, 0), min(a0 + n_fs, len(y))
+        lo = max(a0, 0)
+        hi = max(lo, min(a0 + n_fs, len(y)))
         seg[lo - a0:hi - a0] = y[lo:hi]
         t = (np.arange(n_fs) - lead) / FS
         z = _resample(seg * np.exp(-2j * np.pi * (self.band.fc + cfo) * t) * np.sqrt(2), self.band)[:n]
@@ -1084,21 +1087,22 @@ def read_header(y: np.ndarray, at: int, cfo: float, band: Band, near: tuple[int,
     """The header of a burst whose first symbol is within `near` of sample `at` of audio y -> (mode, codewords, the first
     symbol's sample, score); None: none that this version sends. Every header there is competes: each one's
     correlation with the audio at every delay, |.|^2 summed over the delays with energy (no channel estimate needed),
-    with its second copy's where it has one (copies: 1, not looked at)."""
+    with its second copy's where it has one. copies: 1, only one is looked at, and it may be either: a second one, by its
+    sign, gives the place its burst began, band.copy symbols before `at` (which may be before y)."""
     near = near or band.look
     NU, HDR = band.nu, band.hdr
     lags = np.arange(-near[0], near[1])
 
-    def look(k: int, second: bool) -> tuple:
-        """The copy whose leading word starts at symbol k: (delays, headers) correlation, (delays,) energy; the correlation as if
-        it were a second copy."""
+    def look(k: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """The copy whose leading word starts at symbol k: (delays, headers) correlation as a first copy, as a second,
+        (delays,) energy."""
         n = 2 * NU + HDR
         lead, m = near[0] // OS + band.span + 8, n + sum(near) // OS + 2 * band.span + 16
         a0 = at + band.samples(k - lead)
         part = np.zeros(band.samples(m))
         lo, hi = max(a0, 0), min(a0 + len(part), len(y))
         if hi <= lo:
-            return np.zeros((len(lags), 1 << HDR_BITS)), np.zeros(len(lags)), None  # (not in yet, or past the audio)
+            return (none := np.zeros((len(lags), 1 << HDR_BITS))), none, np.zeros(len(lags))  # (not in yet, or past the audio)
         part[lo - a0 : hi - a0] = y[lo:hi]
         z = _resample(part * np.exp(-2j * np.pi * (band.fc + cfo) * np.arange(len(part)) / FS), band)
         z = np.convolve(z, _rx_pulse(band), "same")  # matched
@@ -1106,23 +1110,20 @@ def read_header(y: np.ndarray, at: int, cfo: float, band: Band, near: tuple[int,
         r = z[np.clip(idx, 0, len(z) - 1)].astype(np.complex64)
         c = (r[:, :NU] + r[:, NU + HDR :]) @ word(band).conj().astype(np.complex64)
         h = _against_headers(r[:, NU : NU + HDR])
-        turned = np.abs(c[:, None] - h) ** 2 / n if HEAD2 and (second or copies == 1) else None
-        return turned if second and HEAD2 else np.abs(c[:, None] + h) ** 2 / n, np.sum(np.abs(r) ** 2, 1), turned
+        return np.abs(c[:, None] + h) ** 2 / n, np.abs(c[:, None] - h) ** 2 / n, np.sum(np.abs(r) ** 2, 1)
 
-    again = NU + HDR + band.copy_at * (NU + band.nd)  # the second copy's word
-    c1, e1, turned = look(0, False)
-    c2, e2, _ = look(again, True) if copies > 1 else (0 * c1, 0 * e1, None)
+    c1, turned, e1 = look(0)
     has = _twice(band.name)
     score = _path_energy(c1) / np.mean(e1)
-    score = np.where(has, (score * np.mean(e1) + _path_energy(c2)) / (np.mean(e1) + np.mean(e2)), score)
+    if copies > 1:
+        _, c2, e2 = look(band.copy)
+        score = np.where(has, (score * np.mean(e1) + _path_energy(c2)) / (np.mean(e1) + np.mean(e2)), score)
+    else:
+        c2 = np.zeros_like(c1)
+        second = np.where(has, _path_energy(turned) / np.mean(e1), 0.0)
+        if second.max() > score.max():
+            score, c1, at = second, turned, at - band.samples(band.copy)
     i = int(np.argmax(score))
-    if copies == 1 and turned is not None:  # is it a second copy that was met?
-        late = np.where(has, _path_energy(turned) / np.mean(e1), 0.0)
-        j = int(np.argmax(late))
-        if late[j] > score[i]:
-            if HEAD2 == 1 or late[j] < least:
-                return None
-            return (*header_of(j, band.name), at + band.samples(int(lags[np.argmax(turned[:, j])]) / OS - again), float(late[j]))
     got = header_of(i, band.name)
     if got is None or score[i] < least:
         return None
@@ -1173,7 +1174,7 @@ def _lock(header, start: int, cfo: float, max_s: float, **more) -> dict | None:
     spec, n_cw, at, score = header
     if burst_seconds(spec, n_cw) > max_s:
         return None
-    return dict(family="single", spec=spec, n_cw=n_cw, band=spec.band, at=at, cfo=cfo, score=score, start=start, head=start,
+    return dict(family="single", spec=spec, n_cw=n_cw, band=spec.band, at=at, cfo=float(cfo), score=score, start=start, head=start,
                 end=at + spec.air.samples(len(layout(n_data(spec, n_cw), spec.air)[0])), **more)
 
 
@@ -1220,7 +1221,8 @@ def words_end(band: Band) -> int:
 
 def find_words(y: np.ndarray, lo: int, hi: int, cfo: float, band: Band, max_s: float) -> dict | None:
     """lock()'s dict of the burst whose audio starts in y[lo:hi], if there is one: found by its opening words, its CFO within
-    band.pair_cfo of `cfo` (the peer's last)."""
+    band.pair_cfo of `cfo` (the peer's last). Or, its opening missed, whose second copy of them is there: it started band.copy
+    symbols earlier, before y if that was not heard."""
     first = band.samples(band.span)  # the first symbol, past its audio's start
     a0 = max(0, lo + first - band.samples(2 * band.span))
     s, f = pair_scores(y[a0:hi + words_end(band)], cfo, band)

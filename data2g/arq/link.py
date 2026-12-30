@@ -42,7 +42,7 @@ from . import nod as nodmod
 # the PHY abstraction; named here too, for link's callers
 from .burst import COMPACT_CONNECT, EPOCH_MOD, RxBurst, Slot, TxBurst, ctl_mask, data_mask, dup_ctl  # noqa: F401
 from .frames import SEQ_MOD, WINDOW
-from .modes import MODES, REC_EXT, decode as decode_rec, is_cpm, is_single
+from .modes import MODES, REC_EXT, decode as decode_rec, is_cpm, is_single, rec_code, rec_number
 
 NO_PROGRESS_TURNS = 8
 RESYNCS_BEFORE_FAIL = 3
@@ -505,6 +505,7 @@ class Station:
     key: int = 0  # session key: every CRC mask includes it (§2)
     max_misses: int | None = LINK_LOST_MISSES  # None: the session's clock decides (90 s)
     cap: int = 2  # session bandwidth cap code (0: 500 Hz, 1: 1200, 2: none); for the policy
+    single: bool = False  # CAP_SINGLE agreed: Core.recommend by the cap's own table (modes.SINGLE_TABLES)
     last_rx_data: bool = False  # the peer's last handled burst carried data slots
     peer_recommend: int | None = None  # the peer's recommendation for my next burst (§8)
     peer_size_hint: int = 1
@@ -632,11 +633,9 @@ class Station:
         self.tx_end = self._tx_end(submode, max_cw, missing, fresh)
         rec, hint, reply = self.policy.recommend(self)  # what the peer should send me next (§8)
         ext, reply_same = self._control_tlvs(bn, reply)
-        if rec >= REC_EXT:
-            core_rec = REC_EXT
+        core_rec = rec_code(rec, self.cap, self.single)
+        if core_rec == REC_EXT:
             ext[F.T_REC_EXT] = bytes([rec]) if rec < 256 else rec.to_bytes(2, "big")
-        else:
-            core_rec = rec
         core = F.Core(ftype=F.ARQ if fresh else F.PROBE, burst_seq=bn % F.BURST_MOD, acted_on=self._acted_on,
                       cum=self.rx.cum % SEQ_MOD, reply_lost=self.reply_lost, recommend=core_rec, size_hint=hint)
         self.reply_lost = False
@@ -1013,7 +1012,7 @@ class Station:
         else:
             cum = r[0]
         rec = r[1] + step
-        if not 0 <= rec < REC_EXT or decode_rec(rec) is None:
+        if not 0 <= rec < REC_EXT or decode_rec(rec_number(rec, self.cap, self.single)) is None:
             return None
         core = F.Core(ftype=F.ARQ, burst_seq=(mine[2] + 1) % F.BURST_MOD, acted_on=self._latest % F.BURST_MOD,
                       cum=cum, reply_lost=False, k=0, recommend=rec, size_hint=self.peer_size_hint)
@@ -1043,12 +1042,19 @@ class Station:
         if self.tx.pending():
             parts.append(f"unacked {self.tx.next - self.tx.base}, queued {self.new_available()} B")
         parts.append(f"ack cum {self.rx.cum}" + (f" +{len(self.rx.buf)} held" if self.rx.buf else ""))
-        parts.append(f"ask data {self._mode(core.recommend)} size {hint}, reply {self._mode(reply)}")
+        parts.append(f"ask data {self._mode(self._recommended(core, ext))} size {hint}, reply {self._mode(reply)}")
         flags = [f"escalated {escalation}"] * bool(escalation) + [f"timeout {self.misses}"] * bool(self.misses)
         if F.T_ABANDON in ext:
             flags.append(f"abandon at {self.tx.base}")
         flags += ["dup ctl"] * (dup == 2) + ["reply lost"] * core.reply_lost
         log.info("TX b%d %s", bn % F.BURST_MOD, " | ".join(parts + flags))
+
+    def _recommended(self, core, ext) -> int | None:
+        """The mode number a control of this session recommends for data."""
+        if core.recommend == REC_EXT:
+            v = ext.get(F.T_REC_EXT, b"")
+            return int.from_bytes(v, "big") if len(v) in (1, 2) else None
+        return rec_number(core.recommend, self.cap, self.single)
 
     def _mode(self, rec: int | None) -> str:
         return "-" if rec is None else self.policy.mode_name(rec)
@@ -1457,11 +1463,7 @@ class Station:
         escalated = bool(self.misses or self.reply_escalation)
         self.misses = 0
         was = (self.peer_recommend, self.peer_size_hint)
-        if core.recommend == REC_EXT:
-            v = ext.get(F.T_REC_EXT, b"")
-            self.peer_recommend = int.from_bytes(v, "big") if len(v) in (1, 2) else None
-        else:
-            self.peer_recommend = core.recommend
+        self.peer_recommend = self._recommended(core, ext)
         self.peer_size_hint = core.size_hint
         self.peer_reply_recommend = ext[F.T_REPLY][0] if F.T_REPLY in ext and ext[F.T_REPLY] else None
         self.peer_chat = F.T_CHAT in ext

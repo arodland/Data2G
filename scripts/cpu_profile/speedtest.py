@@ -19,7 +19,7 @@ and B floor(n/2), and the time runs until both hold all of theirs acked (and
 both copies checked).
 
     python scripts/cpu_profile/speedtest.py <awgn|mpg|mpp|mpd|mps | doppler_hz:delay_ms> <snr_db> [--bytes 20000] [--seed 0] [--reverse | --both] [--no-drop-fronts]
-                                         [--channel-estimator {off,lite,full}]
+                                         [--channel-estimator {off,lite,full}] [--single-carrier]
 """
 import argparse
 import logging
@@ -35,7 +35,7 @@ threads.limit(1)
 
 import numpy as np  # noqa: E402
 
-from data2g import neural  # noqa: E402
+from data2g import neural, singlecarrier  # noqa: E402
 from data2g.arq import session as S  # noqa: E402
 from data2g.arq.engine import Engine  # noqa: E402
 from data2g.audio import Decimator, Interpolator  # noqa: E402
@@ -66,6 +66,16 @@ def estimator_arg(ap):
     """--channel-estimator -> a.channel_estimator: both stations' (data2g-host's --channel-estimator)."""
     ap.add_argument("--channel-estimator", choices=neural.SETTINGS, default="off",
                     help="both stations' neural channel estimator (default: off)")
+
+
+def single_arg(ap):
+    """--single-carrier / --no-single-carrier -> a.single_carrier: CAP_SINGLE on both stations (the host's setting)."""
+    ap.add_argument("--single-carrier", action=argparse.BooleanOptionalAction, default=singlecarrier.DEFAULT_ON,
+                    help="both stations' single-carrier modes (default: off, or DATA2G_SINGLE_CARRIER=1)")
+
+
+def single_tag(single):
+    return " single carrier" if single else ""
 
 
 def estimator_tag(estimator):
@@ -132,7 +142,7 @@ class Side:
 
 
 def run(chan, snr, nbytes, seed=0, warm=32, cap=2, latency=LATENCY_S, limit_s=3600.0, record=None,
-        direction="forward", nofront=True, estimator="off"):
+        direction="forward", nofront=True, estimator="off", single=singlecarrier.DEFAULT_ON):
     """-> dict: phase reached ('done' or where it failed), times, rates.
     direction: who sends the bulk data: 'forward' the caller (A), 'reverse'
     the callee (B), 'both' each half of it at once (A the odd byte); then
@@ -140,7 +150,8 @@ def run(chan, snr, nbytes, seed=0, warm=32, cap=2, latency=LATENCY_S, limit_s=36
     nofront: both stations advertise CAP_NOFRONT (the host's "Drop fronts in
     sessions", default on): in-session OFDM bursts go without the universal
     front, each receiver band-searches; off, every burst keeps its front.
-    estimator: both stations' channel estimator (neural.SETTINGS)."""
+    estimator: both stations' channel estimator (neural.SETTINGS).
+    single: both stations' single-carrier modes (the apps' default: on)."""
     assert direction in ("forward", "reverse", "both"), direction
     fade = None
     if chan != "awgn":
@@ -153,6 +164,7 @@ def run(chan, snr, nbytes, seed=0, warm=32, cap=2, latency=LATENCY_S, limit_s=36
     for s in (a, b):
         s.eng.set_nofront(nofront)
         s.eng.channel_estimator = estimator
+        s.eng.set_single(single)
     noise = Noise(seed)
     rng = np.random.default_rng(seed + 1000)
     to_a, to_b = np.zeros(BLK), np.zeros(BLK)
@@ -231,14 +243,15 @@ def main():
     ap.add_argument("--limit", type=float, default=3600.0, help="give up after this much simulated time, s")
     nofront_arg(ap)
     estimator_arg(ap)
+    single_arg(ap)
     direction_arg(ap)
     log_arg(ap)
     a = ap.parse_args()
     log_setup(a)
     r = run(a.channel, a.snr, a.bytes, a.seed, a.warm, BW["BW" + a.bw], a.latency, a.limit, a.record, a.direction,
-            a.drop_fronts, a.channel_estimator)
+            a.drop_fronts, a.channel_estimator, a.single_carrier)
     head = (f"{a.channel} {a.snr:g} dB seed {a.seed}{direction_tag(a.direction)}{nofront_tag(a.drop_fronts)}"
-            f"{estimator_tag(a.channel_estimator)}:")
+            f"{estimator_tag(a.channel_estimator)}{single_tag(a.single_carrier)}:")
     if r["phase"] == "done":
         each = (f"; A->B {r['seconds_a']:.1f} s, B->A {r['seconds_b']:.1f} s"
                 if "seconds_a" in r and "seconds_b" in r else "")

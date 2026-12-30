@@ -271,7 +271,7 @@ everywhere (Python too) for A/B runs.
   peer burst I act on, R my burst A acted on. A reply nods only if R is my previous
   burst (so the peer knows which burst I answer). "all": cum is one past the highest new
   codeword A carried (A carried new data); "unchanged": cum is R's. The step is a flat
-  offset `core.recommend - r_rec` in `modes.RECOMMEND_TABLE` (no band fence, so cross-band
+  offset `core.recommend - r_rec` in the session's table (§4; no band fence, so cross-band
   steps within ±2 nod directly). A control the codebook does not cover (a partial ACK, a
   recommendation jump past ±2, resends, any other TLV) goes in full.
 - **Kept fields.** `size_hint`, `T_REPLY` and `T_CHAT` are not carried: the listener
@@ -369,8 +369,29 @@ everywhere (Python too) for A/B runs.
 | 7 | peer cumulative | the next peer seq this station expects; all below received |
 | 1 | reply lost | the peer's last burst repeated one this station already had (§6), or its ACK holds my abandon back (§4) |
 | 6 | K | resends in this burst |
-| 6 | recommend | the submode the peer should use next: flat index in `modes.RECOMMEND_TABLE` (`0..52` on HF: `0..5` 500 Hz CPM floor, `6..8` 2300 Hz CPM, `9..19` `w` + low `w48` interleaved by threshold, `20..29` high `w48`, `30..39` `n10`, `40..44` `n4`, `45..52` polar & ACK-only; `0..47` on FM; `53..62` the 2400 Hz single-carrier modes by rate, only to a `CAP_SINGLE` peer (`modes.SINGLE_RECOMMEND`, whose two slowest are `64` and `65`, in `T_REC_EXT`)). Value `63` (`modes.REC_EXT`) is reserved as an escape: the actual mode code rides in `T_REC_EXT` (§5) |
+| 6 | recommend | the submode the peer should use next: flat index in `modes.RECOMMEND_TABLE` (`0..52` on HF: `0..5` 500 Hz CPM floor, `6..8` 2300 Hz CPM, `9..19` `w` + low `w48` interleaved by threshold, `20..29` high `w48`, `30..39` `n10`, `40..44` `n4`, `45..52` polar & ACK-only; `0..47` on FM). In a 2300 Hz session with `CAP_SINGLE` on both sides, the index in that session's own table instead (below). Value `63` (`modes.REC_EXT`) is an escape: the mode number rides in `T_REC_EXT` (§5) |
 | 2 | size hint | peer burst length: shrink / hold / grow / max |
+
+**Mode numbers and the session's table.** A mode has one number everywhere else (`T_REPLY`, `T_REC_EXT`, a broadcast's
+reports): its index in `RECOMMEND_TABLE`, or `64..75` for the `sc24` modes by rate (`modes.SINGLE_IDS`). The 6 bits of
+`recommend` are that number too, except where both ends advertised `CAP_SINGLE` and the session's cap has a table in
+`modes.SINGLE_TABLES` (`rec_code`, `rec_number`). The table is settled by `CONNECT` and `CONNECT_ACK` and never changes
+in a session, so there is no state to disagree about.
+
+| Code (2300 Hz, `CAP_SINGLE`) | Mode numbers | |
+|---|---|---|
+| 0..8 | 0..8 | CPM, as without single carrier |
+| 9..13 | 64..68 | `sc24-4-r1/12` to `sc24-4-r1/2` |
+| 14..34 | 9..29 | `w` and `w48` |
+| 35..41 | 69..75 | `sc24-8-r1/2` to `sc24-64-r5/6` |
+| 42..60 | 30..48 | `n10`, `n4`, polar, `ack-4f` |
+| 61 | 50 | `n10-ack-4f` |
+
+- Left out, so sent by `T_REC_EXT` if ever recommended for data: `ack-1f`, `n4-ack-8f`, `n4-ack-2f`. Data went in an
+  ACK-only mode in 3 of 255,028 simulated data bursts.
+- The slow `sc24` modes sit beside CPM for the nods' steps of ±2 (§3b). Of 2219 consecutive recommendations made with a
+  CPM reply mode (19 weak cells x 6 seeds x 600 s, `loss_study`, seeds 40000+), 97.7% are within a step; the best order
+  a search found has 97.9%.
 
 Where the rest comes from:
 
@@ -564,7 +585,7 @@ TLV type `0` begins zero padding. Types `1..127` are **ignorable**: a receiver t
 | drained (17) | empty: this burst's new codewords end the sender's queued data (a hint, §6a reply hold) | the burst that slices the last queued byte, only if it fits the control's padding |
 | inline (18) | seq (7 bits) and comp flag, a data codeword's payload with trailing zeros cut, its 2-byte check (§5a) | the burst's last new codeword, when it fits the control's padding |
 | ping (21) | FM sounding ping / reply body | FM ping burst, mask 0 |
-| rec_ext (22) | extended recommendation mode code (1 or 2 B, big-endian) | when `Core.recommend == 63` (`modes.REC_EXT`); unknown codes ignored |
+| rec_ext (22) | the recommended mode's number (1 or 2 B, big-endian; §4) | when `Core.recommend == 63` (`modes.REC_EXT`); unknown numbers ignored |
 | caps (23) | reserved for extended capability bitmaps when `CAP_EXT` (bit 15 of `caps`) is set | future |
 
 Types 5 (`T_RESYNC`), 19 (`T_NODS`), and 20 (`T_KEEP`) were retired before 1.0 and remain unallocated.
@@ -804,7 +825,8 @@ That station transmits only CPM/FSK modes (including `CONNECT`, cross-mode `CONN
 recommendations (`policy.peer_const_env`) to CPM/FSK modes for that direction while continuing to send OFDM
 in the other direction. On FM (which has no CPM modes), `SUPPORTED_REQ` excludes `REQ_TX_CONST_ENV`.
 
-`CAP_SINGLE` says a station takes the 2400 Hz single-carrier modes and follows their recommendation codes. It is
+`CAP_SINGLE` says a station takes the 2400 Hz single-carrier modes and reads `recommend` by the session's
+own table (§4). It is
 advertised only by a station that has them on (`Session.single`: the host's "Single-carrier modes",
 `--single-carrier`, `Engine.set_single`; on by default). A session uses them, as data
 modes, only if both ends advertised it. No version changes: an old station ignores the bit and is never sent such a

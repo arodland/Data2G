@@ -104,6 +104,34 @@ def test_header_copy_carries_a_burst_whose_first_faded():
     assert got is not None and got[:2] == (spec, 8)
 
 
+@pytest.mark.parametrize("heard_from", [0.0, 0.3, 1.0])
+def test_a_missed_opening_is_found_by_its_second_copy(heard_from):
+    """Without its front, and heard from the opening or later on (s): the receiver has just stopped transmitting, so the burst may
+    have started before its audio does."""
+    spec = sc.MODES["sc24-8-r2/3"]
+    payloads, x = _burst(spec.name, 12)
+    cut = front.ofdm_samples()
+    y = _heard(x, spec, 30)[FS // 2 + cut + int(heard_from * FS):]
+    rx = Receiver(dataclasses.replace(modem.Accept.of(), single_s=16.0))
+    rx.words_cfo = 17.0
+    got = [e for i in range(0, len(y), 800) for e in rx.feed(y[i:i + 800])]
+    assert [k for k, _ in got if k != "partial"] == ["header", "burst"]
+    head = got[0][1]
+    assert head["spec"] is spec and head["n_cw"] == 12 and abs(head["start"] + int(heard_from * FS)) < 40
+    decoded = modem.decode_received(got[-1][1]["rx"]).payloads
+    assert sum(a == b for a, b in zip(decoded, payloads)) == 12
+
+
+def test_a_second_copy_is_not_a_first():
+    """Told apart by its sign, wherever it is looked for."""
+    spec, n_cw = sc.MODES["sc24-16-r3/4"], 14
+    y = _heard(_burst(spec.name, n_cw)[1], spec, 30)
+    first = FS // 2 + front.ofdm_samples() + spec.air.samples(sc.SPAN)
+    for at in (first, first + spec.air.samples(spec.air.copy)):
+        got = sc.read_header(y, at, 17.0, spec.air, sc.PAIR_NEAR, copies=1)
+        assert got[:2] == (spec, n_cw) and abs(got[2] - first) < 8
+
+
 def test_no_header_in_noise():
     y = np.random.default_rng(0).normal(size=4 * FS)
     assert all(sc.read_header(y, FS + 997 * i, 0.0, b) is None for b in sc.BANDS.values() for i in range(8))

@@ -513,7 +513,9 @@ class Receiver:
         # completed: both at a chunk boundary) moved every later search with
         # the chunking
         self.fresh = self.HOP
-        self.last_start = -1  # stream start of the last burst handled (not to be found again)
+        # stream start of the last burst handled (not to be found again); none yet: under any start, one before the stream's own too
+        # (singlecarrier.find_words)
+        self.last_start = -(1 << 62)
         # per band / CPM grid: starts before this stream index have been
         # searched with all the audio their header needs (not searched again)
         self.decided: dict = {}

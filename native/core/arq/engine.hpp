@@ -208,6 +208,7 @@ struct BurstPreview {
     std::string submode;
     const modem::Spec* ofdm = nullptr;     // OFDM: the spec, and its symbols (modem::preview_frame)
     std::vector<std::complex<double>> iq;
+    const singlecarrier::Mode* single = nullptr;  // single carrier: the mode, and its first look's symbols in iq
     Mat<double> shares;                    // CPM: each data symbol's tone shares (cpm::shares)
     // the lock was let go with no burst to follow (a receiver reset, a CW ID over a suspect header):
     // the preview ends here, unread, and no on_burst comes for it
@@ -637,7 +638,7 @@ private:
     // the receiving thread's: the burst being previewed, keyed by its lock's start
     struct Preview {
         std::int64_t start = -1;
-        int done = 0;  // on-air frames (OFDM) or stream symbols (CPM) read
+        int done = 0;  // on-air frames (OFDM), stream symbols (CPM) or data symbols (single carrier) read
         BurstPreview out;
     };
     Preview preview_;
