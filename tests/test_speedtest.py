@@ -5,11 +5,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).parent.parent / "scripts/cpu_profile/speedtest.py"
 
 
 def speedtest(*args):
-    return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, timeout=600)
+    # (off unless a test asks: the suite also runs with DATA2G_SINGLE_CARRIER=1, which tags every line)
+    return subprocess.run([sys.executable, str(SCRIPT), "--no-single-carrier", *args],
+                          capture_output=True, text=True, timeout=600)
 
 
 def test_bulk_transfer_reports_rate():
@@ -35,6 +39,7 @@ def test_dead_channel_fails_during_connect():
     assert r.returncode == 1 and "FAILED during connect" in r.stdout
 
 
+@pytest.mark.hf_only("FM has no single-carrier modes")
 def test_single_carrier_reaches_both_stations():
     r = speedtest("awgn", "15", "--bytes", "6000", "--single-carrier")
     assert r.returncode == 0, r.stderr
