@@ -79,7 +79,7 @@ from .arq import frames as F
 from .arq import phy as PHY
 from .arq import policy as G
 from .arq.burst import Slot, TxBurst, ctl_mask, data_mask
-from .arq.modes import MODES, ctl_payload_bytes, is_cpm, max_ctl, max_slots
+from .arq.modes import MODES, ctl_payload_bytes, is_cpm, is_single, max_ctl, max_slots
 
 log = logging.getLogger("data2g.kiss")
 VERSION = 3
@@ -250,11 +250,13 @@ def read_control(tlvs: dict) -> tuple[str, str | None, bytes | None, bytes]:
 SETHARDWARE = 6  # KISS command
 
 
-def check_mode(mode: str, cap: int):
-    """ValueError unless `mode` is a mode within bandwidth cap `cap`."""
+def check_mode(mode: str, cap: int, single: bool = True):
+    """ValueError unless `mode` is a mode within bandwidth cap `cap`; not `single`: nor a single-carrier one."""
     s = MODES.get(mode)
     if s is None or s not in G.allowed(cap):
         raise ValueError(f"mode {mode!r}: not a mode within the bandwidth cap")
+    if not single and is_single(s):
+        raise ValueError(f"mode {mode!r}: the single-carrier modes are off")
 
 
 def _snr(r: dict) -> str:
@@ -457,6 +459,7 @@ class KissLink:
     events: list = field(default_factory=list)  # statuses for the host, oldest first
     acks: list = field(default_factory=list)  # (port, ack) of frames that went out
     senders: bool = False  # on_burst's (port, call, FROM) items (docs/broadcast.md §5, RXFROM)
+    single: bool = True  # the station has the single-carrier modes on (set_single, by its Engine)
     _inflight: tuple | None = None  # (the last burst handed out, its frames' (port, ack))
 
     def __post_init__(self):
@@ -520,9 +523,21 @@ class KissLink:
         is outside the cap or too small for the control."""
         if n not in self.ports:
             raise ValueError(f"port {n} is not open")
-        check_mode(mode, self.cap)
+        check_mode(mode, self.cap, self.single)
         self._check_fits(self.ports[n], mode, auto, n)
         self.ports[n].mode, self.ports[n].auto, self.ports[n].dup = mode, auto, dup
+
+    def set_single(self, on: bool):
+        """The station's single-carrier modes on or off. Off: a port in one goes to the cap's robust broadcast mode."""
+        self.single = on
+        if on:
+            return
+        if is_single(MODES[self.broadcast]):
+            self.broadcast = BROADCAST[self.cap]
+        for n, p in self.ports.items():
+            if is_single(MODES[p.mode]):
+                log.warning("broadcast port %d: %s to %s, the single-carrier modes are off", n, p.mode, self.broadcast)
+                p.mode = self.broadcast
 
     def reset(self):
         """Ports as a new link has them: 1-15 closed (frames queued for them

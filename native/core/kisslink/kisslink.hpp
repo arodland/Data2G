@@ -47,7 +47,8 @@ inline constexpr double SLOT_S = 1.0;          // the shortest p-persistence slo
 inline constexpr double MIN_SUCCESS = 0.9;     // recommended modes' first-transmission success
 inline constexpr double BROADCAST_S = arq::SIZE_S.back();
 std::string_view broadcast_mode(int cap);  // BROADCAST; throws std::out_of_range
-void check_mode(const std::string& mode, int cap);  // throws std::invalid_argument unless a mode within the cap
+// throws std::invalid_argument unless a mode within the cap; not `single`: nor a single-carrier one
+void check_mode(const std::string& mode, int cap, bool single = true);
 
 struct Ax25 {
     std::string dst, src;
@@ -173,6 +174,10 @@ public:
     int open(const std::string& group, const std::optional<std::string>& from_call = std::nullopt);
     void close(int n);  // frames queued for it are dropped (DROPPED)
     void set_mode(int n, const std::string& mode, bool shift = false, bool dup = false);
+    // The station's single-carrier modes on or off (its Engine's setting). Off: a port in one goes to the cap's
+    // robust broadcast mode.
+    void set_single(bool on);
+    bool single = true;
     // Ports as a new link has them: 1-15 closed (DROPPED, in port order), port 0 in the broadcast mode.
     void reset();
 

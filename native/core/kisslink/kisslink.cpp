@@ -208,11 +208,12 @@ KissLink::KissLink(int cap_, std::string broadcast_, arq::Clock clock_)
     ports.emplace(0, Port{std::string(PORT0_GROUP), broadcast, false, std::nullopt});
 }
 
-void check_mode(const std::string& mode, int cap) {
+void check_mode(const std::string& mode, int cap, bool single) {
     const arq::Mode* m = arq::mode(mode);
     const auto ok = arq::allowed(cap);
     if (!m || std::find(ok.begin(), ok.end(), m) == ok.end())
         throw std::invalid_argument("mode '" + mode + "': not a mode within the bandwidth cap");
+    if (!single && m->is_single()) throw std::invalid_argument("mode '" + mode + "': the single-carrier modes are off");
 }
 
 void KissLink::command(int cmd, ByteView payload, int port) {
@@ -299,11 +300,22 @@ void KissLink::reset() {
 void KissLink::set_mode(int n, const std::string& mode, bool shift, bool dup) {
     auto it = ports.find(n);
     if (it == ports.end()) throw std::invalid_argument("port " + std::to_string(n) + " is not open");
-    check_mode(mode, cap);
+    check_mode(mode, cap, single);
     check_fits(n, it->second, mode, shift);
     it->second.mode = mode;
     it->second.shift = shift;
     it->second.dup = dup;
+}
+
+void KissLink::set_single(bool on) {
+    single = on;
+    if (on) return;
+    if (arq::mode_at(broadcast).is_single()) broadcast = broadcast_mode(cap);
+    for (auto& [n, p] : ports)
+        if (arq::mode_at(p.mode).is_single()) {
+            arq::log_write(LOG, 30, "broadcast port " + std::to_string(n) + ": " + p.mode + " to " + broadcast + ", the single-carrier modes are off");
+            p.mode = broadcast;
+        }
 }
 
 void KissLink::drop_where(int port, const std::function<bool(const Queued&)>& which) {
