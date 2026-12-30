@@ -1,6 +1,6 @@
 # Data2G
 
-Data2G is an HF data modem designed to foster fun and experimentation in amateur radio. You get state-of-the-art speeds and error correction (up to 6400 bits per second net throughput on a good channel), a flexible programming interface (compatible with apps that expect the VARA HF TNC, but extended), and most importantly it's open-source and free to use without speed restrictions.
+Data2G is an HF data modem designed to foster fun and experimentation in amateur radio. You get state-of-the-art speeds and error correction (up to 7600 bits per second net throughput on a good channel), a flexible programming interface (compatible with apps that expect the VARA HF TNC, but extended), and most importantly it's open-source and free to use without speed restrictions.
 
 And did I mention [it's fast](docs/speedtests/README.md)?
 
