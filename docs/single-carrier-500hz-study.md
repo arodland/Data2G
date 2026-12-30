@@ -151,6 +151,8 @@ Can `sc5` drop its front? Yes, from `sc5-4-r1/2` up, as `sc24` does:
   search. An estimate, not a Pi measurement.
 - One weakness, `sc24`'s too: the header's second copy looks like an opening. A burst whose opening was missed is taken to start there, and its codewords are
   lost. Sending the second copy with its sign turned would tell them apart and might save the burst. It is a format change, so it has to be decided before 1.1.0.
+  Done since: "The header's second copy" below.
+
 
 ### A station's faults
 
@@ -261,3 +263,37 @@ Tried on tuning seeds and not taken:
 - Near-clones. `16-r2/3` and `16-r3/4` are 1.6 to 2.6 dB and 13% apart. All ten modes were kept for the measurement; pruning was not studied.
 - `64-r5/6` beats `n10-256l-r3/4` on AWGN, MPG and MPP in dB but tops out 13% slower, so the `n10` mode stays.
 - The MPG figures rest on 200 fades, near enough one draw a burst. The pairing helps; the simulator's fades are still the only ones used.
+
+## The header's second copy, its sign turned
+
+After the frozen run, behind `DATA2G_SC_HEAD2` (0: as frozen, 1: a second copy is passed by, 2: the burst is taken from where it
+says it began). `Band.pair_hdr` is 0.30 for `sc5` from here on.
+
+- The sign alone is not enough for `sc5`: its words are 16 symbols of 112, so a turned copy still scores 0.51 as an opening. The
+  search tries both signs and takes the better.
+- `scripts/single_carrier_copy.py`, seeds 994000 on, 5 codewords, `sc5-4-r1/2`, `8-r2/3` and `16-r3/4` on awgn, mpg, mpp and mpd:
+
+| Bursts | SNR about the mode's 10% point | Opening missed | Codewords decoded of those, 0 | 2 |
+|---|---:|---:|---:|---:|
+| As sent | -3 dB | 46 of 960 | 0 of 230 | 11 |
+| As sent | 0 | 13 of 960 | 0 of 65 | 60 |
+| First 0.3 s not heard | 0 | 180 of 180 | 0 of 900 | 775 |
+| First 0.3 s not heard | +4 dB | 180 of 180 | 0 of 900 | 900 |
+
+- False locks by the words, 2: none in 10 h of noise, none in 10 h of `n10` bursts the receiver was not looking for.
+
+### Both copies' scores added, and the slow modes without their fronts
+
+`scripts/single_carrier_combine.py`, 240 bursts a row (4 channels, seeds 996000 on). Bursts not found, %:
+
+| Mode, codewords | SNR about its 10% point | Opening alone | Either copy | Or both added |
+|---|---:|---:|---:|---:|
+| sc24-4-r1/12, 1 | 0 | 41.7 | 19.2 | 8.8 |
+| sc24-4-r1/6, 2 | 0 | 15.4 | 3.7 | 2.9 |
+| sc24-4-r1/4, 1 | 0 | 5.0 | 0.4 | 0.0 |
+| sc24-4-r1/3, 1 | 0 | 2.5 | 0.0 | 0.0 |
+| sc5-4-r1/5, 3 | 0 | 15.0 | 4.2 | 2.9 |
+| sc5-4-r1/3, 3 | 0 | 14.6 | 2.9 | 2.5 |
+
+- Adding them helps `sc24-4-r1/12`. For the rest, either copy finds nearly all that both do.
+- The added score's gates were fitted to 0.2 h of noise and OFDM on the same data: a first look, not a confirmed rate.
