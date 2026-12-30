@@ -70,7 +70,12 @@ def band_bw_db(band: str) -> float:
 
 def const_family(name: str) -> str:
     """A submode's constellation -> the capacity table standing in for it
-    (learned 64/256-point sets use the design ones' tables)."""
+    (learned 64/256-point sets use the design ones' tables; single carrier's
+    8 to 64 points the nearest one with as many or more)."""
+    if name.startswith(("c8-", "c16-")):
+        return "gray-qam16"
+    if name.startswith("c32-"):
+        return "c64-snr18"
     if name.startswith("c64"):
         return "c64-snr18"
     if name.startswith("c256"):
@@ -119,9 +124,12 @@ N_NOISE = 2 * len(NOISE_BANDS_HZ) + 2
 @lru_cache(maxsize=None)
 def band_span_hz(band: str) -> tuple[float, float]:
     """What a sync band (OFDM band or CPM grid) occupies, Hz."""
-    from .. import cpm
+    from .. import cpm, singlecarrier
     from ..waveform import ofdm
 
+    if band in singlecarrier.BANDS:
+        b = singlecarrier.BANDS[band]
+        return b.fc - b.width / 2, b.fc + b.width / 2
     if band in cpm.GRIDS:
         g = cpm.GRIDS[band]
         return g.f0 - g.bp, g.f0 + (g.m - 1) * g.rate + g.bp

@@ -47,7 +47,7 @@ from collections import deque  # noqa: E402
 
 import numpy as np  # noqa: E402
 
-from . import audio, modem  # noqa: E402
+from . import audio, modem, singlecarrier  # noqa: E402
 from .config import BANDS, DECODE_EARLY, FRAME_SAMPLES, FS, SNR_REF_BW_HZ, SPREAD_WINDOW  # noqa: E402
 from .waveform import dsp  # noqa: E402
 
@@ -61,6 +61,8 @@ def _shift(lock: dict, k: int) -> dict:
     q = dict(lock, start=lock["start"] + k, end=lock["end"] + k)
     if "p0" in q:
         q["p0"] += k
+    if "at" in q:  # a single-carrier burst's first symbol
+        q["at"] += k
     if "head" in q:  # a universal front's floor lock (data2g.front)
         q["head"] += k
     if "copy" in q:
@@ -163,6 +165,11 @@ def _receive_any_front(y: np.ndarray, lead: int, cpm_grids) -> dict | None:
                 lock = front.light_lock(y, hit, 1) or front.light_lock(y, hit, 2)
                 if lock is not None and lock["band"] in grids:
                     return cpm.receive(y, lock)
+                continue
+            if singlecarrier.HF and hit.kind == "ofdm" and hit.index in singlecarrier.BY_FRONT and hit.start <= lead:
+                r = singlecarrier.receive(y, hit)
+                if r is not None:
+                    return r
                 continue
             if hit.band is not None and hit.start <= lead:
                 try:
@@ -469,6 +476,8 @@ class Receiver:
         self.sense_combs = {b: (modem.CombStream(b), modem.FoldTrack()) for b in sense_sc}
         self.blanker = audio.Blanker() if blank else None
         self.band_search = False  # under the front: the band searches too (a CAP_NOFRONT session; the engine sets it)
+        # the CFO near which single-carrier bursts are looked for without their fronts (as band_search; None: they aren't)
+        self.words_cfo: float | None = None
         self.sense = False  # read data2g_on_air (arq.engine turns it on; offline searches leave it off)
         self.calls = False  # lock on Hand calls (data2g.handcall; arq.engine turns it on)
         # the block powers the sense gate reads (_sense_gate): kept across resets, so the floor after our own
@@ -520,6 +529,7 @@ class Receiver:
         # the universal front (data2g.front): starts before this stream index have been scanned, and the hits
         # waiting for their header (front.Hit, stream indices)
         self.front_lo = 0
+        self.words_lo = 0  # ... and by _find_words
         self.front_wait: list = []
         self.narrow_lo = 0  # ... and the 200 Hz head's (front.NARROW), its own scan
         self.narrow_wait: list = []
@@ -808,7 +818,12 @@ class Receiver:
         look, receive what is in (modem.receive(partial=True)) and, if
         codeword groups have completed, report it: ("partial", {header,
         rx}), the same burst's "burst" event following at its end. Copy
-        locks (preamble lost) wait for the end as before."""
+        locks (preamble lost) wait for the end as before. A single-carrier burst gets its first look here."""
+        if p.get("family") == "single":
+            if "turbo" not in p:
+                p["turbo"] = singlecarrier.Turbo(p)
+            p["turbo"].first(self.buf, p["at"] - self.off, over=False)
+            return
         if not (DECODE_EARLY and SPREAD_WINDOW) or p.get("family") == "cpm" or "copy" in p:
             return
         now = self.off + len(self.buf)
@@ -911,12 +926,12 @@ class Receiver:
 
     def _release(self, out: list) -> bool:
         p = self.pending
-        if (not self.RELEASE_S or p.get("family") == "cpm"
-                or p["score"] >= (modem.COPY_COMMIT_SCORE if "copy" in p else self.SUSPECT_SCORE)
-                or self._dark * self.HOP < self.RELEASE_S * FS):
+        single = p.get("family") == "single"
+        dark = p["turbo"].dark_s if single and "turbo" in p else self._dark * self.HOP / FS
+        if (not self.RELEASE_S or p.get("family") == "cpm" or dark < self.RELEASE_S
+                or not single and p["score"] >= (modem.COPY_COMMIT_SCORE if "copy" in p else self.SUSPECT_SCORE)):
             return False
-        log.info("%s header (score %.2f): no pilots in %.1f s, let go", p["spec"].name, p["score"],
-                 self._dark * self.HOP / FS)
+        log.info("%s header (score %.2f): no pilots in %.1f s, let go", p["spec"].name, p["score"], dark)
         out.append(("burst", {"header": p, "rx": None, "audio": self.buf[max(0, p["start"] - self.off):]}))
         self.drop()
         # as a suspect burst's end: keep the last search window (a real
@@ -968,7 +983,7 @@ class Receiver:
 
         self.fresh %= self.HOP
         p = self.pending
-        if p.get("family") == "cpm":
+        if p.get("family") in ("cpm", "single"):
             return False  # scores aren't comparable across families; CPM bursts are long and certain
         q = None
         suspect = "copy" in p or p["score"] < self.SUSPECT_SCORE
@@ -979,7 +994,7 @@ class Receiver:
             q = self._find_front(before=p["end"])
             if q is not None:
                 q = _shift(q, self.off)
-                if q["start"] <= p["start"] or not (q.get("family") == "cpm" or suspect
+                if q["start"] <= p["start"] or not (q.get("family") in ("cpm", "single") or suspect
                                                     or q["score"] >= p["score"] + self.SUPERSEDE_MARGIN):
                     q = None
             if q is None and not self.band_search:
@@ -1017,7 +1032,7 @@ class Receiver:
                                   "audio": self.buf[max(0, p["start"] - self.off):max(0, q["start"] - self.off)]}))
         self.pending = q
         self._present = False  # (read again once nothing is locked)
-        self.pilots_ok = q.get("family") == "cpm" or "copy" in q or q["score"] >= self.SUSPECT_SCORE
+        self.pilots_ok = q.get("family") in ("cpm", "single") or "copy" in q or q["score"] >= self.SUSPECT_SCORE
         self.confirmed = False
         self._dark = 0
         self._looked = False
@@ -1121,8 +1136,9 @@ class Receiver:
         """Under the universal front (data2g.front): scan the starts not yet scanned, and return the first waiting
         hit whose header reads, as find_burst's / cpm's lock dict (buffer indices), or None. An OFDM hit waits for
         its band's header; a FLOOR hit for its own, and then (failing) for a dup burst's second copy; a mid hit for
-        the second copy. A reserved pattern is logged and dropped. `before` (stream index): only hits starting
-        before it are read (_supersede: a later burst's stays waiting)."""
+        the second copy; a single-carrier one for its header, and unless that is clear for both copies. A reserved
+        pattern is logged and dropped. `before` (stream index): only hits starting before it are read (_supersede: a
+        later burst's stays waiting)."""
         from . import cpm, front
 
         end = self.off + len(self.buf)
@@ -1151,6 +1167,16 @@ class Receiver:
                     return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"])
                 continue
             if h.kind == "ofdm":
+                if h.index in singlecarrier.BY_FRONT and self.accept.single_s:
+                    if end < singlecarrier.header_end(h, 1):
+                        continue
+                    lock = singlecarrier.lock(self.buf, loc, self.accept.single_s)
+                    if (lock is None or lock["score"] < singlecarrier.HDR_SURE) and end < singlecarrier.header_end(h, 2):
+                        continue  # its second copy still arriving
+                    self.front_wait.remove(h)
+                    if lock is not None:
+                        return lock
+                    continue
                 if h.band is None:
                     log.info("front: reserved pattern %d at %.2f s (unknown waveform)", h.index, h.start / FS)
                     self.front_wait.remove(h)
@@ -1213,6 +1239,16 @@ class Receiver:
             if lock is not None:
                 return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"], head=lock["start"] - front.ofdm_samples())
         return None
+    def _find_words(self) -> dict | None:
+        """A single-carrier burst that a session's peer sent without its front (singlecarrier.find_words)."""
+        band = singlecarrier.BANDS["s24"]
+        # (from before the buffer: right behind another burst, that one's end may have taken this one's pulse edge with it)
+        lo = max(self.words_lo, self.off - band.samples(singlecarrier.SPAN))
+        hi = self.off + len(self.buf) - singlecarrier.words_end(band)
+        if hi <= lo or not self.accept.single_s:
+            return None
+        self.words_lo = hi
+        return singlecarrier.find_words(self.buf, lo - self.off, hi - self.off, self.words_cfo, band, self.accept.single_s)
 
     def _find_cpm(self) -> dict | None:
         """A lock on any listened-for CPM grid, as find_burst's dict: a
@@ -1256,7 +1292,8 @@ class Receiver:
         starts, then ("burst", {"header": that dict, "rx": modem.receive's
         dict or None if it was lost, "audio": the segment received}). The dicts' start/end are stream
         sample indices (samples fed since reset). A Hand call (`calls`): its header has "call", and its
-        burst's rx is None, "call" handcall.receive's dict or None."""
+        burst's rx is None, "call" handcall.receive's dict or None. A single-carrier burst's rx (Accept.single_s) has had
+        its first look as it arrived (singlecarrier.Turbo)."""
         if self.blanker is not None:
             x = self.blanker(x)
         # 0.1 s block powers for the noise floor (feeds may be any size)
@@ -1301,6 +1338,8 @@ class Receiver:
 
                 if front.ENABLED:
                     p = self._find_front() or self._find_light_mid()
+                    if p is None and self.words_cfo is not None:
+                        p = self._find_words()
                     if p is None and self.band_search:  # a session peer's OFDM bursts without their fronts
                         try:
                             p = modem.find_burst(self.buf, self.bands, self.accept, stats=self._stats())
@@ -1342,7 +1381,7 @@ class Receiver:
                 self._present = False  # (read again once nothing is locked)
                 # BUSY at once on a clear header (or a copy lock: its pilots
                 # passed already); a suspect one waits for its pilots
-                self.pilots_ok = p.get("family") == "cpm" or "copy" in p or p["score"] >= self.SUSPECT_SCORE
+                self.pilots_ok = p.get("family") in ("cpm", "single") or "copy" in p or p["score"] >= self.SUSPECT_SCORE
                 self.confirmed = False
                 self._dark = 0
                 self._looked = False
@@ -1382,6 +1421,14 @@ class Receiver:
                 continue
             s0 = max(0, p["start"] - self.MARGIN - self.off)
             seg = self.buf[s0 : p["end"] + self.MARGIN - self.off]
+            if p.get("family") == "single":
+                r = dict(p, audio=seg, at=p["at"] - self.off - s0, preamble_start=p["start"] - self.off - s0)
+                singlecarrier.turbo(r)
+                out.append(("burst", {"header": p, "rx": r, "audio": seg}))
+                self.last_start, self._heard_to = p["start"], p["end"]
+                self._trim(len(self.buf) - (p["end"] - self.off))
+                self.pending = None
+                continue
             head = p["start"] - self.off - s0 + modem.receive_head(p["band"])
             try:
                 if "copy" in p:

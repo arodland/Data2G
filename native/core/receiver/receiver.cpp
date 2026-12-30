@@ -91,7 +91,8 @@ bool in(std::span<const std::string_view> v, std::string_view s) { return std::f
 
 // receiver._receive_any_front: the fronts starting within `lead` (a mid front within lead + FLOOR_MID_AT),
 // earliest first; the first whose burst reads wins.
-std::optional<Rx> receive_any_front(std::span<const double> y, int64_t lead, std::span<const std::string_view> grids) {
+std::optional<Rx> receive_any_front(std::span<const double> y, int64_t lead, std::span<const std::string_view> grids,
+                                    bool single) {
     const auto len = static_cast<int64_t>(y.size());
     for (const auto& hit : front::scan(y, 0, std::min<int64_t>(len, lead + front::FLOOR_MID_AT + 1))) {
         try {
@@ -99,6 +100,10 @@ std::optional<Rx> receive_any_front(std::span<const double> y, int64_t lead, std
                 auto lock = front::light_lock(y, hit, 1);
                 if (!lock) lock = front::light_lock(y, hit, 2);
                 if (lock && in(grids, lock->spec->grid)) return Rx(cpm::receive(y, *lock));
+                continue;
+            }
+            if (single && hit.kind == front::Kind::ofdm && singlecarrier::band_of_front(hit.index) && hit.start <= lead) {
+                if (auto r = singlecarrier::receive(y, hit)) return Rx(std::move(*r));
                 continue;
             }
             if (!hit.band().empty() && hit.start <= lead) {
@@ -134,13 +139,13 @@ std::optional<Rx> receive_any_front(std::span<const double> y, int64_t lead, std
 }  // namespace
 
 std::optional<Rx> receive_any(std::span<const double> y, int64_t lead,
-                              std::optional<std::vector<std::string_view>> cpm_grids, bool band_search) {
+                              std::optional<std::vector<std::string_view>> cpm_grids, bool band_search, bool single) {
     std::vector<std::string_view> grids;
     if (cpm_grids) grids = *cpm_grids;
     else
         for (const auto* g : cpm::grids()) grids.push_back(g->name);
     if (front::enabled()) {
-        auto r = receive_any_front(y, lead, grids);
+        auto r = receive_any_front(y, lead, grids, single);
         // band_search: a CAP_NOFRONT session's OFDM burst without its front
         return r || !band_search ? std::move(r) : ofdm_search(y, lead);
     }
@@ -187,14 +192,22 @@ std::optional<Rx> receive_any(std::span<const double> y, int64_t lead,
     return std::nullopt;
 }
 
-int64_t Pending::start() const { return is_cpm() ? cpm().start : ofdm().start; }
-int64_t Pending::end() const { return is_cpm() ? cpm().end : ofdm().end; }
-double Pending::score() const { return is_cpm() ? cpm().score : ofdm().score; }
-double Pending::cfo() const { return is_cpm() ? cpm().cfo : ofdm().cfo; }
-int Pending::n_cw() const { return is_cpm() ? 1 + cpm().dup + cpm().n_data : ofdm().n_cw; }
+int64_t Pending::start() const { return std::visit([](const auto& l) { return l.start; }, lock); }
+int64_t Pending::end() const { return std::visit([](const auto& l) { return l.end; }, lock); }
+double Pending::score() const { return std::visit([](const auto& l) -> double { return l.score; }, lock); }
+double Pending::cfo() const { return std::visit([](const auto& l) -> double { return l.cfo; }, lock); }
+int Pending::n_cw() const { return is_cpm() ? 1 + cpm().dup + cpm().n_data : is_ofdm() ? ofdm().n_cw : single().n_cw; }
+std::string_view Pending::mode() const {
+    return is_cpm() ? cpm().spec->name : is_ofdm() ? ofdm().spec->name : single().mode->name;
+}
 
 void Pending::shift(int64_t d) {
-    if (is_cpm()) {
+    if (is_single()) {
+        auto& l = std::get<2>(lock);
+        l.start += d;
+        l.end += d;
+        l.at += d;
+    } else if (is_cpm()) {
         auto& l = std::get<1>(lock);
         l.start += d;
         l.end += d;
@@ -218,6 +231,8 @@ BurstEvent decode(DecodeRequest req, const modem::Accept& accept) {
         ev.call = handcall::receive(req.seg, p.cpm());
     } else if (p.is_cpm()) {
         ev.rx = req.stream ? req.stream->finish() : cpm::receive(req.seg, p.cpm());
+    } else if (p.is_single()) {
+        ev.rx = req.single->finish(req.seg.size());
     } else {
         try {
             if (p.copy()) {
@@ -238,6 +253,7 @@ BurstEvent decode(DecodeRequest req, const modem::Accept& accept) {
 
 void run(StreamFeed& f) {
     if (f.stream) f.stream->feed(f.audio);
+    if (f.single) f.single->feed(f.audio);
 }
 
 std::optional<modem::Received> receive_partial(const PartialRequest& req, const modem::Accept& accept) {
@@ -252,8 +268,10 @@ std::optional<modem::Received> receive_partial(const PartialRequest& req, const 
 
 // receiver.Receiver._partial: with a window's frames more of a pending OFDM burst in since the last look, its
 // audio so far. Copy locks (preamble lost) wait for the end.
+// A single-carrier burst: its stream, which every feed goes to from then on.
 void Receiver::partial(std::vector<Item>& out, const Pending& p) {
-    if (!decode_early || !config::SPREAD_WINDOW || p.is_cpm() || p.copy()) return;
+    if (p.is_single()) open_single(out, p);
+    if (!decode_early || !config::SPREAD_WINDOW || !p.is_ofdm() || p.copy()) return;
     const int64_t now = off_ + len();
     if (!inc_ || inc_->start != p.start()) {
         inc_ = Inc{p.start(), now, 0};
@@ -264,6 +282,15 @@ void Receiver::partial(std::vector<Item>& out, const Pending& p) {
     const int64_t s0 = std::max<int64_t>(0, p.start() - MARGIN - off_);
     out.push_back(PartialRequest{p, std::vector<double>(buf_.begin() + s0, buf_.end()), off_ + s0,
                                  p.start() - off_ - s0 + modem::receive_head(p.ofdm().band), inc_->ready});
+}
+
+void Receiver::open_single(std::vector<Item>& out, const Pending& p) {
+    if (single_) return;
+    const int64_t s0 = std::max<int64_t>(off_, p.start() - MARGIN);  // DecodeRequest::seg's first sample
+    Pending q = p;
+    q.shift(-s0);
+    single_ = std::make_shared<singlecarrier::Stream>(q.single(), std::vector<double>(buf_.begin() + (s0 - off_), buf_.end()));
+    out.push_back(StreamFeed{nullptr, {}, single_});
 }
 
 Receiver::Receiver(modem::Accept accept, std::vector<std::string_view> cpm_grids, bool blank)
@@ -315,6 +342,7 @@ void Receiver::reset() {
     off_ = 0;
     pending_.reset();
     stream_.reset();
+    single_.reset();
     inc_.reset();
     pilots_ok_ = confirmed_ = false;
     dark_ = 0;
@@ -341,6 +369,7 @@ void Receiver::reset() {
     cpm_wait_.clear();
     expected_.reset();
     front_lo_ = 0;
+    words_lo_ = 0;
     front_wait_.clear();
     narrow_lo_ = 0;
     narrow_wait_.clear();
@@ -608,7 +637,7 @@ int64_t Receiver::decided(std::string_view key) const {
 
 void Receiver::check_pilots() {
     const Pending& p = *pending_;
-    if (p.is_cpm()) return;
+    if (!p.is_ofdm()) return;
     modem::Lock l = p.ofdm();
     l.p0 -= off_;  // only p0, as Python's dict(p, p0=...)
     double pat = 0.0;
@@ -913,6 +942,16 @@ void Receiver::hear_unknown(const front::NarrowHead& r, bool narrow) {
     unknown_.push_back({r.header, narrow, std::max<int64_t>(0, to - stream_end())});
 }
 
+std::optional<Pending> Receiver::find_words() {
+    const auto& band = *singlecarrier::band_of_front(singlecarrier::S24_FRONT);
+    // from before the buffer: right behind another burst, that one's end may have taken this one's pulse edge with it
+    const int64_t lo = std::max(words_lo_, off_ - singlecarrier::samples(band, singlecarrier::SPAN)), hi = off_ + len() - singlecarrier::words_end(band);
+    if (hi <= lo || !(accept_.single_s > 0)) return std::nullopt;
+    words_lo_ = hi;
+    const auto l = singlecarrier::find_words(buf_, lo - off_, hi - off_, *words_cfo, band, accept_.single_s);
+    return l ? std::optional(Pending{*l}) : std::nullopt;
+}
+
 std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
     const int64_t end = off_ + len();
     const int64_t lo = std::max(front_lo_, off_);
@@ -966,6 +1005,17 @@ std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
             continue;
         }
         if (h.kind == front::Kind::ofdm) {
+            if (accept_.single_s > 0 && singlecarrier::band_of_front(h.index)) {
+                if (end < singlecarrier::header_end(h, 1)) { ++i; continue; }
+                const auto lock = singlecarrier::lock(buf_, loc, accept_.single_s);
+                if ((!lock || lock->score < singlecarrier::HDR_SURE) && end < singlecarrier::header_end(h, 2)) {
+                    ++i;  // its second copy still arriving
+                    continue;
+                }
+                take();
+                if (lock) return Pending{*lock};
+                continue;
+            }
             if (h.band().empty()) {  // a reserved pattern: an unknown waveform (receiver.py logs it)
                 take();
                 continue;
@@ -1046,17 +1096,17 @@ std::optional<Pending> Receiver::find_light_mid() {
 bool Receiver::supersede(std::vector<Item>& out, bool whole) {
     fresh_ %= HOP;  // searches on the stream's HOP grid (receiver.py's fresh)
     const Pending p = *pending_;
-    if (p.is_cpm()) return false;  // scores aren't comparable across families
+    if (!p.is_ofdm()) return false;  // scores aren't comparable across families
     std::optional<Pending> q;
     const bool suspect = p.copy() || p.score() < SUSPECT_SCORE;
     if (front::enabled()) {
         // under the universal front: a front's lock past the pending one's start (a burst's own data raises no
-        // front) replaces it if it is CPM or the pending one suspect, or scores SUPERSEDE_MARGIN better; else,
+        // front) replaces it if it is not OFDM or the pending one suspect, or scores SUPERSEDE_MARGIN better; else,
         // in a CAP_NOFRONT session, the band search below as today (receiver.py)
         q = find_front(p.end());
         if (q) {
             q->shift(off_);
-            if (q->start() <= p.start() || !(q->is_cpm() || suspect || q->score() >= p.score() + SUPERSEDE_MARGIN))
+            if (q->start() <= p.start() || !(!q->is_ofdm() || suspect || q->score() >= p.score() + SUPERSEDE_MARGIN))
                 q.reset();
         }
         if (!q && !band_search) return false;
@@ -1100,7 +1150,7 @@ bool Receiver::supersede(std::vector<Item>& out, bool whole) {
     }
     pending_ = q;
     present_ = false;
-    pilots_ok_ = q->is_cpm() || q->copy() || q->score() >= SUSPECT_SCORE;
+    pilots_ok_ = !q->is_ofdm() || q->copy() || q->score() >= SUSPECT_SCORE;
     confirmed_ = false;
     dark_ = 0;
     looked_ = false;
@@ -1110,8 +1160,10 @@ bool Receiver::supersede(std::vector<Item>& out, bool whole) {
 
 bool Receiver::release(std::vector<Item>& out) {
     const Pending& p = *pending_;
-    if (release_s <= 0 || p.is_cpm() || p.score() >= (p.copy() ? modem::COPY_COMMIT_SCORE : SUSPECT_SCORE) ||
-        static_cast<double>(dark_) * HOP < release_s * config::FS)
+    // (a single-carrier burst's known words, as of what its stream has been through: the decode step's pace)
+    const double dark = single_ ? single_->dark_s() : static_cast<double>(dark_) * HOP / config::FS;
+    if (release_s <= 0 || p.is_cpm() || dark < release_s ||
+        (p.is_ofdm() && p.score() >= (p.copy() ? modem::COPY_COMMIT_SCORE : SUSPECT_SCORE)))
         return false;
     const auto a = static_cast<std::size_t>(std::clamp<int64_t>(p.start() - off_, 0, len()));
     out.push_back(BurstEvent{p, std::nullopt, std::vector<double>(buf_.begin() + a, buf_.end())});
@@ -1202,7 +1254,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
     buf_.insert(buf_.end(), x.begin(), x.end());
     fresh_ += static_cast<int64_t>(x.size());
     std::vector<Item> out;
-    if (stream_) out.push_back(StreamFeed{stream_, std::vector<double>(x.begin(), x.end())});
+    if (stream_ || single_) out.push_back(StreamFeed{stream_, std::vector<double>(x.begin(), x.end()), single_});
     while (true) {
         if (!pending_) {
             // a burst's end is checked on every call; new preambles only every HOP samples
@@ -1225,6 +1277,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             if (front::enabled()) {
                 p = find_front();
                 if (!p) p = find_light_mid();
+                if (!p && words_cfo) p = find_words();
                 if (!p && band_search) {  // a session peer's OFDM bursts without their fronts
                     try {
                         const auto st = stats();
@@ -1264,7 +1317,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             present_ = false;
             // BUSY at once on a clear header (or a copy lock: its pilots
             // passed already); a suspect one waits for its pilots
-            pilots_ok_ = p->is_cpm() || p->copy() || p->score() >= SUSPECT_SCORE;
+            pilots_ok_ = !p->is_ofdm() || p->copy() || p->score() >= SUSPECT_SCORE;
             confirmed_ = false;
             dark_ = 0;
             looked_ = false;
@@ -1288,6 +1341,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             }
             break;
         }
+        if (p.is_single()) open_single(out, p);
         DecodeRequest req;
         req.header = p;
         if (p.is_cpm()) {
@@ -1310,8 +1364,17 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
         const int64_t s1 = std::clamp<int64_t>(p.end() + MARGIN - off_, s0, len());
         req.seg.assign(buf_.begin() + s0, buf_.begin() + s1);
         req.at = off_ + s0;
-        req.head = p.start() - off_ - s0 + modem::receive_head(p.ofdm().band);
         req.audio_hi = s1 - s0;
+        if (p.is_single()) {
+            req.single = std::move(single_);
+            out.push_back(std::move(req));
+            last_start_ = p.start();
+            heard_to_ = p.end();
+            trim(len() - (p.end() - off_));
+            pending_.reset();
+            continue;
+        }
+        req.head = p.start() - off_ - s0 + modem::receive_head(p.ofdm().band);
         out.push_back(std::move(req));
         last_start_ = p.start();
         heard_to_ = p.end();

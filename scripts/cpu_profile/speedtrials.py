@@ -3,7 +3,7 @@ complete or 10 fail. Reports the success rate and the mean speed: of the
 middle three with 5 successes (high and low dropped), else of all of them.
 
     python scripts/cpu_profile/speedtrials.py <channel> <snr_db> [--bytes 20000] [--bw 2300] [--seed 0] [--reverse | --both]
-                                                    [--no-drop-fronts]
+                                                    [--no-drop-fronts] [--channel-estimator {off,lite,full}]
 """
 import argparse
 
@@ -21,6 +21,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0, help="first seed")
     ap.add_argument("--latency", type=float, default=T.LATENCY_S)
     T.nofront_arg(ap)
+    T.estimator_arg(ap)
     T.direction_arg(ap)
     T.log_arg(ap)
     a = ap.parse_args()
@@ -34,8 +35,8 @@ def main():
         return "; " + T.top2(pooled)
 
     trials.run(lambda seed: T.run(a.channel, a.snr, a.bytes, seed, cap=T.BW["BW" + a.bw], latency=a.latency,
-                                  direction=a.direction, nofront=a.drop_fronts),
-               a.seed, f"{a.channel} {a.snr:g} dB, {a.bytes} B, BW{a.bw}{T.nofront_tag(a.drop_fronts)}{T.direction_tag(a.direction).replace(' ', ', ')}",
+                                  direction=a.direction, nofront=a.drop_fronts, estimator=a.channel_estimator),
+               a.seed, f"{a.channel} {a.snr:g} dB, {a.bytes} B, BW{a.bw}{T.nofront_tag(a.drop_fronts)}{T.estimator_tag(a.channel_estimator).replace(' estimator', ', estimator')}{T.direction_tag(a.direction).replace(' ', ', ')}",
                airtime)
 
 

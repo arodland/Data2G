@@ -52,6 +52,7 @@ double pilot_pattern(std::string_view band);     // PILOT_PATTERN[band]
 struct Accept {
     std::vector<std::pair<const Spec*, int>> max_cw;  // (submode, most codewords per burst)
     double min_score = 0.0;
+    double single_s = 0.0;  // the longest single-carrier burst taken, seconds (singlecarrier::; 0: none)
 
     // names empty: every submode. A submode that can't fit one codeword in max_secs is left out.
     static Accept of(std::span<const std::string_view> names = {}, std::optional<double> max_secs = {},
@@ -112,14 +113,11 @@ std::vector<double> with_front(std::vector<double> y, const Spec& spec);
 // modem.full_level: HF, the envelope level of a burst's audio (modulate_bits) sent at full scale
 // (arq::full_scale): its clip threshold plus the mode's TX regrowth.
 double full_level(const Spec& spec);
-// config.ace_gain: the mode's measured ACE clip gains at its clip setting, nullptr if none (the projector then
-// estimates them from the burst, which can't stream).
-const tables::AceGain* ace_gain(const Spec& spec);
 // modem.front_level: a front's envelope peak in the same units, a typical burst's peak.
 double front_level(const Spec& spec);
 // The sound card's audio of modulate_bits (HF, mic path) with its front, scaled by `gain` (arq::full_scale's)
 // and built a piece at a time (waveform::TxStream, streaming TX #412); nullptr where it can't stream (FM,
-// ACE without a measured gain (ace_gain), a short burst): build it whole.
+// or a short burst): build it whole.
 std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits, const Spec& spec,
                                               std::optional<int> connect_hash, bool front, double gain);
 // Coded bits in burst order (codes::spread) -> unit-RMS audio.
@@ -208,6 +206,16 @@ struct HeaderRead {
     double n0_pre = 0.0;
     std::vector<double> n0_pre_k;
 };
+// modem.HEADER_WIENER: on by default on HF, off on FM; DATA2G_HEADER_WIENER=0/1 overrides, read once;
+// set_header_wiener is for tests. The header symbols' channel by a time Wiener filter over every preamble repeat
+// and the header's pilots (modem._header_wiener).
+bool header_wiener();
+void set_header_wiener(bool on);
+// modem.SC_VAR_SCALE: on by default on HF, off on FM; DATA2G_SC_VAR_SCALE=0/1 overrides, read once; set_sc_var_scale is
+// for tests. A wide band's soft-bit variance scaled down by the pilots' leave-one-out error over its prediction, where
+// that is under 1 by more than SC_VAR_SIGMAS / sqrt(pilots) (modem._sc_estimate).
+bool sc_var_scale();
+void set_sc_var_scale(bool on);
 HeaderRead read_header(std::span<const cd> z, std::int64_t start, std::string_view band = "w",
                        const Accept* accept = nullptr);
 // nullopt: the copy frame is not yet in z.
@@ -364,6 +372,7 @@ HeaderRead copy_header(std::span<const cd> z, const Lock& lock);
 struct DataEstimate : equalizer::Estimate {
     double clip_ratio = 0.0, gain = 1.0;
     std::string_view band;
+    Mat<cd> dar;  // (rows, nc) estimated received clip noise (arq/phy DAR, #566); empty when off
 };
 // config.clip_consts: gain by frame count, the default, the clip-noise ratio.
 struct ClipConsts {

@@ -63,6 +63,11 @@ if(MSVC)
 else()
   add_compile_options(-fno-fast-math -ffp-contract=off -Wall -Wextra)
 endif()
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+  # Clang turns a constructor into an alias of its base-object twin, and misses the calls in target_clones functions
+  # (util/simd.hpp): undefined at link time (Clang 19 and 23, x86-64).
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-Xclang -mno-constructor-aliases>")
+endif()
 
 if(DATA2G_SANITIZE)
   add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -g)
@@ -152,6 +157,8 @@ set_source_files_properties(
   core/front/front.cpp
   core/modem/modem.cpp
   core/modem/scattered.cpp
+  core/neural/neural.cpp
+  core/singlecarrier/singlecarrier.cpp
   core/equalizer/equalizer.cpp
   core/waveform/sync.cpp
   core/waveform/ofdm.cpp

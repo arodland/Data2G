@@ -13,6 +13,7 @@
 #include "codes/codes.hpp"
 #include "cpm/cpm.hpp"
 #include "modem/timing.hpp"
+#include "singlecarrier/singlecarrier.hpp"
 
 namespace data2g::arq {
 
@@ -73,6 +74,12 @@ constexpr std::array<std::string_view, 48> FM_RECOMMEND = {
     "ack-4f", "ack-1f", "n10-ack-4f",
 };
 
+// single carrier by rate, the last of the core word's codes; the two slowest take extended ones (T_REC_EXT)
+constexpr std::pair<int, std::string_view> SINGLE_RECOMMEND[] = {
+    {53, "sc24-4-r1/4"}, {54, "sc24-4-r1/3"}, {55, "sc24-4-r1/2"}, {56, "sc24-8-r1/2"}, {57, "sc24-8-r2/3"},
+    {58, "sc24-16-r2/3"}, {59, "sc24-16-r3/4"}, {60, "sc24-32-r3/4"}, {61, "sc24-64-r3/4"}, {62, "sc24-64-r5/6"},
+    {64, "sc24-4-r1/12"}, {65, "sc24-4-r1/6"}};
+
 std::span<const std::string_view> recommend_table() {
     if constexpr (FM) return FM_RECOMMEND;
     return HF_RECOMMEND;
@@ -87,8 +94,11 @@ std::span<const Mode> modes() {
         const auto codes = bands_code();
         for (const auto& s : config::SUBMODES)
             if (FM || std::any_of(codes.begin(), codes.end(), [&](const auto& b) { return b.first == s.sync_band; }))
-                v.push_back({s.name, s.band, &s, nullptr});
+                v.push_back({s.name, s.band, &s});
         for (const auto* s : cpm::specs()) v.push_back({s->name, s->grid, nullptr, s});
+        if (!FM)
+            for (const auto& s : tables::SC_MODES)  // not the 2800 Hz ones: wider than any cap
+                if (const auto band = singlecarrier::band(s).name; band == "s24") v.push_back({s.name, band, nullptr, nullptr, &s});
         return v;
     }();
     return all;
@@ -108,24 +118,35 @@ const Mode& mode_at(std::string_view name) {
 
 double burst_seconds(const Mode& m, int n_cw, bool dup, bool front) {
     if (m.is_cpm()) return cpm::burst_seconds(*m.cpm, n_cw, dup);
+    if (m.is_single()) return singlecarrier::burst_seconds(*m.single, n_cw, front || keeps_front(m));
     const double s = modem::burst_seconds(*m.ofdm, n_cw);
     return front || !front::enabled() ? s : s - static_cast<double>(front::ofdm_samples()) / config::FS;
 }
 
-int payload_bytes(const Mode& m) { return m.is_cpm() ? codes::payload_bytes(*m.cpm) : codes::payload_bytes(*m.ofdm); }
+bool keeps_front(const Mode& m) { return m.is_cpm() || (m.is_single() && !singlecarrier::frontless(*m.single)); }
+
+int max_slots(const Mode& m) {
+    return m.is_single() ? singlecarrier::MAX_CODEWORDS : m.is_cpm() ? 64 : config::max_codewords(m.ofdm->sync_band);
+}
+
+const codes::Spec& code(const Mode& m) {
+    return m.is_cpm() ? codes::spec(*m.cpm) : m.is_single() ? codes::spec(*m.single) : codes::spec(*m.ofdm);
+}
+
+int payload_bytes(const Mode& m) { return code(m).payload_bytes; }
 
 int ctl_payload_bytes(const Mode& m) {
-    return m.is_cpm() ? codes::payload_bytes(cpm::ctl(cpm::grid_of(*m.cpm))) : codes::payload_bytes(*m.ofdm);
+    return m.is_cpm() ? codes::payload_bytes(cpm::ctl(cpm::grid_of(*m.cpm))) : payload_bytes(m);
 }
 
 int max_ctl(const Mode& m) { return m.is_cpm() ? 1 : MAX_CTL; }
 
 int min_cw(const Mode& m, bool data) { return data && m.is_cpm() ? 2 : 1; }
 
-int rv_cycle(const Mode& m) { return m.is_cpm() ? codes::rv_cycle(*m.cpm) : codes::rv_cycle(*m.ofdm); }
+int rv_cycle(const Mode& m) { return codes::rv_cycle(code(m)); }
 
 double mother_blocks(const Mode& m) {
-    const codes::Spec& sp = m.is_cpm() ? codes::spec(*m.cpm) : codes::spec(*m.ofdm);
+    const codes::Spec& sp = code(m);
     return static_cast<double>(codes::buffer_len(sp)) / static_cast<double>(codes::soft_len(sp));
 }
 
@@ -153,7 +174,7 @@ double width_hz(const Mode& m) {
     if (m.band == "n4") return 200;
     if (m.band == "n10") return 500;
     if (m.band == "w") return 1200;
-    if (m.band == "w48") return 2400;
+    if (m.band == "w48" || m.is_single()) return 2400;
     if (m.band == "f55") return 2700;
     if (m.band == "f108") return 5350;
     throw std::out_of_range("no width for band " + std::string(m.band));
@@ -180,10 +201,14 @@ int encode(std::string_view submode) {
     const auto table = recommend_table();
     for (std::size_t i = 0; i < table.size(); ++i)
         if (table[i] == submode) return static_cast<int>(i);
+    for (const auto& [rec, name] : SINGLE_RECOMMEND)
+        if (name == submode) return rec;
     throw std::out_of_range(std::string(submode) + (FM ? ": no recommendation code on FM" : ": no recommendation code on HF"));
 }
 
 const Mode* decode(int rec) {
+    for (const auto& [r, name] : SINGLE_RECOMMEND)
+        if (r == rec) return mode(name);  // (nullptr where they are not enabled)
     const auto table = recommend_table();
     if (rec < 0 || static_cast<std::size_t>(rec) >= table.size()) return nullptr;
     return mode(table[static_cast<std::size_t>(rec)]);

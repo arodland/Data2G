@@ -35,12 +35,13 @@ std::string upper(std::string s) {
 }  // namespace
 
 std::string spec_name(const receiver::Pending& p) {
-    return std::string(p.is_cpm() ? p.cpm().spec->name : p.ofdm().spec->name);
+    return std::string(p.mode());
 }
 
 Heard heard_of(receiver::Rx&& rx) {
     Heard h;
     if (auto* o = std::get_if<modem::Received>(&rx)) h.ofdm = std::make_shared<const modem::Received>(std::move(*o));
+    else if (auto* s = std::get_if<singlecarrier::Received>(&rx)) h.single = std::make_shared<const singlecarrier::Received>(std::move(*s));
     else h.cpm = std::make_shared<const cpm::Received>(std::move(std::get<cpm::Received>(rx)));
     return h;
 }
@@ -292,7 +293,7 @@ void Recorder::event(std::string_view kind, const std::vector<std::pair<std::str
 
 // How a lock was made (preamble search, the header copy mid-burst, or CPM's), for the log and the recording:
 // a burst received from the wrong lock reads as noise (2026-11-23, FM: two 256l bursts locked ~5 ms early).
-static const char* lock_kind(const receiver::Pending& h) { return h.is_cpm() ? "cpm" : h.copy() ? "copy" : "preamble"; }
+static const char* lock_kind(const receiver::Pending& h) { return h.is_cpm() ? "cpm" : h.is_single() ? "single" : h.copy() ? "copy" : "preamble"; }
 
 std::string Recorder::rx(double t, std::span<const double> audio, const receiver::Pending& header, bool lost,
                          const std::optional<Measured>& meas, const std::optional<receiver::NoiseSnapshot>& noise,
@@ -339,6 +340,7 @@ modem::Accept receive_accept(double min_header_score) {
         const int need = 2 * MAX_CTL + static_cast<int>((1 + kisslink::framed_len(KISS_FRAME_BYTES, 1) + pb - 1) / pb);
         cw = std::max(cw, std::min(need, config::max_codewords(s->sync_band)));
     }
+    a.single_s = singlecarrier::default_on() ? MAX_BURST_S : 0.0;
     return a;
 }
 
@@ -406,12 +408,14 @@ void Engine::new_session() {
     session_->set_chat(chat_);
     session_->nods = nods_;
     session_->nofront = nofront_;
+    session_->single = single_;
     session_->tx_const_env = tx_const_env_;
     session_->policy->set_tx_const_env(tx_const_env_ && (SUPPORTED_REQ & REQ_TX_CONST_ENV));
     if (idle_close_) session_->tune.idle_close_s = *idle_close_;
     session_->accept_connect = accept_connect;
     store_.clear();
     session_snr_.reset();
+    peer_cfo_.reset();
 }
 
 void Engine::set_nods(bool on) {
@@ -422,6 +426,13 @@ void Engine::set_nods(bool on) {
 void Engine::set_nofront(bool on) {
     nofront_ = on;
     if (!session_->station) session_->nofront = on;  // no station yet: this session's too
+}
+
+void Engine::set_single(bool on) {
+    single_ = on;
+    accept_.single_s = config::PROFILE == "hf" && on ? MAX_BURST_S : 0.0;
+    receiver_.set_single(accept_.single_s);
+    if (!session_->station) session_->single = on;  // no station yet: this session's too
 }
 
 void Engine::set_tx_const_env(bool on) {
@@ -829,6 +840,8 @@ Engine::Out Engine::step(std::span<const double> x) {
         if (!want_sense) receiver_.clear_presence();
     }
     receiver_.band_search = band_search_.load(std::memory_order_relaxed);  // (CAP_NOFRONT: the peer may drop fronts)
+    const double words = words_cfo_.load(std::memory_order_relaxed);
+    receiver_.words_cfo = std::isnan(words) ? std::nullopt : std::optional(words);
     Block b;
     b.arrived = std::chrono::steady_clock::now();
     if (gap_) {
@@ -858,7 +871,7 @@ Engine::Out Engine::step(std::span<const double> x) {
         b.items = receiver_feed(x);  // our own transmission is not heard
     }
     // a suspect OFDM lock with a CW ID keyed through it: dropped (engine.py _cw_false_lock)
-    if (const auto& p = receiver_.pending(); p && !p->is_cpm() &&
+    if (const auto& p = receiver_.pending(); p && p->is_ofdm() &&
         p->score() < receiver::Receiver::SUSPECT_SCORE && p->start() <= cw_.hits_from()) {
         log_write(LOG, INFO, format("RX %s header (score %.2f) under a CW ID: dropped", spec_name(*p).c_str(), p->score()));
         preview_dropped();
@@ -1158,7 +1171,7 @@ void Engine::preview_dropped() {
 // handed on. A new lock (a new burst, or a superseding one) starts over.
 void Engine::preview() {
     const auto& p = receiver_.pending();
-    if (!p || p->call()) return;  // (a Hand call has no codewords to show)
+    if (!p || p->call() || p->is_single()) return;  // (a Hand call has no codewords to show; ponytail: single carrier's not shown yet)
     if (preview_.start != p->start()) {
         preview_ = {};
         preview_.start = p->start();
@@ -1213,8 +1226,15 @@ void Engine::preview() {
     if (added) on_preview_(out);
 }
 
+void Engine::store_searches() {  // what the receiver looks for besides fronts (engine.py _hear)
+    const bool bare = front::enabled() && session_->band_search();
+    band_search_.store(bare, std::memory_order_relaxed);
+    words_cfo_.store(bare && session_->single_agreed() && peer_cfo_ ? *peer_cfo_ : std::numeric_limits<double>::quiet_NaN(),
+                     std::memory_order_relaxed);
+}
+
 void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
-    band_search_.store(front::enabled() && session_->band_search(), std::memory_order_relaxed);
+    store_searches();
     for (auto& it : items) {
         if (auto* f = std::get_if<receiver::StreamFeed>(&it)) {  // a CPM burst's decode work, while it arrives
             receiver::run(*f);
@@ -1247,7 +1267,7 @@ void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
             const double start =
                 head ? t - static_cast<double>(h->stream_end - *head) / config::FS
                      : t - static_cast<double>(h->stream_end - h->header.start() + config::LEADIN_SAMPLES) / config::FS;
-            double secs = m ? burst_seconds(*m, h->header.n_cw(), h->header.dup()) : 0.0;
+            double secs = m ? burst_seconds(*m, h->header.n_cw(), h->header.dup(), h->header.with_front()) : 0.0;
             if (m && front::enabled() && !head && !m->is_cpm())
                 secs -= static_cast<double>(front::ofdm_samples()) / config::FS;
             noise_.mark(start, start + (m ? secs : MAX_BURST_S));
@@ -1293,7 +1313,7 @@ void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
         else hear_burst(ev, t);
     }
     // again after them: a CONNECT / CONNECT_ACK heard here connects the session (no 20 ms lag)
-    band_search_.store(front::enabled() && session_->band_search(), std::memory_order_relaxed);
+    store_searches();
 }
 
 void Engine::energy(double start, double end, const std::string& mode, double t, std::optional<double> min_db,
@@ -1716,7 +1736,8 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
         inc = std::move(inc_->rx);
     inc_.reset();
     if (ev.rx) {
-        r = heard_of(std::move(*ev.rx));
+        r = refined(heard_of(std::move(*ev.rx)), ev.audio, channel_estimator);
+        if (r->lmmse) timing.mark("neural estimate");
         meas = measure(*r);
         if (!inc) soft = soft_bits(*r);  // advance() makes the slots' still undecoded as asked
     }
@@ -1759,7 +1780,7 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     {  // every burst heard is a Hand reference (docs/arq.md §9); one whose header was heard but not its
        // data (the bursts behind BUSY and BCAST * MISSED) is LOST, its snr from power alone
         const double end = span ? span->end : t;
-        const double cfo = !r ? ev.header.cfo() : r->cpm ? r->cpm->cfo : r->ofdm ? r->ofdm->cfo : 0.0;
+        const double cfo = !r ? ev.header.cfo() : r->cpm ? r->cpm->cfo : r->ofdm ? r->ofdm->cfo : r->single->cfo;
         const double snr_ = meas ? meas->snr_est : span ? span_snr(*span).value_or(NAN) : NAN;
         add_ref(end, cfo, snr_, !r);
         if (meas) {
@@ -1793,8 +1814,11 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     // its decode comes first either way)
     const bool ours = session_->claims(rx);
     if (!ours && aborted_disc(rx, t)) return;
+    const double cfo = r->cpm ? r->cpm->cfo : r->ofdm ? r->ofdm->cfo : r->single->turbo.cfo();
+    const void* const station = session_->station.get();
     if (ours) {
         session_snr_ = meas->snr_est;
+        peer_cfo_ = cfo;
         // its start from my burst's end (the receiver was reset there): the expected slot learns
         // (a front's lock: its transmission's start, the head or family front before the burst)
         if (r->cpm)
@@ -1822,6 +1846,7 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     session_->policy->observe(m, rx.submode(), t);
     timing.mark("observe");
     session_->on_rx(rx, t);
+    if (session_->station.get() != station) peer_cfo_ = cfo;  // its CONNECT or CONNECT_ACK, under no session key (engine.py)
 }
 
 int Engine::add_ref(double end, double cfo, double snr, bool lost) {

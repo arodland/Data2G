@@ -1,23 +1,44 @@
-"""Every mode the ARQ can use: the frozen OFDM ladder (config.SUBMODES)
-and the constant-envelope CPM modes (data2g.cpm), with what differs by
+"""Every mode the ARQ can use: the frozen OFDM ladder (config.SUBMODES),
+the constant-envelope CPM modes (data2g.cpm) and, where switched on, the
+2400 Hz single-carrier ones (data2g.singlecarrier), with what differs by
 family: burst length, control codeword, how a burst goes on air; the
 bandwidth each occupies, and the recommendation code that names a mode
 on air (the core word's 6-bit recommend, docs/arq.md §4, §8).
 Native: arq/modes.hpp."""
 
-from .. import codes, cpm, modem
+from .. import codes, cpm, modem, singlecarrier
 from .. import front as _front
-from ..config import PROFILE, SUBMODES
+from ..config import PROFILE, SUBMODES, max_codewords
 from .frames import BANDS_CODE, MAX_CTL
 
 # Every mode compiled in (HF: those on a band with a recommendation code).
 FM = PROFILE == "fm"
 MODES = ({**SUBMODES, **cpm.SPECS} if FM else
          {**{n: s for n, s in SUBMODES.items() if s.sync_band in BANDS_CODE}, **cpm.SPECS})
+# The single-carrier modes the ARQ knows (HF), between two stations that have them on (frames.CAP_SINGLE). Not the
+# 2800 Hz ones: wider than any cap.
+SINGLE = {n: s for n, s in singlecarrier.MODES.items() if s.band == "s24"} if singlecarrier.HF else {}
+MODES |= SINGLE
 
 
 def is_cpm(spec) -> bool:
     return getattr(spec, "family", "ofdm") == "cpm"
+
+
+def is_single(spec) -> bool:
+    return getattr(spec, "family", "ofdm") == "single"
+
+
+def keeps_front(spec) -> bool:
+    """Its bursts have their front even toward a CAP_NOFRONT peer (HF)."""
+    return is_cpm(spec) or is_single(spec) and spec.name not in singlecarrier.FRONTLESS
+
+
+def max_slots(spec) -> int:
+    """The codewords a header can announce."""
+    if is_single(spec):
+        return singlecarrier.MAX_CODEWORDS
+    return 64 if is_cpm(spec) else max_codewords(spec.sync_band)
 
 
 # What the ARQ may choose and name on air. FM (plan M6, Q2): its bands with a
@@ -32,6 +53,8 @@ def burst_seconds(spec, n_cw: int, dup: bool = False, front: bool = True) -> flo
     carries the universal front (data2g.front), as it does but in a CAP_NOFRONT session."""
     if is_cpm(spec):
         return cpm.burst_seconds(spec, n_cw, dup)
+    if is_single(spec):
+        return singlecarrier.burst_seconds(spec, n_cw, front or keeps_front(spec))
     s = modem.burst_seconds(spec, n_cw)
     return s if front or not _front.ENABLED else s - _front.ofdm_samples() / modem.FS
 
@@ -65,7 +88,7 @@ def min_cw(spec, data: bool) -> int:
 # capability that replaces one cap per session is later M6 work
 CAP_HZ = {0: 500, 1: 2700, 2: 5350} if FM else {0: 500, 1: 1200, 2: 2400}
 BW_NAME = {0: "500", 1: "NARROW", 2: "WIDE"} if FM else {0: "500", 1: "1200", 2: "2300"}
-WIDTH_HZ = {"n4": 200, "n10": 500, "w": 1200, "w48": 2400, "f55": 2700, "f108": 5350}
+WIDTH_HZ = {"n4": 200, "n10": 500, "w": 1200, "w48": 2400, "f55": 2700, "f108": 5350, "s24": 2400}
 
 
 def width_hz(spec) -> float:
@@ -129,10 +152,16 @@ FM_RECOMMEND = (
     "ack-4f", "ack-1f", "n10-ack-4f",
 )
 
+# 53..62: single carrier by rate, the last of the core word's codes; the two slowest take extended ones (T_REC_EXT, 3 B)
+SINGLE_RECOMMEND = {53: "sc24-4-r1/4", 54: "sc24-4-r1/3", 55: "sc24-4-r1/2", 56: "sc24-8-r1/2", 57: "sc24-8-r2/3",
+                    58: "sc24-16-r2/3", 59: "sc24-16-r3/4", 60: "sc24-32-r3/4", 61: "sc24-64-r3/4", 62: "sc24-64-r5/6",
+                    64: "sc24-4-r1/12", 65: "sc24-4-r1/6"}
+
 RECOMMEND_TABLE = FM_RECOMMEND if FM else HF_RECOMMEND
-_REC_BY_NAME = {name: i for i, name in enumerate(RECOMMEND_TABLE)}
-assert len(RECOMMEND_TABLE) < REC_EXT and len(_REC_BY_NAME) == len(RECOMMEND_TABLE)
-assert set(RECOMMEND_TABLE) == SELECTABLE, set(RECOMMEND_TABLE) ^ SELECTABLE
+_REC = dict(enumerate(RECOMMEND_TABLE)) | (SINGLE_RECOMMEND if SINGLE else {})  # code -> mode
+_REC_BY_NAME = {name: i for i, name in _REC.items()}
+assert len(RECOMMEND_TABLE) <= min(SINGLE_RECOMMEND) and REC_EXT not in _REC and len(_REC_BY_NAME) == len(_REC)
+assert set(_REC_BY_NAME) == SELECTABLE, set(_REC_BY_NAME) ^ SELECTABLE
 
 
 def encode(submode: str) -> int:
@@ -145,6 +174,4 @@ def encode(submode: str) -> int:
 
 
 def decode(rec: int) -> str | None:
-    if 0 <= rec < len(RECOMMEND_TABLE):
-        return RECOMMEND_TABLE[rec]
-    return None
+    return _REC.get(rec)

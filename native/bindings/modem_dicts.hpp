@@ -13,6 +13,7 @@ namespace data2g::bind {
 
 py::dict modem_lock_dict(const modem::Lock& l);
 py::dict modem_received_dict(const modem::Received& r);
+modem::Received modem_received_of(const py::dict& r);  // and back: what the decode helpers and neural::estimate read
 // a CPM lock as cpm.find's dict, spec by name (bind_receiver.cpp)
 py::dict cpm_lock_dict(const cpm::Lock& l);
 // front.narrow_head's dict (its header a tuple), or None (bind_front.cpp)

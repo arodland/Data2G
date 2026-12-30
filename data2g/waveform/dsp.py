@@ -81,9 +81,8 @@ def tx_condition(
     overshoot: Sequence[float] = CLIP_OVERSHOOT,
     active: slice = slice(None),
     bandpass: tuple[float, float] = TX_BANDPASS,
-    project=None,
-    closing: Sequence[float] = (),
     by_input: bool = False,
+    power_ref: float | None = None,
 ) -> np.ndarray:
     """Envelope clip-and-filter for PAPR (PEP) control.
 
@@ -100,28 +99,25 @@ def tx_condition(
     are SSTVAE's, measured there (its config.CLIP_OVERSHOOT): the pass
     count, not the overshoot, is most of the gain.
 
-    `project`: active constellation extension (modem.ace_projector): after
-    each pass, the data cells go back into their allowed regions; then the
-    `closing` passes (overshoot per pass) clip and filter again, so the
-    peak holds.
-
     Returns unit RMS (over `active`); with `by_input`, scaled by the input's
     RMS instead, so the clip threshold lands at sqrt(2) * 10^(headroom/20)
     whatever the burst (clip_level): HF's full_scale sets its gain from that
     before the burst is built (streaming TX, #412). The output then sits
     under unit RMS by what the clipper and filter remove (16qam-r1/2: 2.5 dB).
+    `power_ref`: overrides the measured input active power (used by baseband
+    ACE, #565, so the closing passes clip at the unshaped burst's threshold).
     """
     # Data2G: power (and the final level) over `active` only, so the
     # lead-in/out silence does not pull the threshold down. SSTVAE uses
     # the whole signal, which a 30-95 s transmission never notices and a
     # one-frame burst does (measured 11.1 dB SDR at 1 frame vs 13.0 at 60).
-    power = np.mean(x[active] ** 2)
+    power = float(power_ref) if power_ref is not None else float(np.mean(x[active] ** 2))
     if power == 0:
         return x
     # mean envelope power is 2x mean real power
     thresh = np.sqrt(2 * power) * 10 ** (clip_headroom_db / 20)
     taps = signal.firwin(TX_FILTER_TAPS, bandpass, fs=FS, pass_zero=False)
-    for i, k in enumerate(list(overshoot) + list(closing) if project else overshoot):
+    for k in overshoot:
         z = analytic(x)
         mag = np.abs(z)
         scale = np.minimum(1.0, thresh / np.maximum(mag, 1e-12))
@@ -129,8 +125,6 @@ def tx_condition(
             scale = scale**k
         x = np.real(z * scale)
         x = np.convolve(x, taps, mode="same")
-        if project and i < len(overshoot):
-            x = project(x)
     return x / np.sqrt(power if by_input else np.mean(x[active] ** 2))
 
 

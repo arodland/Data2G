@@ -23,6 +23,7 @@
 #include "arq/modes.hpp"
 #include "host/host.hpp"
 #include "kisslink/kisslink.hpp"
+#include "neural/neural.hpp"
 #include "util/pool.hpp"
 
 namespace data2g::app {
@@ -46,9 +47,14 @@ const char* USAGE =
     "                   [--tci | --no-tci] [--tci-host HOST[:PORT]] [--threads N] [--realtime | --no-realtime]\n"
     "                   [--live-constellation | --no-live-constellation] [--busy-sense | --no-busy-sense]\n"
     "                   [--nods | --no-nods] [--drop-fronts | --no-drop-fronts]\n"
+    "                   [--single-carrier | --no-single-carrier]\n"
     "                   [--tx-const-env | --no-tx-const-env]\n"
     "                   [--dd-budget S] [--decoder-effort N] [--cw-id {off,add,only}] [--cw-wpm WPM]\n"
-    "                   [--hand-decoder {full,cheap}] [--tx-path {mic,flat}]\n"
+    "                   [--channel-estimator {off,lite,full}] [--hand-decoder {full,cheap}]";
+// FM only (HF ignores it): between USAGE and USAGE_TAIL.
+const char* USAGE_FM = " [--tx-path {mic,flat}]";
+const char* USAGE_TAIL =
+    "\n"
     "                   [--rig | --no-rig] [--list-rigs] [--rig-model N] [--rig-device DEVICE] [--rig-baud BAUD]\n"
     "                   [--rig-data-bits {default,7,8}] [--rig-stop-bits {default,1,2}]\n"
     "                   [--rig-parity {default,none,odd,even}] [--rig-handshake {default,none,xonxoff,hardware}]\n"
@@ -140,9 +146,13 @@ const char* HELP =
     "                        that. Takes effect at the next session.\n"
     "                        (default: on)\n"
     "  --drop-fronts, --no-drop-fronts\n"
-    "                        let the connected station send its OFDM bursts without the universal front\n"
+    "                        let the connected station send most of its bursts without the universal front\n"
     "                        (0.32 s a burst); this station then searches every band during the session,\n"
     "                        which costs more CPU. HF only. Takes effect at the next session. (default: on)\n"
+    "  --single-carrier, --no-single-carrier\n"
+    "                        the 2400 Hz single-carrier modes: faster on most paths, and more work to receive.\n"
+    "                        Used when both stations have them on and the bandwidth is 2300 or 2750 Hz. HF\n"
+    "                        only. Takes effect at the next session. (default: on)\n"
     "  --tx-const-env, --no-tx-const-env\n"
     "                        transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis\n"
     "                        radios such as the QDX or QMX in DIGI mode (still receives OFDM; negotiates\n"
@@ -156,13 +166,22 @@ const char* HELP =
     "  --decoder-effort N    the LDPC decoder's iteration cap (data2g-gui offers 15-40). More decodes a little\n"
     "                        further into a fade (about 0.1 dB from 20 to 25) and spends longer on a burst\n"
     "                        that fails. Lower it on a slow machine (default 25)\n"
+    "  --channel-estimator {off,lite,full}\n"
+    "                        HF OFDM bursts: correct the channel estimate with a neural net, mostly for fast\n"
+    "                        fading (polar and near-vertical paths). lite: the small net, the one for a\n"
+    "                        Raspberry Pi 4 or better; full: the large one, for a desktop (seconds a burst\n"
+    "                        on a Pi, too slow to reply in time) (default lite)\n"
     "  --hand-decoder {full,cheap}\n"
     "                        net control's Hand round. cheap: one fewer candidate, a T/4 search step and no\n"
     "                        CFO refinement: under half the CPU of a 40-channel round (0.37 s to 0.16 s on a\n"
     "                        desktop) for 0.2-0.4 dB (docs/hand-burst.md). Only a station running a HAND\n"
     "                        LISTEN round pays it (default full)\n"
-    "  --tx-path {mic,flat}  FM profile: the radio's TX audio path, mic (pre-emphasis and limiter) or flat\n"
-    "                        (a 9600 data port): sets the TX tilt, clipping and top-mode levels (default mic)\n"
+    ;
+// FM only: between HELP and HELP_TAIL.
+const char* HELP_FM =
+    "  --tx-path {mic,flat}  the radio's TX audio path, mic (pre-emphasis and limiter) or flat\n"
+    "                        (a 9600 data port): sets the TX tilt, clipping and top-mode levels (default mic)\n";
+const char* HELP_TAIL =
     "\nrig control (Hamlib, linked in):\n"
     "  --rig, --no-rig       rig control at all; --no-rig: no PTT (default: on)\n"
     "  --list-rigs           Hamlib's rig models: number, manufacturer, model, status\n"
@@ -208,6 +227,10 @@ T number(const std::string& opt, const std::string& v, const char* prog) {
     usage_error("argument " + opt + ": invalid " + (std::is_same_v<T, int> ? "int" : "float") + " value: '" + v + "'", prog);
 }
 
+constexpr bool FM = config::PROFILE == "fm";
+
+std::string usage() { return std::string(USAGE) + (FM ? USAGE_FM : "") + USAGE_TAIL; }
+
 // A program path with a space in it, given unquoted, arrives split over the
 // first arguments: RMS Trimode starts VARA that way. Windows finds the
 // program by trying each longer prefix; this finds where it stopped.
@@ -227,7 +250,7 @@ int first_argument([[maybe_unused]] int argc, [[maybe_unused]] char** argv) {
 }  // namespace
 
 void usage_error(const std::string& msg, const char* prog) {
-    std::fprintf(stderr, "usage: %-11s %s%s: error: %s\n", prog, USAGE, prog, msg.c_str());
+    std::fprintf(stderr, "usage: %-11s %s%s: error: %s\n", prog, usage().c_str(), prog, msg.c_str());
     log_to_file(ERROR, msg);  // once the log is open: a client that started us may show no console
     std::exit(2);
 }
@@ -255,6 +278,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--no-busy-sense", {&a.busy_sense, false}},
         {"--nods", {&a.nods, true}}, {"--no-nods", {&a.nods, false}},
         {"--drop-fronts", {&a.drop_fronts, true}}, {"--no-drop-fronts", {&a.drop_fronts, false}},
+        {"--single-carrier", {&a.single_carrier, true}}, {"--no-single-carrier", {&a.single_carrier, false}},
         {"--tx-const-env", {&a.tx_const_env, true}}, {"--no-tx-const-env", {&a.tx_const_env, false}},
         {"--tci", {&a.tci, true}},     {"--no-tci", {&a.tci, false}},
         {"--rig", {&a.rig, true}},     {"--no-rig", {&a.rig, false}},
@@ -303,6 +327,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--cw-id", [&](auto&, auto& v) { a.cw_id = v; }},
         {"--tx-path", [&](auto&, auto& v) { a.tx_path = v; }},
         {"--cw-wpm", [&](auto& o, auto& v) { a.cw_wpm = d_(o, v); }},
+        {"--channel-estimator", [&](auto&, auto& v) { a.channel_estimator = v; }},
         {"--hand-decoder", [&](auto&, auto& v) { a.hand_decoder = v; }},
         // "robust" names what "fsk" always meant: the robust connect mode (n10 OFDM on FM)
         {"--pending", [&](auto&, auto& v) { a.pending = v == "robust" ? std::string("fsk") : v; }},
@@ -325,6 +350,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--rig-retries", [&](auto& o, auto& v) { a.rig_retries = i_(o, v); }},
         {"--rig-poll-interval", [&](auto& o, auto& v) { a.rig_poll_interval = d_(o, v); }},
     };
+    if (!FM) valued.erase("--tx-path");  // HF ignores it
     // The flags on this command line that others depend on (value: the last one given).
     std::map<std::string, std::string> given;
     static const std::set<std::string> tracked = {"--rig-model", "--rig-device", "--no-rig", "--ptt-device", "--cm108-device", "--ptt-gpio",
@@ -336,7 +362,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
     for (int i = first_argument(argc, argv); i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "-h" || arg == "--help") {
-            std::printf("usage: %-11s %s%s%s", prog, USAGE, HELP, extra_help);
+            std::printf("usage: %-11s %s%s%s%s%s", prog, usage().c_str(), HELP, FM ? HELP_FM : "", HELP_TAIL, extra_help);
             std::exit(0);
         }
         std::optional<std::string> inline_value;
@@ -512,6 +538,8 @@ std::optional<std::string> check(const Args& a) {
         return "--cw-id: invalid choice: '" + a.cw_id + "' (choose from off, add, only)";
     if (a.pending != "off" && a.pending != "fsk" && a.pending != "ofdm" && a.pending != "all")
         return "--pending: invalid choice: '" + a.pending + "' (choose from off, fsk, robust, ofdm, all)";
+    if (!neural::valid(a.channel_estimator))
+        return "--channel-estimator: invalid choice: '" + a.channel_estimator + "' (choose from off, lite, full)";
     if (a.hand_decoder != "full" && a.hand_decoder != "cheap")
         return "--hand-decoder: invalid choice: '" + a.hand_decoder + "' (choose from full, cheap)";
     if (!(a.cw_wpm >= 15 && a.cw_wpm <= 40)) return "--cw-wpm: 15-40";

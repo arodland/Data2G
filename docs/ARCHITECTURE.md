@@ -52,6 +52,7 @@ sound card -> audio.Decimator           device rate -> FS (8 kHz)
                                         modem.find_copy; BUSY while the burst arrives
   -> modem.receive or cpm.receive       acquisition, header, equalizer.estimate (2-D LMMSE from the
                                         pilots), raw data symbols
+  -> neural.refine                      lite by default: a net corrects an HF OFDM burst's estimate
   -> arq.phy.ModemRx                    the burst's soft bits (modem.burst_soft, constellation.llr),
                                         decodes per slot and CRC mask: codes.decode_raw /
                                         decode_buffer (HARQ combining) / decode_posterior;
@@ -80,6 +81,7 @@ equalizer                                channel estimation
 ldpc, polar                              codes, knowing nothing of submodes
 codes                                    framing, interleaving, HARQ, decode, keyed by spec
 modem, cpm                               burst modems
+neural                                   the neural channel estimator (HF OFDM)
 audio, receiver                          the sound card side, the streaming receiver
 arq/ (frames, burst, link, session, modes, predictor, policy, phy, engine)
 kisslink, tnc                            broadcast, the KISS byte codec, PTT
@@ -122,6 +124,7 @@ The exceptions:
 | `config.py` | `core/generated/config.hpp` (generated) and `core/config` (lookups) |
 | `arq/policy.py` | `GearShifter` (the model) and `GearPolicy` (its link.Policy) in `core/arq/policy` |
 | `bulk.py` | none (experimental, Python only) |
+| `singlecarrier.py` | `core/singlecarrier`: transmitter, lock, turbo decoder; `core/receiver` and `arq::ModemRx` read its bursts. The 2400 Hz modes are in the ARQ's table (`arq/modes`, arq.md §8); a station uses them if its host has them on (`--single-carrier`) |
 | none | `core/rig`, `core/monitor`, `core/util`, `gui/` |
 
 `native/README.md` has the full table, with each area's binding, parity

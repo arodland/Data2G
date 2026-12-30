@@ -28,7 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import codes, config, cpm, cwid, front, hand, handcall, modem
+from .. import codes, config, cpm, cwid, front, hand, handcall, modem, neural, singlecarrier
 from ..config import FS, LEADIN_SAMPLES, PROFILE, SPREAD_WINDOW, max_codewords
 from ..kisslink import KissLink
 from ..receiver import NoiseProfile, Receiver, ReplySlot
@@ -163,8 +163,10 @@ class Recorder:
 
 
 def lock_kind(header: dict) -> str:
-    """How a burst was locked: the preamble search, the header copy mid-burst, or CPM's."""
-    return "cpm" if header.get("family") == "cpm" else "copy" if "copy" in header else "preamble"
+    """How a burst was locked: the preamble search, the header copy mid-burst, or its family's own way."""
+    if header.get("family") in ("cpm", "single"):
+        return header["family"]
+    return "copy" if "copy" in header else "preamble"
 
 
 def lock_record(header: dict, r: dict | None, early: bool) -> str | dict:
@@ -188,7 +190,7 @@ def _jsonable(v):
     return str(v)
 
 
-def receive_accept(min_header_score: float = 0.0) -> modem.Accept:
+def receive_accept(min_header_score: float = 0.0, single: bool = singlecarrier.DEFAULT_ON) -> modem.Accept:
     """The headers a station takes: MAX_BURST_S, or room for a
     KISS_FRAME_BYTES frame where that is longer."""
     from ..kisslink import framed_len
@@ -203,7 +205,7 @@ def receive_accept(min_header_score: float = 0.0) -> modem.Accept:
             need = 2 * F.MAX_CTL + -(-(1 + framed_len(KISS_FRAME_BYTES, 1)) // codes.payload_bytes(s))
             cw = max(cw, min(need, max_codewords(s.sync_band)))
         out.append((n, cw))
-    return modem.Accept(tuple(out), a.min_score)
+    return modem.Accept(tuple(out), a.min_score, single_s=MAX_BURST_S if singlecarrier.HF and single else 0.0)
 
 
 def _heard_span(h: dict, t: float, spec) -> tuple[float, float]:
@@ -216,7 +218,7 @@ def _heard_span(h: dict, t: float, spec) -> tuple[float, float]:
         start = t - (h["stream_end"] - h["start"] + LEADIN_SAMPLES) / FS
     if spec is None:
         return start, 0.0
-    secs = burst_seconds(spec, h["n_cw"], h.get("dup", False))
+    secs = burst_seconds(spec, h["n_cw"], h.get("dup", False), h.get("front", True))
     if front.ENABLED and "head" not in h and not is_cpm(spec):
         secs -= front.ofdm_samples() / FS
     return start, secs
@@ -255,6 +257,7 @@ class Engine:
         self.chat = False
         self._idle_close_s = None  # set_idle_close
         self.nofront = True  # set_nofront: Session.nofront (CAP_NOFRONT) for the next session
+        self.single = singlecarrier.DEFAULT_ON  # set_single: Session.single (CAP_SINGLE) for the next session
         self.tx_const_env = False  # set_tx_const_env: Session.tx_const_env (REQ_TX_CONST_ENV) for the next session
         self._extra: list = []  # bursts outside any session (CQ frames), sent when the channel is free
         self._ping_replied: dict = {}  # caller -> time of our last ping reply (PG.REPLY_HOLDOFF_S)
@@ -286,6 +289,7 @@ class Engine:
         self._pend: list | None = None  # PENDING raised: [deadline, its burst heard]
         self.cw_wpm = cwid.WPM
         self._hand_round = "full"  # hand_round's
+        self._channel_estimator = neural.DEFAULT  # channel_estimator's
         self.cw = cwid.CwSense()  # a CW ID heard holds what would key over it (_cw_hold)
         self._cw_heard = False  # the last block's (logged once per ID)
         self._cw_until = 0.0  # nothing outside a session goes before this: ID_GUARD_S past a CW ID heard
@@ -391,11 +395,13 @@ class Engine:
         self.session.set_chat(self.chat)
         self.session.idle_close_s = self._idle_close_s
         self.session.nofront = self.nofront
+        self.session.single = self.single
         self.session.tx_const_env = self.tx_const_env
         if hasattr(self.session.policy, "tx_const_env"):
             self.session.policy.tx_const_env = self.tx_const_env and bool(F.SUPPORTED_REQ & F.REQ_TX_CONST_ENV)
         self.store = {}
         self.session_snr = None  # the last of its peer's bursts claimed: snr_est (host SN)
+        self.peer_cfo = None  # ... its CFO, Hz (Receiver.words_cfo)
 
     def listen(self, on: bool = True):
         """Answer calls to this station (on), or stop (an idle session)."""
@@ -455,6 +461,15 @@ class Engine:
         if self.session.station is None:
             self.session.nofront = on
 
+    def set_single(self, on: bool):
+        """The single-carrier modes (Session.single: CAP_SINGLE) from the next session; the idle one too. Heard from
+        now on: another station's bursts in them hold BUSY and show their length, where off they are an unknown front."""
+        self.single = on
+        self.accept = self.receiver.accept = dataclasses.replace(
+            self.accept, single_s=MAX_BURST_S if singlecarrier.HF and on else 0.0)
+        if self.session.station is None:
+            self.session.single = on
+
     def set_tx_const_env(self, on: bool):
         """REQ_TX_CONST_ENV (Session.tx_const_env: transmit constant-envelope CPM/FSK modes only, issue #211)
         from the next session; the idle one too (also governs CQ/ID frames while idle)."""
@@ -483,6 +498,17 @@ class Engine:
         if v not in hand.ROUNDS:
             raise ValueError(f"hand_round: {v!r} not in {sorted(hand.ROUNDS)}")
         self._hand_round = v
+
+    @property
+    def channel_estimator(self) -> str:
+        """neural.SETTINGS': "off" (the LMMSE alone), "lite" or "full" (a net corrects its estimate)."""
+        return self._channel_estimator
+
+    @channel_estimator.setter
+    def channel_estimator(self, v: str):
+        if v not in neural.SETTINGS:
+            raise ValueError(f"channel_estimator: {v!r} not in {neural.SETTINGS}")
+        self._channel_estimator = v
 
     # -- Hand bursts (the D2G net's show of hands: data2g/hand.py, docs/arq.md §9) ----
 
@@ -1126,6 +1152,8 @@ class Engine:
             self._nod_feed(x, t)
         if front.ENABLED:  # (CAP_NOFRONT: the peer may drop its fronts)
             self.receiver.band_search = self.session.band_search()
+            single = self.receiver.band_search and getattr(self.session.policy, "single", False)
+            self.receiver.words_cfo = self.peer_cfo if single else None  # ... and its single-carrier ones
         for kind, ev in self.receiver.feed(x):
             if "call" in (ev if kind == "header" else ev["header"]):
                 self._hear_call(kind, ev, t)
@@ -1158,7 +1186,7 @@ class Engine:
             if self._pend is not None:
                 self._pend[1] = True  # resolved once the session has read it (events)
             span, self._span = self._span, None
-            r, h = ev["rx"], ev["header"]
+            r, h = neural.refine(ev["rx"], ev["audio"], self.channel_estimator), ev["header"]
             meas = PHY.measure(r) if r is not None else None
             # every burst heard is a Hand reference (docs/arq.md §9); one whose header was heard but
             # not its data (the bursts behind BUSY and BCAST * MISSED) is LOST, its snr from power alone
@@ -1185,12 +1213,15 @@ class Engine:
                 rx = inc[1]
                 rx.advance(r, self._dd_budget(end, t))  # the rest: the last groups, DD within the turn's budget
             else:
-                rx = PHY.ModemRx(r, self.store, self._dd_budget(end, t))
+                rx = PHY.burst_rx(r, self.store, self._dd_budget(end, t))
             # in a session, its peer's bursts are the likely ones: the session
             # claims the burst before KISS tries its keys on it (two failed
             # decodes per ARQ burst: ~10% of a Pat exchange's CPU). Asked
             # with or without KISS: its decode comes first either way
             ours = self.session.claims(rx)
+            cfo, station = r["turbo"].cfo if "turbo" in r else r["cfo"], self.session.station
+            if ours:
+                self.peer_cfo = cfo
             if not ours and self._aborted_disc(rx, t):
                 continue
             if ours:
@@ -1215,6 +1246,8 @@ class Engine:
             # the noise profile too (a model with its inputs reads it; recorded apart, with the rx event)
             self.session.policy.observe(dict(meas, noise=self.noise.snapshot()), r["spec"].name, t)
             self.session.on_rx(rx, t)
+            if self.session.station is not station:  # its CONNECT or CONNECT_ACK, under no session key: the next may have no front
+                self.peer_cfo = cfo
 
     def _add_ref(self, end: float, cfo: float, snr: float | None, lost: bool) -> int:
         """A burst heard as a Hand reference, and its REF line; -> its id."""

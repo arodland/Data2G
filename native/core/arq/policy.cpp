@@ -11,6 +11,7 @@
 
 #include "cpm/cpm.hpp"
 #include "dsp/dsp.hpp"
+#include "waveform/dsp.hpp"
 
 namespace data2g::arq {
 
@@ -97,9 +98,15 @@ std::string_view connect_mode(int cap, int tries, bool last, bool const_env) {
 
 int ctl_slots(const Mode& m) { return std::min(max_ctl(m), cdiv(CTL_BYTES, ctl_payload_bytes(m))); }
 
+double pep_db(std::string_view submode, int cap) {
+    const Mode& m = mode_at(submode);
+    if (!m.ofdm) return peak_db(submode, cap);
+    return m.ofdm->headroom + waveform::tx_regrowth_db(submode, cap).value_or(0.0);
+}
+
 int slots_for(const Mode& m, double seconds, bool data, bool dup, bool front) {
     if (m.is_cpm()) seconds = std::min(seconds * CPM_SIZE_SCALE, CPM_MAX_S);
-    const int lim = m.is_cpm() ? 64 : config::max_codewords(m.ofdm->sync_band);
+    const int lim = max_slots(m);
     int n = 1;
     while (n < lim && burst_seconds(m, n + 1, false, front) <= seconds) ++n;
     n = std::max({n, min_cw(m, data), ctl_slots(m) + data});
@@ -149,6 +156,10 @@ void GearShifter::observe(const Measured& m_in, std::string_view submode, double
     // a burst too short or weak for a Doppler estimate reports the 2.0 Hz
     // default (what MPD measures): it takes the peer's last measured spread
     Measured m = m_in;
+    if (mode_at(submode).is_single()) {
+        m = shifted(m, pep_db(SINGLE_AS) - pep_db(submode));  // what SINGLE_AS, as strong at its peak, would read less
+        m.headroom = mode_at(SINGLE_AS).ofdm->headroom;
+    }
     heard_spread = m.spread_est != UNMEASURED_SPREAD_HZ ? std::optional<double>(m.spread_est) : std::nullopt;
     if (m.spread_est != UNMEASURED_SPREAD_HZ)
         last_spread = m.spread_est;
@@ -308,7 +319,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     }
     std::vector<const Mode*> cands;
     for (const Mode* s : allowed(st.cap))
-        if (outcome_knows(s->name) && (pce ? s->is_cpm() : (!s->is_cpm() || use_cpm))) cands.push_back(s);  // a mode added since: not until a model knows it
+        if (outcome_knows(s->name) && (single || !s->is_single()) && (pce ? s->is_cpm() : (!s->is_cpm() || use_cpm))) cands.push_back(s);  // a mode added since: not until a model knows it
     std::optional<Prev> pv;
     // older history is used as PREV_MAX_S old, not dropped (policy.py)
     if (prev) pv = Prev{prev->m, prev->band, std::min(measured_at - prev->at, PREV_MAX_S)};
@@ -400,7 +411,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     if (!chat && use_harq && std::find(data_cands.begin(), data_cands.end(), cur) != data_cands.end()) {
         std::size_t ci = 0;
         if (!cur->is_cpm()) {
-            const auto cf = const_family(cur->ofdm->constellation);
+            const auto cf = const_family(cur->is_single() ? cur->single->constellation : cur->ofdm->constellation);
             for (std::size_t j = 0; j < CONSTS.size(); ++j)
                 if (CONSTS[j] == cf) {
                     ci = j;

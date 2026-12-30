@@ -587,7 +587,7 @@ arq::TxBurstPtr KissLink::next_burst() {
         const std::size_t pb = static_cast<std::size_t>(arq::payload_bytes(m));
         // the size class is a preference: a burst grows to carry its first
         // frame, up to what its header can say
-        const int limit = m.is_cpm() ? start + tables::CPM.max_data : config::max_codewords(m.ofdm->sync_band);
+        const int limit = m.is_cpm() ? start + tables::CPM.max_data : arq::max_slots(m);
         const int need = start + ceil_div(framed(queue[0].frame, 0, pb, first_cmd).size(), pb);
         const int n_max = std::min(limit, std::max(arq::slots_for(m, seconds), need));
         const std::size_t room = static_cast<std::size_t>(n_max - start) * pb;

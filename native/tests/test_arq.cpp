@@ -40,7 +40,7 @@ int main() {
 
     check::current_step = "modes";
     if (config::PROFILE == "hf") {
-        check::equal(static_cast<int>(arq::modes().size()), 53, "modes");
+        check::equal(static_cast<int>(arq::modes().size()), 65, "modes");  // 41 OFDM, 12 CPM, 12 single-carrier
         check::equal(arq::encode("fsk8r50-r1/2"), 5, "encode fsk8r50-r1/2");
         check::equal(arq::encode("fsk32r62-r1/2"), 7, "encode fsk32r62-r1/2");
         check::equal(arq::encode("qpsk-r1/5"), 9, "encode qpsk-r1/5 (within +2 of fsk32r62-r1/2)");
@@ -78,13 +78,15 @@ int main() {
     g.observe(clean(15, 10), "n10-qpsk-r1/2", 0.0);
     check::is_true(!g.weak_path(), "a good reading: not a weak path");
     if (config::PROFILE == "hf") {  // a robust start's first data request: within the margin of its one reading
+        auto start = clean(-13.8, 24);
+        start.spread_est = 0.0;  // test_arq_policy.py's reading: close modes, and which is asked for moves with the model
         arq::GearShifter w;
-        w.observe(clean(-13.8, 24), "fsk16r25-r1/2", 0.0);
+        w.observe(start, "fsk16r25-r1/2", 0.0);
         arq::StationView wide;
         const auto* u = arq::decode(w.recommend(wide).data);
         check::is_true(u && u->name.substr(0, 8) == "fsk32r62", "unbounded");
         arq::GearPolicy p;
-        p.shifter.observe(clean(-13.8, 24), "fsk16r25-r1/2", 0.0);
+        p.shifter.observe(start, "fsk16r25-r1/2", 0.0);
         p.robust_started();
         const auto* b = arq::decode(p.shifter.recommend(wide).data);
         check::is_true(b && b->name.substr(0, 8) == "fsk16r25" && p.shifter.want_dup, "bounded, control twice");

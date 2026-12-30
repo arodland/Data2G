@@ -27,6 +27,7 @@
 #include "codes/codes.hpp"
 #include "cpm/cpm.hpp"
 #include "modem/modem.hpp"
+#include "singlecarrier/singlecarrier.hpp"
 
 namespace data2g::arq {
 
@@ -35,6 +36,9 @@ namespace data2g::arq {
 // become soft pilots (equalizer::refine) and it decodes again, up to
 // DD_ITERS times.
 bool dd_default();
+// DATA2G_DAR (default 1; 0 turns it off), read once: single-pass baseband
+// decision-aided clipping-noise cancellation inside OFDM DD (issue #566).
+bool dar_default();
 inline constexpr int DD_ITERS = 2;
 // CPM data slots (GF(M)): DD makes the metric coherent (cpm::dd_metric, a
 // channel per row from the decoder's soft decisions), up to CPM_DD_ITERS
@@ -87,19 +91,25 @@ double full_level(const TxBurst& burst);
 // a CPM burst on a LIGHT_GRIDS grid).
 bool has_front(const TxBurst& burst);
 // full_scale(tx_audio(burst), &burst) built a piece at a time (waveform::TxStream, streaming TX #412);
-// nullptr for a burst to build whole (FM, a nod, a probe or level, an unmeasured or ACE mode, a short burst).
+// nullptr for a burst to build whole (FM, a nod, a probe or level, an unmeasured mode, a short burst).
 std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst);
 // A constant-envelope signal built at peak 1.0 (a CW ID, a Hand) for the sound card
 // (phy.py tone_scale): HF as built; FM, a burst's RMS.
 std::vector<double> tone_scale(std::vector<double> x);
 
-// A received burst: modem::receive's (OFDM) or cpm.receive's.
+// A received burst: modem::receive's (OFDM), cpm.receive's or a single-carrier one.
 struct Heard {
-    std::shared_ptr<const modem::Received> ofdm;
-    std::shared_ptr<const cpm::Received> cpm;  // reads spec, dup, soft, E
+    std::shared_ptr<const modem::Received> ofdm{};
+    std::shared_ptr<const cpm::Received> cpm{};  // reads spec, dup, soft, E
+    std::shared_ptr<const modem::Received> lmmse{};  // `ofdm` with a neural estimate (refined()): the burst without it
+    std::shared_ptr<const singlecarrier::Received> single{};
     const Mode& mode() const;
     int n_cw() const;
 };
+
+// A whole burst with the neural channel estimate (neural.refine), `audio` what its receive() was given; `h` itself if
+// setting is "off" or the nets don't cover it.
+Heard refined(Heard h, std::span<const double> audio, std::string_view setting);
 
 // Per-slot soft bits in mapping order (phy.soft_bits): computed once per
 // burst, shared by everyone who decodes it (KISS, then ARQ).
@@ -158,6 +168,10 @@ struct DecodePass {
     std::vector<double> post;  // DD: the coded bits' a-posteriori LLRs, mapping order
 };
 
+//
+// After refined() (Heard::lmmse) it is phy.NeuralRx: a codeword the net's soft bits don't decode is tried again as the
+// burst reads without the net, DD included. The CRC decides, so the net can't lose a codeword, only the time of a
+// second try; none once DD's time is up (dd_budget), nor for a polar burst (its false-accept budget: phy.NeuralRx). A codeword that fails both ways keeps the net's soft bits for its resend.
 class ModemRx : public RxBurst, public PlainRx {
 public:
     // store: this station's soft bits across bursts (nullptr: decode() with
@@ -178,7 +192,7 @@ public:
 
     // How the decodes so far went, for the log: channel re-estimates made (DD passes) and whether the DD
     // budget ran out.
-    int dd_refines() const { return refines_; }
+    int dd_refines() const { return refines_ + (without_ ? without_->refines_ : 0); }
     bool dd_spent() const { return late(); }
     // Slots decoded so far (under any mask), and slots tried that never did, for a burst log.
     int n_decoded() const { return static_cast<int>(ok_.size()); }
@@ -246,6 +260,17 @@ private:
         bool refined() const { return est || posts; }
     };
 
+    std::unique_ptr<ModemRx> without_;  // the burst without the net, made at the first failure
+    struct Learned {
+        int slot;
+        Bytes payload;
+        int rv;
+        std::uint32_t m;
+    };
+    std::vector<Learned> learned_;  // learn()'s calls until then
+    ModemRx* without();  // nullptr: no neural estimate, or no time left
+    void rescued(int slot, const Bytes& payload, int rv, const MaskId& mask);
+
     std::optional<Bytes> plain_read(int slot, const MaskId& mask);
     // A slot advance() decoded, read keyed at RV 0: that decode under mask m, CRC-checked (nullopt: decode it).
     std::optional<Bytes> early_read(int slot, std::uint32_t m, int rv) const;
@@ -269,13 +294,14 @@ private:
     const Raw& paired(int slot, const codes::Spec& s, int off);  // off -1: nothing pinned
     std::optional<Bytes> check_pinned(int slot, const codes::Spec& s, std::uint32_t m, int i);
     bool dd(const codes::Spec& s) const;
-    int iters() const { return n_ctl_slots_ ? CPM_DD_ITERS : DD_ITERS; }
-    bool late() const;
+    int iters() const { return r_.single ? singlecarrier::TURBO : n_ctl_slots_ ? CPM_DD_ITERS : DD_ITERS; }
+    bool late() const;  // no more refines: out of time, or (single carrier) of passes, or one as long as the last would be
+    void another_pass(int slot, const codes::Spec& s, std::vector<double> post);
     void learn(int slot, const codes::Spec& s, const Bytes& payload, int rv, std::uint32_t m);
     bool refine(int slot, const codes::Spec& s, std::vector<double> post);  // false: the budget ran out inside it
     void remake_estimate(const codes::Spec& s);
     void undo(int slot, const DdState& saved);
-    Est dd_estimate() const;
+    Est dd_estimate();
 
     Heard r_;
     SoftStore* store_;
@@ -309,6 +335,17 @@ private:
     void cpm_passes(int upto);
     bool blind_ = false;
     int refines_ = 0;
+    // a single-carrier burst: its decoder once a pass past the first is made, those made, what the latest took, and the
+    // slots asked for with a key
+    std::optional<singlecarrier::Turbo> turbo_;
+    int passes_ = 0;
+    double pass_s_ = 0.0;
+    struct Asked {
+        int rv;
+        std::optional<std::vector<double>> buf;  // kept before
+        int top;
+    };
+    std::map<int, Asked> asked_;
     struct Prepared {
         int rv;
         std::uint32_t mask;
@@ -319,7 +356,8 @@ private:
     // dd_estimate()'s per-symbol results, keyed on the symbol's input LLRs: a DD iteration changes
     // one codeword's posterior, and the rest of the burst's symbols come out the same again.
     struct SymCache {
-        std::vector<double> L;               // m LLRs per symbol, as last computed
+        std::vector<double> L;                // m LLRs per symbol, as last computed
+        std::vector<std::complex<double>> x;  // soft symbol expectation E[X] (for DAR)
         std::vector<std::complex<double>> z;  // the soft pilot (0: none)
         std::vector<double> w;                // its weight
         std::vector<std::uint8_t> valid;

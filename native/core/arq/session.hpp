@@ -19,6 +19,7 @@
 
 #include "arq/link.hpp"
 #include "front/front.hpp"
+#include "singlecarrier/singlecarrier.hpp"
 
 namespace data2g::arq {
 
@@ -120,11 +121,13 @@ public:
     // under the universal front (front::enabled()): advertises CAP_NOFRONT unless off (a CPU-constrained
     // station that wants no detector but the front's)
     bool nofront = true;
+    bool single = singlecarrier::default_on();  // the single-carrier modes: advertises CAP_SINGLE (HF)
     // TX constant-envelope (CPM/FSK) only (issue #211): advertises REQ_TX_CONST_ENV in CONNECT / CONNECT_ACK
     bool tx_const_env = false;
     int local_caps() const {
         return caps ? *caps
-                    : ((nod_default() && nods) ? CAP_NODS : 0) | ((front::enabled() && nofront) ? CAP_NOFRONT : 0);
+                    : ((nod_default() && nods) ? CAP_NODS : 0) | ((front::enabled() && nofront) ? CAP_NOFRONT : 0) |
+                          (config::PROFILE == "hf" && single ? CAP_SINGLE : 0);
     }
     int local_req() const {
         return req | ((tx_const_env && (SUPPORTED_REQ & REQ_TX_CONST_ENV)) ? REQ_TX_CONST_ENV : 0);
@@ -137,6 +140,7 @@ public:
         return (state == SessionState::CONNECTED || state == SessionState::DISCONNECTING) &&
                (local_caps() & CAP_NOFRONT);
     }
+    bool single_agreed() const { return (local_caps() & peer_caps & CAP_SINGLE) != 0; }  // both have the single-carrier modes on
     std::vector<std::string> aliases;
     // before a CONNECT is answered: false refuses it (host ACCEPT)
     std::function<bool(const std::string& caller, const std::string& callee)> accept_connect;

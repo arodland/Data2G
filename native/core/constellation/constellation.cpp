@@ -215,16 +215,24 @@ std::vector<cd> ace_project(std::span<const cd> got, std::span<const cd> want, s
         throw std::invalid_argument("ace_project: got, want, dirs sizes differ");
     std::vector<cd> out(got.size());
     for (std::size_t n = 0; n < got.size(); ++n) {
-        const double er = got[n].real() - want[n].real(), ei = got[n].imag() - want[n].imag();
-        double outr = want[n].real(), outi = want[n].imag();
-        for (int i = 0; i < 2; ++i) {
-            const double dr = dirs[2 * n + i].real(), di = dirs[2 * n + i].imag();
-            const double a = mul({er, ei}, {dr, -di}).real();  // component along the direction
-            const double s = a * (a > 0);  // as the reference: NaN and -0 alike
-            outr += dr * s;
-            outi += di * s;
+        const cd e = got[n] - want[n];
+        const cd r1 = dirs[2 * n], r2 = dirs[2 * n + 1];
+        const double d1 = mul(e, std::conj(r1)).real();
+        const double c1 = d1 * (d1 > 0);
+        const double d2 = mul(e, std::conj(r2)).real();
+        const double c2 = d2 * (d2 > 0);
+        const cd ray = (c1 >= c2) ? cd{r1.real() * c1, r1.imag() * c1} : cd{r2.real() * c2, r2.imag() * c2};
+        const double sin_t = mul(std::conj(r1), r2).imag();
+        const bool has_2d = sin_t > 1e-6;
+        if (has_2d) {
+            const double a1 = mul(std::conj(e), r2).imag() / sin_t;
+            const double a2 = mul(std::conj(r1), e).imag() / sin_t;
+            if (a1 >= 0 && a2 >= 0) {
+                out[n] = want[n] + e;
+                continue;
+            }
         }
-        out[n] = {outr, outi};
+        out[n] = want[n] + ray;
     }
     return out;
 }

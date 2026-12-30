@@ -9,6 +9,7 @@ import pytest
 
 from data2g.arq import policy as G
 from data2g.arq import predictor as P
+from data2g import singlecarrier
 from data2g.arq.modes import MODES
 from data2g.config import SUBMODES
 
@@ -76,7 +77,7 @@ def test_chat_bulk_queue_goes_for_goodput():
     """CHAT ON with more queued than one burst carries (a file): codewords a
     burst loses are resent, so not every one need decode. At the 20 dB a
     client sending a file with CHAT ON measured (recordings/20261021-165549)
-    a chat line goes robust; the file goes faster than 16-QAM."""
+    a chat line goes robust; the file goes in 64-QAM."""
     m = dict(snr_est=20.3, spread_est=0.2, delay_est_ms=0.0, headroom=1.0, frames=76.0,
              **{f"mi_{c}": v for c, v in zip(P.CONSTS, (1.0, 1.0, 0.91, 0.74))})
     picks = {}
@@ -88,7 +89,8 @@ def test_chat_bulk_queue_goes_for_goodput():
         picks[queued] = MODES[G.decode(rec)]
     rate = lambda s: s.k / s.frames_per_cw  # noqa: E731  info bits per frame, w48 alike
     assert rate(picks[60000]) > rate(picks[200])
-    assert rate(picks[60000]) > rate(MODES["w48-16qam-r5/6"])
+    # r1/2 or r7/12, a step apart: which one turns on a dB of the reading
+    assert "-64l-" in picks[60000].name and rate(picks[60000]) >= rate(MODES["w48-64l-r1/2"])
 
 
 def test_shifter_respects_cap_and_falls_back():
@@ -479,6 +481,7 @@ def test_robust_mode_follows_measured_spread():
 
 
 @pytest.mark.hf_only("an HF channel (mpp) against the HF predictor's training rows")
+@pytest.mark.skipif(singlecarrier.DEFAULT_ON, reason="the rows have no single carrier, which these sessions would use")
 def test_live_gap_is_the_training_rows_gap():
     """The shifter's gap input live (GearShifter.gap) against the one its
     training rows get (scripts/session_data.py: t0 - snap["t"], from the
@@ -620,10 +623,17 @@ def test_harq_credit_holds_mode_on_marginal_loss_and_drops_on_deep_fade():
     a.policy.observe(m_hi, reply.submode, 11.0)
     assert a.handle(FakeRx(reply.submode, reply.slots, set(range(len(reply.slots)))))
     # Force A to stay in cur so it resends without abandon, then decode all slots at B
-    a.peer_recommend = G.encode(cur)
-    tx2 = a.build()
-    b.policy.observe(m_hi, tx2.submode, 13.0)
-    assert b.handle(FakeRx(tx2.submode, tx2.slots, set(range(len(tx2.slots)))))
+    # (reply's size_hint came from m_deep, so a full-size tx1 may take two resends to drain)
+    for t in (13.0, 14.0):
+        a.peer_recommend = G.encode(cur)
+        tx2 = a.build()
+        b.policy.observe(m_hi, tx2.submode, t)
+        assert b.handle(FakeRx(tx2.submode, tx2.slots, set(range(len(tx2.slots)))))
+        if not b.rx.harq:
+            break
+        r2 = b.build()
+        a.policy.observe(m_hi, r2.submode, t + 0.5)
+        assert a.handle(FakeRx(r2.submode, r2.slots, set(range(len(r2.slots)))))
     assert not b.rx.harq and not b.rx.buf and b.rx.submode is None
 
     # Abandon clears rx.harq and rx.submode

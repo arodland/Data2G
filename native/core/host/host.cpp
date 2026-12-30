@@ -91,7 +91,7 @@ std::vector<std::string> mode_lines(int cap) {
     const auto rx = arq::receive_accept();  // max codewords: what a receiver takes
     std::vector<std::string> out;
     for (const auto* m : ms) {
-        int n = 1 + tables::CPM.max_data;
+        int n = m->is_single() ? arq::slots_for(*m, arq::MAX_BURST_S) : 1 + tables::CPM.max_data;
         if (!m->is_cpm())
             for (const auto& [s, cw] : rx.max_cw)
                 if (s->name == m->name) n = cw;
@@ -121,7 +121,7 @@ std::optional<std::pair<int, int>> bitrate(std::string_view mode) {
         std::vector<std::pair<int, std::string>> by_rate;  // (bit/s, name): host.py's sort key
         for (const auto* m : arq::allowed(2)) {
             if (m->name.find("ack-") != std::string_view::npos) continue;
-            int n = 1 + tables::CPM.max_data;
+            int n = m->is_single() ? arq::slots_for(*m, arq::MAX_BURST_S) : 1 + tables::CPM.max_data;
             if (!m->is_cpm())
                 for (const auto& [s, cw] : rx.max_cw)
                     if (s->name == m->name) n = cw;

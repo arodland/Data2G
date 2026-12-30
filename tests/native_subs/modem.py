@@ -30,6 +30,8 @@ def substitutions(native):
     def same_config():
         return (modem.PROTOCOL_VERSION == config.PROTOCOL_VERSION and modem.HEADER_MIN_SCORE == min_score
                 and sc_same() and native.front.enabled() == front.ENABLED  # (the universal front's switch)
+                and N.header_wiener() == modem.HEADER_WIENER  # (a test that patches one side runs in Python)
+                and N.sc_var_scale() == modem.SC_VAR_SCALE
                 and config.CELL_ROTATE == rotate0)  # (codes.spread's rotation, compiled in)
 
     def own(spec):
@@ -119,8 +121,10 @@ def substitutions(native):
         return N.modulate_bits(np.asarray(bits, dtype=np.uint8).reshape(-1), spec, tx_path or modem.TX_PATH,
                                connect_hash)
 
-    @guarded("burst_waveform", lambda data, spec, connect_hash=None: own(spec))
-    def burst_waveform(data, spec, connect_hash=None):
+    @guarded("burst_waveform",
+             lambda data, spec, connect_hash=None, ace_dirs=None, headroom=None, bits_per_sym=0:
+                 own(spec) and ace_dirs is None)
+    def burst_waveform(data, spec, connect_hash=None, ace_dirs=None, headroom=None, bits_per_sym=0):
         return N.burst_waveform(np.asarray(data, dtype=complex), spec, connect_hash)
 
     @guarded("ace_cells", lambda spec, n_f: own(spec))

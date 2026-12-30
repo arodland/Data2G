@@ -59,6 +59,7 @@ Binding: `bindings/bind_<x>.cpp`, registering `data2g_native.<x>`. Parity:
 | `waveform/{dsp,ofdm,sync}.py` | `waveform/` | `bind_waveform` (`waveform`) | `test_native_waveform` | `waveform` |
 | (numpy, scipy) | `dsp/` | `bind_dsp` (`dsp`) | `test_native_waveform` | |
 | `equalizer.py` | `equalizer/` | `bind_equalizer` | `test_native_equalizer` | `equalizer` |
+| `neural.py` | `neural/` | `bind_neural` | `test_native_neural` | none (the Python parity tests) |
 | `ldpc.py` | `ldpc/` | `bind_ldpc` | `test_native_ldpc` | `ldpc` |
 | `polar.py` | `polar/` | `bind_polar` | `test_native_polar` | `polar` |
 | `gfldpc.py` | `gfldpc/` | (through `bind_codes`) | `test_native_codes` | `gfldpc` |
@@ -66,6 +67,7 @@ Binding: `bindings/bind_<x>.cpp`, registering `data2g_native.<x>`. Parity:
 | `modem.py` | `modem/modem`, `modem/timing` | `bind_modem`, `bind_timing` (`timing`) | `test_native_modem`, `test_native_arq` (timing) | `modem` |
 | `cpm.py` | `cpm/` | `bind_cpm` | `test_native_cpm` | `cpm` |
 | `front.py` (#375) | `front/`, `generated/front.hpp` | `bind_front` (`front`) | `test_native_front` | |
+| `singlecarrier.py` (#609) | `singlecarrier/`, `generated/singlecarrier.cpp` | `bind_singlecarrier` (`singlecarrier`) | `test_native_singlecarrier` | `singlecarrier` |
 | `audio.py` | `audio/` (`filters`, `fifo`, `audio`) | `bind_audio` | `test_native_audio` | `audio` |
 | `receiver.py` | `receiver/` | `bind_receiver` | `test_native_receiver` | `receiver` |
 | `tnc.py` | `tnc/` (KISS codec; its server and PTT are `app/tcp_servers`, `rig/`) | `bind_tnc` | `test_native_tnc` | `tnc` |

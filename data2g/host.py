@@ -94,7 +94,7 @@ from pathlib import Path  # noqa: E402
 
 import numpy as np  # noqa: E402
 
-from . import audio, cwid, hand, modem  # noqa: E402
+from . import audio, cwid, hand, modem, neural  # noqa: E402
 from .arq import modes  # noqa: E402
 from .arq import session as S  # noqa: E402
 from .arq.engine import Engine  # noqa: E402
@@ -131,14 +131,14 @@ def mode_lines(cap: int) -> list[str]:
     codes_data/mode_thresholds.json, "-" where the study never reached it."""
     from . import codes, cpm
     from .arq import policy as G
-    from .arq.engine import receive_accept
+    from .arq.engine import MAX_BURST_S, receive_accept
     from .arq.modes import burst_seconds, is_cpm
 
     rx = dict(receive_accept().max_cw)
     ms = sorted(G.allowed(cap), key=lambda s: (G.width_hz(s), s.name))
     out = []
     for s in ms:
-        n = 1 + cpm.MAX_DATA if is_cpm(s) else rx[s.name]
+        n = 1 + cpm.MAX_DATA if is_cpm(s) else rx.get(s.name) or G.slots_for(s, MAX_BURST_S)  # (none: single carrier)
         out.append(f"MODE {s.name} {G.width_hz(s):.0f} {codes.payload_bytes(s)} {n} "
                    f"{burst_seconds(s, 1):.2f} {burst_seconds(s, n):.2f}")
     out.append("CHANNELS " + " ".join(G.MODE_CHANNELS))
@@ -155,14 +155,14 @@ def bitrates() -> dict[str, tuple[int, int]]:
     ACK-only modes have none: a client shows the line as the link's speed."""
     from . import codes, cpm
     from .arq import policy as G
-    from .arq.engine import receive_accept
+    from .arq.engine import MAX_BURST_S, receive_accept
     from .arq.modes import burst_seconds, is_cpm
 
     rx = dict(receive_accept().max_cw)
     bps = {}
     for s in G.allowed(max(modes.CAP_HZ)):
         if "ack-" not in s.name:
-            n = 1 + cpm.MAX_DATA if is_cpm(s) else rx[s.name]
+            n = 1 + cpm.MAX_DATA if is_cpm(s) else rx.get(s.name) or G.slots_for(s, MAX_BURST_S)
             bps[s.name] = int(8 * codes.payload_bytes(s) * n / burst_seconds(s, n) + 0.5)
     return {name: (i + 1, bps[name]) for i, name in enumerate(sorted(bps, key=lambda k: (bps[k], k)))}
 
@@ -727,6 +727,7 @@ def serve(a, pa, stop: threading.Event | None = None):
     engine.cw_id, engine.cw_wpm = getattr(a, "cw_id", "off"), getattr(a, "cw_wpm", cwid.WPM)  # (a test's args may lack them)
     modem.TX_PATH = getattr(a, "tx_path", modem.TX_PATH)  # the station's radio path (FM's transmit)
     engine.hand_round = getattr(a, "hand_decoder", "full")
+    engine.channel_estimator = getattr(a, "channel_estimator", "lite")
     engine.pending = getattr(a, "pending", "all")
     engine.sense = getattr(a, "busy_sense", BUSY_SENSE_DEFAULT)
     engine.set_tx_const_env(getattr(a, "tx_const_env", False))
@@ -887,12 +888,18 @@ def main():
     ap.add_argument("--cw-id", choices=("off", "add", "only"), default="off",
                     help="CW ID (docs/arq.md §7b): off (ID frames only), add (with them), only (in their place)")
     ap.add_argument("--cw-wpm", type=float, default=20.0, help="CW ID speed, 15-40 wpm")
-    ap.add_argument("--tx-path", choices=modem.TX_PATHS, default="mic",
-                    help="FM profile: the radio's TX audio path, mic (pre-emphasis and limiter; the default) or flat"
-                         " (a 9600 data port): sets the TX tilt, clipping and top-mode levels (config.FM_*)")
+    if PROFILE == "fm":  # HF ignores it
+        ap.add_argument("--tx-path", choices=modem.TX_PATHS, default="mic",
+                        help="the radio's TX audio path, mic (pre-emphasis and limiter; the default) or flat"
+                             " (a 9600 data port): sets the TX tilt, clipping and top-mode levels (config.FM_*)")
     ap.add_argument("--hand-decoder", choices=("full", "cheap"), default="full",
                     help="net control's Hand round: cheap, one fewer candidate and coarser grids, half the CPU"
                          " of a 40-channel round for 0.2-0.4 dB (docs/hand-burst.md)")
+    ap.add_argument("--channel-estimator", choices=neural.SETTINGS, default="lite",
+                    help="HF OFDM bursts: correct the channel estimate with a neural net, mostly for fast fading"
+                         " (polar and near-vertical paths). lite: the small net, the one for a Raspberry Pi 4"
+                         " or better; full: the large one, for a desktop (seconds a burst on a Pi, too slow to reply in"
+                         " time) (default: lite)")
     ap.add_argument("--busy-sense", action=argparse.BooleanOptionalAction, default=BUSY_SENSE_DEFAULT,
                     help="detect ongoing Data2G transmissions whose start was missed: light BUSY and hold KISS"
                          " broadcasts (default: on; off on FM, its thresholds unmeasured there)")

@@ -438,6 +438,8 @@ The first four are OFDM modes: many slow carriers side by side, 4 of them in a 2
 
 The `fsk` modes work differently. They send one tone at a time, like a faster, denser RTTY. Because there is only one tone, the transmitter runs at constant full power, and that makes them the modes that get through when nothing else does. The name gives the number of tones and the speed: `fsk16r25` uses 16 tones at 25 symbols per second. `fsk8r50` and `fsk16r25` fit in 500 Hz, and `fsk32r62` needs 2300 Hz.
 
+The `sc24` modes, if you turn on **Single-carrier modes** (section 8), send one fast stream of symbols that fills 2400 Hz. A single stream keeps the transmitter closer to full power than OFDM does, so it reaches further at the same speed. The price is a receiver that works much harder to undo echoes. Their names give the number of points in the constellation and the code rate: `sc24-16-r3/4`.
+
 **Code rate** is the share of the transmitted bits that are your data. The rest are error correction. `r1/5` is one part data to four parts protection: slow and very hard to break. `r5/6` is almost all data: fast and fragile.
 
 A few short modes don't follow the pattern. `ack-1f`, `n10-ack-4f`, `polar-k96-f4` and their relatives are tiny, heavily protected bursts used for acknowledgments, polls and keep-alives when there is little or no data to carry. The number after `f` is their length, so `ack-1f` is the shortest reply there is.
@@ -548,13 +550,13 @@ The bottom line of the GUI window (the top bar in the web UI) shows your callsig
 
 ## 8. Settings reference
 
-The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio** and **Computer**) and the web UI's **Settings** tab. Each has a matching command-line flag, listed by `data2g-host --help`. In the GUI, Station and Session below are on the **Station** tab; Decoding, Main window, Ports, Recording and Web UI password are on the **Computer** tab. Radio settings are covered in section 4.
+The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio**, **Modem** and **Computer**) and the web UI's **Settings** tab. Each has a matching command-line flag, listed by `data2g-host --help`. In the GUI, Station below is on the **Station** tab; Session and Decoding are on the **Modem** tab; Main window, Ports, Recording, Log and Web UI password are on the **Computer** tab. Radio settings are covered in section 4.
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
-Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, noise rule, nods, dropping fronts, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
+Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, channel estimator, noise rule, nods, dropping fronts, single-carrier modes, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
 
-The web UI's Settings tab has the same fields on one page, under the same three headings: Station, Radio and Computer.
+The web UI's Settings tab has the same fields on one page, under the same four headings: Station, Radio, Modem and Computer.
 
 ![The web UI's Settings tab](user-guide-img/web-settings.png)
 
@@ -562,24 +564,29 @@ The web UI's Settings tab has the same fields on one page, under the same three 
 
 - **Callsign**: your station's callsign.
 - **Mid-burst BUSY**: detects ongoing Data2G transmissions whose start was missed, lights BUSY and holds KISS broadcasts. Leave on; turn it off if passband interference keeps BUSY stuck on.<!-- FM, unhide when it ships: It is off by default on FM, where it hasn't been tested yet. -->
-- **TX audio path**: used only by the FM build of Data2G. HF ignores it.
+<!-- FM, unhide when it ships: - **TX audio path**: Mic for a microphone input, Flat for a 9600 or data port. -->
 - **CW ID**: adds a Morse ID (`DE` and your callsign, on 1500 Hz) to the normal ID bursts, or sends it in their place. The box beside it sets the speed, from 15 to 40 words per minute.
 
 ### Session
 
 - **Noise rule**: how cautious the gear shifter is about using parts of the passband where your receiver has recently heard interference. At 1.00, the default, a mode whose band has been noisy is treated as if the signal were weaker there. Slide it to 0 to turn the rule off. Most stations should leave it alone.
 - **Nods**: on the slowest modes, lets a station answer with a nod, a very short reply, in place of a full acknowledgment burst (section 6). Leave it on. Turn it off if the log shows nods repeatedly going unheard, which unsteady audio timing at either station can cause. Turning it off at either station stops nods in both directions. A change takes effect at the next session.
-- **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send its OFDM bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi 3B, or if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
+- **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send most of its bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi 3B, or if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
+- **Single-carrier modes** (`--single-carrier`): lets the gear shifter use the `sc24` modes (section 6) in sessions of 2300 Hz or wider. They carry more than the other modes on most paths, and take more work to receive. Both stations must have the setting on. On by default; turn it off on a slow computer such as a Raspberry Pi 3B. HF only. A change takes effect at the next session.
 - **Constant-envelope TX only (QDX / QMX DIGI)** (`--tx-const-env`): restricts your station's transmissions to constant-envelope FSK/CPM modes, for Class-E or direct-synthesis transceivers such as the QDX or a QMX in DIGI mode. Your station still receives OFDM from linear-rig peers, and tells the other station at connect time to recommend only FSK/CPM modes to you. HF only. A change takes effect at the next session.
 
 ### Decoding
 
 - **Decode on a worker thread**: leave on. It lets Data2G keep listening for new signals while it decodes a long burst.
 - **Decoder effort**: how hard the error-correction decoder works on each burst before giving up. Higher values recover slightly more in deep fades and take longer on bursts that fail anyway. The default is 25. On a slow machine such as a Raspberry Pi 3B, try 15 or 20.
+- **Channel estimator**: a small neural network that corrects Data2G's estimate of the path for each burst, so that more of it decodes. It helps most when the signal fades fast, as on polar and near-vertical paths, and does little on a steady path. It changes only how your station receives, so the other station doesn't need it. HF only. A change applies from the next burst.
+  - **Off**: Data2G's ordinary estimate.
+  - **Lite**, the default: the small network. It suits a Raspberry Pi 4 or better, where it adds about 0.25 s to the decode of a long burst.
+  - **Full**: a larger network that does a little more. It needs a desktop computer. On a Raspberry Pi 4 it takes seconds per burst, too long to reply in time, and the link will stall.
+- **Live constellation**: fills in the constellation plot while a burst is still arriving, at a small cost in CPU. Turn it off on a slow machine.
 
 ### Main window
 
-- **Live constellation**: fills in the constellation plot while a burst is still arriving, at a small cost in CPU. Turn it off on a slow machine.
 - **Screen reader announcements**: what a screen reader is told as it happens. The web UI keeps this choice in each browser, and uses it at once. **Session and errors**, the default, announces changes of the Link state and the modem stopping. **Session, errors, BUSY and TX** adds the BUSY and TX lamps going on and off, which happens every turn. **Off** announces nothing. Whatever you choose, the BUSY and TX lamps report their state ("TX: on") when your screen reader reads them.
 
 ### Ports
@@ -777,8 +784,8 @@ To let applications on other computers use the Pi's modem, also set the listen a
 
 Start with the first three changes. If the audio counters still climb or fast links stall, go on to the others. A Pi 4 or 5 shouldn't need any of them.
 
-1. **Turn off Drop fronts in sessions** (Settings, Station), or start Data2G with `--no-drop-fronts`. With it on, the Pi searches every band for the whole of a session, which costs far more CPU than listening does otherwise. With it off, the other station's bursts are 0.32 s longer.
-2. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades.
+1. **Turn off Drop fronts in sessions** (Settings, Modem), or start Data2G with `--no-drop-fronts`. With it on, the Pi searches every band for the whole of a session, which costs far more CPU than listening does otherwise. With it off, the other station's bursts are 0.32 s longer.
+2. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades. Set **Channel estimator** to **Off**.
 3. **Lower the DD budget.** Start Data2G with `--dd-budget 0.5`, then `--dd-budget 0` if that isn't enough. This limits an extra decoding pass that helps in fast fading. In a session the pass already stops when your reply is due, so a lower budget helps most with broadcast (KISS) traffic. At 0 you give up a decibel or two of sensitivity on fading signals.
 4. **Run headless.** Use `web` or `host` instead of the GUI. If you do run the GUI, right-click the waterfall and choose 1 or 2 fps, and turn off **Live constellation**.
 5. **Try fewer threads.** Data2G decodes on all four cores. If the Pi also runs other programs, `--threads 2` leaves them room, at the cost of slower decodes.
@@ -860,7 +867,7 @@ Look at the burst log first. The SNR column and the modes being chosen tell you 
 The computer is not keeping up with real time, or the sound device is glitching. Occasional single counts when another program hogs the machine are harmless. Steady counting costs you throughput and can break links.
 
 - Close other heavy programs.
-- Lower **Decoder effort**, turn off **Live constellation**, and slow the waterfall down.
+- Lower **Decoder effort**, set **Channel estimator** to **Lite** or **Off**, turn off **Live constellation**, and slow the waterfall down.
 - On a Raspberry Pi, work through section 10.
 - Try a different USB port for the sound device, and avoid unpowered hubs.
 
@@ -899,6 +906,7 @@ A good report includes:
 | Burst | One transmission by one station, from key-down to key-up. |
 | BUSY | Data2G's indication that it hears a signal on the frequency. |
 | CAT | Computer control of a transceiver over a serial, USB or network link: frequency, mode, and usually PTT. |
+| Channel estimator | The part of the receiver that works out how the path has changed each carrier of a burst. Data2G can correct its estimate with a neural network (Settings, Decoding). |
 | Code rate | The fraction of transmitted bits that are data, the rest being error correction. Written `r1/2`, `r3/4` and so on. |
 | Codeword | A block of data with its own error correction and checksum. The unit that is acknowledged and resent. |
 | Command port, data port | The two TCP ports of the VARA-compatible interface. Commands and status go over one, the session's data over the other. |

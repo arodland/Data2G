@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from data2g import codes, config, modem
+from data2g import codes, config, modem, singlecarrier
 from data2g.arq import modes
 from data2g.arq import policy as G
 from data2g.arq import predictor as P
@@ -52,7 +52,8 @@ def test_timing(native, pure):
 
 def test_modes(A, pure):
     assert A.modes() == list(modes.MODES)
-    assert A.mode_thresholds() == G.MODE_THRESHOLDS
+    # (native has the single-carrier rows whether they are switched on or not)
+    assert {m: t for m, t in A.mode_thresholds().items() if m in modes.MODES or m not in singlecarrier.MODES} == G.MODE_THRESHOLDS
     for name, s in modes.MODES.items():
         assert A.is_cpm(name) == modes.is_cpm(s)
         assert (A.payload_bytes(name), A.ctl_payload_bytes(name), A.max_ctl(name), A.rv_cycle(name)) == \

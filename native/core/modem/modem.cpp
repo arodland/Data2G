@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstdlib>
 
 #include <limits>
 #include <memory>
@@ -17,8 +19,10 @@
 #include "codes/codes.hpp"
 #include "constellation/constellation.hpp"
 #include "dsp/dsp.hpp"
+#include "dsp/fft.hpp"
 #include "front/front.hpp"
 #include "modem/scattered.hpp"
+#include "util/linalg.hpp"
 #include "util/simd.hpp"
 #include "waveform/dsp.hpp"
 #include "waveform/ofdm.hpp"
@@ -368,7 +372,104 @@ std::vector<int64_t> ace_cells(const Spec& spec, int n_f) {
     return out;
 }
 
-std::vector<double> burst_waveform(const Mat<cd>& data_in, const Spec& spec, std::optional<int> connect_hash) {
+namespace {
+
+// Per-symbol complex baseband ACE pre-shaper on the M=160 grid (modem.bb_ace_shape, issue #565).
+// Uses batched pocketfft when band.fft_bins is exact (w48), else band.demod.
+Mat<cd> bb_ace_shape(const Mat<cd>& X, std::span<const cd> dirs, const waveform::Band& b, double headroom, int m,
+                     std::span<const double> overshoot) {
+    const size_t n_sym = X.rows, nc = X.cols;
+    constexpr size_t NM = static_cast<size_t>(M);
+    const double A = std::sqrt(static_cast<double>(nc)) * std::pow(10.0, headroom / 20.0);
+    const auto gs = config::ace_bb_gain(m, headroom);
+    const bool use_fft = !b.fft_bins.empty();
+    Mat<cd> X_cur = X;
+    std::vector<cd> xt(n_sym * NM), spec_in, spec_out;
+    if (use_fft) {
+        spec_in.resize(n_sym * NM);
+        spec_out.resize(n_sym * NM);
+    }
+    for (size_t pass = 0; pass < overshoot.size(); ++pass) {
+        const double k = overshoot[pass];
+        if (use_fft) {
+            std::fill(spec_in.begin(), spec_in.end(), cd{0.0, 0.0});
+            for (size_t s = 0; s < n_sym; ++s) {
+                const cd* xs = X_cur[s];
+                cd* sp = &spec_in[s * NM];
+                for (size_t c = 0; c < nc; ++c) sp[b.fft_bins[c]] = xs[c];
+            }
+            dsp::fft_rows_into(spec_in.data(), xt.data(), n_sym, NM, false);
+        } else {
+            std::fill(xt.begin(), xt.end(), cd{0.0, 0.0});
+            for (size_t s = 0; s < n_sym; ++s) {
+                const cd* xs = X_cur[s];
+                cd* dst = &xt[s * NM];
+                for (size_t c = 0; c < nc; ++c) {
+                    const cd xc = xs[c];
+                    const cd* dc = b.demod[c];
+                    for (size_t n = 0; n < NM; ++n) dst[n] += xc * std::conj(dc[n]);
+                }
+            }
+        }
+        // fft_rows_into(forward=false) scales by 1/M; match A accordingly
+        const double A_eff = use_fft ? (A / static_cast<double>(NM)) : A;
+        const double A2_eff = A_eff * A_eff;
+        bool any_over = false;
+        for (size_t s = 0; s < n_sym; ++s) {
+            cd* row = &xt[s * NM];
+            for (size_t n = 0; n < NM; ++n) {
+                const double mag2 = std::norm(row[n]);
+                if (mag2 > A2_eff) {
+                    any_over = true;
+                    double sc = std::min(1.0, A_eff / std::max(std::sqrt(mag2), 1e-12));
+                    if (k == 2.0) sc = sc * sc;
+                    else if (k != 1.0) sc = std::pow(sc, k);
+                    row[n] *= sc;
+                }
+            }
+        }
+        if (!any_over) break;
+        Mat<cd> Yc(n_sym, nc);
+        if (use_fft) {
+            dsp::fft_rows_into(xt.data(), spec_out.data(), n_sym, NM, true);
+            for (size_t s = 0; s < n_sym; ++s) {
+                cd* ys = Yc[s];
+                const cd* sp = &spec_out[s * NM];
+                for (size_t c = 0; c < nc; ++c) ys[c] = sp[b.fft_bins[c]];
+            }
+        } else {
+            const double inv_m = 1.0 / static_cast<double>(NM);
+            for (size_t s = 0; s < n_sym; ++s) {
+                const cd* row = &xt[s * NM];
+                cd* ys = Yc[s];
+                for (size_t c = 0; c < nc; ++c) {
+                    const cd* dc = b.demod[c];
+                    cd acc = 0.0;
+                    for (size_t n = 0; n < NM; ++n) acc += row[n] * dc[n];
+                    ys[c] = acc * inv_m;
+                }
+            }
+        }
+        double g = 1.0;
+        if (gs && pass < gs->size()) {
+            g = (*gs)[pass];
+        } else {
+            double num = 0.0, den = 0.0;
+            for (size_t i = 0; i < X.data.size(); ++i) {
+                num += (std::conj(X.data[i]) * Yc.data[i]).real();
+                den += std::norm(X.data[i]);
+            }
+            g = num / std::max(den, 1e-30);
+        }
+        std::vector<cd> want(X.data.size());
+        for (size_t i = 0; i < want.size(); ++i) want[i] = g * X.data[i];
+        X_cur.data = constellation::ace_project(Yc.data, want, dirs);
+    }
+    return X_cur;
+}
+
+std::vector<double> burst_waveform_impl(const Mat<cd>& data_in, const Spec& spec, std::optional<int> connect_hash,
+                                        std::span<const cd> ace_dirs, double headroom, int bits_per_sym) {
     const auto& b = waveform::band(spec.band);
     const auto& sb = waveform::band(spec.sync_band);
     const size_t nc = static_cast<size_t>(b.nc()), snc = static_cast<size_t>(sb.nc());
@@ -393,8 +494,29 @@ std::vector<double> burst_waveform(const Mat<cd>& data_in, const Spec& spec, std
     const auto open = copy_open(b);  // (a scattered-pilot band's copy frame opens and closes on it)
     Mat<cd> syms;
     if (sc_spec(spec, n_f)) {
-        // each frame's pilots among its cells (sc_frame_cells); the copy's frame: copy_open, the 4 header symbols, copy_close
         const size_t n_air = static_cast<size_t>(n_f + kc.has_value()), per = DATA_SYMS_PER_FRAME * nc;
+        Mat<cd> fr_data(static_cast<size_t>(n_f) * SYMS_PER_FRAME, nc);
+        std::vector<cd> fr_dirs(ace_dirs.empty() ? 0 : 2 * fr_data.data.size(), cd{0.0, 0.0});
+        for (size_t a = 0, f = 0; a < n_air; ++a) {
+            if (kc && a == static_cast<size_t>(*kc)) continue;
+            const auto& cells = sc_frame_cells(b.nc(), static_cast<int>(a));
+            cd* fr = fr_data[f * SYMS_PER_FRAME];
+            for (size_t i = 0; i < nc; ++i) fr[cells.P[i]] = b.pilot[static_cast<size_t>(cells.PK[i])];
+            const cd* d = data_in[f * DATA_SYMS_PER_FRAME];
+            for (size_t j = 0; j < per; ++j) fr[cells.Dc[j]] = d[j];
+            if (!ace_dirs.empty()) {
+                const size_t fbase = f * SYMS_PER_FRAME * nc;
+                const size_t dbase = f * per;
+                for (size_t j = 0; j < per; ++j) {
+                    const size_t dst = fbase + static_cast<size_t>(cells.Dc[j]);
+                    fr_dirs[2 * dst] = ace_dirs[2 * (dbase + j)];
+                    fr_dirs[2 * dst + 1] = ace_dirs[2 * (dbase + j) + 1];
+                }
+            }
+            ++f;
+        }
+        if (!ace_dirs.empty())
+            fr_data = bb_ace_shape(fr_data, fr_dirs, b, headroom, bits_per_sym, b.spec->clip_overshoot);
         syms = Mat<cd>(n_air * SYMS_PER_FRAME + 1, nc);
         for (size_t a = 0, f = 0; a < n_air; ++a) {
             cd* fr = syms[a * SYMS_PER_FRAME];
@@ -404,15 +526,13 @@ std::vector<double> burst_waveform(const Mat<cd>& data_in, const Spec& spec, std
                 std::copy(open.begin(), open.end(), fr + (SYMS_PER_FRAME - 1) * nc);
                 continue;
             }
-            const auto& cells = sc_frame_cells(b.nc(), static_cast<int>(a));
-            for (size_t i = 0; i < nc; ++i) fr[cells.P[i]] = b.pilot[static_cast<size_t>(cells.PK[i])];
-            const cd* d = data_in[f * DATA_SYMS_PER_FRAME];
-            for (size_t j = 0; j < per; ++j) fr[cells.Dc[j]] = d[j];
+            std::copy(fr_data[f * SYMS_PER_FRAME], fr_data[f * SYMS_PER_FRAME] + SYMS_PER_FRAME * nc, fr);
             ++f;
         }
         std::copy(b.pilot.begin(), b.pilot.end(), syms[syms.rows - 1]);
     } else {
-        Mat<cd> data = data_in;
+        Mat<cd> data = ace_dirs.empty() ? data_in
+                                        : bb_ace_shape(data_in, ace_dirs, b, headroom, bits_per_sym, b.spec->clip_overshoot);
         if (kc) {  // the header copy: a frame of its own (data band = sync band here)
             Mat<cd> d2(data.rows + DATA_SYMS_PER_FRAME, nc);
             const size_t at = static_cast<size_t>(*kc) * DATA_SYMS_PER_FRAME;
@@ -466,122 +586,10 @@ std::vector<double> burst_waveform(const Mat<cd>& data_in, const Spec& spec, std
     return out;
 }
 
-namespace {
-
-// ace_projector's cells: each data symbol's first sample, its sent cells (scattered pilots among them on a
-// scattered-pilot burst, held to their points) and their ACE directions, two per cell.
-struct AceData {
-    std::vector<int64_t> cells;
-    Mat<cd> X;
-    std::vector<cd> D;
-    std::vector<char> hold;
-};
-
-std::shared_ptr<const AceData> ace_data(const Spec& spec, const Mat<cd>& data, std::vector<cd> dirs) {
-    const auto& b = waveform::band(spec.band);
-    const size_t nc = static_cast<size_t>(b.nc());
-    const int n_f = static_cast<int>(data.rows / DATA_SYMS_PER_FRAME);
-    auto a = std::make_shared<AceData>(AceData{ace_cells(spec, n_f), data, std::move(dirs), {}});
-    if (sc_spec(spec, n_f)) {
-        const auto kc = copy_frame(spec.sync_band, n_f);
-        std::vector<int> norm;
-        for (int f = 0; f < n_f + kc.has_value(); ++f)
-            if (!kc || f != *kc) norm.push_back(f);
-        const size_t per = DATA_SYMS_PER_FRAME * nc, all = SYMS_PER_FRAME * nc;
-        Mat<cd> X6(static_cast<size_t>(n_f) * SYMS_PER_FRAME, nc);
-        std::vector<cd> D6(X6.data.size() * 2, 0.0);
-        a->hold.assign(X6.data.size(), 0);
-        for (size_t f = 0; f < static_cast<size_t>(n_f); ++f) {
-            const auto& sc = sc_frame_cells(b.nc(), norm[f]);
-            for (size_t i = 0; i < nc; ++i) {
-                X6.data[f * all + static_cast<size_t>(sc.P[i])] = b.pilot[static_cast<size_t>(sc.PK[i])];
-                a->hold[f * all + static_cast<size_t>(sc.P[i])] = 1;
-            }
-            for (size_t j = 0; j < per; ++j) {
-                const size_t c = f * all + static_cast<size_t>(sc.Dc[j]);
-                X6.data[c] = data.data[f * per + j];
-                D6[2 * c] = a->D[2 * (f * per + j)];
-                D6[2 * c + 1] = a->D[2 * (f * per + j) + 1];
-            }
-        }
-        a->X = std::move(X6);
-        a->D = std::move(D6);
-    }
-    return a;
-}
-
-constexpr double SC_RESTORE = 1.0;  // scattered pilots restored onto their constellation points after ACE clipping
-
-// One symbol of ace_projector, in place: its cells demodulated from x, moved into their regions about
-// g[k] times the sent point, the difference added back as those carriers (the symbol's own samples only).
-void ace_symbol(const waveform::Band& b, const AceData& a, size_t i, const double* g, std::span<double> x) {
-    const size_t nc = static_cast<size_t>(b.nc());
-    const double* w = x.data() + a.cells[i] + NCP;
-    std::vector<cd> got(nc), want(nc), delta(nc);
-    for (size_t k = 0; k < nc; ++k) {
-        cd acc = 0.0;
-        for (size_t t = 0; t < static_cast<size_t>(M); ++t) acc += w[t] * std::conj(b.mod[NCP + t][k]);
-        got[k] = (2.0 / M) * acc;
-        want[k] = g[k] * a.X[i][k];
-    }
-    const auto proj = constellation::ace_project(got, want, std::span<const cd>(a.D).subspan(2 * i * nc, 2 * nc));
-    for (size_t k = 0; k < nc; ++k)
-        delta[k] = !a.hold.empty() && a.hold[i * nc + k] ? SC_RESTORE * (want[k] - got[k]) : proj[k] - got[k];
-    double* o = x.data() + a.cells[i];
-    for (size_t t = 0; t < static_cast<size_t>(NSYM); ++t) {
-        cd acc = 0.0;
-        for (size_t k = 0; k < nc; ++k) acc += delta[k] * b.mod[t][k];
-        o[t] += acc.real();
-    }
-}
-
-// modem.ace_projector: each data cell of the clipped burst moved into its point's region (the point
-// scaled by the carrier's clip gain: `table`'s row for the pass where one was measured, else this
-// burst's estimate).
-waveform::Projector ace_projector(const Spec& spec, const Mat<cd>& data, std::vector<cd> dirs) {
-    const auto& b = waveform::band(spec.band);
-    const size_t nc = static_cast<size_t>(b.nc());
-    auto a = ace_data(spec, data, std::move(dirs));
-    const tables::AceGain* table = ace_gain(spec);
-    auto calls = std::make_shared<size_t>(0);  // the projection pass: tx_condition calls it once after each
-    return [&b, nc, a, table, calls](std::span<const double> x) {
-        const size_t pass = (*calls)++;
-        std::vector<double> out(x.begin(), x.end());
-        const size_t n = a->cells.size();
-        if (table && pass < static_cast<size_t>(table->passes)) {
-            for (size_t i = 0; i < n; ++i) ace_symbol(b, *a, i, table->g.data() + pass * nc, out);
-            return out;
-        }
-        Mat<cd> got(n, nc);
-        for (size_t i = 0; i < n; ++i) {
-            const double* w = x.data() + a->cells[i] + NCP;
-            for (size_t k = 0; k < nc; ++k) {
-                cd acc = 0.0;
-                for (size_t t = 0; t < static_cast<size_t>(M); ++t) acc += w[t] * std::conj(b.mod[NCP + t][k]);
-                got[i][k] = (2.0 / M) * acc;
-            }
-        }
-        std::vector<double> g(nc), den(nc, 0.0), num(nc, 0.0);
-        for (size_t i = 0; i < n; ++i)
-            for (size_t k = 0; k < nc; ++k) {
-                num[k] += (std::conj(a->X[i][k]) * got[i][k]).real();
-                den[k] += sq_abs(a->X[i][k]);
-            }
-        for (size_t k = 0; k < nc; ++k) g[k] = num[k] / den[k];
-        for (size_t i = 0; i < n; ++i) ace_symbol(b, *a, i, g.data(), out);
-        return out;
-    };
-}
-
 }  // namespace
 
-const tables::AceGain* ace_gain(const Spec& spec) {
-    const auto o = waveform::band(spec.band).spec->clip_overshoot;
-    for (const auto& r : tables::ACE_GAIN)
-        if (r.mode == spec.name && r.headroom == spec.headroom && std::equal(r.overshoot.begin(), r.overshoot.end(), o.begin(), o.end()) &&
-            std::equal(r.closing.begin(), r.closing.end(), spec.ace.begin(), spec.ace.end()))
-            return &r;
-    return nullptr;
+std::vector<double> burst_waveform(const Mat<cd>& data_in, const Spec& spec, std::optional<int> connect_hash) {
+    return burst_waveform_impl(data_in, spec, connect_hash, {}, spec.headroom, 4);
 }
 
 namespace {
@@ -614,24 +622,25 @@ std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec
     if (sym.size() % (DATA_SYMS_PER_FRAME * nc)) throw std::invalid_argument("modulate_bits: not whole frames");
     Mat<cd> data(sym.size() / nc, nc);
     data.data = sym;
-    const auto x = burst_waveform(data, spec, connect_hash);
-    waveform::Projector project;
-    if (!spec.ace.empty()) {
+    // FM flat path: sent unclipped from 16-QAM up (a headroom no burst reaches)
+    const double headroom = fm && path == "flat" && pts.m >= config::FM_FLAT_NOCLIP_BITS ? 40.0 : spec.headroom;
+    std::vector<cd> dirs;
+    if (!spec.ace.empty() && !fm) {
         const int m = pts.m;
-        std::vector<cd> dirs(2 * sym.size());
+        dirs.resize(2 * sym.size());
         for (size_t s = 0; s < sym.size(); ++s) {
             size_t idx = 0;
             for (int j = 0; j < m; ++j) idx = idx << 1 | bits[s * static_cast<size_t>(m) + static_cast<size_t>(j)];
             dirs[2 * s] = pts.ace[2 * idx];
             dirs[2 * s + 1] = pts.ace[2 * idx + 1];
         }
-        project = ace_projector(spec, data, std::move(dirs));
     }
-    // FM flat path: sent unclipped from 16-QAM up (a headroom no burst reaches)
-    const double headroom = fm && path == "flat" && pts.m >= config::FM_FLAT_NOCLIP_BITS ? 40.0 : spec.headroom;
-    auto y = waveform::tx_condition(x, headroom, b.spec->clip_overshoot, LEADIN_SAMPLES, x.size() - LEADOUT_SAMPLES,
-                                    waveform::band(spec.sync_band).tx_bandpass(), project, spec.ace,
-                                    !fm);  // HF: the clip level fixed (full_level)
+    const auto x = burst_waveform_impl(data, spec, connect_hash, dirs, headroom, pts.m);
+    const bool use_bb_ace = !dirs.empty();
+    const std::span<const double> ov = use_bb_ace ? spec.ace : std::span<const double>(b.spec->clip_overshoot);
+    const double p_ref = use_bb_ace ? (0.5 * static_cast<double>(nc)) : 0.0;
+    auto y = waveform::tx_condition(x, headroom, ov, LEADIN_SAMPLES, x.size() - LEADOUT_SAMPLES,
+                                    waveform::band(spec.sync_band).tx_bandpass(), !fm, p_ref);
     if (!fm) return y;
     if (path == "mic") {
         const double g = config::FM_MIC_GAIN[static_cast<size_t>(pts.m)];
@@ -692,8 +701,6 @@ double full_level(const Spec& spec) {
 std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits, const Spec& spec,
                                               std::optional<int> connect_hash, bool with, double gain) {
     if (config::PROFILE != "hf") return nullptr;  // FM's output RMS: whole
-    const tables::AceGain* table = spec.ace.empty() ? nullptr : ace_gain(spec);
-    if (!spec.ace.empty() && !table) return nullptr;  // ACE estimating its gain from the whole burst: whole
     const auto& b = waveform::band(spec.band);
     const auto& pts = points_of(spec);
     const auto sym = constellation::modulate(bits, pts);
@@ -701,35 +708,29 @@ std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits
     if (sym.size() % (DATA_SYMS_PER_FRAME * nc)) throw std::invalid_argument("tx_stream: not whole frames");
     Mat<cd> data(sym.size() / nc, nc);
     data.data = sym;
-    auto x = burst_waveform(data, spec, connect_hash);
-    if (!waveform::TxStream::fits(x.size())) return nullptr;
-    std::shared_ptr<waveform::TxStream::Projection> project;
-    if (table) {  // ACE (modulate_bits' projector, its measured gains): a symbol at a time
+    std::vector<cd> dirs;
+    if (!spec.ace.empty()) {
         const int m = pts.m;
-        std::vector<cd> dirs(2 * sym.size());
+        dirs.resize(2 * sym.size());
         for (size_t s = 0; s < sym.size(); ++s) {
             size_t idx = 0;
             for (int j = 0; j < m; ++j) idx = idx << 1 | bits[s * static_cast<size_t>(m) + static_cast<size_t>(j)];
             dirs[2 * s] = pts.ace[2 * idx];
             dirs[2 * s + 1] = pts.ace[2 * idx + 1];
         }
-        auto a = ace_data(spec, data, std::move(dirs));
-        project = std::make_shared<waveform::TxStream::Projection>();
-        project->cells = a->cells;
-        project->sym_len = static_cast<std::size_t>(NSYM);
-        project->apply = [&b, nc, a, table](std::size_t pass, std::size_t i, std::span<double> y) {
-            ace_symbol(b, *a, i, table->g.data() + pass * nc, y);
-        };
     }
+    auto x = burst_waveform_impl(data, spec, connect_hash, dirs, spec.headroom, pts.m);
+    if (!waveform::TxStream::fits(x.size())) return nullptr;
     std::vector<double> f;
     if (with && front::enabled())
         f = front::tones_ahead(front::OFDM_GRID, front::FAMILY[front::band_front(spec.sync_band)], front_level(spec));
-    const auto o = b.spec->clip_overshoot;
+    const bool use_bb_ace = !dirs.empty();
+    const auto o = use_bb_ace ? spec.ace : std::span<const double>(b.spec->clip_overshoot);
+    const double p_ref = use_bb_ace ? (0.5 * static_cast<double>(nc)) : 0.0;
     const std::size_t hi = x.size() - LEADOUT_SAMPLES;
     return std::make_unique<waveform::TxStream>(std::move(x), spec.headroom, std::vector<double>(o.begin(), o.end()),
                                                 LEADIN_SAMPLES, hi, waveform::band(spec.sync_band).tx_bandpass(),
-                                                std::move(f), gain, std::vector<double>(spec.ace.begin(), spec.ace.end()),
-                                                std::move(project));
+                                                std::move(f), gain, p_ref);
 }
 
 double front_level(const Spec& spec) {
@@ -993,6 +994,70 @@ std::optional<std::vector<double>> copy_llr(std::span<const cd> z, int64_t p, st
     return out;
 }
 
+namespace {
+
+std::atomic<bool>& header_wiener_flag() {
+    static std::atomic<bool> on = [] {
+        const char* v = std::getenv("DATA2G_HEADER_WIENER");
+        return v != nullptr ? std::string_view(v) == "1" : PROFILE == "hf";
+    }();
+    return on;
+}
+
+// modem._header_wiener: the channel at sample times t_out from pilot observations `obs` (rows at t_obs).
+Mat<cd> header_wiener_channel(std::span<const double> t_obs, const Mat<cd>& obs, std::span<const double> t_out,
+                              std::span<const double> bb, double n0_fallback) {
+    const auto sm = equalizer::freq_smooth(obs, {HB, HB + NCP}, bb);
+    const size_t n = obs.rows, nc = obs.cols;
+    const double n0_s = std::min(sm.n0, n0_fallback) * sm.r / static_cast<double>(nc);
+    double pw = 0.0;
+    for (const cd& v : sm.hs.data) pw += std::norm(v);
+    const double p = std::max(pw / static_cast<double>(n * nc) - n0_s, 1e-12);
+    // K is real: [I | Re hs | Im hs] gives K^-1's diagonal (leave-one-out) and K^-1 hs (the filter) from one solve
+    const size_t w = n + 2 * nc;
+    std::array<std::vector<double>, HEADER_SPREADS.size()> sol;
+    std::array<double, HEADER_SPREADS.size()> err{};
+    std::vector<double> a(n * n);
+    for (size_t i = 0; i < HEADER_SPREADS.size(); ++i) {
+        auto& b = sol[i];
+        b.assign(n * w, 0.0);
+        for (size_t r = 0; r < n; ++r) {
+            for (size_t c = 0; c < n; ++c)
+                a[r * n + c] = p * equalizer::doppler_corr((t_obs[r] - t_obs[c]) / FS, HEADER_SPREADS[i]) + (r == c ? n0_s : 0.0);
+            b[r * w + r] = 1.0;
+            for (size_t k = 0; k < nc; ++k) {
+                b[r * w + n + k] = sm.hs[r][k].real();
+                b[r * w + n + nc + k] = sm.hs[r][k].imag();
+            }
+        }
+        linalg::lu_solve(a.data(), static_cast<int>(n), b.data(), static_cast<int>(w));
+        for (size_t r = 0; r < n; ++r) {
+            double s = 0.0;
+            for (size_t k = n; k < w; ++k) s += b[r * w + k] * b[r * w + k];
+            err[i] += s / (b[r * w + r] * b[r * w + r]);
+        }
+        err[i] /= static_cast<double>(n * nc);
+    }
+    const double emin = *std::min_element(err.begin(), err.end());
+    const double lim = emin + equalizer::LOO_TOL * std::max(emin - n0_s, 0.0);
+    size_t best = 0;
+    for (size_t i = 0; i < err.size(); ++i)
+        if (err[i] <= lim) best = i;  // HEADER_SPREADS ascends: the widest within tolerance
+    const auto& b = sol[best];
+    Mat<cd> out(t_out.size(), nc);
+    for (size_t d = 0; d < t_out.size(); ++d)
+        for (size_t r = 0; r < n; ++r) {
+            const double g = p * equalizer::doppler_corr((t_out[d] - t_obs[r]) / FS, HEADER_SPREADS[best]);
+            for (size_t k = 0; k < nc; ++k) out[d][k] += g * cd(b[r * w + n + k], b[r * w + n + nc + k]);
+        }
+    return out;
+}
+
+}  // namespace
+
+bool header_wiener() { return header_wiener_flag().load(std::memory_order_relaxed); }
+void set_header_wiener(bool on) { header_wiener_flag().store(on, std::memory_order_relaxed); }
+
 HeaderRead read_header(std::span<const cd> z, int64_t start, std::string_view band, const Accept* accept) {
     const auto& b = waveform::band(band);
     const size_t nc = static_cast<size_t>(b.nc());
@@ -1048,6 +1113,21 @@ HeaderRead read_header(std::span<const cd> z, int64_t start, std::string_view ba
         std::copy(out.y_all[data_rows[d]], out.y_all[data_rows[d]] + nc, out.y[d]);
         const auto h = lerp(h_p.row(j), h_p.row(j + 1), a);
         std::copy(h.begin(), h.end(), hs[d]);
+    }
+    if (header_wiener()) {
+        // every repeat, then t_p's pilots past its first (the repeats' mean)
+        std::vector<double> t_obs, t_out;
+        Mat<cd> obs(static_cast<size_t>(R) + t_p.size() - 1, nc);
+        for (int r = 0; r < R; ++r) {
+            t_obs.push_back(static_cast<double>(start + PREAMBLE_CP + static_cast<int64_t>(r) * M) + M / 2.0);
+            std::copy(h_reps[static_cast<size_t>(r)], h_reps[static_cast<size_t>(r)] + nc, obs[static_cast<size_t>(r)]);
+        }
+        for (size_t i = 1; i < t_p.size(); ++i) {
+            std::copy(hp_rows[i].begin(), hp_rows[i].end(), obs[t_obs.size()]);
+            t_obs.push_back(t_p[i]);
+        }
+        for (const size_t i : data_rows) t_out.push_back(t_sym[i]);
+        hs = header_wiener_channel(t_obs, obs, t_out, bb_of(band), equalizer::preamble_noise(h_reps));
     }
     const auto soft = qpsk_llr(out.y, hs);
     const double floor = floor_of(band, accept);
@@ -2750,15 +2830,19 @@ std::vector<double> soft_bits(const Mat<cd>& raw, const Mat<cd>& h, const Mat<do
     return constellation::llr(y, h.data, var.data, points_of(spec));
 }
 
-std::vector<double> symbol_noise_scale(const Received& r, const Mat<cd>& h, const Mat<double>& var) {
+std::vector<double> symbol_noise_scale(const Received& r, const Mat<cd>& h, const Mat<double>& var,
+                                       const Mat<cd>& dar = {}) {
     const auto& pts = points_of(*r.spec).points;
+    const bool has_dar = !dar.data.empty();
     std::vector<double> ratio(h.rows);
     for (size_t row = 0; row < h.rows; ++row) {
         const cd* y = data_row(r.raw, row);
+        const cd* dr = has_dar ? dar[row] : nullptr;
         double s = 0;
         for (size_t k = 0; k < h.cols; ++k) {
+            const cd yk = has_dar ? (y[k] - dr[k]) : y[k];
             double d = std::numeric_limits<double>::infinity();
-            for (const cd& p : pts) d = std::min(d, std::abs(y[k] - h[row][k] * p));
+            for (const cd& p : pts) d = std::min(d, std::abs(yk - h[row][k] * p));
             s += d * d / var[row][k];
         }
         ratio[row] = s / static_cast<double>(h.cols);
@@ -2775,7 +2859,7 @@ Mat<double> data_var(const Received& r, const DataEstimate& est) {
     auto var = noise_var(est.h, est);
     for (size_t i = 0; i < var.data.size(); ++i) var.data[i] += est.mse.data[i];
     if constexpr (config::SYMBOL_NOISE) {
-        const auto scale = symbol_noise_scale(r, est.h, var);
+        const auto scale = symbol_noise_scale(r, est.h, var, est.dar);
         for (size_t row = 0; row < var.rows; ++row)
             for (size_t k = 0; k < var.cols; ++k) var[row][k] *= scale[row];
     }
@@ -2784,8 +2868,21 @@ Mat<double> data_var(const Received& r, const DataEstimate& est) {
 
 Mat<double> burst_soft(const Received& r, const DataEstimate& est) {
     const auto var = data_var(r, est);
+    std::vector<double> raw_llrs;
+    if (est.dar.data.empty()) {
+        raw_llrs = soft_bits(r.raw, est.h, var, *r.spec);
+    } else {
+        const size_t nc = r.raw.cols, rows = est.h.rows;
+        std::vector<cd> y(rows * nc);
+        for (size_t row = 0; row < rows; ++row) {
+            const cd* yr = data_row(r.raw, row);
+            const cd* dr = est.dar[row];
+            for (size_t k = 0; k < nc; ++k) y[row * nc + k] = yr[k] - dr[k];
+        }
+        raw_llrs = constellation::llr(y, est.h.data, var.data, points_of(*r.spec));
+    }
     Mat<double> out;
-    out.data = codes::despread<double>(soft_bits(r.raw, est.h, var, *r.spec), r.n_cw, r.spec->bits_per_cu,
+    out.data = codes::despread<double>(raw_llrs, r.n_cw, r.spec->bits_per_cu,
                                        spread_group(*r.spec), spread_cells(*r.spec));
     out.rows = static_cast<size_t>(r.n_cw);
     out.cols = out.data.size() / out.rows;
@@ -2821,18 +2918,20 @@ std::vector<double> soft_scale(const Received& r, const DataEstimate& est) {
     if constexpr (!config::SYMBOL_NOISE) return {};
     auto full = noise_var(est.h, est);
     for (size_t i = 0; i < full.data.size(); ++i) full.data[i] += est.mse.data[i];
-    return symbol_noise_scale(r, est.h, full);
+    return symbol_noise_scale(r, est.h, full, est.dar);
 }
 
 std::vector<double> slot_soft(const Received& r, const DataEstimate& est, int slot, std::span<const double> scale) {
     const size_t nc = r.raw.cols;
+    const bool has_dar = !est.dar.data.empty();
     std::vector<cd> y, h;
     std::vector<double> var;
     // the slot's cells in its order (within what is in, on a partial burst)
     for (const size_t j : slot_cells(r, slot)) {
         const size_t row = j / nc, c = j % nc;
         const cd hj = est.h.data[j];
-        y.push_back(data_row(r.raw, row)[c]);
+        const cd yj = data_row(r.raw, row)[c];
+        y.push_back(has_dar ? (yj - est.dar.data[j]) : yj);
         h.push_back(hj);
         const double v = est.n0_at(row, c) + est.clip_ratio * std::norm(hj) + est.mse.data[j];
         var.push_back(scale.empty() ? v : v * scale[row]);

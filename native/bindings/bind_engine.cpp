@@ -11,6 +11,7 @@
 
 #include "arq/engine.hpp"
 #include "arq_convert.hpp"
+#include "neural/neural.hpp"
 
 namespace data2g::bind {
 
@@ -138,6 +139,8 @@ void bind_engine(py::module_& m) {
         .def("connect", &PyEngine::connect, py::arg("peer"), py::arg("cap"), py::arg("tries") = py::none())
         .def("set_chat", &PyEngine::set_chat)
         .def("set_nofront", &PyEngine::set_nofront)
+        .def("set_single", &PyEngine::set_single)
+        .def_property_readonly("single", [](const PyEngine& e) { return e.single(); })
         .def_property_readonly("nofront", [](const PyEngine& e) { return e.nofront(); })
         .def("set_tx_const_env", &PyEngine::set_tx_const_env)
         .def_property_readonly("tx_const_env", [](const PyEngine& e) { return e.tx_const_env(); })
@@ -172,6 +175,10 @@ void bind_engine(py::module_& m) {
         .def_readwrite("cw_id", &PyEngine::cw_id)
         .def_readwrite("pending", &PyEngine::pending)
         .def_readwrite("cw_wpm", &PyEngine::cw_wpm)
+        .def_property("channel_estimator", [](const PyEngine& s) { return s.channel_estimator; }, [](PyEngine& s, const std::string& v) {
+            if (!neural::valid(v)) throw py::value_error("channel_estimator: '" + v + "' not in ('off', 'lite', 'full')");
+            s.channel_estimator = v;  // engine.py's setter
+        })
         .def_property("hand_round", [](const PyEngine& s) { return s.hand_round; }, [](PyEngine& s, const std::string& v) {
             if (v != "full" && v != "cheap") throw py::value_error("hand_round: '" + v + "' not in ['cheap', 'full']");
             s.hand_round = v;  // engine.py's setter

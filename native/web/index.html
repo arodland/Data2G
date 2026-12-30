@@ -204,20 +204,10 @@ input[type=range] { flex: 1; min-width: 120px; }
         <select id="cw_id" data-kind="str" title="A CW (Morse) ID on 1500 Hz: ahead of the station's turn every 10 minutes in a session and once after it, and after KISS or CQ transmissions. Peers need session version 5 to wait it out.">
           <option value="off">Off (ID frames only)</option><option value="add">With the ID frames</option><option value="only">In place of the ID frames</option></select>
         <input type="number" id="cw_wpm" data-kind="num" min="15" max="40"> wpm</span></div>
-      <div class="row"><label for="tx_path">TX audio path</label>
+      <div class="row" id="tx_path-row"><label for="tx_path">TX audio path</label>
         <select id="tx_path" aria-describedby="tx_path-hint" data-kind="str" title="The radio's TX audio path, on the FM profile. Mic: the mic input (pre-emphasis and the radio's limiter); the top modes go out quieter. Flat: a 9600 data port; a fixed tilt and no clipping. Mic is safe on either; flat on a mic input overdrives the limiter.">
           <option value="mic">Mic input</option><option value="flat">Flat (9600 port)</option></select></div>
-      <div class="hint" id="tx_path-hint">FM only. Flat for a 9600 or data port, Mic for a microphone input.</div>
-    </fieldset>
-
-    <fieldset><legend>Session</legend>
-      <div class="row"><label for="noise_rule">Noise rule</label><span class="inline"><input type="range" id="noise_rule" aria-describedby="noise_rule-hint" data-kind="num" min="0" max="1.5" step="0.01" title="A mode whose band is noisier in the receiver's noise profile than the band last measured is predicted at a lower SNR. The weight is how much its often-loud moments count. 0: off; 1.00: the default."><span id="noise_rule-v"></span></span></div>
-      <div class="hint" id="noise_rule-hint">How far the mode choice keeps away from parts of the band where you hear interference. 0 turns it off.</div>
-      <div class="check"><input type="checkbox" id="nods" aria-describedby="nods-hint" data-kind="bool"><label for="nods" title="Short replies used in the slowest modes. Turn off if they keep going unheard. Unsteady audio timing at either station can cause that. Takes effect at the next session.">Nods</label></div>
-      <div class="hint under-check" id="nods-hint">Very short replies on the slowest modes. Turn off if they keep going unheard.</div>
-      <div class="check"><input type="checkbox" id="drop_fronts" aria-describedby="drop_fronts-hint" data-kind="bool"><label for="drop_fronts" title="Lets the station you are connected to send its OFDM bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session.">Drop fronts in sessions</label></div>
-      <div class="hint under-check" id="drop_fronts-hint">The other station's bursts get shorter, and this computer works harder. Turn off on a slow computer.</div>
-      <div class="check"><input type="checkbox" id="tx_const_env" data-kind="bool"><label for="tx_const_env" title="Transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis radios such as the QDX or QMX in DIGI mode. Still receives OFDM from the other station and asks it to recommend only constant-envelope modes. HF only. Takes effect at the next session.">Constant-envelope TX only (QDX / QMX DIGI)</label></div>
+      <div class="hint" id="tx_path-hint">Flat for a 9600 or data port, Mic for a microphone input.</div>
     </fieldset>
   </div>
   </section>
@@ -263,19 +253,39 @@ input[type=range] { flex: 1; min-width: 120px; }
   </div>
   </section>
 
-  <section class="part" aria-labelledby="part-computer"><h2 class="part-title" id="part-computer">Computer</h2>
+  <section class="part" aria-labelledby="part-modem"><h2 class="part-title" id="part-modem">Modem</h2>
   <div class="groups">
+    <fieldset><legend>Session</legend>
+      <div class="row"><label for="noise_rule">Noise rule</label><span class="inline"><input type="range" id="noise_rule" aria-describedby="noise_rule-hint" data-kind="num" min="0" max="1.5" step="0.01" title="A mode whose band is noisier in the receiver's noise profile than the band last measured is predicted at a lower SNR. The weight is how much its often-loud moments count. 0: off; 1.00: the default."><span id="noise_rule-v"></span></span></div>
+      <div class="hint" id="noise_rule-hint">How far the mode choice keeps away from parts of the band where you hear interference. 0 turns it off.</div>
+      <div class="check"><input type="checkbox" id="nods" aria-describedby="nods-hint" data-kind="bool"><label for="nods" title="Short replies used in the slowest modes. Turn off if they keep going unheard. Unsteady audio timing at either station can cause that. Takes effect at the next session.">Nods</label></div>
+      <div class="hint under-check" id="nods-hint">Very short replies on the slowest modes. Turn off if they keep going unheard.</div>
+      <div class="check"><input type="checkbox" id="drop_fronts" aria-describedby="drop_fronts-hint" data-kind="bool"><label for="drop_fronts" title="Lets the station you are connected to send most of its bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session.">Drop fronts in sessions</label></div>
+      <div class="hint under-check" id="drop_fronts-hint">The other station's bursts get shorter, and this computer works harder. Turn off on a slow computer.</div>
+      <div class="check"><input type="checkbox" id="single_carrier" aria-describedby="single_carrier-hint" data-kind="bool"><label for="single_carrier" title="Faster modes for a 2300 Hz or wider session, used when both stations have them on. They take more work to receive. HF only. Takes effect at the next session.">Single-carrier modes</label></div>
+      <div class="hint under-check" id="single_carrier-hint">Faster on most paths, if the other station has them on too. Turn off on a slow computer.</div>
+      <div class="check"><input type="checkbox" id="tx_const_env" data-kind="bool"><label for="tx_const_env" title="Transmit constant-envelope (FSK/CPM) modes only, for Class-E/direct-synthesis radios such as the QDX or QMX in DIGI mode. Still receives OFDM from the other station and asks it to recommend only constant-envelope modes. HF only. Takes effect at the next session.">Constant-envelope TX only (QDX / QMX DIGI)</label></div>
+    </fieldset>
+
     <fieldset><legend>Decoding</legend>
       <div class="check"><input type="checkbox" id="decode_worker" data-kind="bool"><label for="decode_worker" title="Keeps preamble search and BUSY running during a burst's decode">Decode on a worker thread</label></div>
       <div class="row"><label for="decoder_effort">Decoder effort</label><span class="inline"><input type="range" id="decoder_effort" aria-describedby="decoder_effort-hint" data-kind="num" min="15" max="40" step="5" title="The LDPC decoder's iteration cap. More decodes a little further into a fade and spends longer on a burst that fails; lower it on a slow machine."><span id="decoder_effort-v"></span></span></div>
       <div class="hint" id="decoder_effort-hint">How hard the decoder works on each burst. Lower it on a slow computer.</div>
+      <div class="row"><label for="channel_estimator">Channel estimator</label>
+        <select id="channel_estimator" aria-describedby="channel_estimator-hint" data-kind="str" title="A small neural network corrects the receiver's estimate of the path, burst by burst, so more of a burst decodes in fast fading, such as polar and near-vertical paths. On a Raspberry Pi 4, Lite adds about 0.25 s to a long burst's decode; Full takes seconds, too long to reply in time. HF only.">
+          <option value="off">Off</option><option value="lite">Lite (default; Raspberry Pi 4 or better)</option><option value="full">Full (desktop computers)</option></select></div>
+      <div class="hint" id="channel_estimator-hint">Helps when HF signals fade fast.</div>
+      <div class="check"><input type="checkbox" id="live_constellation" data-kind="bool"><label for="live_constellation" title="Fills the constellation plot in as a burst arrives. Costs a little CPU on the receive thread">Live constellation</label></div>
     </fieldset>
+  </div>
+  </section>
 
+  <section class="part" aria-labelledby="part-computer"><h2 class="part-title" id="part-computer">Computer</h2>
+  <div class="groups">
     <fieldset><legend>Main window</legend>
       <div class="row"><label for="announce">Screen reader announcements</label>
         <select id="announce" aria-describedby="announce-hint"><option value="off">Off</option><option value="session">Session and errors</option><option value="all">Session, errors, BUSY and TX</option></select></div>
       <div class="hint" id="announce-hint">What a screen reader is told as it happens. BUSY and TX change every turn. Kept in this browser, and used at once.</div>
-      <div class="check"><input type="checkbox" id="live_constellation" data-kind="bool"><label for="live_constellation" title="Fills the constellation plot in as a burst arrives. Costs a little CPU on the receive thread">Live constellation</label></div>
     </fieldset>
 
     <fieldset><legend>Ports</legend>
@@ -785,6 +795,7 @@ async function loadSettings() {
   $("tci_host").placeholder = cfg.defaults.tci_host;
   $("log_dir").placeholder = cfg.log_dir_default;
   $("audio-io").hidden = !cfg.audio_io;
+  $("tx_path-row").hidden = $("tx_path-hint").hidden = cfg.profile !== "fm";  // HF ignores it
   $("audio-io").textContent = `Audio is --audio-io ${cfg.audio_io} for this run.`;
   dirty.clear();
   // a saved 'no rig' shows as no CAT and no PTT

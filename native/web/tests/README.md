@@ -3,7 +3,7 @@
 `web.test.js` drives data2g-web's page (`native/web/index.html`) in Chromium
 through [Playwright](https://playwright.dev). It holds the page to
 `docs/ui-guidelines.md`:
-- the settings in three parts, with visible help
+- the settings in four parts, with visible help
 - the tabs and the waterfall menu from the keyboard
 - names and announcements for screen readers
 - reflow at 320 px and at 200% text

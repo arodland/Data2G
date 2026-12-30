@@ -153,9 +153,11 @@ app::Args persisted() {
     a.busy_sense = false;
     a.nods = false;
     a.drop_fronts = false;
+    a.single_carrier = false;
     a.tx_const_env = true;
     a.noise_rule = 0.5;
     a.decoder_effort = 35;
+    a.channel_estimator = "full";
     return a;
 }
 
@@ -260,21 +262,24 @@ void test_settings_mnemonics() {
         tab_keys += m;
     }
     // The parts of docs/ui-guidelines.md section 5, and no tab taller than the
-    // Radio tab: Station and Computer were one tab, too tall with its help text.
-    check::equal(tabs->count(), 3, "three tabs");
+    // Radio tab: they were fewer, and too tall with their help text.
+    check::equal(tabs->count(), 4, "four tabs");
     const auto page_height = [tabs](int i) { return qobject_cast<QScrollArea*>(tabs->widget(i))->widget()->sizeHint().height(); };
-    check::is_true(page_height(0) <= page_height(1) && page_height(2) <= page_height(1),
-                   "Station and Computer no taller than Radio (" + std::to_string(page_height(0)) + ", " + std::to_string(page_height(2)) +
-                       " and " + std::to_string(page_height(1)) + " pixels)");
-    check::is_true(tabs->widget(2)->findChild<QComboBox*>(QStringLiteral("announce")) &&
-                       tabs->widget(2)->findChild<QLineEdit*>(QStringLiteral("web_password")) &&
+    for (int i : {0, 2, 3})
+        check::is_true(page_height(i) <= page_height(1), tabs->tabText(i).toStdString() + " no taller than Radio (" +
+                                                             std::to_string(page_height(i)) + " and " + std::to_string(page_height(1)) + " pixels)");
+    check::is_true(tabs->widget(3)->findChild<QComboBox*>(QStringLiteral("announce")) &&
+                       tabs->widget(3)->findChild<QLineEdit*>(QStringLiteral("web_password")) &&
+                       tabs->widget(2)->findChild<QCheckBox*>(QStringLiteral("single_carrier")) &&
+                       tabs->widget(2)->findChild<QSlider*>(QStringLiteral("decoder_effort")) &&
+                       tabs->widget(2)->findChild<QCheckBox*>(QStringLiteral("live_constellation")) &&
                        tabs->widget(0)->findChild<QCheckBox*>(QStringLiteral("busy_sense")),
                    "settings on their tabs");
     // one tab shows at a time: its buttons and the tab bar's must differ
     for (int i = 0; i < tabs->count(); ++i) check_mnemonics(tabs->widget(i), tab_keys, "tab " + tabs->tabText(i).toStdString());
 
     // settings a label can't explain carry visible help, not only a tooltip
-    for (const char* name : {"decoder_effort_hint", "tx_path_hint", "noise_rule_hint", "nods_hint", "drop_fronts_hint", "tx_prebuffer_hint"}) {
+    for (const char* name : {"decoder_effort_hint", "channel_estimator_hint", "tx_path_hint", "noise_rule_hint", "nods_hint", "drop_fronts_hint", "single_carrier_hint", "tx_prebuffer_hint"}) {
         const auto* h = d.findChild<QLabel*>(QLatin1String(name));
         check::is_true(h && !h->text().isEmpty(), std::string(name) + ": visible help");
     }
@@ -339,6 +344,24 @@ void test_decoder_effort() {
     }
 }
 
+void test_channel_estimator() {
+    check::current_step = "channel estimator";
+    app::Args a, e;
+    {
+        gui::SettingsDialog d(a, {}, {});
+        auto* box = d.findChild<QComboBox*>(QStringLiteral("channel_estimator"));
+        check::is_true(box && box->count() == 3 && box->currentText() == QStringLiteral("Lite (default; Raspberry Pi 4 or better)"), "three choices, lite by default");
+        box->setCurrentIndex(box->findData(QStringLiteral("off")));
+        d.apply_to(e);
+        check::equal(e.channel_estimator, std::string("off"), "off applied");
+        check::is_true(!app::check(e), "and a value the modem takes");
+    }
+    a.channel_estimator = "full";
+    gui::SettingsDialog d(a, {}, {});
+    d.apply_to(e);
+    check::equal(e.channel_estimator, std::string("full"), "kept when untouched");
+}
+
 // LIVE_SETTINGS change without a restart; anything else restarts, and the dialog says so while the station runs.
 void test_restart_warning() {
     check::current_step = "restart warning";
@@ -348,10 +371,12 @@ void test_restart_warning() {
     b.output_volume = -3.0;
     b.noise_rule = 0.5;
     b.decoder_effort = 30;
+    b.channel_estimator = "full";
     b.cw_id = "add";
     b.busy_sense = false;
     b.nods = false;
     b.drop_fronts = false;
+    b.single_carrier = false;
     b.tx_const_env = true;
     b.ptt_on_delay_ms = 200;
     check::is_true(!app::needs_restart(a, b), "live settings: no restart");
@@ -1246,6 +1271,13 @@ void test_burst_log_scroll(const QTemporaryDir& dir) {
 
 }  // namespace
 
+// The TX audio path is FM's: HF ignores it, so its row is hidden there.
+void test_tx_path_fm_only() {
+    gui::SettingsDialog d(app::Args{}, {}, {}, false);
+    auto* path = d.findChild<QComboBox*>(QStringLiteral("tx_path"));
+    check::is_true(path && path->isHidden() == (config::PROFILE != "fm"), "tx_path: shown on FM only");
+}
+
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");  // never on the user's display
     qputenv("QT_FORCE_STDERR_LOGGING", "1");   // Windows: a qFatal to stderr, not OutputDebugString
@@ -1262,8 +1294,10 @@ int main(int argc, char** argv) {
     test_announcements();
     test_colors();
     test_decoder_effort();
+    test_channel_estimator();
     test_settings_fit_small_screen();
     test_restart_warning();
+    test_tx_path_fm_only();
     test_waterfall_tx();
     test_sounding(dir);
 #ifdef DATA2G_HAVE_RIG

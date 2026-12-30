@@ -9,9 +9,11 @@ def substitutions(native):
     constants. Specs come back by name and are restored here."""
     import numpy as np
 
-    from data2g import config, cpm, front, handcall, modem, receiver
+    from data2g import config, cpm, front, handcall, modem, receiver, singlecarrier
     from data2g.arq import engine
     from data2g.waveform import sync
+
+    from .singlecarrier import Turbo
 
     T = native.receiver
     PyReceiver = receiver.Receiver
@@ -25,6 +27,8 @@ def substitutions(native):
     def header(d):
         if "call" in d:
             return dict(d, spec=handcall.SPEC)
+        if d.get("family") == "single":
+            return dict(d, spec=singlecarrier.MODES[d["spec"]])
         return dict(d, spec=(cpm.SPECS if d.get("family") == "cpm" else config.SUBMODES)[d["spec"]])
 
     def rx(d):
@@ -32,6 +36,9 @@ def substitutions(native):
             return None
         if d.get("family") == "cpm":
             return dict(d, spec=cpm.SPECS[d["spec"]])
+        if d.get("family") == "single":
+            r = dict(d, spec=singlecarrier.MODES[d["spec"]])
+            return dict(r, turbo=Turbo(r, d["turbo"]))
         start, f, metric, alts = d["acq"]
         return dict(d, spec=config.SUBMODES[d["spec"]],
                     acq=sync.Acquisition(preamble_start=start, freq_offset=f, metric=metric, alternatives=alts))
@@ -100,6 +107,17 @@ def substitutions(native):
         on_air = property(lambda s: PyReceiver.on_air.fget(s) if s._n is None else s._n.on_air)
 
         @property
+        def words_cfo(self):
+            return self.__dict__.get("_words_cfo") if self._n is None else self._n.words_cfo
+
+        @words_cfo.setter
+        def words_cfo(self, v):
+            if self._n is None:
+                self.__dict__["_words_cfo"] = v
+            else:
+                self._n.words_cfo = v
+
+        @property
         def band_search(self):
             return self.__dict__.get("_band_search", False) if self._n is None else self._n.band_search
 
@@ -136,7 +154,8 @@ def substitutions(native):
         if not same_config():
             return py_receive_any(y, lead, cpm_grids, band_search)
         return rx(T.receive_any(np.asarray(y, dtype=np.float64), int(lead),
-                                None if cpm_grids is None else list(cpm_grids), band_search))
+                                None if cpm_grids is None else list(cpm_grids), band_search,
+                                singlecarrier.HF))
 
     return {
         (receiver, "search_span"): lambda bands, cpm_grids=(): T.search_span(list(bands), list(cpm_grids)),

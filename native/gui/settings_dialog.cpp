@@ -168,18 +168,20 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     auto* outer = new QVBoxLayout(this);
     auto* tabs = new QTabWidget;
     outer->addWidget(tabs);
-    // Three tabs, from the air inward: Station (what goes on the air and how
-    // the station behaves there), Radio (the hardware), Computer (this
-    // computer and its programs: decoding, the main window, ports, recording).
-    // Station and Computer were one tab, which with its help text grew past
-    // every screen; now the Radio tab is the tallest.
+    // Four tabs, from the air inward (docs/ui-guidelines.md section 5): Station
+    // (who is on the air), Radio (the hardware), Modem (what trades speed, reach
+    // and CPU: the session's modes and decoding), Computer (this computer and its
+    // programs: the main window, ports, recording). The Radio tab is the tallest.
     auto* general = new QWidget;
     auto* top = new QVBoxLayout(general);
+    auto* modem = new QWidget;
+    auto* modem_top = new QVBoxLayout(modem);
     auto* machine = new QWidget;
     auto* machine_top = new QVBoxLayout(machine);
     tabs->addTab(new Scroll(general), tr("&Station"));
     tabs->addTab(new Scroll(rig_tab(a, inputs, outputs)), tr("&Radio"));
-    tabs->addTab(new Scroll(machine), tr("Co&mputer"));
+    tabs->addTab(new Scroll(modem), tr("&Modem"));
+    tabs->addTab(new Scroll(machine), tr("Comp&uter"));
     const auto group = [](QVBoxLayout* page, const QString& title) {
         auto* g = new QGroupBox(title);
         auto* f = new QFormLayout(g);
@@ -188,7 +190,8 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     };
 
     auto* station = group(top, tr("Station"));
-    auto* decoding = group(machine_top, tr("Decoding"));
+    auto* link = group(modem_top, tr("Session"));
+    auto* decoding = group(modem_top, tr("Decoding"));
     auto* main_window = group(machine_top, tr("Main window"));
     mycall_ = new QLineEdit(qs(a.mycall));
     mycall_->setPlaceholderText(QStringLiteral("NOCALL"));
@@ -202,7 +205,6 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     live_->setChecked(a.live_constellation);
     live_->setToolTip(tr("Fills the constellation plot in as a burst arrives, not only once it is decoded. "
                          "Costs a little CPU on the receive thread"));
-    main_window->addRow(live_);
     busy_sense_ = new QCheckBox(tr("Mid-burst &BUSY"));
     busy_sense_->setObjectName(QStringLiteral("busy_sense"));
     busy_sense_->setChecked(a.busy_sense);
@@ -232,6 +234,19 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     effort_row->addWidget(effort_label);
     decoding->addRow(tr("Decoder effort"), effort_row);
     decoding->addRow(QString(), hint("decoder_effort_hint", tr("How hard the decoder works on each burst. Lower it on a slow computer.")));
+    estimator_ = new QComboBox;
+    estimator_->setObjectName(QStringLiteral("channel_estimator"));
+    estimator_->addItem(tr("Off"), QStringLiteral("off"));
+    estimator_->addItem(tr("Lite (default; Raspberry Pi 4 or better)"), QStringLiteral("lite"));
+    estimator_->addItem(tr("Full (desktop computers)"), QStringLiteral("full"));
+    estimator_->setCurrentIndex(std::max(0, estimator_->findData(qs(a.channel_estimator))));
+    estimator_->setToolTip(tr("A small neural network corrects the receiver's estimate of the path, burst by burst, so more of"
+                              " a burst decodes in fast fading, such as polar and near-vertical paths. On a Raspberry Pi 4, "
+                              "Lite adds about 0.25 s to a long burst's decode; Full takes seconds, too long to reply in time."
+                              " HF only."));
+    decoding->addRow(tr("Channel estimator"), estimator_);
+    decoding->addRow(QString(), hint("channel_estimator_hint", tr("Helps when HF signals fade fast.")));
+    decoding->addRow(live_);
     cw_id_ = new QComboBox;
     cw_id_->setObjectName(QStringLiteral("cw_id"));
     cw_id_->addItem(tr("Off (ID frames only)"), QStringLiteral("off"));
@@ -255,7 +270,9 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     tx_path_->setCurrentIndex(std::max(0, tx_path_->findData(qs(a.tx_path))));
     tx_path_->setToolTip(tr("The radio's TX audio path, on the FM profile. Mic: the mic input (pre-emphasis and the radio's limiter); the top modes go out quieter. Flat: a 9600 data port; a fixed tilt and no clipping. Mic is safe on either; flat on a mic input overdrives the limiter."));
     station->addRow(tr("TX audio path"), tx_path_);
-    station->addRow(QString(), hint("tx_path_hint", tr("FM only. Flat for a 9600 or data port, Mic for a microphone input.")));
+    auto* tx_path_hint = hint("tx_path_hint", tr("Flat for a 9600 or data port, Mic for a microphone input."));
+    station->addRow(QString(), tx_path_hint);
+    for (QWidget* w : {static_cast<QWidget*>(tx_path_), static_cast<QWidget*>(tx_path_hint)}) set_row_visible(station, w, config::PROFILE == "fm");  // HF ignores it
     announce_ = new QComboBox;  // Announce, in order; the GUI's own, so last in the group
     announce_->setObjectName(QStringLiteral("announce"));
     announce_->addItems({tr("Off"), tr("Session and errors"), tr("Session, errors, BUSY and TX")});
@@ -265,7 +282,6 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
 
     // The noise rule's weight, 0.00-1.50 in 0.01 steps: a detent at the
     // default (1.00) while dragging; 0 is off.
-    auto* link = group(top, tr("Session"));
     noise_rule_ = new QSlider(Qt::Horizontal);
     noise_rule_->setObjectName(QStringLiteral("noise_rule"));
     noise_rule_->setRange(0, NOISE_RULE_MAX);
@@ -299,7 +315,11 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     drop_fronts_ = new QCheckBox(tr("Drop &fronts in sessions"));
     drop_fronts_->setObjectName(QStringLiteral("drop_fronts"));
     drop_fronts_->setChecked(a.drop_fronts);
-    drop_fronts_->setToolTip(tr("Lets the station you are connected to send its OFDM bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session."));
+    drop_fronts_->setToolTip(tr("Lets the station you are connected to send most of its bursts without the short tone sequence (front) ahead of them, saving 0.32 s a burst. This station then searches every band during the session, which costs more CPU. HF only. Takes effect at the next session."));
+    single_carrier_ = new QCheckBox(tr("Sin&gle-carrier modes"));
+    single_carrier_->setObjectName(QStringLiteral("single_carrier"));
+    single_carrier_->setChecked(a.single_carrier);
+    single_carrier_->setToolTip(tr("Faster modes for a 2300 Hz or wider session, used when both stations have them on. They take more work to receive. HF only. Takes effect at the next session."));
     tx_const_env_ = new QCheckBox(tr("Constant-&envelope TX only (QDX / QMX DIGI)"));
     tx_const_env_->setObjectName(QStringLiteral("tx_const_env"));
     tx_const_env_->setChecked(a.tx_const_env);
@@ -313,6 +333,8 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     link->addRow(hint("nods_hint", tr("Very short replies on the slowest modes. Turn off if they keep going unheard."), true));
     link->addRow(drop_fronts_);
     link->addRow(hint("drop_fronts_hint", tr("The other station's bursts get shorter, and this computer works harder. Turn off on a slow computer."), true));
+    link->addRow(single_carrier_);
+    link->addRow(hint("single_carrier_hint", tr("Faster on most paths, if the other station has them on too. Turn off on a slow computer."), true));
     link->addRow(tx_const_env_);
 
     auto* net = group(machine_top, tr("Ports"));
@@ -412,6 +434,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     web_row->addWidget(web_pw2_, 1);
     web->addRow(tr("New password"), web_row);
     top->addStretch();
+    modem_top->addStretch();
     machine_top->addStretch();
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -954,10 +977,12 @@ void SettingsDialog::apply_to(app::Args& a) const {
     a.busy_sense = busy_sense_->isChecked();
     a.nods = nods_->isChecked();
     a.drop_fronts = drop_fronts_->isChecked();
+    a.single_carrier = single_carrier_->isChecked();
     a.tx_const_env = tx_const_env_->isChecked();
     // left where it opened: the cap it came with (a command line's need not be on a step)
     const int effort_shown = std::clamp(static_cast<int>(std::lround(base_.decoder_effort / 5.0)), EFFORT_MIN / 5, EFFORT_MAX / 5);
     a.decoder_effort = effort_->value() == effort_shown ? base_.decoder_effort : 5 * effort_->value();
+    a.channel_estimator = estimator_->currentData().toString().toStdString();
     a.cw_id = cw_id_->currentData().toString().toStdString();
     a.tx_path = tx_path_->currentData().toString().toStdString();
     if (cw_wpm_->value() != static_cast<int>(std::lround(base_.cw_wpm))) a.cw_wpm = cw_wpm_->value();

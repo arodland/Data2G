@@ -15,6 +15,7 @@ without a retrain.
 from . import session_data as SD  # noqa: I001 (first: it sets the thread caps before numpy loads)
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import torch
@@ -22,6 +23,7 @@ import torch
 from data2g import codes, constellation, cpm
 from data2g.arq import policy as G
 from data2g.arq import predictor as P
+from data2g.arq.modes import SINGLE
 from data2g.config import BANDS, SUBMODES
 
 from . import train_outcome as T
@@ -55,16 +57,18 @@ def descriptor(name: str, bands=None) -> list:
     s = SD.MODES[name]
     th = G.MODE_THRESHOLDS[name]
     d = [min(t, NEVER_DB) / 10 for t in th] + [float(t >= 90) for t in th]
-    is_cpm = name not in SUBMODES
+    is_cpm = name in cpm.SPECS
     if is_cpm:
         g = cpm.GRIDS[s.grid]
         tones, rate = g.m, g.baud
         bits, nc = np.log2(tones), 0.0
         band = s.grid
+    elif name in SINGLE:  # nc: as wide as w48; copies: a lower rate
+        bits, nc, tones, rate, band = s.bits_per_cu, 48, 0, 0.0, s.band
     else:
         bits, nc = constellation.bits_per_symbol(constellation.load(s.constellation)), BANDS[s.band].nc
         tones, rate, band = 0, 0.0, s.band
-    d += [s.k / s.coded_bits, bits / 8, np.log2(codes.payload_bytes(s)), s.frames_per_cw / 16, nc / 48, float(is_cpm),
+    d += [s.k / getattr(s, "sent_bits", s.coded_bits), bits / 8, np.log2(codes.payload_bytes(s)), s.frames_per_cw / 16, nc / 48, float(is_cpm),
           np.log2(1 + tones) / 6, rate / 100, float("ack" in name or "polar" in name)]
     d += [float(band == b) for b in (T.BANDS if bands is None else bands)]
     return d
@@ -102,6 +106,33 @@ SECS_COL = _secs_col()  # outcome_inputs' log2(seconds) column (after gap); the 
 def _split_u(seeds: np.ndarray) -> np.ndarray:
     """A fixed pseudo-random number in [0, 1) per session seed (Knuth's multiplicative hash)."""
     return (seeds.astype(np.uint64) * np.uint64(2654435761) % np.uint64(2 ** 32)) / 2 ** 32
+
+
+GAP_SNR_DB, GAP_ROWS, GAP_FULL = 2.0, 30, 0.1
+
+
+def gap_weights(rows, mode, bok, p, trn, k: float) -> np.ndarray:
+    """Per row, 1 to 1 + k: how far off the predictions p of a burst's usability are in its group, the rows of its mode,
+    channel and SNR (bins of GAP_SNR_DB) with GAP_ROWS or more in training. Past two standard errors, GAP_FULL off weighs
+    fully. Without it a gap the rows do cover can stay: they are few among 1.4M, and a burst's codewords, up to 64
+    terms of the loss, drown its one of usability. (#609's round 3: 8 of 12 members kept their start; 420 sessions at an
+    edge read 62% where 21% worked.)"""
+    # (a "random" channel goes by its Doppler spread, in octaves)
+    chan = lambda r: r.get("kind") if r.get("kind") != "random" else f"2^{np.floor(np.log2(float(r['doppler'])))} Hz"  # noqa: E731
+    key = [(m, chan(r), np.floor(float(r.get("snr") or 99) / GAP_SNR_DB)) for m, r in zip(mode, rows)]
+    ids = {g: i for i, g in enumerate(dict.fromkeys(key))}
+    g = np.array([ids[q] for q in key])
+    tot = lambda v: np.bincount(g[trn], v[trn], len(ids))  # noqa: E731
+    n = tot(np.ones(len(g)))
+    y, q = tot(bok) / np.maximum(n, 1), tot(p) / np.maximum(n, 1)
+    over = np.abs(q - y) - 2 * np.sqrt(q * (1 - q) / np.maximum(n, 1))
+    w = np.where(n >= GAP_ROWS, 1 + k * np.clip(over / GAP_FULL, 0, 1), 1.0)
+    names = list(ids)
+    for i in np.argsort(-(w - 1) * n)[:12]:
+        print(f"  gap: {T.MODES[names[i][0]]} {names[i][1]} {names[i][2] * GAP_SNR_DB:g} dB: {int(n[i])} rows, "
+              f"{q[i]:.2f} for {y[i]:.2f}, weight {w[i]:.1f}")
+    print(f"gap weights: {np.mean(w[g] > 1):.1%} of rows over 1, mean {w[g].mean():.2f}", flush=True)
+    return w[g]
 
 
 def train_labels(a):
@@ -146,19 +177,31 @@ def train_labels(a):
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, weight_decay=1e-4)
 
     def loss(sel_t):
-        X, S, M, B, DS, DO = sel_t
+        X, S, M, B, DS, DO, W = sel_t
         z = net.head(torch.cat([net.enc((X - net.mean) / net.std), D[M], S[:, None]], -1))
-        lb = torch.nn.functional.binary_cross_entropy_with_logits(z[:, 0], B)
+        lb = torch.nn.functional.binary_cross_entropy_with_logits(z[:, 0], B, weight=W)
         w = B * (DS > 0)
         lc = -(w * (DO * torch.nn.functional.logsigmoid(z[:, 1]) + (DS - DO) * torch.nn.functional.logsigmoid(-z[:, 1]))).mean()
         return lb + lc
 
-    pack = lambda s: [Tt(xe[s]), Tt(secs[s]), Tt(mode[s], torch.long), Tt(bok[s]), Tt(dsent[s]), Tt(dok[s])]  # noqa: E731
+    @torch.no_grad()
+    def mean_loss(sel_t, n=65536):  # in parts: a large mix's held-out rows don't fit the memory share in one go
+        size = len(sel_t[0])
+        return sum(loss([t[i:i + n] for t in sel_t]).item() * min(n, size - i) for i in range(0, size, n)) / size
+
+    weight = np.ones(len(mode))
+    if a.gap_weight:
+        assert init is not None, "--gap-weight: the gaps are --init's"
+        with torch.no_grad():
+            p = np.concatenate([torch.sigmoid(net.head(torch.cat(
+                [net.enc((Tt(xe[i:i + 65536]) - net.mean) / net.std), D[Tt(mode[i:i + 65536], torch.long)],
+                 Tt(secs[i:i + 65536])[:, None]], -1))[:, 0]).cpu().numpy() for i in range(0, len(mode), 65536)])
+        weight = gap_weights(rows, mode, bok, p, trn, a.gap_weight)
+    pack = lambda s: [Tt(xe[s]), Tt(secs[s]), Tt(mode[s], torch.long), Tt(bok[s]), Tt(dsent[s]), Tt(dok[s]), Tt(weight[s])]  # noqa: E731
     tr, vl, ts = pack(trn), pack(va), pack(te)
     best, state = float("inf"), None
     if init is not None:
-        with torch.no_grad():
-            best, state = loss(vl).item(), {k: t.clone() for k, t in net.state_dict().items()}
+        best, state = mean_loss(vl), {k: t.clone() for k, t in net.state_dict().items()}
         print(f"start validation {best:.4f}", flush=True)
     for ep in range(a.epochs):
         perm = torch.randperm(len(tr[0]), device=dev)
@@ -168,15 +211,13 @@ def train_labels(a):
             opt.zero_grad()
             l.backward()
             opt.step()
-        with torch.no_grad():
-            v = loss(vl).item()
+        v = mean_loss(vl)
         if v < best:
             best, state = v, {k: t.clone() for k, t in net.state_dict().items()}
         if ep % 10 == 0:
             print(f"epoch {ep:3d} train {l.item():.4f} validation {v:.4f} (best {best:.4f})", flush=True)
     net.load_state_dict(state)
-    with torch.no_grad():
-        print(f"best validation {best:.4f}; held-out test {loss(ts).item():.4f}")
+    print(f"best validation {best:.4f}; held-out test {mean_loss(ts):.4f}")
     sd = {k: v.detach().cpu().numpy().astype(np.float32) for k, v in net.state_dict().items()}
     np.savez(a.out, kind=np.array("cnp"), modes=np.array(T.MODES), bands=np.array(T.BANDS), desc=desc, dmean=dmean,
              dstd=dstd, secs_col=np.array(SECS_COL), energy_inputs=np.array(True), hold=np.array(hold),
@@ -204,11 +245,51 @@ def redescribe(src: str, out: str, add=()):
     np.savez(out, **dict(d, desc=new))
 
 
+TEACHER_THREADS = 10  # of 12 members over 1.3M rows: 36 min on one, 3.4x faster on ten (a desktop's cores)
+
+
+def extend(src: str, out: str, modes: bool):
+    """`src`'s CNP with an input and a descriptor column for the band "s24", and with `modes` the
+    single-carrier modes' rows. The new weights are w48's, so nothing it says of the old modes changes and a burst
+    heard in s24 reads as one heard in w48: where training starts from (--init)."""
+    def one(d: dict) -> dict:
+        bands = [str(b) for b in d["bands"]]
+        assert str(d["kind"]) == "cnp" and "s24" not in bands
+        nb, w48 = len(bands), bands.index("w48")
+        # inputs: the band one-hot's place, from two inputs that differ in it alone
+        m = dict({k: 0.0 for k in T.MEAS}, frames=16.0)
+        at = np.flatnonzero(P.outcome_inputs(m, "w48", 0.0, 1.0, (m, "", 0.0), bands, energy=True)
+                            != P.outcome_inputs(m, "", 0.0, 1.0, (m, "", 0.0), bands, energy=True))
+        at = int(at[0]) - w48
+        d = dict(d)
+
+        def grow(weight, mean, std, col, new):
+            w = d[weight]
+            d[weight] = np.insert(w, new, w[:, col] / d[std][col], axis=1).astype(np.float32)
+            d[mean], d[std] = np.insert(d[mean], new, 0.0), np.insert(d[std], new, 1.0)
+
+        assert int(d["secs_col"]) > at + nb
+        grow("p_enc.0.weight", "p_mean", "p_std", at + w48, at + nb)
+        d["secs_col"] = np.array(int(d["secs_col"]) + 1)
+        z, nd = d["p_enc.4.weight"].shape[0], d["desc"].shape[1]
+        w = d["p_head.0.weight"]
+        d["p_head.0.weight"] = np.insert(w, z + nd, w[:, z + nd - nb + w48] / d["dstd"][nd - nb + w48], axis=1).astype(np.float32)
+        d["dmean"], d["dstd"] = np.append(d["dmean"], 0.0), np.append(d["dstd"], 1.0)
+        d["desc"], d["bands"] = np.insert(d["desc"], nd, 0.0, axis=1), np.array([*bands, "s24"])
+        if modes:
+            d["desc"] = np.concatenate([d["desc"], [descriptor(m, [*bands, "s24"]) for m in SINGLE]])
+            d["modes"] = np.array([*map(str, d["modes"]), *SINGLE])
+        return d
+
+    np.savez(out, **one(dict(np.load(src))))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("data", nargs="?")
     ap.add_argument("--redescribe", metavar="NPZ", help="rewrite NPZ's descriptors (no training) into --out")
     ap.add_argument("--add", default="", help="--redescribe: modes to append a descriptor row for (zero-shot)")
+    ap.add_argument("--extend", metavar="NPZ", help="NPZ with the band s24 (extend), and the modes with --add single, into --out")
     ap.add_argument("--teacher", default=str(P.DATA / "outcome_predictor.npz"))
     ap.add_argument("--teacher-cpm", default="", help="the CPM modes' targets from this model instead")
     ap.add_argument("--teacher-polar", action="store_true",
@@ -235,12 +316,16 @@ def main():
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--labels", action="store_true", help="train on the rows' outcomes (the tried mode's), not a teacher")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--gap-weight", type=float, default=0.0, help="--labels --init: weigh the burst's usability up to 1 + "
+                    "this in the groups of rows where --init misses it (gap_weights)")
     a = ap.parse_args()
     torch.set_num_threads(4)
     if a.device.startswith("cuda"):  # the GPU is shared with the desktop
-        torch.cuda.set_per_process_memory_fraction(0.12)
+        torch.cuda.set_per_process_memory_fraction(0.12 if a.labels else 0.25)  # (--labels: three at a time)
     if a.redescribe:
         return redescribe(a.redescribe, a.out, [m for m in a.add.split(",") if m])
+    if a.extend:
+        return extend(a.extend, a.out, a.add == "single")
     if a.labels:
         return train_labels(a)
     x, *_, rows, _ = T.load(a.data, energy=True)
@@ -249,7 +334,9 @@ def main():
     x_t = legacy_cpm_spread(x, rows) if a.legacy_cpm_spread else x  # what the teachers see
     if a.legacy_cpm_spread:
         print(f"legacy CPM spread: {np.mean(np.any(x_t != x, axis=1)):.1%} of rows changed for the teachers")
-    z_t = np.concatenate([teach(x_t[i:i + 4096]) for i in range(0, len(x), 4096)])  # (DATA2G_OUTCOME_LCB applies)
+    # (DATA2G_OUTCOME_LCB applies.) TEACHER_THREADS at once, each with its own BLAS threads (OPENBLAS_NUM_THREADS=1)
+    with ThreadPoolExecutor(TEACHER_THREADS) as ex:
+        z_t = np.concatenate(list(ex.map(teach, (x_t[i:i + 4096] for i in range(0, len(x), 4096)))))
     n = len(T.MODES)
     if a.teacher_cpm:  # the CPM modes' columns from another teacher; the rest stay the main teacher's
         tc = P.outcome_model(a.teacher_cpm)
@@ -328,8 +415,13 @@ def main():
         sched.step()
         if ep % 10 == 0 or ep == a.epochs - 1:
             print(f"epoch {ep:3d} loss {loss.item():.4f}", flush=True)
-    with torch.no_grad():
-        zs = torch.cat([net(Tt(xe[te][i:i + 4096]), Tt(secs[te][i:i + 4096]), Tt(descn)) for i in range(0, te.sum(), 4096)]).cpu().numpy()
+    sd = {k: v.detach().cpu().numpy().astype(np.float32) for k, v in net.state_dict().items()}
+    np.savez(a.out, kind=np.array("cnp"), modes=np.array(T.MODES), bands=np.array(T.BANDS), desc=desc, dmean=dmean,
+             dstd=dstd, secs_col=np.array(SECS_COL), energy_inputs=np.array(True), hold=np.array(hold),
+             **{f"p_{k}": v for k, v in sd.items()})
+    with torch.no_grad():  # (in small pieces: 4096 rows at once ran past the memory cap above, before the model was saved)
+        xt, st, dt = xe[te], secs[te], Tt(descn)
+        zs = torch.cat([net(Tt(xt[i:i + 512]), Tt(st[i:i + 512]), dt).cpu() for i in range(0, len(xt), 512)]).numpy()
     pt = 1 / (1 + np.exp(-z_t[te]))
     ps = 1 / (1 + np.exp(-zs))
     pj_t, pj_s = pt[:, :n] * pt[:, n:], ps[..., 0] * ps[..., 1]
@@ -342,10 +434,6 @@ def main():
         print(f"  held-out mode {m:16s} {err[k]:.4f}  (teacher mean P {pj_t[:, k].mean():.3f}, cnp {pj_s[:, k].mean():.3f})")
     worst = np.argsort(err)[::-1][:5]
     print("  worst trained:", ", ".join(f"{T.MODES[k]} {err[k]:.4f}" for k in worst if keep[k]))
-    sd = {k: v.detach().cpu().numpy().astype(np.float32) for k, v in net.state_dict().items()}
-    np.savez(a.out, kind=np.array("cnp"), modes=np.array(T.MODES), bands=np.array(T.BANDS), desc=desc, dmean=dmean,
-             dstd=dstd, secs_col=np.array(SECS_COL), energy_inputs=np.array(True), hold=np.array(hold),
-             **{f"p_{k}": v for k, v in sd.items()})
 
 
 if __name__ == "__main__":

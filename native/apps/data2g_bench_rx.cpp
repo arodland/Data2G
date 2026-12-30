@@ -5,10 +5,14 @@
 //                   (--cold: scattered pilots' joint-estimate weights cleared before every run, after one warm-up run
 //                    that measures the submode's pilot calibration: a session's burst, whose noise ratio rarely
 //                    repeats the last one's)
+//   data2g-bench-rx --channel-estimator lite BURST.d2gb ...  (the neural estimate as a session runs it; its time in
+//                                                    "neural": #543)
 //   data2g-bench-rx --listen SECONDS [--cpm-only]   (the streaming Receiver on noise, per 20 ms feed)
 //   data2g-bench-rx --listen S --engine             (... listening as the ARQ engine does: its accept list and
 //                                                    CPM grids; FM's, its own bands and no CPM)
 //   data2g-bench-rx --shifter N                     (GearShifter::recommend on random observations)
+//   data2g-bench-rx --listen S --band-search        (... the OFDM bands searched without a front too: a session with a
+//                                                    CAP_NOFRONT peer)
 //   data2g-bench-rx --listen S --qrm DB             (... with a 1500 Hz carrier at DB in 2500 Hz, 10 s on and 10 s off:
 //                                                    another station's signal holding --sense's gate open)
 //   data2g-bench-rx --listen S --expect             (... an expected slot 1 s ahead every 8 s, all CPM grids: #135)
@@ -18,7 +22,8 @@
 //   data2g-bench-rx --nod N                         (nod::detect over a reply slot, N runs per case: the CPU a
 //                                                    station spends listening for a nod after each of its bursts)
 //   data2g-bench-rx --headers N                     (the floor head's and the 200 Hz head's reads, N runs each:
-//                                                    what a front hit costs, #508)
+//                                                    what a front hit costs, #508; and modem::read_header per sync
+//                                                    band, DATA2G_HEADER_WIENER's cost)
 //   data2g-bench-rx --stream [--no-early] BURST.d2gb ...  (OFDM: the streaming Receiver in 20 ms feeds, decoded as
 //                                                    arq::Engine does, decoding while the burst arrives unless
 //                                                    --no-early: the end-of-burst latency)
@@ -58,6 +63,7 @@
 #include "arq/nod.hpp"
 #include "receiver/receiver.hpp"
 #include "modem/modem.hpp"
+#include "waveform/dsp.hpp"
 #include "receiver/receiver.hpp"
 #include "util/pool.hpp"
 #include "arq/engine.hpp"
@@ -135,16 +141,17 @@ Burst load(const char* path) {
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 struct Run {
-    double receive = 0, soft = 0, prepare = 0, decode = 0, mer = 0;
+    double receive = 0, neural = 0, soft = 0, prepare = 0, decode = 0, mer = 0;
     double acq = 0, refine = 0;  // CPM: the lock search on the head (live, during the burst), refine (in receive)
     double plock = 0, primed = 0;  // --primed: prime_lock on the window, PRIME_TRIES decode_known
     bool genie = false, plocked = false, pok = false;
     bool lost = false;  // no burst received (its header not read, or read as another length): 0 decoded
     int ok = 0, refines = 0;
-    double total() const { return receive + soft + prepare + decode + mer; }
+    double total() const { return receive + neural + soft + prepare + decode + mer; }
 };
 
 bool primed_on = false;
+std::string estimator = "off";  // --channel-estimator (arq::refined)
 // --t-turn S: DD's budget as in a session (arq::Engine::dd_budget): no further than S past the burst's end, less
 // the default PTT delay (EngineConfig::ptt_delay_s), Receiver::MARGIN (the decode starts that far past the end)
 // and the receive and soft bits already spent
@@ -252,6 +259,12 @@ Run run(const Burst& b, std::optional<double> dd_budget) {
         return out;
     }
     double t;
+    if (estimator != "off" && h.ofdm) {
+        t = now();
+        h = arq::refined(std::move(h), b.audio, estimator);
+        out.neural = now() - t;
+        if (!h.lmmse) std::fprintf(stderr, "%s: the nets don't cover this burst\n", b.name.c_str()), std::exit(1);
+    }
     t = now();
     auto soft = arq::soft_bits(h);
     out.soft = now() - t;
@@ -259,7 +272,7 @@ Run run(const Burst& b, std::optional<double> dd_budget) {
     if (t_turn_s && dd_budget)
         dd_budget = std::max(0.0, std::min(*dd_budget, *t_turn_s - arq::EngineConfig{}.ptt_delay_s -
                                                            static_cast<double>(receiver::Receiver::MARGIN) / config::FS -
-                                                           out.receive - out.soft));
+                                                           out.receive - out.neural - out.soft));
     arq::ModemRx rx(h, &store, dd_budget, soft);
     std::vector<arq::DecodeRequest> reqs;
     const bool dup = h.cpm && b.n_ctl == 2;
@@ -454,11 +467,13 @@ StreamRun run_stream(const Burst& b, bool early, std::optional<double> dd_budget
                  "  --threads     the decode pool's size (default 4)\n"
                  "  --reps        runs per burst, the fastest reported (default 3)\n"
                  "  --dd-budget   seconds of DD per burst (default 1; 0: none; inf: no limit)\n"
+                 "  --channel-estimator {off,lite,full}  the neural estimate, timed first on each line\n"
                  "  --cold        scattered pilots' weights cleared before every run (one warm-up run first)\n");
     std::exit(code);
 }
 
 // The streaming Receiver on Gaussian noise, 20 ms feeds: CPU per feed (the listening load per audio feed).
+bool band_search = false;  // --band-search: Receiver::band_search, the OFDM bands searched without a front
 bool engine_rx = false;  // --engine: arq::receive_accept() and arq::all_grids(), not every band and grid
 bool sense_on = false;   // --sense: rx.sense = true (data2g_on_air)
 bool cwsense_on = BENCH_CWID;  // --no-cwsense: #134's tree without its detector (#135's listening load alone)
@@ -479,6 +494,7 @@ void listen(double seconds, bool cpm_only, int expect) {
             names.push_back(m.name);
     receiver::Receiver rx(cpm_only ? modem::Accept{} : engine_rx ? arq::receive_accept() : listen_bands.empty() ? modem::Accept::of() : modem::Accept::of(names), grids);
     rx.sense = sense_on;
+    rx.band_search = band_search;
 #if BENCH_CWID
     cwid::CwSense cw;
 #endif
@@ -528,7 +544,7 @@ void listen(double seconds, bool cpm_only, int expect) {
     if (qrm_db) std::printf("  qrm: a 1500 Hz carrier at %+.0f dB, %.0f s on / %.0f s off\n", *qrm_db, QRM_PERIOD_S, QRM_PERIOD_S);
     std::printf("listen %s%s%s%d: %.0f us per 20 ms feed (%.2f%% of a core), p50 %.0f p99 %.0f p99.9 %.0f max %.0f us over "
                 "%zu feeds, %d windows\n",
-                cpm_only ? "cpm only" : engine_rx ? "engine bands" : listen_bands.empty() ? "all bands" : listen_bands.c_str(), cwsense_on ? " +cwsense" : "", expect ? " +expect " : "", expect,
+                cpm_only ? "cpm only" : engine_rx ? "engine bands" : listen_bands.empty() ? "all bands" : listen_bands.c_str(), cwsense_on ? " +cwsense" : band_search ? " +band search" : "", expect ? " +expect " : "", expect,
                 1e6 * sum / ts.size(), 100 * sum / (ts.size() * 0.02), q(0.5), q(0.99), q(0.999), 1e6 * ts.back(),
                 ts.size(), windows);
 }
@@ -679,6 +695,22 @@ void header_bench(int n) {
     };
     run("floor", [&] { return front::read_floor_head(x, 0, std::nullopt, 0.0); });
     run("200 Hz", [&] { return front::read_narrow_head(x, 0, 0.0); });
+    // an OFDM header's read (and its copies' places) at a given start, off noise; the baseband made outside the clock
+    x.resize(static_cast<std::size_t>(3 * config::FS));
+    for (const auto band : modem::SYNC_BANDS) {
+        for (auto& v : x) v = noise(rng);
+        const auto z = waveform::to_baseband(x);
+        std::vector<double> ms;
+        for (int k = 0; k < n; ++k) {
+            const auto t0 = std::chrono::steady_clock::now();
+            const auto hd = modem::read_header(z, 1000 + 7 * (k % 200), band);
+            ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            if (hd.p0 < 0) std::printf("?");  // (read kept)
+        }
+        std::sort(ms.begin(), ms.end());
+        std::printf("ofdm header %-4s p50 %.3f ms max %.3f ms over %d reads (wiener %s)\n", std::string(band).c_str(),
+                    ms[ms.size() / 2], ms.back(), n, modem::header_wiener() ? "on" : "off");
+    }
 }
 
 int main(int argc, char** argv) {
@@ -702,12 +734,14 @@ int main(int argc, char** argv) {
         else if (a == "--reps" && more) reps = std::max(1, std::atoi(argv[++i]));
         else if (a == "--listen" && more) listen_s = std::atof(argv[++i]);
         else if (a == "--engine") engine_rx = true;
+        else if (a == "--band-search") band_search = true;
         else if (a == "--sense") sense_on = true;
         else if (a == "--qrm" && more) qrm_db = std::atof(argv[++i]);
         else if (a == "--cpm-only") cpm_only = true;
         else if (a == "--bands" && more) listen_bands = argv[++i];
         else if (a == "--expect" && more) expect = std::atoi(argv[++i]);
         else if (a == "--primed") primed_on = true;
+        else if (a == "--channel-estimator" && more) estimator = argv[++i];
         else if (a == "--cwid") cw = true;
         else if (a == "--stream") stream = true;
         else if (a == "--t-turn" && more) t_turn_s = std::atof(argv[++i]);
@@ -783,6 +817,7 @@ int main(int argc, char** argv) {
             const Run r = run(b, dd_budget);
             if (k == 0 || r.total() < best.total()) best = r;
         }
+        if (estimator != "off") std::printf("%s %.1f ms, ", estimator.c_str(), 1e3 * best.neural);
         std::printf("%-44s %2d/%-2zu %7.1f %7.1f %8.1f %6.1f %8.1f %8.1f %6.2f %8.1f %4d %7.1f %7.1f%s%s%s%s\n",
                     b.name.c_str(), best.ok, b.payloads.size(), 1e3 * best.acq, 1e3 * best.refine,
                     1e3 * best.receive, 1e3 * best.soft, 1e3 * best.prepare, 1e3 * best.decode, 1e3 * best.mer,
