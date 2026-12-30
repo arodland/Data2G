@@ -23,6 +23,8 @@ start-up count.
   (`noise.py`, `channel.py`), the host's turnaround latency and the apps'
   default settings (single-carrier modes on, channel estimator `lite`). Swept
   at master 3cdd2fb.
+- **open-hf-2800 0.7.1-beta.2** in its 500 Hz mode, simulated as on the
+  [wide page](vara-2300.md#the-modems).
 - **VARA HF 500** 4.0 and **PACTOR 2** are the IONOS SIM paper's figures, from
   the March 2021 spreadsheet, HF 500 sheet.
 
@@ -30,52 +32,52 @@ start-up count.
 
 ![AWGN: throughput of each modem against SNR](bw500-awgn.svg)
 
-| SNR | Data2G 1.1.0-dev | VARA HF 500 4.0 (paper) | PACTOR 2 (paper) |
-|---:|---:|---:|---:|
-| 40 dB | 1,470 | 1,384 | 541 |
-| 35 dB | 1,470 | 1,385 | 540 |
-| 30 dB | 1,470 | 1,387 | 543 |
-| 25 dB | 1,226 | 1,376 | 555 |
-| 20 dB | 1,157 | 1,047 | 558 |
-| 15 dB | 1,144 | 786 | 540 |
-| 10 dB | 761 | 427 | 316 |
-| 5 dB | 634 | 158 | 315 |
-| 0 dB | 359 | 62 | 155 |
-| -5 dB | 217 | 28 | 72 |
+| SNR | Data2G 1.1.0-dev | open-hf-2800 0.7.1-beta.2 | VARA HF 500 4.0 (paper) | PACTOR 2 (paper) |
+|---:|---:|---:|---:|---:|
+| 40 dB | 1,470 | 1,029 | 1,384 | 541 |
+| 35 dB | 1,470 | 1,029 | 1,385 | 540 |
+| 30 dB | 1,470 | 1,029 | 1,387 | 543 |
+| 25 dB | 1,226 | 1,029 | 1,376 | 555 |
+| 20 dB | 1,157 | 1,029 | 1,047 | 558 |
+| 15 dB | 1,144 | 661 | 786 | 540 |
+| 10 dB | 761 | 493 | 427 | 316 |
+| 5 dB | 634 | 291 | 158 | 315 |
+| 0 dB | 359 | 105 | 62 | 155 |
+| -5 dB | 217 | 41 | 28 | 72 |
 
 ## MPG
 
 ![MPG: throughput of each modem against SNR](bw500-mpg.svg)
 
-| SNR | Data2G 1.1.0-dev | VARA HF 500 4.0 (paper) | PACTOR 2 (paper) |
-|---:|---:|---:|---:|
-| 40 dB | 1,470 | 1,019 | 455 |
-| 35 dB | 1,458 | 979 | 460 |
-| 30 dB | 1,306 | 927 | 473 |
-| 25 dB | 1,096 | 726 | 438 |
-| 20 dB | 943 | 633 | 359 |
-| 15 dB | 714 | 319 | 331 |
-| 10 dB | 547 | 184 | 231 |
-| 5 dB | 347 | 70 | 180 |
-| 0 dB | 181 | 26 | 97 |
-| -5 dB | 68 | 11 | 47 |
+| SNR | Data2G 1.1.0-dev | open-hf-2800 0.7.1-beta.2 | VARA HF 500 4.0 (paper) | PACTOR 2 (paper) |
+|---:|---:|---:|---:|---:|
+| 40 dB | 1,470 | 951 | 1,019 | 455 |
+| 35 dB | 1,458 | 939 | 979 | 460 |
+| 30 dB | 1,306 | 914 | 927 | 473 |
+| 25 dB | 1,096 | 823 | 726 | 438 |
+| 20 dB | 943 | 653 | 633 | 359 |
+| 15 dB | 714 | 529 | 319 | 331 |
+| 10 dB | 547 | 331 | 184 | 231 |
+| 5 dB | 347 | 163 | 70 | 180 |
+| 0 dB | 181 | 56 | 26 | 97 |
+| -5 dB | 68 | 14 (0) | 11 | 47 |
 
 ## MPP
 
 ![MPP: throughput of each modem against SNR](bw500-mpp.svg)
 
-| SNR | Data2G 1.1.0-dev | VARA HF 500 4.0 (paper) | PACTOR 2 (paper) |
-|---:|---:|---:|---:|
-| 40 dB | 1,303 | 836 | 137 |
-| 35 dB | 1,283 | 784 | 138 |
-| 30 dB | 1,243 | 676 | 270 |
-| 25 dB | 1,187 | 653 | 243 |
-| 20 dB | 1,132 | 578 | 200 |
-| 15 dB | 940 | 345 | 191 |
-| 10 dB | 669 | 213 | 171 |
-| 5 dB | 464 | 112 | 119 |
-| 0 dB | 245 | 42 | 90 |
-| -5 dB | 116 | 14 | 33 |
+| SNR | Data2G 1.1.0-dev | open-hf-2800 0.7.1-beta.2 | VARA HF 500 4.0 (paper) | PACTOR 2 (paper) |
+|---:|---:|---:|---:|---:|
+| 40 dB | 1,303 | 668 | 836 | 137 |
+| 35 dB | 1,283 | 668 | 784 | 138 |
+| 30 dB | 1,243 | 653 | 676 | 270 |
+| 25 dB | 1,187 | 608 | 653 | 243 |
+| 20 dB | 1,132 | 582 | 578 | 200 |
+| 15 dB | 940 | 452 | 345 | 191 |
+| 10 dB | 669 | 297 | 213 | 171 |
+| 5 dB | 464 | 183 | 112 | 119 |
+| 0 dB | 245 | 100 | 42 | 90 |
+| -5 dB | 116 | 21 | 14 | 33 |
 
 ## Notes
 
