@@ -697,6 +697,7 @@ def singlecarrier_cpp() -> str:
     bits, a row per bit of a header's value) and what each mode's clipper leaves of a symbol (clipper)."""
     from data2g import singlecarrier as sc
 
+    assert not sc.STUDY, "DATA2G_SC500 is set: its modes have no C++"
     out = [HEADER.format(src="data2g/singlecarrier.py"), '#include "tables/singlecarrier.hpp"\n\n',
            "namespace data2g::tables {\nnamespace {\n\n"]
     rows = []

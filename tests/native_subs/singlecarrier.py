@@ -30,27 +30,30 @@ class Turbo:
 
 
 def substitutions(native):
-    """data2g.singlecarrier's transmitter, header and turbo decoder in C++, for MODES; a spec that isn't one of them
-    stays in Python. The equalizer and channel fit inside (Rx) have no substitution of their own."""
+    """data2g.singlecarrier's transmitter, header and turbo decoder in C++, for MODES; a spec that isn't one of them, or is one
+    of the 500 Hz study's (STUDY, its band s5), stays in Python. The equalizer and channel fit inside (Rx) have no substitution of their own."""
     import numpy as np
 
     from data2g import singlecarrier as sc
 
     n = native.singlecarrier
-    py_modulate, py_read = sc.modulate_coded, sc.read_header
+    py_modulate, py_read, py_find, py_turbo = sc.modulate_coded, sc.read_header, sc.find_words, sc.Turbo
+    ported = {b.name for b in sc.BANDS.values()} - {s.band for s in sc.STUDY.values()}
 
     def modulate_coded(coded, spec, with_front=True):
-        if sc.MODES.get(spec.name) != spec:
+        if sc.MODES.get(spec.name) != spec or spec.band not in ported:
             return py_modulate(coded, spec, with_front)
         return n.modulate_coded(np.asarray(coded, np.uint8), spec.name, bool(with_front))
 
-    def read_header(y, at, cfo, band, near=sc.LOOK, copies=2):
-        if near != sc.LOOK or copies != 2:  # find_words', whose own is in C++
-            return py_read(y, at, cfo, band, near, copies)
+    def read_header(y, at, cfo, band, near=None, copies=2, **kw):
+        if near not in (None, sc.LOOK) or copies != 2 or band.name not in ported:  # find_words', whose own is in C++
+            return py_read(y, at, cfo, band, near, copies, **kw)
         got = n.read_header(np.asarray(y, float), int(at), float(cfo), band.front)
         return None if got is None else (sc.MODES[got[0]], *got[1:])
 
     def find_words(y, lo, hi, cfo, band, max_s):
+        if band.name not in ported:
+            return py_find(y, lo, hi, cfo, band, max_s)
         got = n.find_words(np.asarray(y, float), int(lo), int(hi), float(cfo), band.front, float(max_s))
         if got is None:
             return None
@@ -58,4 +61,4 @@ def substitutions(native):
         return dict(family="single", spec=sc.MODES[name], n_cw=n_cw, band=band.name, at=at, cfo=cfo, score=score, start=start,
                     head=start, end=end, front=False)
 
-    return {(sc, "find_words"): find_words, (sc, "Turbo"): Turbo, (sc, "modulate_coded"): modulate_coded, (sc, "read_header"): read_header}
+    return {(sc, "find_words"): find_words, (sc, "Turbo"): Turbo if not sc.STUDY else lambda r: (Turbo if r["spec"].band in ported else py_turbo)(r), (sc, "modulate_coded"): modulate_coded, (sc, "read_header"): read_header}

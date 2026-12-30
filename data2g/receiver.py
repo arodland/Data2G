@@ -1239,11 +1239,14 @@ class Receiver:
             if lock is not None:
                 return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"], head=lock["start"] - front.ofdm_samples())
         return None
+
+    words_band = "s24"  # singlecarrier.BANDS' that _find_words looks in (the 500 Hz study sets s5)
+
     def _find_words(self) -> dict | None:
         """A single-carrier burst that a session's peer sent without its front (singlecarrier.find_words)."""
-        band = singlecarrier.BANDS["s24"]
+        band = singlecarrier.BANDS[self.words_band]
         # (from before the buffer: right behind another burst, that one's end may have taken this one's pulse edge with it)
-        lo = max(self.words_lo, self.off - band.samples(singlecarrier.SPAN))
+        lo = max(self.words_lo, self.off - band.samples(band.span))
         hi = self.off + len(self.buf) - singlecarrier.words_end(band)
         if hi <= lo or not self.accept.single_s:
             return None

@@ -20,9 +20,9 @@ def substitutions(native):
     py_receive_any = receiver.receive_any
     min_score = dict(modem.HEADER_MIN_SCORE)
 
-    def same_config():  # (the universal front: native's switch as Python's, or Python)
+    def same_config():  # (the universal front: native's switch as Python's, or Python; the 500 Hz study's modes: Python)
         return (modem.PROTOCOL_VERSION == config.PROTOCOL_VERSION and modem.HEADER_MIN_SCORE == min_score
-                and native.front.enabled() == front.ENABLED)
+                and native.front.enabled() == front.ENABLED and not singlecarrier.STUDY)
 
     def header(d):
         if "call" in d:

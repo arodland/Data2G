@@ -12,6 +12,10 @@ codeword that decoded over the burst's air, front to lead-out.
     python scripts/single_carrier_study.py table SC.json OFDM.json     # best net rate per SNR; PEP dB at 10% and 1% loss
 
 --estimator needs a checkout with the neural channel estimator (data2g.neural); the script runs there too, w48 only.
+The 500 Hz modes (sc5-*, docs/single-carrier-500hz-study.md): DATA2G_SC500=1. --bare: no fronts, as in a session (n10 by its band
+search, sc5 by find_words near a CFO 2 Hz (SD) off). --count: so many codewords a burst whatever --seconds. --band nd=48,hdr=48: a trial
+layout.
+
 --impair adds one fault of a real station or band (one per file). Seeds: S:N is N of them from S. Run SNRs high to low: a mode is dropped on a channel once almost nothing decodes."""
 
 from data2g import threads
@@ -27,7 +31,7 @@ from multiprocessing import Pool
 import numpy as np
 from scipy import signal
 
-from data2g import codes, config, cpm, hfchannel, modem
+from data2g import codes, config, cpm, front, hfchannel, modem
 from data2g.config import FS
 from data2g.receiver import receive_any
 from data2g.waveform import dsp
@@ -42,8 +46,11 @@ except ImportError:
     neural = None
 
 SECONDS = 4.0
+COUNT = 0  # --count
+BARE = False  # --bare
 FSK_SECONDS = 10.0  # the FSK modes', whose codewords last seconds (the ARQ allows them policy.CPM_MAX_S, 24 s)
 HOPELESS = 0.05  # of codewords: a mode under it on a channel is not tried at lower SNRs
+HOP = 2000  # receiver.Receiver's
 LEAD_S = (0.3, 1.0)  # silence ahead of the burst, uniform
 CFO_HZ, PPM = 50.0, 10.0
 SNR_BW_HZ = 2500
@@ -51,6 +58,9 @@ RAPP_P = 2.2  # a solid-state amplifier's knee (issue #554)
 SSB_HZ, SSB_TAPS = (300, 2700), 201
 TONE_DB, TONE_HZ = -20.0, (600.0, 2400.0)  # `tone`: a steady carrier under full scale's PEP, somewhere in the band
 CW_WPM = 20
+SSB500_HZ, SSB500_TAPS = (1250, 1750), 801  # `filter500`: a 500 Hz receive filter, 6 dB down there
+TONE500_HZ = (1300.0, 1700.0)  # `tone500`, `cw500`: tone and cw in the 500 Hz band
+PRIOR_HZ = 2.0  # --bare: how far off the peer's last CFO is, SD
 CLOCK_PPM = 50.0  # `clock`: two sound cards' worst ordinary difference
 CHANNELS = {"awgn": None}
 
@@ -80,6 +90,8 @@ def seconds(mode: str, n: int) -> float:
 
 
 def codewords(mode: str) -> int:
+    if COUNT:
+        return COUNT + is_fsk(mode)
     top = singlecarrier.MAX_CODEWORDS if is_sc(mode) else config.MAX_CODEWORDS
     if is_fsk(mode):  # its control codeword counts as one
         return max(n for n in range(2, cpm.MAX_DATA + 2) if n == 2 or seconds(mode, n) <= FSK_SECONDS)
@@ -117,20 +129,28 @@ def trial(job) -> tuple[int, float]:
         audio = on_air(modem.modulate(payloads, mode), mode)
     path = np.random.default_rng((seed, 1))  # the same path for every mode
     lead, cfo = int(path.uniform(*LEAD_S) * FS), float(path.uniform(-CFO_HZ, CFO_HZ))
+    if BARE:
+        audio = np.r_[np.zeros(front.ofdm_samples()), audio[front.ofdm_samples():]]  # (its place kept: the same fade)
     x = np.concatenate([np.zeros(lead), impair_tx(audio, how), np.zeros(FS // 2)])
     y = hfchannel.apply_channel(x, snr_db=None, freq_offset_hz=cfo, ppm=CLOCK_PPM if how == "clock" else PPM, seed=seed, fading_window_s=32,
                                 fading_preset=CHANNELS.get(channel, hfchannel.ITU_PRESETS.get(channel, channel)))
     noise = 0.5 * 10 ** (-snr / 10) * (FS / 2) / SNR_BW_HZ  # a full-scale sine's power is 0.5
     y = y + np.random.default_rng((seed, 2)).normal(scale=np.sqrt(noise), size=len(y))
-    if how in ("tone", "cw"):
+    if how == "filter500":
+        y = signal.oaconvolve(y, signal.firwin(SSB500_TAPS, SSB500_HZ, fs=FS, pass_zero=False), mode="same")
+    if how.startswith(("tone", "cw")):
         key = 1.0
-        if how == "cw":  # dits and dahs at random, CW_WPM, 5 ms edges
+        if how.startswith("cw"):  # dits and dahs at random, CW_WPM, 5 ms edges
             dit = int(1.2 / CW_WPM * FS)
             key = np.concatenate([np.r_[np.ones(dit * k), np.zeros(dit)] for k in path.choice([1, 3], len(y) // dit)])[:len(y)]
             key = signal.oaconvolve(key, np.hanning(FS // 100) / np.hanning(FS // 100).sum(), "same")
-        y = y + key * 10 ** (TONE_DB / 20) * np.sin(2 * np.pi * path.uniform(*TONE_HZ) * np.arange(len(y)) / FS)
+        y = y + key * 10 ** (TONE_DB / 20) * np.sin(2 * np.pi * path.uniform(*(TONE500_HZ if how.endswith("500") else TONE_HZ)) * np.arange(len(y)) / FS)
     try:
-        r = receive_any(y, lead=int((LEAD_S[1] + 0.1) * FS))
+        last = int((LEAD_S[1] + 0.1) * FS)
+        if BARE and is_sc(mode):
+            r = find_bare(y, last + front.ofdm_samples(), cfo + np.random.default_rng((seed, 3)).normal(0, PRIOR_HZ), spec.air)
+        else:
+            r = receive_any(y, lead=last + BARE * front.ofdm_samples(), **(dict(band_search=True) if BARE else {}))
     except modem.SyncError:
         r = None
     if r is None or (r["spec"].name, r["n_cw"]) != (mode, n):
@@ -153,18 +173,33 @@ def trial(job) -> tuple[int, float]:
     return good, time.process_time() - t
 
 
-def setup(seconds: float) -> None:
-    """--seconds, in every worker."""
-    global SECONDS
-    SECONDS = seconds
+def find_bare(y: np.ndarray, last: int, cfo: float, band) -> dict | None:
+    """A single-carrier burst without its front, a search hop's starts at a time as receiver.Receiver looks."""
+    for lo in range(0, last, HOP):
+        w = singlecarrier.find_words(y[:lo + HOP + singlecarrier.words_end(band)], lo, lo + HOP, cfo, band, np.inf)
+        if w is not None:
+            return dict(w, audio=y, preamble_start=w["start"])
+    return None
+
+
+def setup(a) -> None:
+    """The arguments every worker needs."""
+    global SECONDS, COUNT, BARE
+    SECONDS, COUNT, BARE = a.seconds, a.count, a.bare
+    if a.band:
+        import dataclasses
+
+        change = {k: type(getattr(singlecarrier.BANDS["s5"], k))(json.loads(v)) for k, v in (kv.split("=") for kv in a.band.split(";"))}
+        b = singlecarrier.BANDS["s5"] = dataclasses.replace(singlecarrier.BANDS["s5"], **change)
+        singlecarrier.BY_FRONT[b.front] = b
 
 
 def sweep(a) -> None:
-    setup(a.seconds)
+    setup(a)
     out = json.load(open(a.out)) if os.path.exists(a.out) else {}
     s0, n = map(int, a.seeds.split(":"))
     live = {(m, c) for m in a.modes.split(",") for c in a.channels.split(",")}
-    with Pool(a.jobs, setup, (a.seconds,)) as pool:
+    with Pool(a.jobs, setup, (a,)) as pool:
         for snr in map(float, a.snr.split(",")):
             cells = [(m, c) for m, c in sorted(live) if f"{m}|{c}|{snr:g}|{s0}" not in out]
             jobs = [(m, c, snr, s0 + i, a.estimator, a.impair) for m, c in cells for i in range(n)]
@@ -242,8 +277,11 @@ if __name__ == "__main__":
     s.add_argument("--snr", default="34,32,30,28,26,24,22,20,18")
     s.add_argument("--seeds", default="700022:40")
     s.add_argument("--estimator", default="", help="w48's neural channel estimator: lite or full")
-    s.add_argument("--impair", default="", choices=["", "pa", "filter", "tone", "cw", "clock"], help="impair_tx, TONE_DB, CLOCK_PPM")
+    s.add_argument("--impair", default="", choices=["", "pa", "filter", "tone", "cw", "clock", "filter500", "tone500", "cw500"], help="impair_tx, TONE_DB, CLOCK_PPM")
     s.add_argument("--seconds", type=float, default=SECONDS, help="longest burst (not FSK's)")
+    s.add_argument("--count", type=int, default=0, help="codewords a burst")
+    s.add_argument("--bare", action="store_true", help="bursts without their front")
+    s.add_argument("--band", default="", help="k=v;k=v: singlecarrier.Band fields of the 500 Hz band (JSON values)")
     s.add_argument("--jobs", type=int, default=8)
     t = sub.add_parser("table")
     t.add_argument("files", nargs="+")

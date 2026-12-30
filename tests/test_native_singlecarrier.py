@@ -13,6 +13,7 @@ from data2g.arq import phy, predictor
 from data2g.config import FS, PROFILE
 
 pytestmark = pytest.mark.skipif(PROFILE != "hf", reason="HF only: FM has no universal front")
+MODES = {n: s for n, s in sc.MODES.items() if n not in sc.STUDY}  # what the C++ has
 AT = FS // 2 + front.ofdm_samples()  # where _heard's bursts' first pulse starts
 
 
@@ -27,13 +28,13 @@ def _heard(name, n_cw, pep_db, fading, seed):
 
 
 def test_known_symbols_and_lengths(native):
-    for name, spec in sc.MODES.items():
+    for name, spec in MODES.items():
         for n in (1, 7, sc.MAX_CODEWORDS):
             np.testing.assert_allclose(native.singlecarrier.known_symbols(name, n), sc.known_symbols(spec, n), atol=1e-6)
             assert native.singlecarrier.burst_seconds(name, n) == pytest.approx(sc.burst_seconds(spec, n), rel=1e-12)
 
 
-@pytest.mark.parametrize("name", sc.MODES)
+@pytest.mark.parametrize("name", MODES)
 def test_transmitted_audio(native, reference, name):
     """Sample for sample, to 90 dB under the burst: the clipper's passes run in floats."""
     spec = sc.MODES[name]

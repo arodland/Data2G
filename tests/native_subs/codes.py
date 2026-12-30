@@ -30,7 +30,7 @@ def substitutions(native):
         return (config.SUBMODES.get(spec.name) == spec
                 or cpm.SPECS.get(spec.name) == spec
                 or cpm.CTL.get(grid) == spec
-                or singlecarrier.MODES.get(spec.name) == spec)
+                or singlecarrier.MODES.get(spec.name) == spec and spec.name not in singlecarrier.STUDY)
 
     def by_name(attr):
         f, p = getattr(n, attr), py[attr]
