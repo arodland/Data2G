@@ -127,7 +127,7 @@ Bursts missed, %, with the front / by the words (100 a cell, seeds 863000+; 8620
 | sc24-8-r2/3, 3 codewords | 10 | 0 / 0 | 1 / 1 | 0 / 0 | 0 / 2 | 0 / 0 |
 | sc24-32-r3/4, 1 or 3 codewords | 20 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 |
 
-- The four slowest modes keep their front. `sc24-4-r1/2` needs 7 to 9 dB on fading paths, so 6 dB is under where it is used.
+- The four slowest modes kept their front then; two of them do now (below). `sc24-4-r1/2` needs 7 to 9 dB on fading paths, so 6 dB is under where it is used.
 - Two hours each of noise and of OFDM bursts at 30 dB gave no false lock.
 
 ### The header's second copy, its sign turned (2026-12)
@@ -151,6 +151,27 @@ bursts of 8 to 14 codewords without fronts; `sc24-4-r1/2`, `8-r2/3` and `16-r3/4
 - Passing a second copy by, instead of using it, is worse: 27 of the 360 cut bursts then gave a lock on something else.
 - False locks: none in 9.8 hours of noise or 9.8 of OFDM bursts, before or now.
 - Only bursts of more than `COPY_AT` data blocks have a second copy.
+
+With that, `sc24-4-r1/4` and `sc24-4-r1/3` go without their fronts too: 0.32 s less of a one-codeword burst's 1.53. Every burst of
+theirs has a second copy. Bursts missed, %, with the front / without (`scripts/single_carrier_frontless.py`, seeds 997000 on, 400
+a cell):
+
+| Mode, codewords | SNR about its 10% point | awgn | mpg | mpp | mpd | nvis-d |
+|---|---:|---:|---:|---:|---:|---:|
+| 4-r1/4, 1 | 0 | 0.0 / 0.0 | 1.5 / 2.0 | 0.0 / 2.0 | 0.7 / 2.0 | 0.0 / 4.5 |
+| 4-r1/4, 3 | 0 | 0.0 / 0.0 | 1.2 / 2.5 | 0.2 / 2.7 | 0.2 / 2.5 | 1.0 / 5.5 |
+| 4-r1/3, 1 | 0 | 0.0 / 0.0 | 1.2 / 1.0 | 0.0 / 0.2 | 0.0 / 0.2 | 0.0 / 0.5 |
+| 4-r1/3, 3 | 0 | 0.0 / 0.0 | 0.7 / 2.0 | 0.2 / 0.2 | 0.0 / 0.0 | 0.0 / 1.2 |
+| 4-r1/4, 1 | +3 dB | 0.0 / 0.0 | 1.2 / 0.5 | 0.0 / 0.0 | 0.0 / 1.0 | 0.0 / 0.5 |
+| 4-r1/4, 3 | +3 dB | 0.0 / 0.0 | 0.5 / 0.7 | 0.0 / 0.2 | 0.0 / 0.2 | 0.0 / 1.5 |
+| 4-r1/3, 1 | +3 dB | 0.0 / 0.0 | 0.2 / 0.2 | 0.0 / 0.2 | 0.0 / 0.0 | 0.0 / 0.0 |
+| 4-r1/3, 3 | +3 dB | 0.0 / 0.0 | 0.0 / 0.2 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 |
+
+- 3 of the 16000 were taken for something else.
+- A missed burst costs a timeout and its own time again, 6 to 9 s. At 2% more missed that is under 0.2 s a burst. On nvis-d at
+  its limit `4-r1/4` about breaks even.
+- False locks with the two let in: none in 9.8 hours of noise or 9.8 of OFDM bursts.
+- The nvis-d SNRs are mpd's 10% points.
 
 ## With a real station's faults
 

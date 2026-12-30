@@ -745,7 +745,7 @@ std::int64_t body_samples(const Mode& m, int n_cw) {
 }
 }  // namespace
 
-bool frontless(const Mode& m) { return m.index >= 4; }
+bool frontless(const Mode& m) { return m.index >= 2; }
 double burst_seconds(const Mode& m, int n_cw, bool with_front) {
     return static_cast<double>((with_front ? front::ofdm_samples() : 0) + body_samples(m, n_cw) + config::LEADOUT_SAMPLES) / FS;
 }

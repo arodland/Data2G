@@ -160,7 +160,7 @@ def test_only_a_peer_that_has_the_modes_is_asked_for_them(caps, monkeypatch):
     assert seen[-1] == ((True, True) if caps is None else (False, False))
 
 
-@pytest.mark.parametrize("name,preset,pep", [("sc24-4-r1/3", None, 6), ("sc24-16-r2/3", "mpg", 22), ("sc24-8-r1/2", "mpp", 20)])
+@pytest.mark.parametrize("name,preset,pep", [("sc24-4-r1/6", None, 4), ("sc24-4-r1/3", None, 6), ("sc24-16-r2/3", "mpg", 22), ("sc24-8-r1/2", "mpp", 20)])
 def test_on_air_and_back(name, preset, pep):
     """A burst as the engine sends it: at full scale, its codewords decoded, the path read for what it is."""
     from data2g import codes, hfchannel
@@ -170,7 +170,7 @@ def test_on_air_and_back(name, preset, pep):
                            for i in range(6)], 0, 2)
     assert PHY.has_front(burst)
     bare = TxBurst(name, burst.slots, 0, 2, front=False)  # toward a CAP_NOFRONT peer
-    assert PHY.has_front(bare) == MD.keeps_front(spec) == (spec.index < 4)
+    assert PHY.has_front(bare) == MD.keeps_front(spec) == (spec.index < 2)
     for b in (burst, bare):
         assert len(PHY.tx_audio(b)) == pytest.approx(MD.burst_seconds(spec, 6, front=b.front) * config.FS, abs=1)
     x = PHY.full_scale(PHY.tx_audio(burst), burst)

@@ -342,9 +342,9 @@ def full_level(spec: Spec) -> float:
 
 
 # The modes that go without their front in a session whose receiver allows it (arq.frames.CAP_NOFRONT): the opening words
-# find them as surely (docs/single-carrier-study.md, `scripts/single_carrier_frontless.py`). Not the four slowest, which
-# are used where the words miss 3 to 10% more.
-FRONTLESS = frozenset(n for n, s in MODES.items() if s.index >= 4)
+# find them nearly as surely (docs/single-carrier-study.md, `scripts/single_carrier_frontless.py`). Not the two slowest, which
+# are used where the words miss 4 to 19% (scripts/single_carrier_combine.py, on the 500 Hz study's branch).
+FRONTLESS = frozenset(n for n, s in MODES.items() if s.index >= 2)
 
 
 def burst_seconds(spec: Spec, n_cw: int, with_front: bool = True) -> float:

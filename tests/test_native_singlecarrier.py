@@ -58,10 +58,10 @@ def test_read_header(native, reference, name, n_cw, pep, fading):
     assert native.singlecarrier.read_header(y[: at + 100], at, 0.0, band.front) is None  # (not in yet)
 
 
-@pytest.mark.parametrize("name,n_cw,pep,fading", [("sc24-4-r1/2", 1, 10, "mpp"), ("sc24-8-r2/3", 3, 16, "mpp"),
+@pytest.mark.parametrize("name,n_cw,pep,fading", [("sc24-4-r1/2", 1, 10, "mpp"), ("sc24-4-r1/4", 1, 8, "mpp"), ("sc24-8-r2/3", 3, 16, "mpp"),
                                                   ("sc24-64-r5/6", 2, 40, None), ("sc24-32-r3/4", 1, 30, None), ("sc24-4-r1/6", 2, 20, None)])
 def test_find_words(native, reference, name, n_cw, pep, fading):
-    """A burst without its front, hop by hop. The four slowest modes are not taken without one."""
+    """A burst without its front, hop by hop. The two slowest modes are not taken without one."""
     spec, band, hop = sc.MODES[name], sc.BANDS["s24"], 2000
     _, y, at = _heard(name, n_cw, pep, fading, 11)
     y[: at - spec.air.samples(sc.SPAN)] = np.random.default_rng(1).normal(scale=1e-3, size=at - spec.air.samples(sc.SPAN))
