@@ -745,7 +745,7 @@ std::int64_t body_samples(const Mode& m, int n_cw) {
 }
 }  // namespace
 
-bool frontless(const Mode& m) { return m.index >= 4; }
+bool frontless(const Mode& m) { return m.index >= 2; }
 double burst_seconds(const Mode& m, int n_cw, bool with_front) {
     return static_cast<double>((with_front ? front::ofdm_samples() : 0) + body_samples(m, n_cw) + config::LEADOUT_SAMPLES) / FS;
 }
@@ -759,7 +759,7 @@ std::vector<cf> known_symbols(const Mode& m, int n_cw) {
     for (const int h : l.heads)
         for (int i = 0; i < HDR; ++i) {
             const auto I = static_cast<std::size_t>(i);
-            const double r = std::sqrt(0.5);
+            const double r = std::sqrt(0.5) * (h == l.heads.front() ? 1 : -1);  // the second copy: its sign turned
             a[static_cast<std::size_t>(h + i)] = cf(cd(std::popcount(v & tables::SC_HDR_I[I]) & 1 ? -r : r,
                                                        std::popcount(v & tables::SC_HDR_Q[I]) & 1 ? -r : r));
             head[static_cast<std::size_t>(h + i)] = 1;
@@ -1858,9 +1858,10 @@ namespace {
 constexpr int VALUES = 1 << HDR_BITS, DELAYS = LOOK0 + LOOK1;
 using Near = std::pair<int, int>;  // the delays looked at, receiver samples before and after
 constexpr Near LOOK{LOOK0, LOOK1};
+constexpr int COPY = 2 * NU + HDR + COPY_AT * FRAME - NU;  // symbols from the first copy's leading word to the second's
 
 struct Copy {
-    Mat<float> c;  // (delays, values)
+    Mat<float> c, turned;  // (delays, values): as a first copy, as a second (empty: not asked for)
     double energy = 0.0;  // mean over the delays
 };
 
@@ -1883,11 +1884,13 @@ DATA2G_SIMD_CLONES void header_powers(const float* x, float cr, float ci, float 
     }
 }
 
-Copy look_at(std::span<const double> y, std::int64_t at, double cfo, const Band& b, int k, Near near) {  // read_header's look
+Copy look_at(std::span<const double> y, std::int64_t at, double cfo, const Band& b, int k, Near near, bool first, bool second) {  // read_header's look
     constexpr int n = 2 * NU + HDR;
     const int delays = near.first + near.second, lead = near.first / OS + SPAN + 8, m = n + delays / OS + 2 * SPAN + 16;
     const Air& a = air(b);
-    Copy out{Mat<float>(static_cast<std::size_t>(delays), VALUES, 0.0f), 0.0};
+    Copy out;
+    if (first) out.c = Mat<float>(static_cast<std::size_t>(delays), VALUES, 0.0f);
+    if (second) out.turned = Mat<float>(static_cast<std::size_t>(delays), VALUES, 0.0f);
     const std::int64_t a0 = at + samples(b, k - lead);
     const auto n_fs = static_cast<int>(samples(b, m));
     if (std::min<std::int64_t>(a0 + n_fs, static_cast<std::int64_t>(y.size())) <= std::max<std::int64_t>(a0, 0)) return out;
@@ -1911,7 +1914,9 @@ Copy look_at(std::span<const double> y, std::int64_t at, double cfo, const Band&
             x[tables::SC_HDR_Q[i]] += cf(q.imag(), -q.real());
         }
         hadamard(fl(x.data()));
-        header_powers(fl(x.data()), static_cast<float>(c.real()), static_cast<float>(c.imag()), 1.0f / n, out.c[d]);
+        const auto re = static_cast<float>(c.real()), im = static_cast<float>(c.imag());
+        if (first) header_powers(fl(x.data()), re, im, 1.0f / n, out.c[d]);
+        if (second) header_powers(fl(x.data()), -re, -im, 1.0f / n, out.turned[d]);  // |words - header|^2
     });
     out.energy = std::accumulate(e.begin(), e.end(), 0.0) / delays;
     return out;
@@ -1954,23 +1959,34 @@ bool twice(int v, const Band& b) {  // _twice
 
 namespace {
 std::optional<Header> read_near(std::span<const double> y, std::int64_t at, double cfo, const Band& b, Near near, int copies) {
-    const auto c1 = look_at(y, at, cfo, b, 0, near);
-    const auto c2 = copies > 1 ? look_at(y, at, cfo, b, 2 * NU + HDR + COPY_AT * FRAME - NU, near) : Copy{Mat<float>(c1.c.rows, VALUES, 0.0f), 0.0};
-    std::vector<float> p1(VALUES), p2(VALUES);
-    path_energy(c1.c, p1.data()), path_energy(c2.c, p2.data());
+    auto c1 = look_at(y, at, cfo, b, 0, near, true, copies == 1);
+    std::vector<float> p1(VALUES), p2(VALUES, 0.0f);
+    path_energy(c1.c, p1.data());
+    Copy c2;
+    if (copies > 1) {
+        c2 = look_at(y, at, cfo, b, COPY, near, false, true);
+        path_energy(c2.turned, p2.data());
+    }
     int best = 0;
     double score = -1.0;
     for (int v = 0; v < VALUES; ++v) {
         const auto V = static_cast<std::size_t>(v);
-        const double s = twice(v, b) ? (p1[V] + p2[V]) / (c1.energy + c2.energy) : p1[V] / c1.energy;
+        const double s = copies > 1 && twice(v, b) ? (p1[V] + p2[V]) / (c1.energy + c2.energy) : p1[V] / c1.energy;
         if (s > score) score = s, best = v;
+    }
+    if (copies == 1) {  // the one looked at may be a second copy: its burst began COPY symbols before
+        path_energy(c1.turned, p2.data());
+        bool second = false;
+        for (int v = 0; v < VALUES; ++v)
+            if (const double s = p2[static_cast<std::size_t>(v)] / c1.energy; s > score && twice(v, b)) score = s, best = v, second = true;
+        if (second) std::swap(c1.c, c1.turned), at -= samples(b, COPY);
     }
     const Mode* m = header_mode(best, b);
     if (!m || !(score >= HDR_MIN)) return std::nullopt;
     int d = 0;
     float top = -1.0f;
     for (int i = 0; i < near.first + near.second; ++i)
-        if (const float c = c1.c[static_cast<std::size_t>(i)][best] + (twice(best, b) ? c2.c[static_cast<std::size_t>(i)][best] : 0.0f); c > top) top = c, d = i;
+        if (const float c = c1.c[static_cast<std::size_t>(i)][best] + (copies > 1 && twice(best, b) ? c2.turned[static_cast<std::size_t>(i)][best] : 0.0f); c > top) top = c, d = i;
     return Header{m, (best & (MAX_CODEWORDS - 1)) + 1, at + samples(b, static_cast<double>(d - near.first) / OS), score};
 }
 }  // namespace
