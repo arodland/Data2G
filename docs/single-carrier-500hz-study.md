@@ -6,7 +6,7 @@
 > - No `sc5` false lock in the hour each of noise and of `n10` bursts. Ten hours turned up two, both by the search for bursts without a
 >   front, in `n10` data the receiver was not locked on. The hour's two other false locks are of 2400 and 2800 Hz modes, and master makes the same two.
 > - The front can be dropped from `sc5-4-r1/2` up, at a cost of 0.7 dB at most and mostly none.
-> - Python and simulation only. Nothing here says what a session, a Pi or a real path does.
+> - Simulation only. Nothing here says what a real path does. Sessions: `docs/arq.md` §8. A Pi: "On a Raspberry Pi", at the end.
 
 ## Written down before the measurement
 
@@ -148,7 +148,7 @@ Can `sc5` drop its front? Yes, from `sc5-4-r1/2` up, as `sc24` does:
 - False locks: this search made the only two `sc5` ones, 0.2 an hour in `n10` data nobody was locked on, none in ten hours as in a session.
   Raise its gate on the header's score from 0.25 to 0.30 before it is used.
 - Cost: 79 glances at the header a second of noise, each a transform of 0.5 ms on a CM4 by `sc24`'s timing (64 ms for 130). That is about 4% of a core, only in a session, in place of `sc24`'s
-  search. An estimate, not a Pi measurement.
+  search. An estimate. Measured later in C++: 13% ("On a Raspberry Pi").
 - One weakness, `sc24`'s too: the header's second copy looks like an opening. A burst whose opening was missed is taken to start there, and its codewords are
   lost. Sending the second copy with its sign turned would tell them apart and might save the burst. It is a format change, so it has to be decided before 1.1.0.
   Done since: "The header's second copy" below.
@@ -276,7 +276,7 @@ modes, `n10` included, need for the same net rate, averaged over the rates from 
 
 ## Not settled
 
-- Sessions, the outcome model, native code, a Pi, and anything on air. The next stages are for those.
+- Anything on air.
 - Whether 400 symbols/s would serve better where range counts for more than rate. It ties here.
 - `64-r5/6` beats `n10-256l-r3/4` on AWGN, MPG and MPP in dB but tops out 13% slower, so the `n10` mode stays.
 - The MPG figures rest on 200 fades, near enough one draw a burst. The pairing helps; the simulator's fades are still the only ones used.
@@ -314,3 +314,33 @@ a turned one from which the burst's start is found.
 
 - Adding them helps `sc24-4-r1/12`. For the rest, either copy finds nearly all that both do.
 - The added score's gates were fitted to 0.2 h of noise and OFDM on the same data: a first look, not a confirmed rate.
+
+## On a Raspberry Pi
+
+2026-12-30: Compute Module 4 Rev 1.1 at 1.5 GHz (no throttling), generic aarch64 build of d481b40, as a session hears a burst: 0.1 s feeds, band and
+word searches on, no fronts unless said, a 1 s budget for passes. MPP. Best of 4, two rounds, which agree within 3% (7% on the unreadable bursts). Harness: the one of
+`docs/single-carrier-study.md` ("As a session hears them").
+
+| Burst | After its end, 4 threads (the default) | 1 thread |
+|---|---:|---:|
+| 1 codeword, 1.9 s, read | 1 to 2 ms | |
+| 7 to 11 codewords, 10 to 15 s, 4 dB over the mode's 10% limit | 11 to 45 ms | 11 to 45 ms |
+| the same, `64-r5/6` (1 or 2 passes) | 260 to 370 ms | 525 to 740 ms |
+| 10 s about 1 dB under the limit, every codeword read in 1 to 3 passes | 142 to 352 ms | 309 to 825 ms |
+| 10 to 15 s, `64-r3/4` 1 dB under, codewords left unread | 975 to 1338 ms | 1075 to 1146 ms |
+
+- A 10 s `sc24` burst about 1 dB under its limit took 135 to 185 ms in the same run, with no pass.
+- A pass that has begun is finished, so an unreadable burst runs up to 0.34 s past the budget. `sc24` can run 0.4 s past it.
+- One thread got fewer passes into the budget: 9 of 11 codewords of the 15 s `64-r5/6` burst for 11, none of the 15 s `64-r3/4` one for 10.
+
+| Listening, % of one core of four | Noise | `n10` data it is not locked on |
+|---|---:|---:|
+| Fronts only | 3 | 8 |
+| and OFDM bands without fronts (a session) | 29 | 47 |
+| and `sc24` words | 29 | 47 |
+| and `sc5` words, in place of `sc24`'s | 42 | 56 |
+
+- So the word search costs 13% of a core on noise, for `sc24`'s 0.5%. The longest feed goes from 165 to 208 ms on noise, and is 340 ms with or without it on
+  `n10` data.
+- A burst whose opening is missed is still read. The search then took 1.9 s over the 11.8 s of audio for 0.7 s, and its longest feed 286 ms.
+- The search runs only in a session with single carrier on and fronts dropped.
