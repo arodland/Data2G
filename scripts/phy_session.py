@@ -371,6 +371,8 @@ class RealPhy:
                     w = singlecarrier.find_words(y, 0, lead, CFO_HZ, singlecarrier.BANDS[single_band(s.cap)], np.inf)
                     r = w and dict(w, audio=y, preamble_start=w["start"])
             r = neural.refine(r or receive_any(y, lead=lead, **kw), y, self.estimators[rx or 0])
+            if r is not None and r["spec"].name not in PHY.MODES:  # (the engine's receiver takes no such lock: Accept.single_bands)
+                r = None
         except modem.SyncError:  # ponytail: an OFDM header read past the audio
             r = None
         if r is None and rx is not None:

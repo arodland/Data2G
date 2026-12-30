@@ -1005,7 +1005,8 @@ std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
             continue;
         }
         if (h.kind == front::Kind::ofdm) {
-            if (accept_.single_s > 0 && singlecarrier::band_of_front(h.index)) {
+            if (const auto* sb = singlecarrier::band_of_front(h.index);
+                sb && accept_.single_s > 0 && (accept_.single_bands.empty() || in(accept_.single_bands, sb->name))) {
                 if (end < singlecarrier::header_end(h, 1)) { ++i; continue; }
                 const auto lock = singlecarrier::lock(buf_, loc, accept_.single_s);
                 if ((!lock || lock->score < singlecarrier::HDR_SURE) && end < singlecarrier::header_end(h, 2)) {

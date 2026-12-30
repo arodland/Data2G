@@ -1170,7 +1170,7 @@ class Receiver:
                     return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"])
                 continue
             if h.kind == "ofdm":
-                if h.index in singlecarrier.BY_FRONT and self.accept.single_s:
+                if h.index in singlecarrier.BY_FRONT and self.accept.takes_single(singlecarrier.BY_FRONT[h.index].name):
                     if end < singlecarrier.header_end(h, 1):
                         continue
                     lock = singlecarrier.lock(self.buf, loc, self.accept.single_s)

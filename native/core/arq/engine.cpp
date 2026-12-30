@@ -341,6 +341,9 @@ modem::Accept receive_accept(double min_header_score) {
         cw = std::max(cw, std::min(need, config::max_codewords(s->sync_band)));
     }
     a.single_s = singlecarrier::default_on() ? MAX_BURST_S : 0.0;
+    for (const auto& m : modes())  // only the bands a session has modes in: a lock on a mode it cannot name would end it
+        if (m.is_single() && std::find(a.single_bands.begin(), a.single_bands.end(), m.band) == a.single_bands.end())
+            a.single_bands.push_back(m.band);
     return a;
 }
 

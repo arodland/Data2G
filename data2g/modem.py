@@ -504,6 +504,7 @@ class Accept:
     max_cw: tuple  # ((submode name, most codewords per burst), ...)
     min_score: float = 0.0
     single_s: float = 0.0  # the longest single-carrier burst taken, seconds (data2g.singlecarrier; 0: none)
+    single_bands: tuple = ()  # ... of these of singlecarrier.BANDS; (): of any. A front of another is an unknown waveform's
 
     @classmethod
     def of(cls, names=None, max_secs: float | None = None, min_score: float = 0.0) -> "Accept":
@@ -521,6 +522,9 @@ class Accept:
             if cw >= 1:
                 out.append((n, cw))
         return cls(tuple(out), min_score)
+
+    def takes_single(self, band: str) -> bool:
+        return bool(self.single_s) and (not self.single_bands or band in self.single_bands)
 
     @property
     def bands(self) -> list[str]:

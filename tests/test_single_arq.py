@@ -258,3 +258,23 @@ def test_engines_stream_a_transfer(tmp_path, monkeypatch, nofront):
     single = [e for e in heard if e["submode"].startswith("sc24")]
     assert {f for m, f in sent if m.startswith("sc24")} == {not nofront}
     assert single and not any(e["lost"] for e in single) and {e["lock"] if isinstance(e["lock"], str) else e["lock"]["kind"] for e in single} == {"single"}
+
+
+@pytest.mark.parametrize("mode", ["sc28-16-r2/3", "sc24-16-r2/3"])
+def test_a_station_takes_only_the_bands_its_sessions_know(mode, caplog, request):
+    """A lock on a 2800 Hz mode, true or false, used to end the session: nothing there can name it."""
+    from data2g import codes, modem
+    from data2g.arq.engine import Engine
+
+    spec, rng = sc.MODES[mode], np.random.default_rng(0)
+    x = modem.modulate([rng.bytes(codes.payload_bytes(spec)) for _ in range(4)], mode) / sc.full_level(spec) / 2
+    y = np.pad(x, (config.FS, config.FS)) + rng.normal(size=len(x) + 2 * config.FS) * 0.005
+    e, heard = Engine("W1AW"), []
+    e.listen()
+    on_header = e.session.on_header
+    e.session.on_header = lambda name, n_cw, t: (heard.append(name), on_header(name, n_cw, t))
+    for i in range(0, len(y) - 159, 160):
+        e.step(y[i:i + 160])
+    assert "session dropped" not in caplog.text and e.session.state == "listen"
+    if not request.config.getoption("--native"):  # (the C++ engine calls its own session)
+        assert heard == ([mode] if mode in MD.MODES else [])
