@@ -33,3 +33,9 @@ def test_both_ways_bulk_transfer_reports_each_direction():
 def test_dead_channel_fails_during_connect():
     r = speedtest("awgn", "-20", "--bytes", "2000")
     assert r.returncode == 1 and "FAILED during connect" in r.stdout
+
+
+def test_single_carrier_reaches_both_stations():
+    r = speedtest("awgn", "15", "--bytes", "6000", "--single-carrier")
+    assert r.returncode == 0, r.stderr
+    assert "single carrier:" in r.stdout and "sc24-" in r.stdout  # the tag, and the sender's modes
