@@ -280,6 +280,7 @@ cells j1s lost. Round 1 took no new rows.
 | `session_data_s5b_500.csv` | `--caps 0 --sessions 740 --first 32600000 --cells` awgn:-18/-12/10/18/20/22/25, hilat-m:0/10/20, lowlat-d:0/10/20, hilat-d:10, mpp:-14/-12, mpd:-13, mpg:20 | k1s | the cells k1s lost | 53,011 |
 | `session_data_s5b_1200.csv` | `--caps 1 --sessions 160 --first 32650000 --cells` mpg:-4, mpp:-14, lowlat-d:20, awgn:-18 | k1s | the same at 1200 Hz | 11,623 |
 | `session_data_s5c_faster.csv` | `--caps 0 --explore-faster --sessions 420 --first 32700000 --cells` awgn:14..26 by 2, mpg:16/20/24/28, mpp:20/26/30 | k2s | on `sc5` the shifter never left for `n10-256l-r3/4`, which is faster there: 50 such rows in the rounds before, 1752 here | 41,956 |
+| `session_data_s5d_faster.csv` | `--caps 0 --explore-faster --sessions 700 --first 32800000 --cells` awgn:16/18/19/20/21/22/24/26, mpg:18/22/26/30, mpp:22/26/30/34 | k3s | k4, not installed: more of s5c | 68,906 |
 
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
@@ -535,6 +536,12 @@ sent at the same moment; one row per candidate.
     awgn 20 (-14%). k2s kept only the last (-13%). k3s -4%.
   - Untouched seeds 38000+: the table in docs/arq.md §8.
   - The FM profile's predictor holds the same weights and was not judged.
+- **k4 (not installed; `runs/sc500r/k4s.npz`):** k3 continued on `s5d` too, with `--gap-weight-cw 5` (as `--gap-weight`, for the
+  codewords). After an `sc5` burst on AWGN at 20 dB k3s gives `n10-256l-r3/4` 73% a codeword where 99% are read, so half the sessions
+  stay on `sc5-64-r5/6`. k4s gives 92% (on rows it trained on), and all sessions leave.
+  - 500 Hz against k3s, 39 cells: +0.7% on seeds 37000+, -0.2% on untouched 39000+. awgn 20 +4.1% and +3.3%. On 39000+ it loses
+    mpd 0 -5.0 +- 2.5%, mpg 10 -2.1 +- 0.8%, mpg 20 -2.9 +- 1.1%.
+  - A trade, so k3s stays. The two were not compared on untouched seeds at 1200 and 2400 Hz.
 - **j1le12 / j1s, j2le12 / j2s (CNP, knows the `sc24` modes; `runs/joint110/train.sh`, models archived in
   `runs/joint110/`):** one model for ACE, the nets and single carrier. j1: #609's r4l1..12 continued (`--labels --init
   --gap-weight 5`, lr 2e-4, 15 epochs) on the r4 mix, the sc1-sc4 sets, `session_data_ace565` (1000 sessions), and nn2's mix of

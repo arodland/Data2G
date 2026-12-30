@@ -111,20 +111,25 @@ def _split_u(seeds: np.ndarray) -> np.ndarray:
 GAP_SNR_DB, GAP_ROWS, GAP_FULL = 2.0, 30, 0.1
 
 
-def gap_weights(rows, mode, bok, p, trn, k: float) -> np.ndarray:
+def gap_weights(rows, mode, bok, p, trn, k: float, sent=None) -> np.ndarray:
     """Per row, 1 to 1 + k: how far off the predictions p of a burst's usability are in its group, the rows of its mode,
     channel and SNR (bins of GAP_SNR_DB) with GAP_ROWS or more in training. Past two standard errors, GAP_FULL off weighs
     fully. Without it a gap the rows do cover can stay: they are few among 1.4M, and a burst's codewords, up to 64
     terms of the loss, drown its one of usability. (#609's round 3: 8 of 12 members kept their start; 420 sessions at an
-    edge read 62% where 21% worked.)"""
+    edge read 62% where 21% worked.)
+    With `sent`, the codewords each burst sent, the same for its codewords: bok the share read, p the predicted one. Rows
+    are then also told apart by the band heard, or a mode's many rows heard in its own band hide what it does heard from
+    another. (k3s: n10-256l-r3/4 after an sc5 burst on AWGN at 20 dB, 73% where 99% were read.)"""
     # (a "random" channel goes by its Doppler spread, in octaves)
     chan = lambda r: r.get("kind") if r.get("kind") != "random" else f"2^{np.floor(np.log2(float(r['doppler'])))} Hz"  # noqa: E731
-    key = [(m, chan(r), np.floor(float(r.get("snr") or 99) / GAP_SNR_DB)) for m, r in zip(mode, rows)]
+    key = [(m, chan(r) + (f" from {r['band']}" if sent is not None else ""), np.floor(float(r.get("snr") or 99) / GAP_SNR_DB))
+           for m, r in zip(mode, rows)]
     ids = {g: i for i, g in enumerate(dict.fromkeys(key))}
     g = np.array([ids[q] for q in key])
     tot = lambda v: np.bincount(g[trn], v[trn], len(ids))  # noqa: E731
-    n = tot(np.ones(len(g)))
-    y, q = tot(bok) / np.maximum(n, 1), tot(p) / np.maximum(n, 1)
+    sent = np.ones(len(g)) if sent is None else sent
+    n = tot((sent > 0).astype(float))  # bursts: a burst's codewords share its fade, so they are one draw of the error
+    y, q = (tot(v * sent) / np.maximum(tot(sent), 1) for v in (bok, p))
     over = np.abs(q - y) - 2 * np.sqrt(q * (1 - q) / np.maximum(n, 1))
     w = np.where(n >= GAP_ROWS, 1 + k * np.clip(over / GAP_FULL, 0, 1), 1.0)
     names = list(ids)
@@ -177,10 +182,10 @@ def train_labels(a):
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, weight_decay=1e-4)
 
     def loss(sel_t):
-        X, S, M, B, DS, DO, W = sel_t
+        X, S, M, B, DS, DO, W, WC = sel_t
         z = net.head(torch.cat([net.enc((X - net.mean) / net.std), D[M], S[:, None]], -1))
         lb = torch.nn.functional.binary_cross_entropy_with_logits(z[:, 0], B, weight=W)
-        w = B * (DS > 0)
+        w = WC * B * (DS > 0)
         lc = -(w * (DO * torch.nn.functional.logsigmoid(z[:, 1]) + (DS - DO) * torch.nn.functional.logsigmoid(-z[:, 1]))).mean()
         return lb + lc
 
@@ -189,15 +194,17 @@ def train_labels(a):
         size = len(sel_t[0])
         return sum(loss([t[i:i + n] for t in sel_t]).item() * min(n, size - i) for i in range(0, size, n)) / size
 
-    weight = np.ones(len(mode))
+    weight, weight_cw = np.ones(len(mode)), np.ones(len(mode))
     if a.gap_weight:
         assert init is not None, "--gap-weight: the gaps are --init's"
         with torch.no_grad():
             p = np.concatenate([torch.sigmoid(net.head(torch.cat(
                 [net.enc((Tt(xe[i:i + 65536]) - net.mean) / net.std), D[Tt(mode[i:i + 65536], torch.long)],
-                 Tt(secs[i:i + 65536])[:, None]], -1))[:, 0]).cpu().numpy() for i in range(0, len(mode), 65536)])
-        weight = gap_weights(rows, mode, bok, p, trn, a.gap_weight)
-    pack = lambda s: [Tt(xe[s]), Tt(secs[s]), Tt(mode[s], torch.long), Tt(bok[s]), Tt(dsent[s]), Tt(dok[s]), Tt(weight[s])]  # noqa: E731
+                 Tt(secs[i:i + 65536])[:, None]], -1))).cpu().numpy() for i in range(0, len(mode), 65536)])
+        weight = gap_weights(rows, mode, bok, p[:, 0], trn, a.gap_weight)
+        if a.gap_weight_cw:
+            weight_cw = gap_weights(rows, mode, dok / np.maximum(dsent, 1), p[:, 1], trn, a.gap_weight_cw, dsent * bok)
+    pack = lambda s: [Tt(xe[s]), Tt(secs[s]), Tt(mode[s], torch.long), Tt(bok[s]), Tt(dsent[s]), Tt(dok[s]), Tt(weight[s]), Tt(weight_cw[s])]  # noqa: E731
     tr, vl, ts = pack(trn), pack(va), pack(te)
     best, state = float("inf"), None
     if init is not None:
@@ -322,6 +329,7 @@ def main():
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--labels", action="store_true", help="train on the rows' outcomes (the tried mode's), not a teacher")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--gap-weight-cw", type=float, default=0.0, help="with --gap-weight: the same for the codewords' share")
     ap.add_argument("--gap-weight", type=float, default=0.0, help="--labels --init: weigh the burst's usability up to 1 + "
                     "this in the groups of rows where --init misses it (gap_weights)")
     a = ap.parse_args()
