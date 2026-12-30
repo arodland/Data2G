@@ -356,6 +356,7 @@ Engine::Engine(std::string call, EngineConfig cfg, EngineHooks hooks)
       tx_prebuffer_(cfg_.tx_prebuffer_s) {
     if (!cfg_.record_dir.empty()) rec_.emplace(cfg_.record_dir, call_, cfg_.record_async);
     receiver_.calls = front::enabled();  // (FM has no fronts, so no Hand calls)
+    if (cfg_.kiss) cfg_.kiss->single = single_;  // (no port moved: the host may yet turn them on)
     receiver_.sense = true;  // data2g_on_air: BUSY (channel_busy) and the KISS hold (kiss_burst)
     hand::slot_ms();  // a bad DATA2G_HAND_SLOT_MS throws here, not in a round
     // CPM bursts decode as they arrive (cpm::Stream): refine, then each data slot's pass. The same results as
@@ -433,6 +434,7 @@ void Engine::set_single(bool on) {
     accept_.single_s = config::PROFILE == "hf" && on ? MAX_BURST_S : 0.0;
     receiver_.set_single(accept_.single_s);
     if (!session_->station) session_->single = on;  // no station yet: this session's too
+    if (cfg_.kiss) cfg_.kiss->set_single(on);
 }
 
 void Engine::set_tx_const_env(bool on) {

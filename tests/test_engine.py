@@ -1088,6 +1088,22 @@ def test_bcast_commands_and_statuses():
             listed[on] = [ln.split()[1] for ln in h.out_cmd if ln.startswith("MODE ")]
             assert [ln.split()[1] for ln in h.out_cmd if ln.startswith("THRESHOLD ")] == listed[on]
         assert [n for n in listed[True] if not n.startswith("sc24")] == listed[False] != listed[True]
+        # nor taken for a port while they are off, by either way to set one
+        want = {True: ("OK", "sc24-16-r3/4"), False: ("WRONG", BROADCAST[2])}
+        for on in (True, False, True):
+            h.engine.set_single(on)  # off: the port left in one goes to the robust mode
+            assert link.ports[0].mode == BROADCAST[2]
+            h.out_cmd.clear()
+            h.command("BCAST MODE 0 sc24-16-r3/4")
+            assert (h.out_cmd[-1], link.ports[0].mode) == want[on]
+            link.set_mode(0, BROADCAST[2])
+            link.command(6, b"MODE sc24-16-r3/4")
+            assert link.ports[0].mode == want[on][1]
+            h.engine.set_single(False)
+            assert link.ports[0].mode == BROADCAST[2]
+        kept = KissLink(broadcast="sc24-16-r3/4")  # --broadcast-mode: an Engine starts with them off, then the host's setting
+        Engine("W1AW", kiss=kept).set_single(True)
+        assert kept.broadcast == kept.ports[0].mode == "sc24-16-r3/4"
     h.client_gone()
     assert list(link.ports) == [0] and (link.ports[0].mode, link.ports[0].auto, link.ports[0].dup) == (BROADCAST[2],
                                                                                                        False, False)

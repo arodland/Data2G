@@ -276,6 +276,9 @@ void test_single_carrier() {
     check::is_true(parse({}).single_carrier && !parse({"--no-single-carrier"}).single_carrier &&
                        parse({"--no-single-carrier", "--single-carrier"}).single_carrier,
                    "default on, --no-single-carrier, the last wins");
+    if (config::PROFILE != "hf") return;
+    check::is_true(!app::check(parse({"--broadcast-mode", "sc24-16-r3/4"})), "broadcasts in one, with them on");
+    check::is_true(app::check(parse({"--broadcast-mode", "sc24-16-r3/4", "--no-single-carrier"})).has_value(), "refused with them off");
 }
 
 void test_tx_const_env() {

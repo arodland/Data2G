@@ -267,6 +267,8 @@ class Engine:
         self._hold_to = 0  # a head this version doesn't know asked for the channel until then (self.n's basis, #507)
         self._events: list[str] = []  # host notifications from outside the session (CQFRAME)
         self.kiss = kiss
+        if kiss is not None:
+            kiss.single = self.single  # (no port moved: the host may yet turn them on)
         self.receiver.sense = True  # data2g_on_air: BUSY (channel_busy) and the KISS hold (_kiss_burst)
         self.stats_interval_s = stats_interval_s
         self.kiss_rx: list[tuple[int, bytes, int]] = []  # (port, frame, cmd) heard for KISS clients
@@ -469,6 +471,8 @@ class Engine:
             self.accept, single_s=MAX_BURST_S if singlecarrier.HF and on else 0.0)
         if self.session.station is None:
             self.session.single = on
+        if self.kiss is not None:
+            self.kiss.set_single(on)
 
     def set_tx_const_env(self, on: bool):
         """REQ_TX_CONST_ENV (Session.tx_const_env: transmit constant-envelope CPM/FSK modes only, issue #211)

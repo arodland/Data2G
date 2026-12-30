@@ -563,6 +563,8 @@ std::optional<std::string> check(const Args& a) {
         } catch (const std::invalid_argument&) {
             return "--broadcast-mode " + *a.broadcast_mode + ": not a mode within " + std::to_string(a.kiss_bw) + " Hz";
         }
+        if (!a.single_carrier && arq::mode_at(*a.broadcast_mode).is_single())
+            return "--broadcast-mode " + *a.broadcast_mode + ": a single-carrier mode, and they are off (--no-single-carrier)";
     }
     return std::nullopt;
 }
