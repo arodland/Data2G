@@ -263,6 +263,24 @@ cells j1s lost. Round 1 took no new rows.
 | `session_data_j2_sc.csv` | `DATA2G_SINGLE_CARRIER=1`, `--sessions 540 --first 31000000 --cells` mpp:-9/-8/-7/-6, mpg:-8, hilat-m:15/20/22 | 43,973 |
 | `session_data_j2_off.csv` | no single carrier, `--sessions 240 --first 31010000 --cells` awgn:9/10/11, hilat-m:20 | 22,726 |
 
+**500 Hz single-carrier rounds (the `sc5` modes; `runs/sc500r/`, archived with the rest).** `with_native session_data --agc
+--estimators`, PEP 5, `DATA2G_SINGLE_CARRIER=1`, on master 6baa6cc with the `sc5` port. `--caps 0,0,1`: 500 Hz two sessions in three,
+1200 Hz the third.
+
+| File | Command | Steering | Why | Rows |
+|---|---|---|---|---:|
+| `session_data_s5a.csv` | `--caps 0,0,1 --sessions 900 --first 32000000` | j2sx: j2s with the band and the modes added untrained (`cnp_outcome --extend`) | the general draw | 41,888 |
+| `session_data_s5a_sev.csv` | `--caps 0,0,1 --severe --sessions 700 --first 32100000` | j2sx | | 24,674 |
+| `session_data_s5a_high.csv` | `--caps 0,0,1 --high --sessions 350 --first 32200000` | j2sx | | 16,590 |
+| `session_data_s5a_awgnhigh.csv` | `--caps 0,0,1 --high --kinds awgn --sessions 200 --first 32250000` | j2sx | | 9,314 |
+| `session_data_s5a_slow.csv` | `--caps 0,0,1 --slow --sessions 300 --first 32300000` | j2sx | | 27,416 |
+| `session_data_s5a_fastlow.csv` | `--caps 0,0,1 --fastlow --sessions 300 --first 32350000` | j2sx | | 30,263 |
+| `session_data_s5a_floor.csv` | `--caps 0,0,1 --floor --sessions 200 --first 32400000` | j2sx | | 12,734 |
+| `session_data_s5a_short.csv` | `--caps 0,0,1 --short --sessions 350 --first 32450000` | j2sx | | 13,211 |
+| `session_data_s5b_500.csv` | `--caps 0 --sessions 740 --first 32600000 --cells` awgn:-18/-12/10/18/20/22/25, hilat-m:0/10/20, lowlat-d:0/10/20, hilat-d:10, mpp:-14/-12, mpd:-13, mpg:20 | k1s | the cells k1s lost | 53,011 |
+| `session_data_s5b_1200.csv` | `--caps 1 --sessions 160 --first 32650000 --cells` mpg:-4, mpp:-14, lowlat-d:20, awgn:-18 | k1s | the same at 1200 Hz | 11,623 |
+| `session_data_s5c_faster.csv` | `--caps 0 --explore-faster --sessions 420 --first 32700000 --cells` awgn:14..26 by 2, mpg:16/20/24/28, mpp:20/26/30 | k2s | on `sc5` the shifter never left for `n10-256l-r3/4`, which is faster there: 50 such rows in the rounds before, 1752 here | 41,956 |
+
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
 
@@ -509,7 +527,15 @@ sent at the same moment; one row per candidate.
     on: +56.0% (seeds 30000+), +55.6% (31000+), +55.2% (32000+, untouched). Switch off: -0.1% on all three.
     `mpp` -8 -7.0% (SE 1.9) and `mpg` -8 -5.0% (2.4) over 60 seeds with the switch on; the table is in docs/arq.md §8.
     The FM profile's predictor holds the same weights and was not judged.
-- **j1le12 / j1s, j2le12 / j2s (j2s installed; CNP, knows the `sc24` modes; `runs/joint110/train.sh`, models archived in
+- **k1, k2, k3 (k3s installed; CNP, knows the `sc5` modes; `runs/sc500r/train.sh`, models archived in `runs/sc500r/`):** j2's
+  twelve members and student given the band `s5`, its weights `s24`'s, and the ten modes (`cnp_outcome --extend --add single`), then
+  continued three times (`--labels --init --gap-weight 5`, lr 2e-4, 15 epochs; student at LCB 0.5, 20 epochs) on j2's mix and the
+  `s5a` sets (k1), and `s5b` (k2), and `s5c` (k3). Students' mean |dP| 0.0036 to 0.0037.
+  - Judged on seeds 37000+ after each round, 500 Hz, mean of 39 cells: k1s +21%, k2s +25%, k3s +24%. k1s lost hilat-m, mpp -14 and
+    awgn 20 (-14%). k2s kept only the last (-13%). k3s -4%.
+  - Untouched seeds 38000+: the table in docs/arq.md §8.
+  - The FM profile's predictor holds the same weights and was not judged.
+- **j1le12 / j1s, j2le12 / j2s (CNP, knows the `sc24` modes; `runs/joint110/train.sh`, models archived in
   `runs/joint110/`):** one model for ACE, the nets and single carrier. j1: #609's r4l1..12 continued (`--labels --init
   --gap-weight 5`, lr 2e-4, 15 epochs) on the r4 mix, the sc1-sc4 sets, `session_data_ace565` (1000 sessions), and nn2's mix of
   the `session_data_nn1` and `nn2` sets; student from r4s at LCB 0.5 (20 epochs). j2: the same from j1, with the two j2 sets

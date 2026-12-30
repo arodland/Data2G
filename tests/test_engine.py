@@ -436,7 +436,7 @@ def test_disconnect_while_dialing_frees_the_modem_after_one_try(data2g):
 def test_vara_commands_drive_a_session(tmp_path):
     import json
 
-    from data2g.config import SUBMODES
+    from data2g.arq.modes import MODES, width_hz
     from data2g.host import Host
 
     a = Host(Engine("NOCALL", seed=4, record_dir=tmp_path / "a"))
@@ -478,7 +478,7 @@ def test_vara_commands_drive_a_session(tmp_path):
     # BW500 on air: every burst either station sent was 500 Hz or narrower
     sent = [json.loads(line)["submode"] for side in "ab" for line in open(tmp_path / side / "events.jsonl")
             if '"kind": "tx"' in line]
-    assert sent and all(SUBMODES[m].band in ("n10", "n4") for m in sent), sent
+    assert sent and all(width_hz(MODES[m]) <= 500 for m in sent), sent
 
 
 def test_a_mode_the_link_mangles_does_not_stall_the_session(monkeypatch):
@@ -765,7 +765,7 @@ def test_chat_on_sends_a_file_in_full_fast_bursts_and_a_line_short(tmp_path):
     goes in full bursts at the best rate, and a line stays short."""
     import json
 
-    from data2g.config import SUBMODES
+    from data2g.arq.modes import MODES
 
     def run(nbytes, d):
         a, b = Engine("W1AW", seed=21, record_dir=d / "a"), Engine("K2XYZ", seed=22)
@@ -782,7 +782,7 @@ def test_chat_on_sends_a_file_in_full_fast_bursts_and_a_line_short(tmp_path):
 
     file_bursts = run(3000, tmp_path / "file")
     assert max(n for _, n in file_bursts) > 3, file_bursts
-    assert any(SUBMODES[m].k / SUBMODES[m].coded_bits > 0.5 for m, _ in file_bursts), file_bursts
+    assert any(MODES[m].k / MODES[m].coded_bits > 0.5 for m, _ in file_bursts), file_bursts
     line_bursts = run(150, tmp_path / "line")
     assert all(n <= 3 for _, n in line_bursts), line_bursts
 

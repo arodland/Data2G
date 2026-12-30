@@ -400,7 +400,7 @@ in a session, so there is no state to disagree about.
   ACK-only mode in 3 of 255,028 simulated data bursts.
 - The slow `sc24` modes sit beside CPM for the nods' steps of ±2 (§3b). Of 2219 consecutive recommendations made with a
   CPM reply mode (19 weak cells x 6 seeds x 600 s, `loss_study`, seeds 40000+), 97.7% are within a step; the best order
-  a search found has 97.9%.
+  a search found has 97.9%. At 500 Hz (18 cells, seeds 41500+) 99.0% of 1388 are, and 99.3% at best.
 
 Where the rest comes from:
 
@@ -1096,11 +1096,11 @@ As built (data2g/arq/policy.py):
     (1.5, 7/2); `mpd -6/0/+8` +1.2..+1.5%; steady `awgn -8..+8` and floor `mpp/mpd -10`
     +0.0% (no cell negative).
 
-- **Single carrier (issue #609).** In a session where both ends have them (`CAP_SINGLE`, §7) the `sc24` modes are
-  candidates like any other: the outcome model knows them, and nothing else treats them apart.
+- **Single carrier (issue #609).** In a session where both ends have them (`CAP_SINGLE`, §7) the single-carrier modes
+  are candidates like any other, `sc24` at 2300 Hz and `sc5` at 500 and 1200 (`modes.single_band`): the outcome model knows them, and nothing else treats them apart.
   - A single-carrier burst's readings are kept as `w48-16qam-r1/2`'s sent at the same peak would be (`SINGLE_AS`), one
-    scale for the shifter's rules. The model is told the band they came from (`s24`).
-  - Measured (`scripts/loss_study.py`, native modem, `DATA2G_PEP_REF_DB=5`, `--dd-budget inf`, 12 paired seeds
+    scale for the shifter's rules. The model is told the band they came from (`s24`, `s5`).
+  - `sc24` measured (`scripts/loss_study.py`, native modem, `DATA2G_PEP_REF_DB=5`, `--dd-budget inf`, 12 paired seeds
     32000..32011 x 600 s that nothing was tuned on; delivered bps with the switch on against off, standard error in
     brackets):
 
@@ -1120,7 +1120,25 @@ As built (data2g/arq/policy.py):
     and mpd at 8 and 14), against 1.7 to 1.8 s with the switch off, and 1.8 to 2.6 s on `nvis-d` against 5.2 to 5.4.
   - Those chat figures are without fronts (`docs/universal-front.md` §4). The table is with them: leaving them off adds 0.9%
     on average (36 cells, seeds 30000+), and takes 0.1 to 0.4 s off a chat message.
-  - How it was trained: `docs/outcome-training-data.md` (r4s, #609).
+  - `sc5` measured the same way, 12 paired seeds 38000..38011 x 600 s that nothing was tuned on, single carrier on, estimator
+    `lite`, against the model before it, which did not know the modes. A 500 Hz session:
+
+    | Channel | Gain by cell SNR |
+    |---|---|
+    | awgn | -18: +4% (6), -14: +7% (4), -8: +64% (0.6), 0: +4% (0.3), +4: +12% (1), +10: +4% (1), +15: +5% (0.2), +20: -6% (2) |
+    | mpg | -8: +90% (6), -4: +37% (4), 0: +21% (4), +10: +15% (2), +20: +3% (1) |
+    | mpp | -14: -6% (3), -12: +10% (3), -8: +109% (5), -6: +56% (5), 0: +40% (3), +10: +17% (2), +20: +3% (1) |
+    | mpd | -13: -3% (2), 0: +39% (4), +5: +45% (1), +10: +26% (2), +20: +65% (2) |
+    | nvis-d | 0: +119% (6), +10: +167% (2), +20: +238% (7) |
+    | hilat-m (10 Hz) | 0: -23% (6), +10: -11% (6), +20: +6% (6); 49 to 132 bps |
+    | hilat-d, lowlat-d (30, 10 Hz) | within 2 standard errors of 0 |
+
+    The mean of 39 cells is +22%. At 1200 Hz it is +3.4%, where `w` carries most of it and `sc5` helps under -6 dB, and at 2300 Hz
+    +0.1%. With single carrier off the new model is level with the old: +0.6% at 500 Hz, -0.2% at 2300.
+  - 500 Hz chat messages (`CHAT_PROBE_CAP=0`, 16 paired seeds x 900 s): mean delay down 9.2 s on `mpp` -6 (16.9 to 7.8), 6.9 on `mpg` -4,
+    3.7 on `awgn` -8, 2.4 on `nvis-d` 8 and 1.9 on `mpp` 0. No cell of 14 is slower.
+  - At +20 dB on awgn `n10-256l-r3/4` is the faster mode, and a session on `sc5` can be slow to leave for it.
+  - How they were trained: `docs/outcome-training-data.md` (r4s of #609; k3s).
 - **Nod probe (`NOD_PROBE_AFTER`, issue #460).** A CPM reply recommendation the peer nods
   in brings back no measurement to revisit it. Measured in a CPM band, the shifter recommends
   the fsk32r62 reply where the same reading in an OFDM band gives ack-4f. One CPM data burst

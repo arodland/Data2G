@@ -5,7 +5,7 @@ time went. Write -> delivery per chat message (scripts/linksim.py chat workload,
 
 CHAT_PROBE_WORKLOAD=winlink CHAT_PROBE_POLICY=shift+cpm: another linksim workload and policy (defaults
 chat, chat+cpm). CHAT_PROBE_SIZES=2,10: chat messages of 2-10 B ("ok", "73") in place of 50-200.
-CHAT_PROBE_OUT=x.json writes every message's latency per (channel, snr, seed), for paired comparisons.
+CHAT_PROBE_CAP=0: a 500 Hz session (modes.CAP_HZ codes; default 2). CHAT_PROBE_OUT=x.json writes every message's latency per (channel, snr, seed), for paired comparisons.
 """
 from data2g import threads
 
@@ -27,6 +27,7 @@ import phy_session as G  # noqa: E402
 HORIZON = float(os.environ.get("CHAT_PROBE_HORIZON", 900))
 WORKLOAD = os.environ.get("CHAT_PROBE_WORKLOAD", "chat")
 POLICY = os.environ.get("CHAT_PROBE_POLICY", "chat+cpm")
+CAP = int(os.environ.get("CHAT_PROBE_CAP", 2))
 SIZES = tuple(map(int, os.environ["CHAT_PROBE_SIZES"].split(","))) if os.environ.get("CHAT_PROBE_SIZES") else None
 
 
@@ -38,7 +39,7 @@ def one(args):
         r = random.Random(seed + 8)
         steps = [(w, r.randint(*SIZES), after, think) for w, _, after, think in steps]
     res = L.run(L.make_policy(POLICY), L.make_policy(POLICY), None, steps, seed=seed, horizon=HORIZON,
-                phy=G.RealPhy(ch), cs_s=L.CS_S)
+                phy=G.RealPhy(ch), cs_s=L.CS_S, cap=CAP)
     lat = [(d - tw) if d is not None else None for tw, d in zip(res["t_write"], res["t_done"])][1:]
     return chan, snr, seed, lat, res
 
