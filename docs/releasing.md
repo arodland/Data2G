@@ -73,7 +73,7 @@ layout holds:
 |---|---|
 | `gui-main.png` | 886 x 560 (the window's minimum width) |
 | `gui-monitor.png` | 780 x 560 |
-| `gui-settings-rig.png`, `gui-settings-station.png` | 623 x 900 |
+| `gui-settings-rig.png`, `gui-settings-station.png`, `gui-settings-modem.png` | 623 x 900 |
 | `web-monitor.png`, `web-settings.png` | 1200 x 940 |
 
 The pictures show two stations, W1AW and K2XYZ, joined by a simulated

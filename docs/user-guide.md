@@ -558,7 +558,7 @@ Some changes restart the modem, which drops any session in progress and disconne
 
 The web UI's Settings tab has the same fields on one page, under the same four headings: Station, Radio, Modem and Computer.
 
-![The web UI's Settings tab](user-guide-img/web-settings.png)
+![The web UI's Settings tab, from Station down to the top of Modem](user-guide-img/web-settings.png)
 
 ### Station
 
@@ -568,6 +568,8 @@ The web UI's Settings tab has the same fields on one page, under the same four h
 - **CW ID**: adds a Morse ID (`DE` and your callsign, on 1500 Hz) to the normal ID bursts, or sends it in their place. The box beside it sets the speed, from 15 to 40 words per minute.
 
 ### Session
+
+![The Modem tab of the settings dialog, with the Session and Decoding settings](user-guide-img/gui-settings-modem.png)
 
 - **Noise rule**: how cautious the gear shifter is about using parts of the passband where your receiver has recently heard interference. At 1.00, the default, a mode whose band has been noisy is treated as if the signal were weaker there. Slide it to 0 to turn the rule off. Most stations should leave it alone.
 - **Nods**: on the slowest modes, lets a station answer with a nod, a very short reply, in place of a full acknowledgment burst (section 6). Leave it on. Turn it off if the log shows nods repeatedly going unheard, which unsteady audio timing at either station can cause. Turning it off at either station stops nods in both directions. A change takes effect at the next session.
