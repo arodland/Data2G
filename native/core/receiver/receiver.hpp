@@ -234,6 +234,10 @@ public:
         return std::span<const double>(buf_).subspan(static_cast<std::size_t>(from - off_), static_cast<std::size_t>(n));
     }
     const modem::Accept& accept() const { return accept_; }
+    // The pending single-carrier burst's symbols from the from-th on, as far as its first looks have come (Stream::symbols)
+    std::vector<singlecarrier::cf> single_symbols(std::size_t from) const {
+        return single_ ? single_->symbols(from) : std::vector<singlecarrier::cf>{};
+    }
     void set_single(double seconds) { accept_.single_s = seconds; }  // Accept::single_s from the next front on
     std::int64_t n_blanked() const { return blanker_ ? blanker_->n_blanked : 0; }
 

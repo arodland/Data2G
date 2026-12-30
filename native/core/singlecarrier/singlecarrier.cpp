@@ -1755,6 +1755,10 @@ void Turbo::look(std::span<Part> parts, const std::vector<float>& L) {
     });
 }
 
+std::size_t Turbo::x_looked() const {
+    return static_cast<std::size_t>(std::accumulate(lay_.lens.begin(), lay_.lens.begin() + looked_, 0));
+}
+
 Mat<double> Turbo::soft() const {
     const int m = mode_->bits_per_cu, n = mode_->coded_bits;
     Mat<double> out(static_cast<std::size_t>(n_cw_), static_cast<std::size_t>(n), 0.0);
@@ -2107,6 +2111,16 @@ void Stream::feed(std::span<const double> x) {
     r_.audio.insert(r_.audio.end(), x.begin(), x.end());
     r_.turbo.first(r_.audio, r_.at, false);
     dark_s_.store(r_.turbo.dark_s(), std::memory_order_relaxed);
+    if (const auto n = r_.turbo.x_looked(); n > seen_.size()) {  // (seen_ is written here alone)
+        std::lock_guard lock(seen_mu_);
+        seen_.insert(seen_.end(), r_.turbo.x().begin() + static_cast<std::ptrdiff_t>(seen_.size()), r_.turbo.x().begin() + static_cast<std::ptrdiff_t>(n));
+    }
+}
+
+std::vector<cf> Stream::symbols(std::size_t from) const {
+    std::lock_guard lock(seen_mu_);
+    if (from >= seen_.size()) return {};
+    return {seen_.begin() + static_cast<std::ptrdiff_t>(from), seen_.end()};
 }
 
 Received Stream::finish(std::size_t n) {
