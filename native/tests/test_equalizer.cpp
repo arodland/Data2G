@@ -162,6 +162,24 @@ int main() {
         const auto flat = two_path(n10, 17, 0, 0, 3.0, rng);
         check::equal(equalizer::support_slack(flat, equalizer::delay_support(flat, n10), n10, 3.0),
                      equalizer::SUPPORT_SLACK, "flat in noise: tight");
+        if (check::hf_only("n10 notched-Hann sidelobe suppression (#596)")) {
+            Mat<cd> h1(3, n10.size());
+            for (std::size_t r = 0; r < 3; ++r)
+                for (std::size_t k = 0; k < n10.size(); ++k)
+                    h1[r][k] = std::polar(1.0, -2.0 * std::numbers::pi * n10[k] * 6.0 / config::FS);
+            for (std::size_t r = 0; r < 3; ++r) h1[r][4] = cd(0.0);
+            const auto s1 = equalizer::delay_support(h1, n10, -15.0, 0.004);
+            check::is_true(s1.first == 6 && s1.second == 6, "n10 zeroed carrier: no false sidelobe");
+            Mat<cd> h2(3, n10.size());
+            for (std::size_t r = 0; r < 3; ++r)
+                for (std::size_t k = 0; k < n10.size(); ++k)
+                    h2[r][k] = std::polar(1.0, -2.0 * std::numbers::pi * n10[k] * 6.0 / config::FS)
+                             + std::polar(0.5, -2.0 * std::numbers::pi * n10[k] * 46.0 / config::FS);
+            for (std::size_t r = 0; r < 3; ++r) h2[r][4] = cd(0.0);
+            const auto s2 = equalizer::delay_support(h2, n10, -15.0, 0.004);
+            check::is_true(std::abs(s2.first - 6) <= 2 && std::abs(s2.second - 46) <= 2,
+                           "n10 zeroed carrier: real second path kept");
+        }
     }
 
     // hot_carriers / noisy_carriers / residual_cfo (issue #330).
