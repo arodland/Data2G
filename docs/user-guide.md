@@ -407,7 +407,7 @@ Things worth knowing:
 
 ### Reading a mode name
 
-Data2G has 50 submodes. You never choose one yourself in a connected session, but their names appear in the burst log and the monitor, and they are easier to follow once you can read them. A name has up to three parts:
+Data2G has 65 submodes. You never choose one yourself in a connected session, but their names appear in the burst log and the monitor, and they are easier to follow once you can read them. A name has up to three parts:
 
 ```
    w48 - 16qam - r3/4
@@ -422,7 +422,8 @@ Data2G has 50 submodes. You never choose one yourself in a connected session, bu
 | `n4-` | 200 Hz | The narrowest. Slow, but gets through weak or crowded conditions. |
 | `n10-` | 500 Hz | Fits narrow-band segments. |
 | (none) | 1200 Hz | |
-| `w48-` | 2400 Hz | A full SSB channel. The fastest. |
+| `w48-` | 2400 Hz | A full SSB channel. |
+| `sc24-` | 2400 Hz | A full SSB channel, sent as a single stream (see below). The fastest. |
 
 **Modulation** is how the data is impressed on the signal. Denser modulation carries more bits at once but needs a cleaner signal.
 
@@ -436,9 +437,9 @@ Data2G has 50 submodes. You never choose one yourself in a connected session, bu
 
 The first four are OFDM modes: many slow carriers side by side, 4 of them in a 200 Hz burst and 48 in a 2400 Hz one. The "l" in `64l` and `256l` says that the constellation was optimised by machine instead of being the textbook square grid.
 
-The `fsk` modes work differently. They send one tone at a time, like a faster, denser RTTY. Because there is only one tone, the transmitter runs at constant full power, and that makes them the modes that get through when nothing else does. The name gives the number of tones and the speed: `fsk16r25` uses 16 tones at 25 symbols per second. `fsk8r50` and `fsk16r25` fit in 500 Hz, and `fsk32r62` needs 2300 Hz.
+The `fsk` modes work differently. They send one tone at a time, like a faster, denser RTTY. Because there is only one tone, the transmitter runs at constant full power, and that makes them the modes that get through when nothing else does. The name gives the number of tones and the speed: `fsk16r25` uses 16 tones at 25 symbols per second. `fsk8r50`, `fsk8w50` and `fsk16r25` fit in 500 Hz, and `fsk32r62` needs 2300 Hz.
 
-The `sc24` modes, if you turn on **Single-carrier modes** (section 8), send one fast stream of symbols that fills 2400 Hz. A single stream keeps the transmitter closer to full power than OFDM does, so it reaches further at the same speed. The price is a receiver that works much harder to undo echoes. Their names give the number of points in the constellation and the code rate: `sc24-16-r3/4`.
+The `sc24` modes send one fast stream of symbols that fills 2400 Hz. A single stream keeps the transmitter closer to full power than OFDM does, so it reaches further at the same speed. The price is a receiver that works much harder to undo echoes. Their names give the number of points in the constellation and the code rate: `sc24-16-r3/4`. They are used when both stations have **Single-carrier modes** on (section 8), as it is by default.
 
 **Code rate** is the share of the transmitted bits that are your data. The rest are error correction. `r1/5` is one part data to four parts protection: slow and very hard to break. `r5/6` is almost all data: fast and fragile.
 
@@ -457,9 +458,11 @@ To give a feel for the range, here are a few modes from slowest to fastest. Spee
 | `n10-256l-r3/4` | 500 Hz | 2067 | An excellent 500 Hz channel. |
 | `w48-qpsk-r3/4` | 2400 Hz | 2444 | Moderate conditions. |
 | `w48-16qam-r3/4` | 2400 Hz | 4944 | Good conditions. |
-| `w48-256l-r5/8` | 2400 Hz | 8222 | The ceiling. Strong, stable signals. |
+| `sc24-16-r3/4` | 2400 Hz | 5517 | Good conditions, single carrier. |
+| `w48-256l-r5/8` | 2400 Hz | 8222 | Strong, stable signals. |
+| `sc24-64-r5/6` | 2400 Hz | 9201 | The ceiling. The strongest, steadiest signals. |
 
-Why so many? Most modems have a ladder of a dozen or so modes ordered from slow to fast. Real HF paths don't line up that neatly. A steady weak signal, a strong signal with deep fast fading, and a signal with a noisy neighbour 400 Hz away each call for something different. Every one of the 50 is the best choice for some combination of signal strength, fading and available bandwidth. Any that weren't were removed. The gear shifter's job is to know which is which, so that you don't have to.
+Why so many? Most modems have a ladder of a dozen or so modes ordered from slow to fast. Real HF paths don't line up that neatly. A steady weak signal, a strong signal with deep fast fading, and a signal with a noisy neighbour 400 Hz away each call for something different. Every one of the 65 is the best choice for some combination of signal strength, fading and available bandwidth. Any that weren't were removed. The gear shifter's job is to know which is which, so that you don't have to.
 
 `data2g-host --list-modes` prints all of them.
 
@@ -490,7 +493,7 @@ The waterfall shows received audio from 0 to 4 kHz, left to right, with time run
 
 ### Constellation
 
-The square plot beside the waterfall shows the last burst as the demodulator saw it. Each dot is one received symbol. On a clean signal the dots gather into tight clusters: 4 for QPSK, 16 for 16-QAM, and so on. As the signal gets worse the clusters smear and run together. On OFDM modes, once the burst is in, dim dots are symbols received on faded or noisy carriers: they scatter widely, but the decoder gives them little weight. Scattered bright dots point to something other than fading, such as distortion or a bad channel estimate. When only some of the codewords decoded ("Incomplete data" in the burst log), the symbols of the ones that failed are amber, and the caption counts those that decoded. It is a quick visual check on signal quality and on whether a signal is overdriven or distorted.
+The square plot beside the waterfall shows the last burst as the demodulator saw it. Each dot is one received symbol. On a clean signal the dots gather into tight clusters: 4 for QPSK, 16 for 16-QAM, and so on. As the signal gets worse the clusters smear and run together. On OFDM and single-carrier modes, once the burst is in, dim dots are symbols received weakly, through a fade or noise: they scatter widely, but the decoder gives them little weight. Scattered bright dots point to something other than fading, such as distortion or a bad channel estimate. When only some of the codewords decoded ("Incomplete data" in the burst log), the symbols of the ones that failed are amber, and the caption counts those that decoded. It is a quick visual check on signal quality and on whether a signal is overdriven or distorted.
 
 ### Status lines
 
@@ -669,10 +672,10 @@ Here is the start of a session, as W1AW's own monitor showed it:
 
 ```
 17:50:01  TX fsk16r25-r1/2 x1
-  CONNECT W1AW>K2XYZ v1 nonce a91a cap 2 t_turn 1.0 s caps 0003 req 00 -> key 17e1
+  CONNECT W1AW>K2XYZ v1 nonce a91a cap 2 t_turn 1.0 s caps 0007 req 00 -> key 17e1
 
 17:50:12  fsk16r25-r1/2 x1  SNR 17.0 dB
-  CONNECT_ACK K2XYZ>W1AW nonce a91a cap 2 caps 0003 req 00
+  CONNECT_ACK K2XYZ>W1AW nonce a91a cap 2 caps 0007 req 00
 
 17:50:18  w48-16qam-r2/3 x5  SNR 10.3 dB
   ARQ (dup ctl) K2XYZ>W1AW key 17e1  b0 acted 0 cum 0 K 0 rec w48-64l-r1/2 max
@@ -758,7 +761,7 @@ A Raspberry Pi makes a good small station computer, and a Pi at the radio with t
 ### What to expect
 
 - **Pi 4 and Pi 5**: run Data2G comfortably. The Pi 4 is the slowest machine Data2G is regularly tested on.
-- **Pi 3B**: may be able to run Data2G with a lower decoder effort, a lower DD budget, and **Drop fronts in sessions** turned off (see "Tuning a Pi 3B" below). It isn't regularly tested. Use a 64-bit OS on it.
+- **Pi 3B**: may be able to run Data2G with a lower decoder effort, a lower DD budget, and with **Drop fronts in sessions**, **Single-carrier modes** and **Channel estimator** turned off (see "Tuning a Pi 3B" below). It isn't regularly tested. Use a 64-bit OS on it.
 
 Listening is not the problem. On a Pi 4, searching for signals takes a few percent of one of its four cores. The hard part is decoding. When a long burst in one of the fastest modes ends, the Pi has about a second to decode it and start its reply. On a slower board the largest bursts can take longer than that. When the reply is late the other station asks again, and throughput suffers.
 
@@ -782,13 +785,14 @@ To let applications on other computers use the Pi's modem, also set the listen a
 
 ### Tuning a Pi 3B
 
-Start with the first three changes. If the audio counters still climb or fast links stall, go on to the others. A Pi 4 or 5 shouldn't need any of them.
+Start with the first four changes. If the audio counters still climb or fast links stall, go on to the others. A Pi 4 or 5 shouldn't need any of them.
 
 1. **Turn off Drop fronts in sessions** (Settings, Modem), or start Data2G with `--no-drop-fronts`. With it on, the Pi searches every band for the whole of a session, which costs far more CPU than listening does otherwise. With it off, the other station's bursts are 0.32 s longer.
-2. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades. Set **Channel estimator** to **Off**.
-3. **Lower the DD budget.** Start Data2G with `--dd-budget 0.5`, then `--dd-budget 0` if that isn't enough. This limits an extra decoding pass that helps in fast fading. In a session the pass already stops when your reply is due, so a lower budget helps most with broadcast (KISS) traffic. At 0 you give up a decibel or two of sensitivity on fading signals.
-4. **Run headless.** Use `web` or `host` instead of the GUI. If you do run the GUI, right-click the waterfall and choose 1 or 2 fps, and turn off **Live constellation**.
-5. **Try fewer threads.** Data2G decodes on all four cores. If the Pi also runs other programs, `--threads 2` leaves them room, at the cost of slower decodes.
+2. **Turn off Single-carrier modes and set Channel estimator to Off** (Settings, Modem), or start Data2G with `--no-single-carrier --channel-estimator off`. Both make each burst more work to decode. You give up some speed on most paths.
+3. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades.
+4. **Lower the DD budget.** Start Data2G with `--dd-budget 0.5`, then `--dd-budget 0` if that isn't enough. This limits an extra decoding pass that helps in fast fading. In a session the pass already stops when your reply is due, so a lower budget helps most with broadcast (KISS) traffic. At 0 you give up a decibel or two of sensitivity on fading signals.
+5. **Run headless.** Use `web` or `host` instead of the GUI. If you do run the GUI, right-click the waterfall and choose 1 or 2 fps, and turn off **Live constellation**.
+6. **Try fewer threads.** Data2G decodes on all four cores. If the Pi also runs other programs, `--threads 2` leaves them room, at the cost of slower decodes.
 
 Other things that matter on a Pi:
 
@@ -867,7 +871,7 @@ Look at the burst log first. The SNR column and the modes being chosen tell you 
 The computer is not keeping up with real time, or the sound device is glitching. Occasional single counts when another program hogs the machine are harmless. Steady counting costs you throughput and can break links.
 
 - Close other heavy programs.
-- Lower **Decoder effort**, set **Channel estimator** to **Lite** or **Off**, turn off **Live constellation**, and slow the waterfall down.
+- Lower **Decoder effort**, set **Channel estimator** to **Lite** or **Off**, turn off **Single-carrier modes** and **Live constellation**, and slow the waterfall down.
 - On a Raspberry Pi, work through section 10.
 - Try a different USB port for the sound device, and avoid unpowered hubs.
 
@@ -906,7 +910,7 @@ A good report includes:
 | Burst | One transmission by one station, from key-down to key-up. |
 | BUSY | Data2G's indication that it hears a signal on the frequency. |
 | CAT | Computer control of a transceiver over a serial, USB or network link: frequency, mode, and usually PTT. |
-| Channel estimator | The part of the receiver that works out how the path has changed each carrier of a burst. Data2G can correct its estimate with a neural network (Settings, Decoding). |
+| Channel estimator | The part of the receiver that works out how the path has changed each carrier of a burst. Data2G can correct its estimate with a neural network (Settings, Modem). |
 | Code rate | The fraction of transmitted bits that are data, the rest being error correction. Written `r1/2`, `r3/4` and so on. |
 | Codeword | A block of data with its own error correction and checksum. The unit that is acknowledged and resent. |
 | Command port, data port | The two TCP ports of the VARA-compatible interface. Commands and status go over one, the session's data over the other. |
@@ -914,7 +918,7 @@ A good report includes:
 | Constellation | The pattern of points a modulation uses, and the plot of received symbols against it. |
 | CW ID | Station identification sent in Morse code. |
 | FEC | Forward error correction. Extra bits sent with the data that let the receiver repair errors without asking for a resend. |
-| Front | The short tone sequence at the start of a burst that lets a listening station spot it cheaply. Sessions can drop it (Settings, Session). |
+| Front | The short tone sequence at the start of a burst that lets a listening station spot it cheaply. Sessions can drop it (Settings, Modem). |
 | FSK | Frequency-shift keying. One tone at a time, chosen from a set. Data2G's most robust modes. |
 | Gear shifter | The part of Data2G that chooses the submode for each burst from measured conditions. |
 | Half duplex | Stations take turns transmitting. Neither can hear while it sends. |
@@ -930,9 +934,10 @@ A good report includes:
 | QAM, QPSK | Modulations that encode bits in the phase and amplitude of a carrier. QPSK carries 2 bits per symbol, 16-QAM carries 4. |
 | rigctld | Hamlib's network daemon. It lets several programs share control of one radio. |
 | Session | One connected-mode contact, from connect to disconnect. |
+| Single carrier | One fast stream of symbols that fills the channel, in place of many slow carriers. Data2G's `sc24` modes. |
 | SNR | Signal-to-noise ratio, in decibels. Data2G reports peak signal power against the noise in 2500 Hz. |
 | Sounding | A long sequence of bursts in many modes, recorded by another station to see which get through. |
-| Submode | One of Data2G's 50 combinations of width, modulation and code rate. Usually just "mode". |
+| Submode | One of Data2G's 65 combinations of width, modulation and code rate. Usually just "mode". |
 | TCI | A network protocol offered by some SDR software that carries audio, PTT and frequency over one connection. |
 | TNC | Terminal node controller. The traditional name for a packet radio modem. |
 | Turn | One station's burst in a session. Turns alternate. |
