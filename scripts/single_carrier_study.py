@@ -12,7 +12,7 @@ codeword that decoded over the burst's air, front to lead-out.
     python scripts/single_carrier_study.py table SC.json OFDM.json     # best net rate per SNR; PEP dB at 10% and 1% loss
 
 --estimator needs a checkout with the neural channel estimator (data2g.neural); the script runs there too, w48 only.
-The 500 Hz modes (sc5-*, docs/single-carrier-500hz-study.md): DATA2G_SC500=1. --bare: no fronts, as in a session (n10 by its band
+The 500 Hz modes (sc5-*, docs/single-carrier-500hz-study.md). --bare: no fronts, as in a session (n10 by its band
 search, sc5 by find_words near a CFO 2 Hz (SD) off). --count: so many codewords a burst whatever --seconds. --band nd=48,hdr=48: a trial
 layout.
 

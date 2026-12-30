@@ -208,7 +208,8 @@ Streamed through `receiver.Receiver` in Python, seeds 993000 on, fronts and open
 
 ## The design
 
-`DATA2G_SC500=1` adds the band `s5` and ten modes to `data2g/singlecarrier.py`. Off, they do not exist. Python only, and not in the ARQ.
+The study ran behind a switch, `DATA2G_SC500`, in Python alone. Since then the band `s5` and its ten modes are in `data2g/singlecarrier.py`
+and its C++ for good, and in the ARQ's tables; a session picks them once the installed outcome model knows them.
 A band's lengths are fields of `singlecarrier.Band` now, with the wide bands' as defaults.
 
 | | sc24 | sc5 |
@@ -252,15 +253,31 @@ Tried on tuning seeds and not taken:
 ## Checks
 
 - `pytest tests`, plain and with `--native`, the switch off and on: all pass (3096, 3080, 3120 and 3104).
-- With the switch on, the native substitutions leave the new modes, and any receiver that asks for single carrier, in Python. Without that
-  the C++ would hear an unknown front. `tests/native_subs` does this by `singlecarrier.STUDY`.
 - 240 bursts of all sixteen wide modes on five paths: audio, LLRs, decodes, locks and word searches equal master's bit for bit.
+
+## Which modes stay
+
+All ten, by the measure of [single-carrier-study.md](single-carrier-study.md), which asks 0.5 dB on some channel: how much more SNR the other
+modes, `n10` included, need for the same net rate, averaged over the rates from 1/1.5 of the mode's top to its top. From the final grid,
+5 codewords a burst and 1.5 s of turnaround, dB:
+
+| Mode | awgn | mpg | mpp | mpd | nvis-d |
+|---|---:|---:|---:|---:|---:|
+| 4-r1/5 | 0.8 | 0.0 | 0.8 | 1.5 | 0.7 |
+| 4-r1/3 | 1.9 | 0.1 | 1.6 | 2.0 | 1.4 |
+| 4-r1/2 | 2.4 | 0.4 | 2.4 | 2.8 | 2.5 |
+| 8-r1/2 | 2.4 | 0.4 | 2.4 | 2.5 | 2.2 |
+| 8-r2/3 | 1.7 | 0.5 | 2.0 | 2.5 | 2.4 |
+| 16-r2/3 | 1.0 | 0.4 | 1.1 | 1.3 | 1.0 |
+| 16-r3/4 | 0.8 | 0.1 | 0.9 | 1.1 | 1.1 |
+| 32-r3/4 | 1.6 | 0.6 | 1.4 | 1.8 | 1.1 |
+| 64-r3/4 | 0.6 | 1.1 | 0.9 | 2.1 | 0.2 |
+| 64-r5/6 | 0.6 | 0.0 | 0.8 | 0.4 | 0.1 |
 
 ## Not settled
 
 - Sessions, the outcome model, native code, a Pi, and anything on air. The next stages are for those.
 - Whether 400 symbols/s would serve better where range counts for more than rate. It ties here.
-- Near-clones. `16-r2/3` and `16-r3/4` are 1.6 to 2.6 dB and 13% apart. All ten modes were kept for the measurement; pruning was not studied.
 - `64-r5/6` beats `n10-256l-r3/4` on AWGN, MPG and MPP in dB but tops out 13% slower, so the `n10` mode stays.
 - The MPG figures rest on 200 fades, near enough one draw a burst. The pairing helps; the simulator's fades are still the only ones used.
 

@@ -33,10 +33,7 @@ using Band = tables::ScBand;
 using Mode = tables::ScMode;
 
 inline constexpr int OS = 2;              // receiver samples a symbol
-inline constexpr int NU = 32, ND = 224;   // known word, data block: symbols
-inline constexpr int FRAME = NU + ND;
 inline constexpr int HDR = 96, HDR_BITS = 13, COUNT_BITS = 6, MODE_BITS = 5;
-inline constexpr int COPY_AT = 8, SPAN = 24;
 inline constexpr int MAX_CODEWORDS = 1 << COUNT_BITS;
 inline constexpr int TURBO = 10;          // passes at most
 inline constexpr double LLR_SURE = 30.0;  // a decoded codeword's LLRs, again()'s
@@ -46,7 +43,7 @@ bool default_on();  // singlecarrier.py DEFAULT_ON: HF, and DATA2G_SINGLE_CARRIE
 const Mode* mode(std::string_view name);  // nullptr if none
 const Band& band(const Mode& m);
 const Band* band_of_front(int family_index);  // nullptr: not a single-carrier front
-inline constexpr int S24_FRONT = 5;           // the 2400 Hz modes' (singlecarrier.BANDS["s24"].front)
+const Band& band_named(std::string_view name);  // throws if none
 double rate(const Band& b);                   // symbols/s
 std::int64_t samples(const Band& b, double symbols);  // at FS
 
@@ -55,7 +52,7 @@ struct Layout {
     std::vector<std::uint8_t> is_data;     // (n_sym,)
     std::vector<int> starts, lens, heads;  // the data blocks; the header's copies
 };
-Layout layout(int n_data);
+Layout layout(int n_data, const Band& b);
 bool frontless(const Mode& m);  // singlecarrier.py FRONTLESS: it goes without its front toward a CAP_NOFRONT peer in session
 double burst_seconds(const Mode& m, int n_cw, bool with_front = true);
 int header_value(const Mode& m, int n_cw);
@@ -87,7 +84,7 @@ struct Lock {
 std::int64_t header_end(const front::Hit& hit, int copies);
 // The burst behind `hit` in y; nullopt: no header there, or more than max_s of it.
 std::optional<Lock> lock(std::span<const double> y, const front::Hit& hit, double max_s);
-// The burst that starts in y[lo, hi) without its front, found by its opening words, its CFO within 8 Hz of `cfo`; it takes
+// The burst that starts in y[lo, hi) without its front, found by its opening words, its CFO within pair_cfo of `cfo`; it takes
 // words_end of audio past a start (singlecarrier.py find_words).
 std::optional<Lock> find_words(std::span<const double> y, std::int64_t lo, std::int64_t hi, double cfo, const Band& b, double max_s);
 std::int64_t words_end(const Band& b);

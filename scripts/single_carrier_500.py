@@ -1,7 +1,7 @@
 """The 500 Hz single-carrier modes' go/no-go (docs/single-carrier-500hz-study.md): the measurement, once the design was frozen, on
 seeds nothing was tuned on. Trials are single_carrier_study's (PEP SNR, the same path and noise for every mode at a seed).
 
-    export DATA2G_SC500=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+    export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
     python tools/with_native.py --dd-budget inf scripts/single_carrier_500.py grid OUT.json --count 5     # sc5, n10 and the floor
     ... grid OUT.json --count 1 [--bare]                                         # one codeword; without their fronts
     ... grid OUT.json --count 5 --impair pa                                      # a station's faults: MPP, fewer fades
@@ -151,7 +151,7 @@ def audio(kind: str, seed: int) -> np.ndarray:
 
     rng = np.random.default_rng(seed)
     y = rng.normal(size=int(CHUNK_S * FS)) * 0.1
-    names = [m for m in NEAR if m.startswith("n10")] if kind == "n10" else sorted(sc.FRONTLESS & set(sc.STUDY))
+    names = [m for m in NEAR if m.startswith("n10")] if kind == "n10" else sorted(m for m in sc.FRONTLESS if m.startswith("sc5"))
     at = 0
     while kind != "noise" and at < len(y):
         m = names[rng.integers(len(names))]
@@ -213,5 +213,4 @@ if __name__ == "__main__":
     s.add_argument("--kinds", default="noise,n10,n10-session,sc5")
     s.add_argument("--jobs", type=int, default=14)
     a = p.parse_args()
-    assert sc.STUDY, "DATA2G_SC500=1"
     dict(grid=grid, table=table, false=false)[a.cmd](a)

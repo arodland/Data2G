@@ -1,7 +1,7 @@
 """Slow modes without a front: found by the opening alone, by either copy alone, by both added. Scores at the true place, and the
 highest in noise and OFDM data (0.2 h of each band).
 
-    DATA2G_SC500=1 python -m scripts.single_carrier_combine JOBS OUT.json
+    python -m scripts.single_carrier_combine JOBS OUT.json
 """
 from data2g import threads
 threads.limit(1)

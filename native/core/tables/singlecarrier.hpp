@@ -14,6 +14,14 @@ struct ScBand {
     double rolloff, fc;       // Hz
     int up, down;             // samples a symbol at FS: up / down
     int rs_up, rs_down;       // FS -> 2 samples a symbol
+    // singlecarrier.py Band's, where they are explained
+    int nu, nd, copy_at, span, clip_taps, seg, early, late, look0, look1, pad, chunk, guard, around;
+    double margin;            // Hz
+    bool skirts, pair_whole;
+    int pair_near0, pair_near1, pair_tries;
+    double pair_min, pair_hdr, pair_like;
+    std::span<const double> word;               // the known word's phases, turns
+    std::span<const double> hdr_cfo, pair_cfo;  // Hz
 };
 
 struct ScMode {
@@ -27,7 +35,6 @@ struct ScMode {
 
 extern const std::span<const ScBand> SC_BANDS;
 extern const std::span<const ScMode> SC_MODES;
-extern const std::span<const double> SC_WORD_PHASES;  // turns
 // Which bits of a header's value each of its symbols' I and Q are the parity of (singlecarrier._header_columns).
 extern const std::span<const std::uint16_t> SC_HDR_I, SC_HDR_Q;
 

@@ -43,8 +43,6 @@ from . import codes, config, constellation
 from .config import FS
 
 HF = config.PROFILE == "hf"  # FM has no single carrier
-# Study switch (docs/single-carrier-500hz-proposal.md): the 500 Hz modes, sc5-*. Off: they do not exist. Python only, not in the ARQ
-SC500 = HF and os.environ.get("DATA2G_SC500", "0") == "1"
 # Whether an Engine or Session has them on unless told (set_single; the apps tell it, on by default): off. Studies: DATA2G_SINGLE_CARRIER=1
 DEFAULT_ON = HF and os.environ.get("DATA2G_SINGLE_CARRIER", "0") == "1"
 
@@ -156,12 +154,12 @@ BANDS = {b.name: b for b in (
     Band("s28", 4, 0.12, 1525.0, 16, 5, (5, 8)),  # 2500 Bd, 125..2925 Hz: FCC's 2800 Hz, on w48's centre
     Band("s24", 5, 0.125, 1500.0, 15, 4, (8, 15)),  # 2133 Bd, 300..2700 Hz: what an SSB filter passes
 )}
-if SC500:
-    BANDS["s5"] = Band("s5", 6, 0.125, 1500.0, 18, 1, (1, 9),  # 444.4 Bd, 1250..1750 Hz
-                       nu=8, nd=40, hdr=96, copy_at=11, span=16, clip_taps=961, margin=60.0, seg=16, early=12, late=16, look=(12, 20),
-                       pad=48, chunk=11, guard=32, around=3, skirts=True, hdr_cfo=(-4.5, -3.0, -1.5, 0.0, 1.5, 3.0, 4.5),
-                       pair_cfo=tuple(range(-6, 7)), pair_near=(5, 6), pair_min=0.4, pair_whole=True, pair_like=0.3, pair_tries=10, pair_hdr=0.3,
-                       word=(0.2816, 0.0332, 0.922, 0.1393, 0.2749, 0.1243, 0.4856, 0.8929))
+# 500 Hz (docs/single-carrier-500hz-study.md)
+BANDS["s5"] = Band("s5", 6, 0.125, 1500.0, 18, 1, (1, 9),  # 444.4 Bd, 1250..1750 Hz
+                   nu=8, nd=40, hdr=96, copy_at=11, span=16, clip_taps=961, margin=60.0, seg=16, early=12, late=16, look=(12, 20),
+                   pad=48, chunk=11, guard=32, around=3, skirts=True, hdr_cfo=(-4.5, -3.0, -1.5, 0.0, 1.5, 3.0, 4.5),
+                   pair_cfo=tuple(range(-6, 7)), pair_near=(5, 6), pair_min=0.4, pair_whole=True, pair_like=0.3, pair_tries=10, pair_hdr=0.3,
+                   word=(0.2816, 0.0332, 0.922, 0.1393, 0.2749, 0.1243, 0.4856, 0.8929))
 BY_FRONT = {b.front: b for b in BANDS.values()}
 assert all(b.up * b.resample[0] == OS * b.down * b.resample[1] for b in BANDS.values())
 MODE_BITS, COUNT_BITS, VERSION_BITS = 5, 6, 2
@@ -237,10 +235,8 @@ MODES = {s.name: s for band, prefix in (("s28", "sc28-"), ("s24", "sc24-"))
          for i, (name, points, k, n, headroom, regrowth, *copies) in enumerate(_MODES)
          if band in regrowth
          for s in [Spec(i, prefix + name, points, k, headroom, regrowth[band], n, band=band, copies=(copies or [1])[0])]}
-# The study's: the C++ has none of them (tests/native_subs leaves them, and the receiver that hears them, in Python)
-STUDY = {"sc5-" + name: Spec(i, "sc5-" + name, points, k, headroom, regrowth, n, band="s5")
-         for i, (name, points, k, n, headroom, regrowth) in enumerate(_MODES_500)} if SC500 else {}
-MODES |= STUDY
+MODES |= {"sc5-" + name: Spec(i, "sc5-" + name, points, k, headroom, regrowth, n, band="s5")
+          for i, (name, points, k, n, headroom, regrowth) in enumerate(_MODES_500)}
 
 
 @lru_cache(maxsize=None)

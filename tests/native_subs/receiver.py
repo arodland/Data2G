@@ -52,8 +52,7 @@ def substitutions(native):
         def __init__(self, accept, cpm_grids=(), blank=True):
             cls = type(self)
             self._n = None
-            if (cls._stats is PyReceiver._stats and cls._searched is PyReceiver._searched and same_config()
-                    and not (singlecarrier.STUDY and accept.single_s)):  # (the 500 Hz study's modes: Python)
+            if (cls._stats is PyReceiver._stats and cls._searched is PyReceiver._searched and same_config()):
                 self.accept, self.bands = accept, accept.bands
                 self._n = T.Receiver(accept, list(cpm_grids), blank)
                 self._n.release_s = self.RELEASE_S  # a test's patched class value too
@@ -119,6 +118,17 @@ def substitutions(native):
                 self._n.words_cfo = v
 
         @property
+        def words_band(self):
+            return self.__dict__.get("_words_band", "s24") if self._n is None else self._n.words_band
+
+        @words_band.setter
+        def words_band(self, v):
+            if self._n is None:
+                self.__dict__["_words_band"] = v
+            else:
+                self._n.words_band = v
+
+        @property
         def band_search(self):
             return self.__dict__.get("_band_search", False) if self._n is None else self._n.band_search
 
@@ -152,7 +162,7 @@ def substitutions(native):
                 self._n.calls = bool(v)
 
     def receive_any(y, lead=0, cpm_grids=None, band_search=False):
-        if not same_config() or singlecarrier.STUDY:
+        if not same_config():
             return py_receive_any(y, lead, cpm_grids, band_search)
         return rx(T.receive_any(np.asarray(y, dtype=np.float64), int(lead),
                                 None if cpm_grids is None else list(cpm_grids), band_search,

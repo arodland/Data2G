@@ -478,6 +478,7 @@ class Receiver:
         self.band_search = False  # under the front: the band searches too (a CAP_NOFRONT session; the engine sets it)
         # the CFO near which single-carrier bursts are looked for without their fronts (as band_search; None: they aren't)
         self.words_cfo: float | None = None
+        self.words_band = "s24"  # ... in this one of singlecarrier.BANDS
         self.sense = False  # read data2g_on_air (arq.engine turns it on; offline searches leave it off)
         self.calls = False  # lock on Hand calls (data2g.handcall; arq.engine turns it on)
         # the block powers the sense gate reads (_sense_gate): kept across resets, so the floor after our own
@@ -1241,8 +1242,6 @@ class Receiver:
             if lock is not None:
                 return dict(lock, n_cw=1 + lock["dup"] + lock["n_data"], head=lock["start"] - front.ofdm_samples())
         return None
-
-    words_band = "s24"  # singlecarrier.BANDS' that _find_words looks in (the 500 Hz study sets s5)
 
     def _find_words(self) -> dict | None:
         """A single-carrier burst that a session's peer sent without its front (singlecarrier.find_words)."""

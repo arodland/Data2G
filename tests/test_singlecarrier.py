@@ -66,7 +66,7 @@ def test_steady_carriers_are_taken_out(monkeypatch, request):
 
 def test_occupied_bandwidth_and_peak():
     """2800 Hz (FCC 97.307(f)) and 2400: what is outside is 26 dB under the mean power, here by a wide margin."""
-    assert [round(b.width) for b in sc.BANDS.values()] == [2800, 2400] + [500] * sc.SC500
+    assert [round(b.width) for b in sc.BANDS.values()] == [2800, 2400, 500]
     for spec in sc.MODES.values():
         _, x = _burst(spec.name, 8)
         if spec.band == "s5":  # (its front, n10's too, has 1e-4 past 500 Hz)
