@@ -56,6 +56,7 @@ def test_submode_table(native):
 
 
 def test_generated_tables_current():
+    import os
     import platform
     import subprocess
     import sys
@@ -67,5 +68,6 @@ def test_generated_tables_current():
     if not (sys.platform == "linux" and platform.machine() == "x86_64"):
         pytest.skip("tables are generated and checked on linux x86-64")
     tool = Path(__file__).resolve().parent.parent / "tools" / "gen_native_tables.py"
-    r = subprocess.run([sys.executable, str(tool), "--check"], capture_output=True, text=True)
+    env = {k: v for k, v in os.environ.items() if k != "DATA2G_SC500"}  # (a Python study's modes: no tables)
+    r = subprocess.run([sys.executable, str(tool), "--check"], capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stderr

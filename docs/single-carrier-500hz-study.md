@@ -1,7 +1,12 @@
 # Single-carrier modes for the 500 Hz cap: the go/no-go study
 
-> Stage 1 of [single-carrier-500hz-proposal.md](single-carrier-500hz-proposal.md). The design is frozen at 8c453e9; its final measurement is
-> still running, and the results go in when it is done.
+> TLDR: pass. Every pass condition of stage 1 of [single-carrier-500hz-proposal.md](single-carrier-500hz-proposal.md) is met.
+> - Against the `n10` mode of about the same rate, at 10% codeword loss and equal peak power, `sc5` needs 4.1 dB less on MPD, 3.0 on MPP,
+>   2.4 on MPG and 2.1 on AWGN, and is 5% faster. One codeword alone: 3.5, 3.0, 2.4 and 2.1.
+> - No `sc5` false lock in the hour each of noise and of `n10` bursts. Ten hours turned up two, both by the search for bursts without a
+>   front, in `n10` data the receiver was not locked on. The hour's two other false locks are of 2400 and 2800 Hz modes, and master makes the same two.
+> - The front can be dropped from `sc5-4-r1/2` up, at a cost of 0.7 dB at most and mostly none.
+> - Python and simulation only. Nothing here says what a session, a Pi or a real path does.
 
 ## Written down before the measurement
 
@@ -14,6 +19,190 @@
   - "`sc24` loses more than 0.2 dB from the shared code": measured by comparing its bursts and decodes with master's.
 - The grid is `scripts/single_carrier_500.py`'s: 200 fades a point on MPG, MPP and MPD, 100 on AWGN and `nvis-d`, 1 dB steps about each mode's
   expected 10% point.
+
+## The limits
+
+Pass needs all of these:
+
+| Condition | Limit | Measured | Met |
+|---|---:|---:|---|
+| Mean gap of the six pairs, MPP | 2 dB | 2.99 +- 0.06 | yes |
+| ... MPD | 2 dB | 4.11 +- 0.13 | yes |
+| ... MPG | 1.5 dB | 2.38 +- 0.15 | yes |
+| ... AWGN | 1.5 dB | 2.09 +- 0.03 | yes |
+| No pair more than 0.5 dB behind, MPP and MPD | -0.5 dB | the least is +2.3, on MPP | yes |
+| One codeword a burst, MPP | 1 dB | 3.01 +- 0.17 | yes |
+| ... MPD | 1 dB | 3.50 +- 0.15 | yes |
+
+Any of these stops it:
+
+| Condition | Measured | Met |
+|---|---|---|
+| The mean under 1 dB on MPP, MPD or MPG | 2.38 at the least | no |
+| `sc24` loses more than 0.2 dB from the shared code | nothing: 240 `sc24` and `sc28` bursts and their decodes are bit for bit master's | no |
+| A false lock in an hour of noise | none | no |
+| A false lock in an hour of `n10` bursts | none of an `sc5` mode; two of others, below | no, as read here, and with some luck |
+
+- The +- is one standard error over the fades (bootstrap, paired). It does not cover what the simulator leaves out.
+- Luck: ten hours gave two `sc5` locks, so an hour would show one about one time in five. A higher gate stops both ("False locks" below).
+- The two others: `sc24-4-r1/12` and `sc28-64-r5/6`, header scores 0.131 and 0.134 against a floor of 0.12. Master's receiver, given the same audio, makes
+  both. The limit's words do not say whose locks count. They are read here as the new modes'. A higher floor for a lock by both header copies is worth an issue of
+  its own.
+
+## The final measurement
+
+`scripts/single_carrier_500.py` at 8c453e9, 2026-12-29. `n10` in the native core, the `lite` estimator, decision-directed passes unlimited; `n4` and FSK native. SNR
+is PEP in 2500 Hz.
+
+SNR at 10% codeword loss, 5 codewords a burst. "-": not reached in the range tried (for `n10` on `nvis-d`, by 28 dB).
+
+| Mode | Net bps | awgn | mpg | mpp | mpd | nvis-d |
+|---|---:|---:|---:|---:|---:|---:|
+| fsk8r50-r1/2 | 64 | <= -12 | -5.8 | -9.6 | -8.6 | -6.7 |
+| n4-qpsk-r1/3 | 84 | -8.2 | -0.8 | -3.6 | -2.1 | -1.5 |
+| sc5-4-r1/5 | 120 | -8.9 | -1.1 | -5.9 | -6.5 | -5.5 |
+| n10-qpsk-r1/5 | 114 | -6.7 | 1.1 | -3.2 | -1.8 | -0.9 |
+| sc5-4-r1/3 | 209 | -6.6 | 0.5 | -4.2 | -4.3 | -3.8 |
+| n10-qpsk-r1/3 | 199 | -4.4 | 2.7 | -1.4 | -0.4 | 2.0 |
+| sc5-4-r1/2 | 313 | -4.4 | 3.2 | -1.6 | -1.6 | -1.5 |
+| n10-qpsk-r1/2 | 299 | -2.0 | 5.6 | 1.4 | 2.2 | 5.8 |
+| sc5-8-r1/2 | 466 | -1.3 | 6.3 | 2.0 | 2.1 | 2.2 |
+| n10-qpsk-r3/4 | 448 | 1.2 | 11.0 | 6.8 | 7.6 | 20.4 |
+| sc5-8-r2/3 | 632 | 1.5 | 10.0 | 5.3 | 5.3 | 5.5 |
+| n10-16qam-r1/2 | 602 | 3.3 | 11.5 | 7.8 | 8.6 | - |
+| sc5-16-r2/3 | 852 | 4.8 | 13.6 | 9.2 | 9.3 | 9.4 |
+| n10-16qam-r2/3 | 811 | 6.5 | 15.5 | 11.5 | 13.2 | - |
+| sc5-16-r3/4 | 961 | 6.4 | 16.2 | 11.1 | 11.5 | 11.5 |
+| n10-16qam-r3/4 | 915 | 8.3 | 17.8 | 13.8 | 15.9 | - |
+| sc5-32-r3/4 | 1207 | 10.1 | 19.4 | 15.2 | 15.8 | 18.2 |
+| sc5-64-r3/4 | 1452 | 13.7 | 23.0 | 18.8 | 20.4 | - |
+| n10-64l-r3/4 | 1383 | 14.4 | 24.1 | 20.3 | - | - |
+| sc5-64-r5/6 | 1614 | 17.1 | 28.9 | 22.4 | 29.4 | - |
+| n10-256l-r3/4 | 1851 | 21.5 | 31.0 | 29.4 | - | - |
+
+The gap by pair, dB:
+
+| Channel | 4-r1/3 | 4-r1/2 | 8-r1/2 | 8-r2/3 | 16-r2/3 | 16-r3/4 | Mean |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| awgn | 2.2 | 2.5 | 2.5 | 1.9 | 1.7 | 1.9 | 2.09 |
+| mpg | 2.1 | 2.4 | 4.7 | 1.5 | 1.9 | 1.6 | 2.38 |
+| mpp | 2.8 | 3.0 | 4.7 | 2.4 | 2.3 | 2.7 | 2.99 |
+| mpd | 3.9 | 3.8 | 5.4 | 3.3 | 3.9 | 4.4 | 4.11 |
+
+- `8-r1/2`'s pair is the widest on fading because QPSK r3/4 is a weak code there. Without it the means are 2.0, 1.9, 2.6 and 3.9.
+
+Best net rate, `sc5` / the best of the others in the table, bps:
+
+| PEP dB | awgn | mpg | mpp | mpd | nvis-d |
+|---:|---:|---:|---:|---:|---:|
+| -8 | 119 / 78 | 0 / 47 | 65 / 67 | 48 / 63 | 0 / 32 |
+| -6 | 206 / 113 | 78 / 57 | 107 / 69 | 114 / 69 | 102 / 63 |
+| -4 | 307 / 194 | 132 / 74 | 193 / 92 | 196 / 69 | 184 / 68 |
+| 0 | 466 / 299 | 236 / 156 | 310 / 196 | 313 / 185 | 310 / 132 |
+| 4 | 632 / 602 | 362 / 248 | 466 / 299 | 466 / 292 | 462 / 241 |
+| 8 | 961 / 811 | 518 / 439 | 632 / 559 | 632 / 455 | 632 / 281 |
+| 12 | 1195 / 915 | 725 / 601 | 943 / 779 | 920 / 584 | 909 / 284 |
+| 16 | 1452 / 1383 | 928 / 758 | 1172 / 912 | 1110 / 833 | 975 / 390 |
+| 20 | 1533 / 1383 | 1130 / 1011 | 1403 / 1151 | 1294 / 887 | 1154 / 400 |
+| 24 | 1543 / 1851 | 1354 / 1238 | 1521 / 1379 | 1404 / 917 | 1223 / 407 |
+| 28 | 1543 / 1851 | 1433 / 1451 | 1561 / 1482 | 1427 / 1040 | 1282 / 418 |
+| 32 | 1543 / 1851 | 1493 / 1725 | 1561 / 1766 | 1459 / 1054 | 1281 / 418 |
+| Mean ratio, -6 to 20 | 1.29 | 1.34 | 1.44 | 1.63 | 2.49 |
+
+- Past the highest SNR a mode was tried at, it keeps the loss it had there, so the top rows understate a little.
+- 0 on `mpg` and `nvis-d` at -8 dB: not tried that low.
+
+### One codeword a burst, and the fronts
+
+10% points, dB PEP. "bare": without the front, as a session sends them. `n10` is then found by its band search, `sc5` by its opening words and header
+near a CFO 2 Hz (standard deviation) off.
+
+| Mode | Seconds, with / bare | mpg | mpp | mpd | nvis-d |
+|---|---:|---:|---:|---:|---:|
+| sc5-4-r1/3 | 2.26 | 1.3 | -3.2 | -3.0 | -2.9 |
+| n10-qpsk-r1/3 | 2.28 / 1.96 | 3.3 / 3.2 | 0.1 / -0.1 | 0.3 / 0.8 | 3.0 / 3.0 |
+| sc5-4-r1/2 | 2.26 / 1.94 | 3.4 / 3.7 | -0.4 / -0.3 | -0.4 / 0.3 | -0.7 / -0.3 |
+| n10-qpsk-r1/2 | 2.28 / 1.96 | 6.1 / 6.1 | 2.2 / 2.3 | 2.7 / 3.0 | 5.5 / 5.0 |
+| sc5-8-r1/2 | 2.19 / 1.87 | 7.0 / 7.1 | 3.1 / 3.1 | 3.2 / 3.3 | 3.2 / 3.2 |
+| n10-qpsk-r3/4 | 2.28 / 1.96 | 10.7 / 10.7 | 7.8 / 7.8 | 8.2 / 8.5 | - / 24.0 |
+| sc5-8-r2/3 | 2.26 / 1.94 | 9.7 / 10.0 | 6.4 / 6.4 | 6.4 / 6.3 | 6.3 / 6.6 |
+| n10-16qam-r1/2 | 2.28 / 1.96 | 11.7 / 11.7 | 8.5 / 8.5 | 9.4 / 9.6 | - / - |
+| sc5-16-r2/3 | 2.26 / 1.94 | 13.2 / 13.2 | 10.0 / 10.0 | 10.3 / 10.3 | 9.9 / 10.0 |
+| n10-16qam-r2/3 | 2.28 / 1.96 | 15.1 / 15.1 | 12.8 / 12.8 | 13.2 / 13.4 | - / - |
+| sc5-16-r3/4 | 2.26 / 1.94 | 15.1 / 15.1 | 12.5 / 12.4 | 12.4 / 12.5 | 13.2 / 12.6 |
+| n10-16qam-r3/4 | 2.28 / 1.96 | 17.2 / 17.2 | 14.9 / 14.9 | 16.1 / 16.1 | - / - |
+
+Mean gaps, dB:
+
+| | awgn | mpg | mpp | mpd |
+|---|---:|---:|---:|---:|
+| Both with fronts (the limit's), six pairs | 2.10 | 2.39 | 3.01 | 3.50 |
+| Both bare, the five pairs from 4-r1/2 up | 2.17 | 2.35 | 2.97 | 3.56 |
+| `sc5` with its front, `n10` bare, six pairs | 2.10 | 2.38 | 2.99 | 3.74 |
+
+Can `sc5` drop its front? Yes, from `sc5-4-r1/2` up, as `sc24` does:
+
+- Sensitivity: within 0.3 dB on every mode and channel but `4-r1/2` on MPD, 0.7 dB.
+- `4-r1/5` and `4-r1/3` keep it. On tuning seeds the first lost about half its bursts bare at its limit, the second 5 to 10%.
+- Time: a one-codeword burst is then 1.94 s, `n10`'s bare 1.96. With its front it would be 0.3 s the longer.
+- False locks: this search made the only two `sc5` ones, 0.2 an hour in `n10` data nobody was locked on, none in ten hours as in a session.
+  Raise its gate on the header's score from 0.25 to 0.30 before it is used.
+- Cost: 79 glances at the header a second of noise, each a transform of 0.5 ms on a CM4 by `sc24`'s timing (64 ms for 130). That is about 4% of a core, only in a session, in place of `sc24`'s
+  search. An estimate, not a Pi measurement.
+- One weakness, `sc24`'s too: the header's second copy looks like an opening. A burst whose opening was missed is taken to start there, and its codewords are
+  lost. Sending the second copy with its sign turned would tell them apart and might save the burst. It is a format change, so it has to be decided before 1.1.0.
+
+### A station's faults
+
+MPP, 64 fades, seeds 992000 on, 5 codewords. 10% points, dB PEP, `sc5` / `n10`:
+
+| Pair | PA | 500 Hz filter | Steady carrier | Keyed carrier |
+|---|---:|---:|---:|---:|
+| 4-r1/3 | -3.2 / 0.0 | -3.1 / -0.7 | -4.0 / -1.1 | -4.2 / -1.1 |
+| 4-r1/2 | -0.8 / 2.3 | -1.0 / 2.2 | -1.5 / 1.8 | -1.6 / 1.6 |
+| 8-r1/2 | 3.0 / 7.6 | 3.2 / 10.6 | 2.3 / 12.1 | 2.4 / 16.8 |
+| 8-r2/3 | 6.3 / 9.0 | 6.1 / 10.3 | 6.1 / 18.0 | 6.1 / - |
+| 16-r2/3 | 10.1 / 13.1 | 10.2 / 17.3 | 10.2 / - | 11.2 / - |
+| 16-r3/4 | 12.7 / 15.2 | 12.3 / - | 12.9 / - | 14.8 / - |
+| 32-r3/4 | 17.1 | 16.9 | 18.2 | - |
+| 64-r3/4 | 20.6 / 21.6 | 20.4 / - | - / - | - / - |
+| 64-r5/6 | 25.6 / 31.6 | 24.9 / - | - / - | - / - |
+
+- PA: the 2400 Hz study's amplifier. The mean gap is 3.1 dB.
+- Filter: 6 dB down at 1250 and 1750 Hz, on what is received, noise included. `n10` loses its outer carriers to it; `sc5` 1 dB.
+- Carriers: 20 dB under full scale, between 1300 and 1700 Hz, keyed at 20 wpm in the last column. `sc5`'s 64-point modes do not survive one:
+  a steady one leaves `64-r3/4` 20% loss at 28 dB, a keyed one 83%. `n10`'s own 64-point mode loses 62% and 47%.
+
+### Fast fading, outside the limits
+
+Two paths 3 ms apart, codeword loss at 18 dB, %, 40 fades (seeds 986000 on, run after the design was frozen):
+
+| Doppler | sc5 4-r1/3, 4-r1/2, 8-r1/2, 8-r2/3, 16-r3/4 | n10 qpsk-r1/3, r1/2, r3/4, 16qam-r1/2, r2/3 |
+|---|---|---|
+| 3 Hz | 0, 0, 0, 0, 0 | 0, 0, 9, 17, 41 |
+| 4 Hz | 0, 0, 0, 0, 76 | 0, 0, 3, 14, 30 |
+| 6 Hz | 18, 28, 90, 100, 100 | 0, 5, 32, 49, 96 |
+| 10 Hz (hilat-m) | 100, 100, 100, 100, 100 | 7, 14, 100, 100, 100 |
+
+The outcome model has to leave `sc5` between 4 and 6 Hz. This is the largest risk of stage 3.
+
+### False locks
+
+Streamed through `receiver.Receiver` in Python, seeds 993000 on, fronts and opening words searched for all the while.
+
+| Audio | Hours | `sc5` locks | Others' |
+|---|---:|---:|---:|
+| Noise | 10 | 0 | 0 |
+| `n10` bursts, not looked for | 10 | 2 | 10 |
+| `n10` bursts, as in a session | 10 | 0 | 1 |
+
+- The first hour of each is the limit's measurement: 0, 0 and 0 `sc5` locks; 0, 2 and 1 others. The other nine were added after it.
+- The two are `sc5-32-r3/4` and `sc5-8-r1/2`, both by their words, header scores 0.27 and 0.28 against a gate of 0.25. On fresh tuning seeds (987000 on, 200 bursts of
+  one codeword in each of eight cells) a gate of 0.30 loses 0 to 2% more bursts at the modes' limits. The frozen design was left as it was.
+- The others are 10 `sc24` and `sc28` locks and 1, all by a front and a header score of 0.13 to 0.22, which master's gates allow.
+
+- The bursts are sent without fronts, each through its own fade at 5 to 30 dB PEP. "Not looked for": the receiver never locks on them, so all their data go past the word
+  search. "As in a session": it does.
 
 ## The design
 
@@ -57,3 +246,18 @@ Tried on tuning seeds and not taken:
   gaps below by 1 dB without carrying more.
 - 48 data symbols between words: 3% more rate, and more loss at the bottom (4-r1/2 on MPD at -2 dB: 20% against 13). 56: worse again. 36: no better.
 - A 48-symbol header: 0.1 s shorter, but 26% against 13 lost in that same cell.
+
+## Checks
+
+- `pytest tests`, plain and with `--native`, the switch off and on: all pass (3096, 3080, 3120 and 3104).
+- With the switch on, the native substitutions leave the new modes, and any receiver that asks for single carrier, in Python. Without that
+  the C++ would hear an unknown front. `tests/native_subs` does this by `singlecarrier.STUDY`.
+- 240 bursts of all sixteen wide modes on five paths: audio, LLRs, decodes, locks and word searches equal master's bit for bit.
+
+## Not settled
+
+- Sessions, the outcome model, native code, a Pi, and anything on air. The next stages are for those.
+- Whether 400 symbols/s would serve better where range counts for more than rate. It ties here.
+- Near-clones. `16-r2/3` and `16-r3/4` are 1.6 to 2.6 dB and 13% apart. All ten modes were kept for the measurement; pruning was not studied.
+- `64-r5/6` beats `n10-256l-r3/4` on AWGN, MPG and MPP in dB but tops out 13% slower, so the `n10` mode stays.
+- The MPG figures rest on 200 fades, near enough one draw a burst. The pairing helps; the simulator's fades are still the only ones used.

@@ -1,5 +1,10 @@
 # Single-carrier modes for the 500 Hz cap: proposal
 
+> Stage 1 is done and passed (2026-12-30): [single-carrier-500hz-study.md](single-carrier-500hz-study.md) has the design as frozen and the numbers, which replace the
+> rough screen's below. What the screen called a leak from the blocks either side turned out not to matter.
+>
+> The section on recommendation codes is superseded: see there.
+
 > TLDR (2026-12-29, for a decision; nothing here is built): go on to a proper study, with a hard stop if it fails.
 > - A rough screen puts a 500 Hz single carrier 2.1 to 3.5 dB ahead of the `n10` mode of about the same rate at 10% codeword loss
 >   and equal peak power (AWGN 2.1, MPG 2.1, MPP 2.6, MPD 3.5). As best net rate per SNR from -6 to 20 dB PEP that is 1.3 to 1.5
@@ -16,7 +21,7 @@ are called `sc5-*` here. SNR is PEP in 2500 Hz throughout, the displayed scale (
 ## Decisions for the owner
 
 1. Run stage 1 (Python only), with the pass and stop limits under "Staged plan"?
-2. Recommendation codes: let codes 53 to 62 mean `sc5` in sessions capped at 500 or 1200 Hz (proposed), or use extended codes?
+2. Recommendation codes: settled since, by a table a session ("Compatibility").
 3. May `sc5` bursts drop their front in a session? It has to be settled by 1.1.0 like the rest. `n10` drops its own.
 4. If stage 1 passes, does 1.1.0 wait for the native port and another outcome-model round?
 
@@ -232,7 +237,9 @@ The owner's decision (2026-12-29): the modes go in before 1.1.0 final or are dro
 - A 1.1.0 beta without these modes will not work with the final in 500 Hz single-carrier sessions. That is accepted.
 - If they are dropped, nothing is left behind: `CAP_SINGLE` keeps today's meaning and `FAMILY[6]` stays reserved.
 
-Recommendation codes. The core word's 6 bits are used up: 53 to 62 are `sc24`.
+Recommendation codes. Superseded (2026-12-30): a session where both ends have `CAP_SINGLE` uses one fixed table, chosen at connect by its cap (#633,
+`modes.SINGLE_TABLES`). `sc5` would add tables for the 500 and 1200 Hz caps, its mode numbers from 76 up. Ten modes fit in both, so neither option
+below is needed. As first written, for the record: the core word's 6 bits are used up, 53 to 62 are `sc24`.
 
 | Option | For | Against |
 |---|---|---|

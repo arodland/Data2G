@@ -20,9 +20,9 @@ def substitutions(native):
     py_receive_any = receiver.receive_any
     min_score = dict(modem.HEADER_MIN_SCORE)
 
-    def same_config():  # (the universal front: native's switch as Python's, or Python; the 500 Hz study's modes: Python)
+    def same_config():  # (the universal front: native's switch as Python's, or Python)
         return (modem.PROTOCOL_VERSION == config.PROTOCOL_VERSION and modem.HEADER_MIN_SCORE == min_score
-                and native.front.enabled() == front.ENABLED and not singlecarrier.STUDY)
+                and native.front.enabled() == front.ENABLED)
 
     def header(d):
         if "call" in d:
@@ -52,7 +52,8 @@ def substitutions(native):
         def __init__(self, accept, cpm_grids=(), blank=True):
             cls = type(self)
             self._n = None
-            if cls._stats is PyReceiver._stats and cls._searched is PyReceiver._searched and same_config():
+            if (cls._stats is PyReceiver._stats and cls._searched is PyReceiver._searched and same_config()
+                    and not (singlecarrier.STUDY and accept.single_s)):  # (the 500 Hz study's modes: Python)
                 self.accept, self.bands = accept, accept.bands
                 self._n = T.Receiver(accept, list(cpm_grids), blank)
                 self._n.release_s = self.RELEASE_S  # a test's patched class value too
@@ -151,7 +152,7 @@ def substitutions(native):
                 self._n.calls = bool(v)
 
     def receive_any(y, lead=0, cpm_grids=None, band_search=False):
-        if not same_config():
+        if not same_config() or singlecarrier.STUDY:
             return py_receive_any(y, lead, cpm_grids, band_search)
         return rx(T.receive_any(np.asarray(y, dtype=np.float64), int(lead),
                                 None if cpm_grids is None else list(cpm_grids), band_search,
