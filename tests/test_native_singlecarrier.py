@@ -74,9 +74,22 @@ def test_find_words(native, reference, name, n_cw, pep, fading):
         got += [] if g is None else [g[:6]]
     assert got == want
     here = {w[:2] for w in want if abs(w[4] - at) < 100}
-    if name == "sc24-32-r3/4":  # (others may give their header's second copy there)
+    if name == "sc24-32-r3/4":
         assert want[-1][:2] == (name, n_cw) and abs(want[-1][4] - at) < 100
     assert here == ({(name, n_cw)} if name in sc.FRONTLESS else set())
+
+
+@pytest.mark.parametrize("name,n_cw,pep,fading,cut", [("sc24-4-r1/2", 8, 6, "mpp", 0.3), ("sc24-8-r2/3", 12, 16, "mpp", 0.8), ("sc24-16-r3/4", 14, 22, "mpg", 1.0)])
+def test_find_words_by_the_second_copy(native, reference, name, n_cw, pep, fading, cut):
+    """The opening not heard, nor the audio before it: the same start, before the audio's."""
+    band, hop = sc.BANDS["s24"], 2000
+    _, y, at = _heard(name, n_cw, pep, fading, 12)
+    y, at = y[at + int(cut * FS):], -int(cut * FS)
+    got = []
+    for find in (reference(sc, "find_words"), lambda *a: native.singlecarrier.find_words(*a[:4], band.front, a[5])):
+        w = next(w for lo in range(0, len(y) - hop, hop) if (w := find(y, lo, lo + hop, 2.0, band, 60.0)) is not None)
+        got.append((w["spec"].name, w["n_cw"], w["start"], w["end"], w["at"], w["cfo"]) if isinstance(w, dict) else tuple(w[:6]))
+    assert got[0] == got[1] and got[0][:2] == (name, n_cw) and abs(got[0][4] - at) < 100
 
 
 @pytest.mark.parametrize("name,n_cw,pep,fading,carriers", [
