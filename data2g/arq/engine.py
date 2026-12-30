@@ -40,7 +40,7 @@ from . import phy as PHY
 from . import ping as PG
 from . import probe as PR
 from . import session as S
-from .modes import MODES, burst_seconds, is_cpm, max_ctl
+from .modes import MODES, SINGLE, burst_seconds, is_cpm, max_ctl
 from .policy import CONNECT, ROBUST_CONNECT, ROBUST_MODES, GearShifter
 
 log = logging.getLogger("data2g.engine")
@@ -205,7 +205,9 @@ def receive_accept(min_header_score: float = 0.0, single: bool = singlecarrier.D
             need = 2 * F.MAX_CTL + -(-(1 + framed_len(KISS_FRAME_BYTES, 1)) // codes.payload_bytes(s))
             cw = max(cw, min(need, max_codewords(s.sync_band)))
         out.append((n, cw))
-    return modem.Accept(tuple(out), a.min_score, single_s=MAX_BURST_S if singlecarrier.HF and single else 0.0)
+    # (only the bands a session has modes in: a lock on a mode it cannot name would end it)
+    return modem.Accept(tuple(out), a.min_score, single_s=MAX_BURST_S if singlecarrier.HF and single else 0.0,
+                        single_bands=tuple(sorted({s.band for s in SINGLE.values()})))
 
 
 def _heard_span(h: dict, t: float, spec) -> tuple[float, float]:
