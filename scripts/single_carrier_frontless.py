@@ -53,7 +53,7 @@ def trial(job) -> list:
         a = None if lk is None else (lk["spec"], lk["n_cw"], lk["at"], lk["score"])
     w, y = None, out[1]
     prior = true_cfo + float(rng.normal(0, 2))  # the peer's last CFO: 2 Hz off
-    for lo in range(0, lead + nf + BAND.samples(sc.COPY) + HOP, HOP):  # as a stream searches, past the header's second copy
+    for lo in range(0, lead + nf + BAND.samples(BAND.copy) + HOP, HOP):  # as a stream searches, past the header's second copy
         w = w or sc.find_words(y[: lo + HOP + sc.words_end(BAND)], lo, lo + HOP, prior, BAND, np.inf)
     words = (w["spec"], w["n_cw"], w["at"], w["score"]) if w else None
     return [mode, n_cw, chan, snr, seed, right(a), right(words), int(words is not None and not right(words))]

@@ -351,7 +351,8 @@ def test_cli_has_every_host_py_flag(request):
     assert set(flags.findall(py)) - set(flags.findall(cpp)) == DROPPED_HOST_PY_FLAGS
     bad = subprocess.run([str(BINARY), "--kiss-bw", "600"], capture_output=True, text=True)
     assert bad.returncode == 2 and "invalid choice" in bad.stderr
-    out = subprocess.run([str(BINARY), "--list-modes", "--kiss-bw", "500"], capture_output=True, text=True, check=True).stdout
+    # (--single-carrier: the binary starts from this machine's saved settings)
+    out = subprocess.run([str(BINARY), "--list-modes", "--kiss-bw", "500", "--single-carrier"], capture_output=True, text=True, check=True).stdout
     ref = subprocess.run([sys.executable, "-m", "data2g.host", "--list-modes", "--kiss-bw", "500"], capture_output=True,
                          text=True, check=True).stdout
     assert out == ref

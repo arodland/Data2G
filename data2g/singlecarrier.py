@@ -47,9 +47,32 @@ HF = config.PROFILE == "hf"  # FM has no single carrier
 DEFAULT_ON = HF and os.environ.get("DATA2G_SINGLE_CARRIER", "0") == "1"
 
 
+OS = 2  # receiver samples a symbol
+# The 2400 and 2800 Hz bands' lengths, Band's defaults
+NU, ND = 32, 224  # known word, data block: symbols (s28: 102.4 ms a pair)
+HDR = 96  # the header's QPSK symbols (s28: 38.4 ms)
+COPY_AT = 8  # data blocks before the header's second copy (0.9 s on), in bursts that have more
+SPAN = 24  # the pulse, symbols either side
+CLIP_TAPS = 201  # as config.TX_FILTER_TAPS
+SEG = 64  # receiver samples (32 symbols, 12.8 ms) the channel is constant over in its estimate
+
+EARLY, LATE = 40, 56  # delays searched, receiver samples (s28: 0.2 ms) either side of the lock, which may be on the late
+# path: -8..11.2 ms
+LOOK = (40, 90)  # delays the header is looked for at, receiver samples before and after where the front says: -8..18 ms
+RX_MARGIN_HZ = 200.0  # the receive filter past the band, either side
+PAD = 80  # receiver samples Rx takes either side of its symbols
+
+# The first look, as the burst arrives: at CHUNK data blocks (s28: 0.8 s) at a time, their channel from the words as many blocks
+# before them to AHEAD blocks after
+CHUNK, AHEAD = 8, 1
+# A burst without its front (find_words): the CFOs looked at about the one given (s24's pair repeats every 16.7 Hz), Hz; receiver
+# samples either side of the pair's best place that its other paths may be at, 5 ms; the least of pair_scores, two strongest paths together
+PAIR_CFO_HZ, PAIR_NEAR, PAIR_MIN = (-8.0, -4.0, 0.0, 4.0, 8.0), (22, 23), 0.25
+
+
 @dataclass(frozen=True)
 class Band:
-    """What a mode's symbols go out as. Bands differ in nothing else: the same words, header and layout."""
+    """What a mode's symbols go out as, their layout, and what the receiver's lengths are in symbols of this rate."""
 
     name: str
     front: int  # its front.FAMILY pattern, one that 1.0 reserved: other stations hear an unknown front
@@ -58,6 +81,38 @@ class Band:
     up: int  # samples a symbol at FS: up / down
     down: int
     resample: tuple[int, int]  # FS -> OS samples a symbol
+    # its lengths: the constants of these names say what each is
+    nu: int = NU
+    nd: int = ND
+    hdr: int = HDR
+    copy_at: int = COPY_AT
+    span: int = SPAN
+    word: tuple = ()  # the known word's phases, turns; (): WORD_PHASES
+    clip_taps: int = CLIP_TAPS
+    margin: float = RX_MARGIN_HZ
+    seg: int = SEG
+    early: int = EARLY
+    late: int = LATE
+    look: tuple[int, int] = LOOK
+    pad: int = PAD
+    chunk: int = CHUNK
+    guard: int = 0  # Rx.equalize's frame: this much past a data block, symbols; 0: the word after it
+    around: int = 6  # receiver samples past the first and last delay with energy that the channel's taps reach
+    skirts: bool = False  # the noise is at least what the receive filter passes beside the band (Rx._skirts)
+    hdr_cfo: tuple = (0.0,)  # Hz about the front's CFO that the header is read at
+
+    pair_cfo: tuple = PAIR_CFO_HZ
+    pair_near: tuple[int, int] = PAIR_NEAR
+    pair_min: float = PAIR_MIN
+    pair_whole: bool = False  # pair_scores: both words as one, their turn between them allowed for
+    pair_hdr: float = 0.25  # the least of the header's score, the opening words' found
+    pair_like: float = 0.5  # the least of the header's score against the words'
+    pair_tries: int = 3  # places tried
+
+    @property
+    def copy(self) -> int:
+        """Symbols from the header's first copy's leading word to its second's."""
+        return self.pair + self.copy_at * (self.nu + self.nd)
 
     @property
     def rate(self) -> float:
@@ -72,7 +127,7 @@ class Band:
     @property
     def rx_cut(self) -> float:
         """Hz: the receive filter's half width."""
-        return self.width / 2 + RX_MARGIN_HZ
+        return self.width / 2 + self.margin
 
     @property
     def density(self) -> float:
@@ -80,30 +135,37 @@ class Band:
         to be white over: its density is this much more than its power says."""
         return OS * self.rate / (2 * self.rx_cut)
 
+    @property
+    def frame(self) -> int:
+        """Symbols the equalizer takes a data block in."""
+        return self.nd + (self.guard or self.nu)
+
+    @property
+    def pair(self) -> int:
+        """Symbols from the opening word to its repeat. The later words are nu + nd apart, so no two of them pass for these."""
+        return self.nu + self.hdr
+
     def samples(self, n: float) -> int:
         """n symbols at FS."""
         return round(n * self.up / self.down)
 
 
-OS = 2  # receiver samples a symbol
-RX_MARGIN_HZ = 200
 BANDS = {b.name: b for b in (
     Band("s28", 4, 0.12, 1525.0, 16, 5, (5, 8)),  # 2500 Bd, 125..2925 Hz: FCC's 2800 Hz, on w48's centre
     Band("s24", 5, 0.125, 1500.0, 15, 4, (8, 15)),  # 2133 Bd, 300..2700 Hz: what an SSB filter passes
 )}
+# 500 Hz (docs/single-carrier-500hz-study.md)
+BANDS["s5"] = Band("s5", 6, 0.125, 1500.0, 18, 1, (1, 9),  # 444.4 Bd, 1250..1750 Hz
+                   nu=8, nd=40, hdr=96, copy_at=11, span=16, clip_taps=961, margin=60.0, seg=16, early=12, late=16, look=(12, 20),
+                   pad=48, chunk=11, guard=32, around=3, skirts=True, hdr_cfo=(-4.5, -3.0, -1.5, 0.0, 1.5, 3.0, 4.5),
+                   pair_cfo=tuple(range(-6, 7)), pair_near=(5, 6), pair_min=0.4, pair_whole=True, pair_like=0.3, pair_tries=10, pair_hdr=0.3,
+                   word=(0.2816, 0.0332, 0.922, 0.1393, 0.2749, 0.1243, 0.4856, 0.8929))
 BY_FRONT = {b.front: b for b in BANDS.values()}
 assert all(b.up * b.resample[0] == OS * b.down * b.resample[1] for b in BANDS.values())
-NU, ND = 32, 224  # known word, data block: symbols (s28: 102.4 ms a pair)
-HDR = 96  # the header's QPSK symbols (s28: 38.4 ms)
 MODE_BITS, COUNT_BITS, VERSION_BITS = 5, 6, 2
 HDR_BITS = MODE_BITS + COUNT_BITS + VERSION_BITS
 VERSION = 0
-COPY_AT = 8  # data blocks before the header's second copy (0.9 s on), in bursts that have more
-COPY = 2 * NU + HDR + COPY_AT * (NU + ND) - NU  # symbols from the first copy's leading word to the second's
-SPAN = 24  # the pulse, symbols either side
 PASSES = 12  # clip and filter
-CLIP_TAPS = 201  # as config.TX_FILTER_TAPS
-SEG = 64  # receiver samples (32 symbols, 12.8 ms) the channel is constant over in its estimate
 
 
 @dataclass(frozen=True)
@@ -157,18 +219,32 @@ _MODES = (
     ("64-r3/4", "c64-sc-r34", 2880, 3840, 3.3, {"s24": 0.11}),
     ("64-r5/6", "c64-sc-r34", 3200, 3840, 3.3, {"s28": 0.05, "s24": 0.1}),
 )
+_MODES_500 = (
+    ("4-r1/5", "gray-qam4", 200, 1000, -3.0, 0.27),
+    ("4-r1/3", "gray-qam4", 336, 1000, -3.0, 0.27),
+    ("4-r1/2", "gray-qam4", 496, 1000, -3.0, 0.27),
+    ("8-r1/2", "c8-psk", 720, 1440, -1.5, 0.27),
+    ("8-r2/3", "c8-psk", 1000, 1500, 0.0, 0.26),
+    ("16-r2/3", "c16-sc-r23", 1336, 2000, 1.0, 0.23),
+    ("16-r3/4", "c16-sc-r34", 1504, 2000, 1.5, 0.22),
+    ("32-r3/4", "c32-sc-r34", 1880, 2500, 2.6, 0.2),
+    ("64-r3/4", "c64-sc-r34", 2256, 3000, 3.3, 0.19),
+    ("64-r5/6", "c64-sc-r34", 2504, 3000, 3.3, 0.19),
+)
 MODES = {s.name: s for band, prefix in (("s28", "sc28-"), ("s24", "sc24-"))
          for i, (name, points, k, n, headroom, regrowth, *copies) in enumerate(_MODES)
          if band in regrowth
          for s in [Spec(i, prefix + name, points, k, headroom, regrowth[band], n, band=band, copies=(copies or [1])[0])]}
+MODES |= {"sc5-" + name: Spec(i, "sc5-" + name, points, k, headroom, regrowth, n, band="s5")
+          for i, (name, points, k, n, headroom, regrowth) in enumerate(_MODES_500)}
 
 
 @lru_cache(maxsize=None)
-def header_words() -> np.ndarray:
-    """(2^HDR_BITS, HDR) every header's symbols, by its value (header_value): a random linear code on QPSK. Drawn from
+def header_words(hdr: int = HDR) -> np.ndarray:
+    """(2^HDR_BITS, hdr) every header's symbols, by its value (header_value): a random linear code on QPSK. Drawn from
     SHAKE-256, so it is the same everywhere."""
-    seed = np.frombuffer(hashlib.shake_256(b"data2g single-carrier header").digest(HDR_BITS * HDR * 2 // 8), np.uint8)
-    G = np.unpackbits(seed).reshape(HDR_BITS, 2 * HDR)
+    seed = np.frombuffer(hashlib.shake_256(b"data2g single-carrier header").digest(HDR_BITS * hdr * 2 // 8), np.uint8)
+    G = np.unpackbits(seed).reshape(HDR_BITS, 2 * hdr)
     bits = ((np.arange(1 << HDR_BITS)[:, None] >> np.arange(HDR_BITS)) & 1) @ G % 2
     return ((1 - 2.0 * bits[:, ::2]) + 1j * (1 - 2.0 * bits[:, 1::2])) / np.sqrt(2)
 
@@ -186,7 +262,7 @@ def header_of(v: int, band: str) -> tuple[Spec, int] | None:
 _BY_INDEX = {(s.band, s.index): s for s in MODES.values()}
 
 
-def _rrc(t: np.ndarray, a: float) -> np.ndarray:
+def _rrc(t: np.ndarray, a: float, span: int = SPAN) -> np.ndarray:
     """Root-raised-cosine pulse at t symbols, unit energy, tapered to its ends."""
     t = np.asarray(t, float)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -194,7 +270,7 @@ def _rrc(t: np.ndarray, a: float) -> np.ndarray:
     p = np.where(np.abs(t) < 1e-9, 1 - a + 4 * a / np.pi, p)
     edge = np.abs(np.abs(t) - 1 / (4 * a)) < 1e-9
     p = np.where(edge, a / np.sqrt(2) * ((1 + 2 / np.pi) * np.sin(np.pi / 4 / a) + (1 - 2 / np.pi) * np.cos(np.pi / 4 / a)), p)
-    return p * np.where(np.abs(t) <= SPAN, np.cos(np.pi * t / (2 * (SPAN + 1))), 0)
+    return p * np.where(np.abs(t) <= span, np.cos(np.pi * t / (2 * (span + 1))), 0)
 
 
 # The known word's phases, turns: one amplitude, aperiodic autocorrelation at most 1.15 of 32 off its peak (a
@@ -205,20 +281,21 @@ WORD_PHASES = (0.8466, 0.127, 0.6377, 0.9723, 0.383, 0.7873, 0.0739, 0.183, 0.28
 
 
 @lru_cache(maxsize=None)
-def word() -> np.ndarray:
-    return np.exp(2j * np.pi * np.array(WORD_PHASES))
+def word(band: Band | None = None) -> np.ndarray:
+    return np.exp(2j * np.pi * np.array(band and band.word or WORD_PHASES))
 
 
 # --- layout ---------------------------------------------------------------------------
 
-def layout(n_data: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def layout(n_data: int, band: Band = BANDS["s24"]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(is_data (n_sym,) bool, starts of the data blocks, starts of the header's copies) for a burst of n_data data
     symbols. All that is neither data nor header is words."""
+    NU, ND, HDR = band.nu, band.nd, band.hdr
     lens = [ND] * (n_data // ND) + ([n_data % ND] if n_data % ND else [])
     is_data, starts, heads = [np.zeros(2 * NU + HDR, bool)], [], [NU]
     at = 2 * NU + HDR
     for i, n in enumerate(lens):
-        if i == COPY_AT:
+        if i == band.copy_at:
             heads.append(at)
             is_data.append(np.zeros(HDR + NU, bool))
             at += HDR + NU
@@ -230,13 +307,14 @@ def layout(n_data: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 def known_symbols(spec, n_cw: int) -> np.ndarray:
     """(n_sym,) the burst's words and headers, 0 where its data go."""
-    is_data, _, heads = layout(n_data(spec, n_cw))
+    band = spec.air
+    is_data, _, heads = layout(n_data(spec, n_cw), band)
     a = np.zeros(len(is_data), complex)
     rest = ~is_data
     for h in heads:
-        a[h : h + HDR] = header_words()[header_value(spec, n_cw)] * (1 if h == heads[0] else -1)
-        rest[h : h + HDR] = False
-    a[rest] = np.tile(word(), rest.sum() // NU)
+        a[h : h + band.hdr] = header_words(band.hdr)[header_value(spec, n_cw)] * (1 if h == heads[0] else -1)
+        rest[h : h + band.hdr] = False
+    a[rest] = np.tile(word(band), rest.sum() // band.nu)
     return a
 
 
@@ -246,7 +324,7 @@ def n_data(spec, n_cw: int) -> int:
 
 def body_samples(spec, n_cw: int) -> int:
     """At FS, the pulse's tails included (they reach SPAN symbols past either end)."""
-    return -(-(len(layout(n_data(spec, n_cw))[0]) + 2 * SPAN) * spec.air.up // spec.air.down)
+    return -(-(len(layout(n_data(spec, n_cw), spec.air)[0]) + 2 * spec.air.span) * spec.air.up // spec.air.down)
 
 
 def deal(spec, n_cw: int) -> np.ndarray:
@@ -281,12 +359,12 @@ def gather(sent: np.ndarray, copies: int) -> np.ndarray:
 
 @lru_cache(maxsize=None)
 def _tx_pulse(band: Band) -> np.ndarray:
-    return _rrc(np.arange(-SPAN * band.up, SPAN * band.up + 1) / band.up, band.rolloff)
+    return _rrc(np.arange(-band.span * band.up, band.span * band.up + 1) / band.up, band.rolloff, band.span)
 
 
 @lru_cache(maxsize=None)
 def _clip_fir(band: Band) -> np.ndarray:
-    return signal.firwin(CLIP_TAPS, band.width / 2, fs=FS)
+    return signal.firwin(band.clip_taps, band.width / 2, fs=FS)
 
 
 def shape(a: np.ndarray, headroom: float, band: Band, passes: int | None = None) -> tuple[np.ndarray, np.ndarray]:
@@ -306,7 +384,7 @@ def symbols(bits: np.ndarray, spec) -> np.ndarray:
     """Coded bits in burst order -> the burst's symbols, words included."""
     n_cw = len(bits) // spec.sent_bits
     a = known_symbols(spec, n_cw)
-    a[layout(n_data(spec, n_cw))[0]] = constellation.modulate(bits, constellation.load(spec.constellation))
+    a[layout(n_data(spec, n_cw), spec.air)[0]] = constellation.modulate(bits, constellation.load(spec.constellation))
     return a
 
 
@@ -342,8 +420,8 @@ def full_level(spec: Spec) -> float:
 
 
 # The modes that go without their front in a session whose receiver allows it (arq.frames.CAP_NOFRONT): the opening words
-# find them nearly as surely (docs/single-carrier-study.md, `scripts/single_carrier_frontless.py`). Not the two slowest, which
-# are used where the words miss 4 to 19% (scripts/single_carrier_combine.py, on the 500 Hz study's branch).
+# find them nearly as surely (docs/single-carrier-study.md, `scripts/single_carrier_frontless.py`). Not the two slowest of a band, which
+# are used where the words miss 4 to 19% (scripts/single_carrier_combine.py).
 FRONTLESS = frozenset(n for n, s in MODES.items() if s.index >= 2)
 
 
@@ -366,25 +444,22 @@ def _resample(x: np.ndarray, band: Band) -> np.ndarray:
 
 @lru_cache(maxsize=None)
 def _rx_pulse(band: Band) -> np.ndarray:
-    return _rrc(np.arange(-SPAN * OS, SPAN * OS + 1) / OS, band.rolloff)
+    return _rrc(np.arange(-band.span * OS, band.span * OS + 1) / OS, band.rolloff, band.span)
 
 
-EARLY, LATE = 40, 56  # delays searched, receiver samples (s28: 0.2 ms) either side of the lock, which may be on the late
-# path: -8..11.2 ms
 SPREADS = (0.15, 0.5, 1.2, 2.5, 5.0, 10.0)  # Hz, the Doppler spreads weighed against each other
 CG_STEPS, CG_TOL = 12, 1e-5  # _fit's solver: steps at most, the squared error it stops at against the whole
 WORD_EM, EM = 1, 2  # EM steps: from the words, from the symbols
 BASIS_MIN, BASIS_RATE = 16, 6  # _basis: places in time at least, and more per Hz of spread and second
-LOOK = (40, 90)  # delays the header is looked for at, receiver samples before and after where the front says: -8..18 ms
 HDR_MIN = 0.12  # least share of the audio's energy in the header read
 # ... that needs no second copy. One copy of noise or of OFDM data reached 0.23 (1290 looks), and 432 bursts at their modes'
 # limits read right or not at all (runs/single-carrier/lock.py, seeds 830000)
 HDR_SURE = 0.3
 WORDS_MIN = 3.0  # Rx.words under it: nothing of the burst there. Those bursts: 0.1% under 3.1; noise: half under 1.8
 PRUNE_DB = -38.0  # a tap this far under the strongest is dropped
+SKIRT_HZ = (12.0, 15.0)  # Rx._skirts: kept clear of the band's edge and of the receive filter's
 V_MIN = 1e-4  # a sure symbol's variance
 N0_STEPS = (0.4, 0.63, 1, 1.6, 2.5)  # noise levels tried about the best of a coarse search
-PAD = 80  # receiver samples Rx takes either side of its symbols
 
 
 def _corr(dt: np.ndarray, spread: float) -> np.ndarray:
@@ -398,10 +473,9 @@ def _band_corr(on: tuple, band: Band) -> np.ndarray:
     g = _rx_pulse(band)
     ac = np.correlate(g, g, "full") / np.sum(g * g)
     d = np.asarray(on)
-    return ac[np.clip(d[:, None] - d, -2 * SPAN, 2 * SPAN) + len(g) - 1]
+    return ac[np.clip(d[:, None] - d, -2 * band.span, 2 * band.span) + len(g) - 1]
 
 
-FRAME = NU + ND
 EQ_STEPS, EQ_TOL = 12, 0.003  # equalize: steps past the first at most; the error it stops at, a share of the estimates' own
 V_FLOOR, EVEN_STEPS = 0.03, 4  # least variance used, a share of its block's mean; fixed-point steps
 EQ_POLY, MARKS = 3, 8  # powers of time, places its channel is looked at
@@ -411,7 +485,7 @@ EQ_POLY, MARKS = 3, 8  # powers of time, places its channel is looked at
 def _frame_pulse(band: Band) -> np.ndarray:
     """The receive pulse's spectrum over a frame, centred on sample 0."""
     g = _rx_pulse(band)
-    return np.fft.fft(np.roll(np.pad(g, (0, OS * FRAME - len(g))), -OS * SPAN))
+    return np.fft.fft(np.roll(np.pad(g, (0, OS * band.frame - len(g))), -OS * band.span))
 
 
 LINE_RATIO = 16.0  # a line: a bin this far over the mean round it. The burst's own are exponential: 1e-7 a bin
@@ -452,11 +526,11 @@ class Rx:
         up, down = self.band.resample
         self.pts = constellation.load(spec.constellation)
         self.m = constellation.bits_per_symbol(self.pts)
-        self.is_data, self.starts, heads = layout(n_data(spec, n_cw))
+        self.is_data, self.starts, heads = layout(n_data(spec, n_cw), self.band)
         self.lens = np.array([np.argmin(self.is_data[k:]) for k in self.starts])
-        self.word_at = np.sort(np.r_[0, heads + HDR, self.starts + self.lens])  # symbols
+        self.word_at = np.sort(np.r_[0, heads + self.band.hdr, self.starts + self.lens])  # symbols
         b0, b1 = blocks or (0, len(self.starts))
-        lo, hi = self.starts[b0] - NU if b0 else 0, self.starts[b1 - 1] + self.lens[b1 - 1] + NU
+        lo, hi = self.starts[b0] - self.band.nu if b0 else 0, self.starts[b1 - 1] + self.lens[b1 - 1] + self.band.nu
         self.syms, self.data = slice(lo, hi), slice(int(self.lens[:b0].sum()), int(self.lens[:b1].sum()))  # its place in the burst
         self.cut = lo > 0, hi < len(self.is_data)  # more of the burst on that side
         self.is_data, self.starts, self.lens = self.is_data[lo:hi], self.starts[b0:b1] - lo, self.lens[b0:b1]
@@ -466,7 +540,7 @@ class Rx:
         self.clip_var = clip_var
         self.gain = clip_gain
         # receiver sample j is at (j - pad) / OS symbols after the first
-        self.pad = PAD
+        self.pad = self.band.pad
         lead = self.pad * down // up
         n = self.n_sym * OS + 2 * self.pad
         n_fs = n * down // up + 8
@@ -483,6 +557,7 @@ class Rx:
         self.scale = np.sqrt(np.mean(np.abs(z) ** 2) * OS)
         self.r = (z / self.scale).astype(np.complex64)
         self.n = n
+        self.beside = self._skirts() if self.band.skirts else 0.0
         self.t = (np.arange(n) - self.pad) / (OS * self.band.rate)
         self.cfo = cfo
         self.eq_steps = self.cg_steps = 0  # solver steps taken: equalize's over the blocks, _fit's
@@ -503,16 +578,26 @@ class Rx:
         rx.spread = float(np.sort([s.spread for s in seen])[len(seen) // 2])
         return rx
 
+    def _skirts(self) -> float:
+        """The noise beside the band, a receiver sample's variance (n0's units): the quieter side's, for a neighbour may be on
+        the other. A receiver's own filter can only make it less. A short word has unknown symbols on nearly all its samples, so the words' fit
+        says little of the noise and took it to be 10 to 20 dB too low."""
+        win = np.hanning(self.n)
+        p = np.abs(np.fft.fft(self.r * win)) ** 2 / np.sum(win**2)
+        f = np.fft.fftfreq(self.n, 1 / (OS * self.band.rate))
+        near, far = self.band.width / 2 + SKIRT_HZ[0], self.band.rx_cut - SKIRT_HZ[1]
+        return float(min(np.mean(p[(side * f > near) & (side * f < far)]) for side in (-1, 1)))
+
     # --- the channel from the known words ---
 
     def _words(self, like=None):
         """Delays with energy, residual CFO, then the estimate from the words alone."""
-        w = word()
-        s = signal.upfirdn(_rx_pulse(self.band), w, OS)  # the word alone, from SPAN symbols before it
-        lags = np.arange(-EARLY, LATE)
+        w = word(self.band)
+        s = signal.upfirdn(_rx_pulse(self.band), w, OS)  # the word alone, from self.band.span symbols before it
+        lags = np.arange(-self.band.early, self.band.late)
         c = np.empty((len(self.word_at), len(lags)), complex)
         for i, k in enumerate(self.word_at):
-            j0 = self.pad + OS * (k - SPAN)
+            j0 = self.pad + OS * (k - self.band.span)
             idx = j0 + lags[:, None] + np.arange(len(s))
             ok = (idx >= 0) & (idx < self.n)
             c[i] = np.where(ok, self.r[np.clip(idx, 0, self.n - 1)], 0) @ np.conj(s) / np.sum(np.abs(s) ** 2)
@@ -526,7 +611,7 @@ class Rx:
         # which grows with the lag's distance from the path they came by.
         p = np.mean(np.abs(c) ** 2, axis=0)
         self.words = float(p.max() / np.median(p))  # how far the best delay stands out: are the words there at all?
-        far = np.minimum(np.abs(lags[:, None] - lags) / (OS * NU), 1) / NU
+        far = np.minimum(np.abs(lags[:, None] - lags) / (OS * self.band.nu), 1) / self.band.nu
         q = np.where(p == p.max(), p, 0)
         for _ in range(4):
             floor = far @ q / OS + max(float(np.quantile(p - far @ q / OS, 0.2)), 0)
@@ -534,10 +619,10 @@ class Rx:
             if not q.any():
                 q = np.where(p == p.max(), p, 0)
         on = np.flatnonzero(q)
-        self.lags = lags[max(0, on[0] - 6):on[-1] + 7]
-        gam = np.maximum(q[self.lags + EARLY], 1e-3 * q.max())
+        self.lags = lags[max(0, on[0] - self.band.around):on[-1] + 1 + self.band.around]
+        gam = np.maximum(q[self.lags + self.band.early], 1e-3 * q.max())
         Y, S, leak = self._word_model()
-        t = (self.word_at + NU / 2) / self.band.rate
+        t = (self.word_at + self.band.nu / 2) / self.band.rate
 
         # the Doppler spread and the thermal noise that make the words likeliest
         def at(sp, n0):
@@ -559,7 +644,7 @@ class Rx:
         lo, mid, hi = (near[i + d][0]["ev"] for d in (-1, 0, 1))
         off = (lo - hi) / (2 * (lo - 2 * mid + hi)) if lo - 2 * mid + hi < 0 else 0.0
         self.n0_read = near[i][2] * self.band.density * N0_STEPS[3] ** min(max(off, -1.5), 1.5)
-        self.gam, self.n0 = f["gam"], self.n0 * self.band.density
+        self.gam, self.n0 = f["gam"], max(self.n0 * self.band.density, self.beside)
         # carried to the burst's grid
         W = 1 / (self.n0 + self.band.density * leak @ self.gam)[None]
         f = self._fit(Y, S, W, t, self.spread, self.gam, 1, self._grid())
@@ -568,11 +653,11 @@ class Rx:
     def _word_model(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The samples round each known word: (received (words, samples), what the word put there per lag (1,
         samples, lags), the energy of the unknown symbols either side there per lag (samples, lags))."""
-        s, g2 = signal.upfirdn(_rx_pulse(self.band), word(), OS), _rx_pulse(self.band) ** 2
-        obs = np.arange(-4, OS * NU + 24)  # from the word's first symbol
-        i = obs[:, None] - self.lags + OS * SPAN
+        s, g2 = signal.upfirdn(_rx_pulse(self.band), word(self.band), OS), _rx_pulse(self.band) ** 2
+        obs = np.arange(-4, OS * self.band.nu + 24)  # from the word's first symbol
+        i = obs[:, None] - self.lags + OS * self.band.span
         S = np.where((i >= 0) & (i < len(s)), s[np.clip(i, 0, len(s) - 1)], 0)
-        near = np.r_[-3 * SPAN - LATE : 0, NU : NU + 3 * SPAN + LATE]  # symbols whose pulses reach obs
+        near = np.r_[-3 * self.band.span - self.band.late : 0, self.band.nu : self.band.nu + 3 * self.band.span + self.band.late]  # symbols whose pulses reach obs
         k = i[..., None] - OS * near
         leak = np.where((k >= 0) & (k < len(g2)), g2[np.clip(k, 0, len(g2) - 1)], 0).sum(-1)
         Y = np.stack([self.r[np.clip(self.pad + OS * k + obs, 0, self.n - 1)] for k in self.word_at])
@@ -654,16 +739,16 @@ class Rx:
         return dict(h=h, mse=mse, gam=out, ev=ev)
 
     def _grid(self) -> np.ndarray:
-        return self.t[SEG // 2::SEG]
+        return self.t[self.band.seg // 2::self.band.seg]
 
     def reestimate(self, a: np.ndarray, v: np.ndarray):
         """The channel from every symbol: believed values a, variances v (n_sym,)."""
         s = self._sent(a)
         more = [np.full(self.pad // OS, float(c)) for c in self.cut]  # what is on air past this part is unknown
-        sv = signal.upfirdn(_rx_pulse(self.band) ** 2, np.r_[more[0], v, more[1]] * self.gain**2, OS)[OS * SPAN:]
+        sv = signal.upfirdn(_rx_pulse(self.band) ** 2, np.r_[more[0], v, more[1]] * self.gain**2, OS)[OS * self.band.span:]
         sv = np.r_[sv, np.zeros(self.n)][:self.n]  # unknown energy per sample
-        k = self.n // SEG
-        idx = np.arange(k * SEG).reshape(k, SEG)
+        k = self.n // self.band.seg
+        idx = np.arange(k * self.band.seg).reshape(k, self.band.seg)
         ii = idx[..., None] - self.lags
         S = np.where((ii >= 0) & (ii < self.n), s[np.clip(ii, 0, self.n - 1)], 0)
         Y = self.r[idx]
@@ -688,20 +773,20 @@ class Rx:
         inb = slice(self.pad, self.n - self.pad)
         w = 1 / (self.n0 + self.band.density * q[inb]) ** 2
         n0 = self.band.density * (np.sum(w * (e[inb] - q[inb])) / np.sum(w) - self.clip_var * self.gam.sum())
-        self.n0 = float(np.clip(n0, 0.25 * self.n0, 4 * self.n0))
+        self.n0 = max(float(np.clip(n0, 0.25 * self.n0, 4 * self.n0)), self.beside)
 
     def _sent(self, a: np.ndarray) -> np.ndarray:
         """The burst as sent, at the receiver's rate and origin: symbols a through the pulse, at the
         gain the clipper leaves them."""
         a = np.where(self.is_data, a * self.gain, a)
-        s = signal.upfirdn(_rx_pulse(self.band), a, OS)[OS * SPAN - self.pad if OS * SPAN > self.pad else 0:]
-        off = self.pad - OS * SPAN
+        s = signal.upfirdn(_rx_pulse(self.band), a, OS)[OS * self.band.span - self.pad if OS * self.band.span > self.pad else 0:]
+        off = self.pad - OS * self.band.span
         s = np.r_[np.zeros(max(off, 0)), s, np.zeros(self.n)][:self.n]
         return s
 
     def _h_at(self, j: np.ndarray) -> np.ndarray:
         """Taps at receiver samples j: linear between the grid's."""
-        x = np.clip((j - SEG // 2) / SEG, 0, len(self.h) - 1.001)
+        x = np.clip((j - self.band.seg // 2) / self.band.seg, 0, len(self.h) - 1.001)
         i = x.astype(int)
         f = (x - i)[:, None]
         return self.h[i] * (1 - f) + self.h[i + 1] * f
@@ -735,7 +820,7 @@ class Rx:
             lo = max(lo, 0)
             j = np.arange(lo, hi)
             H = self._h_at(j)[:, on].astype(np.complex64)
-            rel = j[:, None] - lags[None, :] - self.pad - OS * k + OS * SPAN  # pulse index of symbol 0
+            rel = j[:, None] - lags[None, :] - self.pad - OS * k + OS * self.band.span  # pulse index of symbol 0
             P = np.zeros((len(j), n), np.complex64)
             gp = np.pad(g, (OS * n, OS * n + len(j))).astype(np.float32)
             sh = np.lib.stride_tricks.sliding_window_view(gp, OS * (n - 1) + 1)[:, ::-OS]  # row q: g[q - 2 sym]
@@ -758,8 +843,8 @@ class Rx:
         return np.concatenate(xe), np.concatenate(ve) + self.clip_var
 
     def equalize(self, a: np.ndarray, v: np.ndarray, live: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
-        """equalize_dense, nearly, by FFTs. A data block and the word after it are a cyclic frame of FRAME symbols, as the
-        same word is ahead of it. Two shortcuts: no symbol is taken to be surer than V_FLOOR of its block's mean variance, and the solve is
+        """equalize_dense, nearly, by FFTs. A data block and the word after it are a cyclic frame of band.frame symbols, as the
+        same word is ahead of it (band.guard: a longer frame, for a word too short to hold the pulse's tails and the echoes). Two shortcuts: no symbol is taken to be surer than V_FLOOR of its block's mean variance, and the solve is
         a few steps of conjugate gradients through the channel as it moves (a polynomial in time over the frame), started and
         preconditioned by the frame's mean channel, which FFTs invert."""
         live = np.ones(len(self.starts), bool) if live is None else live
@@ -767,9 +852,9 @@ class Rx:
         x, ve = a[self.is_data].copy(), np.full(int(self.lens.sum()), V_MIN)
         if not live.any():
             return x, ve + self.clip_var
-        starts, lens, M = self.starts[live], self.lens[live], OS * FRAME
+        starts, lens, M = self.starts[live], self.lens[live], OS * self.band.frame
         on = np.flatnonzero(self.gam > 0)
-        base = self.lags[on[0]] - 12  # receiver samples from a block's first symbol to its frame's first sample
+        base = self.lags[on[0]] - (self.band.guard or 12)  # receiver samples from a block's first symbol to its frame's first sample
         k0 = self.pad + OS * starts + base
         j = np.clip(k0[:, None] + np.arange(M), 0, self.n - 1)
         inside = k0[:, None] + np.arange(M) == j
@@ -782,7 +867,7 @@ class Rx:
         h = np.stack([self._h_at(np.clip(k0 + q, 0, self.n - 1).astype(float))[:, on] for q in at], 1)
         tone = np.exp(-2j * np.pi * np.fft.fftfreq(M) * (self.lags[on] - base)[:, None]) * _frame_pulse(self.band) * self.gain
         Hm, H = h @ tone, np.linalg.pinv(U[at]) @ h @ tone  # (blocks, marks or powers, M)
-        mask = np.arange(FRAME) < lens[:, None]
+        mask = np.arange(self.band.frame) < lens[:, None]
 
         def through(d):
             D = np.fft.fft(d, axis=-1)
@@ -790,13 +875,13 @@ class Rx:
 
         def back(z):  # its adjoint
             Z = (np.fft.fft(z[:, None] * U.T, axis=-1) * H.conj()).sum(1)
-            return np.where(mask, np.fft.ifft(Z[:, :FRAME] + Z[:, FRAME:], axis=-1) / OS, 0)
+            return np.where(mask, np.fft.ifft(Z[:, :self.band.frame] + Z[:, self.band.frame:], axis=-1) / OS, 0)
 
-        vb = np.ones((len(lens), FRAME))
+        vb = np.ones((len(lens), self.band.frame))
         for i, (k, n) in enumerate(zip(starts, lens)):
             vb[i, :n] = np.maximum(v[k : k + n], max(V_MIN, V_FLOOR * float(np.mean(v[k : k + n]))))
         snr = np.abs(Hm) ** 2
-        snr = (snr[..., :FRAME] + snr[..., FRAME:]) / OS * w[:, at][..., None]  # (blocks, marks, FRAME) per unit variance
+        snr = (snr[..., :self.band.frame] + snr[..., self.band.frame:]) / OS * w[:, at][..., None]  # (blocks, marks, self.band.frame) per unit variance
         # The one precision `even` for all of a block's symbols that leaves them, on the mean, as sure as theirs do; own:
         # what the channel then says of a symbol, at each mark
         even = np.broadcast_to((lens / np.where(mask, vb, 0).sum(1))[:, None], snr.shape[:2])
@@ -875,9 +960,6 @@ def trust(x, v, L, pts, cw: np.ndarray, n_cw: int) -> np.ndarray:
     return TRUST[np.argmax(ev, 0)]
 
 
-# The first look, as the burst arrives: at CHUNK data blocks (s28: 0.8 s) at a time, their channel from the words BACK blocks
-# before them to AHEAD blocks after
-CHUNK, BACK, AHEAD = 8, 8, 1
 SECTION, MARGIN = 32, 4  # again's: data blocks at a time, and more of them either side for the channel's sake
 
 
@@ -890,7 +972,7 @@ class Turbo:
         self.spec, self.n_cw, self.cfo = r["spec"], r["n_cw"], r["cfo"]
         spec, n_cw, n = self.spec, self.n_cw, n_data(r["spec"], r["n_cw"])
         self.gain, self.clip_var = clipper(spec)
-        is_data, self.starts, _ = layout(n)
+        is_data, self.starts, _ = layout(n, spec.air)
         self.ends = np.r_[self.starts[1:], len(is_data)]  # of the blocks, with the word after (and the header's copy)
         self.a = known_symbols(spec, n_cw)  # symbols: mean, variance
         self.v = np.where(is_data, 1.0, 0.0)
@@ -905,9 +987,9 @@ class Turbo:
         """The first look at every chunk not looked at that audio y holds, the burst's first symbol at its sample `at`. over:
         there is no more to come."""
         while self.looked < len(self.starts):
-            b0, b1 = self.looked, min(self.looked + CHUNK, len(self.starts))
-            blocks = max(0, b0 - BACK), min(b1 + AHEAD, len(self.starts))
-            if not over and len(y) < at + self.spec.air.samples(int(self.ends[blocks[1] - 1]) + 2 * PAD // OS):
+            b0, b1 = self.looked, min(self.looked + self.spec.air.chunk, len(self.starts))
+            blocks = max(0, b0 - self.spec.air.chunk), min(b1 + AHEAD, len(self.starts))
+            if not over and len(y) < at + self.spec.air.samples(int(self.ends[blocks[1] - 1]) + 2 * self.spec.air.pad // OS):
                 return
             rx = self.rx = Rx(y, at, self.cfo, self.spec, self.n_cw, self.clip_var, self.gain, blocks,
                              self.seen)
@@ -916,7 +998,7 @@ class Turbo:
             live = np.arange(*blocks)
             self._look(rx, np.zeros((rx.data.stop - rx.data.start, rx.m)), (live >= b0) & (live < b1))
             self.looked = b1
-            self.dark_s = self.dark_s + (b1 - b0) * FRAME / self.spec.air.rate if rx.words < WORDS_MIN else 0.0
+            self.dark_s = self.dark_s + (b1 - b0) * (self.spec.air.nu + self.spec.air.nd) / self.spec.air.rate if rx.words < WORDS_MIN else 0.0
 
     def _look(self, rx: Rx, L: np.ndarray, live: np.ndarray) -> None:
         """What the blocks `live` of rx say of their bits, given the decoder's LLRs L."""
@@ -943,14 +1025,14 @@ class Turbo:
         """Another pass, in audio as first(). post: (n_cw, coded_bits) the decoder's posterior LLRs from soft() (0: not
         tried), or where ok a decoded codeword's bits, as LLR_SURE."""
         spec, copies, m = self.spec, self.spec.copies, self.spec.bits_per_cu
-        n, pts, on = len(self.starts), self.rx.pts, layout(len(self.ext))[0]
+        n, pts, on = len(self.starts), self.rx.pts, layout(len(self.ext), spec.air)[0]
         if not self.parts:
             k = max(1, round(n / SECTION))
             for i in range(k):
                 b0, b1 = n * i // k, n * (i + 1) // k
                 blocks = max(0, b0 - MARGIN), min(n, b1 + MARGIN)
                 live = (np.arange(*blocks) >= b0) & (np.arange(*blocks) < b1)
-                near = self.seen[b0 // CHUNK : -(-b1 // CHUNK)] or self.seen
+                near = self.seen[b0 // spec.air.chunk : -(-b1 // spec.air.chunk)] or self.seen
                 self.parts.append((Rx.after(near, y, at, float(np.mean([s.cfo for s in near])), spec, self.n_cw,
                                             self.clip_var, self.gain, blocks), live))
         cw = deal(spec, self.n_cw) // (spec.sent_bits // spec.bits_per_cu)
@@ -971,9 +1053,9 @@ class Turbo:
 
 
 def _against_headers(r: np.ndarray) -> np.ndarray:
-    """r (delays, HDR) @ header_words()^H, (delays, 2^HDR_BITS): the headers are a linear code, so each symbol's I and Q go
+    """r (delays, header symbols) @ header_words()^H, (delays, 2^HDR_BITS): the headers are a linear code, so each symbol's I and Q go
     in the bin of its generator column and one Walsh-Hadamard transform does them all."""
-    I, Q = _header_columns()
+    I, Q = _header_columns(r.shape[1])
     x = np.zeros((len(r), 1 << HDR_BITS), np.complex64)
     np.add.at(x, (slice(None), I), r)
     np.add.at(x, (slice(None), Q), -1j * r)
@@ -984,32 +1066,34 @@ def _against_headers(r: np.ndarray) -> np.ndarray:
 
 
 @lru_cache(maxsize=None)
-def _header_columns() -> tuple[np.ndarray, np.ndarray]:
+def _header_columns(hdr: int = HDR) -> tuple[np.ndarray, np.ndarray]:
     """Which bits of a header's value each symbol's I and Q are the parity of, as masks."""
-    one = header_words()[1 << np.arange(HDR_BITS)]
+    one = header_words(hdr)[1 << np.arange(HDR_BITS)]
     return tuple((1 << np.arange(HDR_BITS)) @ (part < 0) for part in (one.real, one.imag))
 
 
 @lru_cache(maxsize=None)
 def _twice(band: str) -> np.ndarray:
     """Per header value: a burst that sends it a second time."""
-    return np.array([(h := header_of(i, band)) is not None and len(layout(n_data(*h))[2]) > 1 for i in range(1 << HDR_BITS)])
+    return np.array([(h := header_of(i, band)) is not None and len(layout(n_data(*h), h[0].air)[2]) > 1 for i in range(1 << HDR_BITS)])
 
 
-def read_header(y: np.ndarray, at: int, cfo: float, band: Band, near: tuple[int, int] = LOOK,
-                copies: int = 2) -> tuple[Spec, int, int, float] | None:
+def read_header(y: np.ndarray, at: int, cfo: float, band: Band, near: tuple[int, int] | None = None,
+                copies: int = 2, least: float = HDR_MIN) -> tuple[Spec, int, int, float] | None:
     """The header of a burst whose first symbol is within `near` of sample `at` of audio y -> (mode, codewords, the first
     symbol's sample, score); None: none that this version sends. Every header there is competes: each one's
     correlation with the audio at every delay, |.|^2 summed over the delays with energy (no channel estimate needed),
     with its second copy's where it has one. copies: 1, only one is looked at, and it may be either: a second one, by its
-    sign, gives the place its burst began, COPY symbols before `at` (which may be before y)."""
+    sign, gives the place its burst began, band.copy symbols before `at` (which may be before y)."""
+    near = near or band.look
+    NU, HDR = band.nu, band.hdr
     lags = np.arange(-near[0], near[1])
 
     def look(k: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The copy whose leading word starts at symbol k: (delays, headers) correlation as a first copy, as a second,
         (delays,) energy."""
         n = 2 * NU + HDR
-        lead, m = near[0] // OS + SPAN + 8, n + sum(near) // OS + 2 * SPAN + 16
+        lead, m = near[0] // OS + band.span + 8, n + sum(near) // OS + 2 * band.span + 16
         a0 = at + band.samples(k - lead)
         part = np.zeros(band.samples(m))
         lo, hi = max(a0, 0), min(a0 + len(part), len(y))
@@ -1020,7 +1104,7 @@ def read_header(y: np.ndarray, at: int, cfo: float, band: Band, near: tuple[int,
         z = np.convolve(z, _rx_pulse(band), "same")  # matched
         idx = (lead * OS + lags)[:, None] + OS * np.arange(n)
         r = z[np.clip(idx, 0, len(z) - 1)].astype(np.complex64)
-        c = (r[:, :NU] + r[:, NU + HDR :]) @ word().conj().astype(np.complex64)
+        c = (r[:, :NU] + r[:, NU + HDR :]) @ word(band).conj().astype(np.complex64)
         h = _against_headers(r[:, NU : NU + HDR])
         return np.abs(c[:, None] + h) ** 2 / n, np.abs(c[:, None] - h) ** 2 / n, np.sum(np.abs(r) ** 2, 1)
 
@@ -1028,16 +1112,16 @@ def read_header(y: np.ndarray, at: int, cfo: float, band: Band, near: tuple[int,
     has = _twice(band.name)
     score = _path_energy(c1) / np.mean(e1)
     if copies > 1:
-        _, c2, e2 = look(COPY)
+        _, c2, e2 = look(band.copy)
         score = np.where(has, (score * np.mean(e1) + _path_energy(c2)) / (np.mean(e1) + np.mean(e2)), score)
     else:
         c2 = np.zeros_like(c1)
         second = np.where(has, _path_energy(turned) / np.mean(e1), 0.0)
         if second.max() > score.max():
-            score, c1, at = second, turned, at - band.samples(COPY)
+            score, c1, at = second, turned, at - band.samples(band.copy)
     i = int(np.argmax(score))
     got = header_of(i, band.name)
-    if got is None or score[i] < HDR_MIN:
+    if got is None or score[i] < least:
         return None
     c = c1[:, i] + (c2[:, i] if has[i] else 0)
     return (*got, at + band.samples(int(lags[np.argmax(c)]) / OS), float(score[i]))
@@ -1055,8 +1139,15 @@ def header_end(hit, copies: int) -> int:
     from . import front
 
     band = BY_FRONT[hit.index]
-    n = 2 * NU + HDR + (COPY_AT * (NU + ND) + NU + HDR if copies > 1 else 0)
-    return hit.start + front.ofdm_samples() + band.samples(n + LOOK[1] // OS + 3 * SPAN + 16)
+    n = band.nu + band.pair + (band.copy_at * (band.nu + band.nd) + band.pair if copies > 1 else 0)
+    return hit.start + front.ofdm_samples() + band.samples(n + band.look[1] // OS + 3 * band.span + 16)
+
+
+def _read_near(y: np.ndarray, at: int, cfo: float, band: Band, **kw) -> tuple[tuple | None, float]:
+    """read_header at each of the band's hdr_cfo about cfo -> (the best, its CFO). A front's CFO is good to 3 Hz, and that turns a
+    header of 0.2 s too far to add up in phase (the wider bands' are 60 ms at most: one CFO)."""
+    tried = [(read_header(y, at, cfo + d, band, **kw), cfo + d) for d in band.hdr_cfo]
+    return max((t for t in tried if t[0] is not None), key=lambda t: t[0][3], default=(None, cfo))
 
 
 def lock(y: np.ndarray, hit, max_s: float) -> dict | None:
@@ -1070,8 +1161,8 @@ def lock(y: np.ndarray, hit, max_s: float) -> dict | None:
     reach = front.OFDM_GRID.T
     near = [h for h in front.scan(y, max(0, hit.start - reach), hit.start + reach) if (h.kind, h.index) == (hit.kind, hit.index)]
     hit = max(near, key=lambda h: h.lam, default=hit)
-    got = read_header(y, hit.start + front.ofdm_samples() + band.samples(SPAN), hit.cfo, band)
-    return None if got is None else _lock(got, hit.start, hit.cfo, max_s)
+    got, cfo = _read_near(y, hit.start + front.ofdm_samples() + band.samples(band.span), hit.cfo, band)
+    return None if got is None else _lock(got, hit.start, cfo, max_s)
 
 
 def _lock(header, start: int, cfo: float, max_s: float, **more) -> dict | None:
@@ -1079,31 +1170,26 @@ def _lock(header, start: int, cfo: float, max_s: float, **more) -> dict | None:
     spec, n_cw, at, score = header
     if burst_seconds(spec, n_cw) > max_s:
         return None
-    return dict(family="single", spec=spec, n_cw=n_cw, band=spec.band, at=at, cfo=cfo, score=score, start=start, head=start,
-                end=at + spec.air.samples(len(layout(n_data(spec, n_cw))[0])), **more)
+    return dict(family="single", spec=spec, n_cw=n_cw, band=spec.band, at=at, cfo=float(cfo), score=score, start=start, head=start,
+                end=at + spec.air.samples(len(layout(n_data(spec, n_cw), spec.air)[0])), **more)
 
 
 # --- a burst without its front: the opening word and its repeat, the header between ------------
 
-PAIR = NU + HDR  # symbols from the one to the other. The later words are NU + ND apart, so no two of them pass for these
-PAIR_CFO_HZ = np.arange(-8.0, 8.1, 4.0)  # looked at, about the CFO given: the pair repeats every 16.7 Hz
-PAIR_NEAR = (22, 23)  # receiver samples either side of the pair's best place that its other paths may be at: 5 ms
-# The least of pair_scores, the two strongest paths together, and of the header's score.
-# With 0.2 for the header's, an hour of noise gave no lock, one of OFDM bursts at 30 dB one of 0.21
-# (scripts/single_carrier_frontless.py)
-PAIR_MIN, PAIR_HDR_MIN = 0.25, 0.25
-# ... and the header's against the words': alike where it is one. Data between two words score about 0.4 of theirs, and a
-# burst whose last data block is as long as a header ends in such a pair, which may be the stronger one: so others are tried
-PAIR_HDR_LIKE, PAIR_TRIES = 0.5, 3
+# The least of the header's score, the opening words' found, is Band.pair_hdr. With 0.2 for s24's, an hour of noise gave no
+# lock, one of OFDM bursts at 30 dB one of 0.21 (scripts/single_carrier_frontless.py). The header's against the words' is alike
+# where it is one. Data between two words score about 0.4 of theirs, and a burst whose last data block is as long as a header
+# ends in such a pair, which may be the stronger one: so others are tried (Band.pair_like, pair_tries).
+PAIR_GLANCE = 0.12  # the header's score at the pair's own delay, without which a band of more than one CFO looks no further
 
 
 def pair_scores(y: np.ndarray, cfo: float, band: Band) -> tuple[np.ndarray, np.ndarray]:
     """Per receiver sample of y as the opening word's first: (how alike the two places are along the word, 1: nothing else
-    there, at the best of PAIR_CFO_HZ; that CFO). Not how much of both the words explain: the opening word alone, taken
-    for its repeat after 60 ms of nothing, is half of that."""
+    there, at the best of band.pair_cfo; that CFO). Not how much of both the words explain: the opening word alone, taken
+    for its repeat after 60 ms of nothing, is half of that. (band.pair_whole: that share, for words too short to compare.)"""
     z = _resample(y * np.exp(-2j * np.pi * (band.fc + cfo) * np.arange(len(y)) / FS), band)
     z = np.convolve(z, _rx_pulse(band), "same")  # matched
-    gap, n_w = PAIR * OS, NU * OS
+    gap, n_w = band.pair * OS, band.nu * OS
     n = len(z) - gap - n_w
     if n <= 0:
         return np.zeros(0), np.zeros(0)
@@ -1111,43 +1197,54 @@ def pair_scores(y: np.ndarray, cfo: float, band: Band) -> tuple[np.ndarray, np.n
     e = up[n_w:] - up[:-n_w]
     e = e[:n] + e[gap:gap + n]
     w = np.zeros(n_w - OS + 1, complex)
-    w[::OS] = word()
+    w[::OS] = word(band)
     c = np.correlate(z, w, "valid")
     a, b = c[:n], c[gap:gap + n]
-    turn = np.exp(-2j * np.pi * PAIR_CFO_HZ[:, None] * PAIR / band.rate)
-    s = 2 * np.real(a.conj() * b * turn) / (NU * np.maximum(e, 1e-3 * e.max() + 1e-30))
+    near = np.array(band.pair_cfo)
+    turn = np.exp(-2j * np.pi * near[:, None] * band.pair / band.rate)
+    s = 2 * np.real(a.conj() * b * turn)
+    if band.pair_whole:
+        s = (s + np.abs(a) ** 2 + np.abs(b) ** 2) / 2
+    s = s / (band.nu * np.maximum(e, 1e-3 * e.max() + 1e-30))
     i = np.argmax(s, 0)
-    return s[i, np.arange(n)], cfo + PAIR_CFO_HZ[i]
+    return s[i, np.arange(n)], cfo + near[i]
 
 
 def words_end(band: Band) -> int:
     """The audio that find_words takes past a start."""
-    return band.samples(PAIR + NU + PAIR_NEAR[1] // OS + 3 * SPAN + 16)
+    return band.samples(band.pair + band.nu + band.pair_near[1] // OS + 3 * band.span + 16)
 
 
 def find_words(y: np.ndarray, lo: int, hi: int, cfo: float, band: Band, max_s: float) -> dict | None:
     """lock()'s dict of the burst whose audio starts in y[lo:hi], if there is one: found by its opening words, its CFO within
-    PAIR_CFO_HZ of `cfo` (the peer's last). Or, its opening missed, whose second copy of them is there: it started COPY symbols
-    earlier, before y if that was not heard."""
-    first = band.samples(SPAN)  # the first symbol, past its audio's start
-    a0 = max(0, lo + first - band.samples(2 * SPAN))
+    band.pair_cfo of `cfo` (the peer's last). Or, its opening missed, whose second copy of them is there: it started band.copy
+    symbols earlier, before y if that was not heard."""
+    first = band.samples(band.span)  # the first symbol, past its audio's start
+    a0 = max(0, lo + first - band.samples(2 * band.span))
     s, f = pair_scores(y[a0:hi + words_end(band)], cfo, band)
     at = a0 + np.rint(np.arange(len(s)) / OS * band.up / band.down).astype(int)
     s = np.where((at >= lo + first) & (at < hi + first), s, 0)
     if not s.any():
         return None
-    for _ in range(PAIR_TRIES):
+    for _ in range(band.pair_tries):
         i = int(np.argmax(s))
-        a = max(0, i - PAIR_NEAR[0])
-        near = s[a:i + PAIR_NEAR[1]].copy()
+        a = max(0, i - band.pair_near[0])
+        near = s[a:i + band.pair_near[1]].copy()
         near[max(0, i - a - OS + 1):i - a + OS] = 0  # (another path is a symbol away at least)
         pair = float(s[i] + near.max(initial=0))
-        if pair < PAIR_MIN:
+        if pair < band.pair_min:
             return None
-        got = read_header(y, int(at[i]), float(f[i]), band, PAIR_NEAR, copies=1)
-        if got is not None and got[3] >= max(PAIR_HDR_MIN, PAIR_HDR_LIKE * pair) and got[0].name in FRONTLESS:
-            return _lock(got, got[2] - first, float(f[i]), max_s, front=False)
-        s[a:i + PAIR_NEAR[1]] = 0
+        # (the pair looks the same a turn of its gap's away: a long gap has more than one CFO in reach)
+        turn = band.rate / band.pair
+        cfos = [g for g in float(f[i]) + turn * np.arange(-3, 4) if abs(g - cfo) <= max(band.pair_cfo) + 1e-6]
+        if len(cfos) > 1 or band.pair_whole:
+            look = [q[3] if q else 0.0 for q in (read_header(y, int(at[i]), g, band, (0, 1), copies=1, least=0.0) for g in cfos)]
+            cfos = [g for g, q in zip(cfos, look) if q >= max(PAIR_GLANCE, max(look) / 2)]
+        got, g = max(((q, g) for g in cfos if (q := read_header(y, int(at[i]), g, band, band.pair_near, copies=1))),
+                     key=lambda q: q[0][3], default=(None, 0.0))
+        if got is not None and got[3] >= max(band.pair_hdr, band.pair_like * pair) and got[0].name in FRONTLESS:
+            return _lock(got, got[2] - first, g, max_s, front=False)
+        s[a:i + band.pair_near[1]] = 0
     return None
 
 
@@ -1197,7 +1294,7 @@ def clipper(spec: Spec) -> tuple[float, float]:
     band = spec.air
     a = constellation.load(spec.constellation)[np.random.default_rng(5).integers(0, 1 << spec.bits_per_cu, 6000)]
     z = signal.upfirdn(_tx_pulse(band), shape(a, spec.headroom, band)[0], band.down, band.up) * band.down / band.up
-    z = z[2 * SPAN : 2 * SPAN + len(a)]
+    z = z[2 * band.span : 2 * band.span + len(a)]
     g = np.vdot(a, z) / np.vdot(a, a)
     return float(np.abs(g)), float(np.mean(np.abs(z / g - a) ** 2))
 

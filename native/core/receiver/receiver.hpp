@@ -181,6 +181,7 @@ public:
     bool band_search = false;
     // The CFO near which single-carrier bursts are looked for without their fronts (as band_search; nullopt: they aren't).
     std::optional<double> words_cfo;
+    std::string_view words_band = "s24";  // ... in this one of singlecarrier's bands (a literal)
 
     explicit Receiver(modem::Accept accept, std::vector<std::string_view> cpm_grids = {}, bool blank = true);
 

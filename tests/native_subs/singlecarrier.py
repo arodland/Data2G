@@ -30,8 +30,7 @@ class Turbo:
 
 
 def substitutions(native):
-    """data2g.singlecarrier's transmitter, header and turbo decoder in C++, for MODES; a spec that isn't one of them
-    stays in Python. The equalizer and channel fit inside (Rx) have no substitution of their own."""
+    """data2g.singlecarrier's transmitter, header and turbo decoder in C++, for MODES; a spec that isn't one of them stays in Python. The equalizer and channel fit inside (Rx) have no substitution of their own."""
     import numpy as np
 
     from data2g import singlecarrier as sc
@@ -44,9 +43,9 @@ def substitutions(native):
             return py_modulate(coded, spec, with_front)
         return n.modulate_coded(np.asarray(coded, np.uint8), spec.name, bool(with_front))
 
-    def read_header(y, at, cfo, band, near=sc.LOOK, copies=2):
-        if near != sc.LOOK or copies != 2:  # find_words', whose own is in C++
-            return py_read(y, at, cfo, band, near, copies)
+    def read_header(y, at, cfo, band, near=None, copies=2, **kw):
+        if near not in (None, band.look) or copies != 2:  # find_words', whose own is in C++
+            return py_read(y, at, cfo, band, near, copies, **kw)
         got = n.read_header(np.asarray(y, float), int(at), float(cfo), band.front)
         return None if got is None else (sc.MODES[got[0]], *got[1:])
 

@@ -24,6 +24,7 @@ Rerun to change the file; `data2g/codes_data/README.md` has the readers.
 | `single_carrier_constellation.py` | `data2g/constellations/c*-sc-*.npy` and `c8-psk.npy`, the single-carrier modes' points and headroom |
 | `single_carrier_word.py` | their known word (`singlecarrier.WORD_PHASES`) |
 | `single_carrier_air.py` | nothing: a WAV of the single-carrier modes and w48's to transmit, and its decoder |
+| `single_carrier_500.py` | The 500 Hz single-carrier modes' go/no-go: the frozen grid, faults and false locks (`docs/single-carrier-500hz-study.md`) |
 | `build_zdict.py` | `data2g/arq/zdict.bin` (the ARQ's deflate dictionary) |
 | `rx_audit.py` | `codes_data/capacity_tables.npz`, and the receiver's measurement errors |
 | `link_abstraction.py` | `codes_data/link_abstraction.json` (for `linksim.py`) |

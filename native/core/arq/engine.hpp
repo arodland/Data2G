@@ -635,6 +635,7 @@ private:
     // block late, as the session's state is
     std::atomic<bool> band_search_{false};
     std::atomic<double> words_cfo_{std::numeric_limits<double>::quiet_NaN()};  // NaN: none (Receiver::words_cfo)
+    std::atomic<int> words_cap_{2};  // the session's, for its band (Receiver::words_band)
     // the receiving thread's: the burst being previewed, keyed by its lock's start
     struct Preview {
         std::int64_t start = -1;

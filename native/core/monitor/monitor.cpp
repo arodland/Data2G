@@ -468,7 +468,7 @@ void Monitor::arq_burst(PlainRx& rx, const Control& ctl, int key, int dir, int d
         number = e != ext.end() && e->second.size() == 1 ? std::optional<int>(e->second[0]) : std::nullopt;
     else if (known != keys_.end() && known->second.single)
         number = rec_number(c.recommend, known->second.cap, *known->second.single);
-    else if (rec_number(c.recommend, 2, true) == c.recommend)
+    else if (rec_number(c.recommend, 2, true) == c.recommend && rec_number(c.recommend, 0, true) == c.recommend)
         number = c.recommend;
     if (const Mode* m = number ? decode(*number) : nullptr) rec = m->name;
     char t[200];

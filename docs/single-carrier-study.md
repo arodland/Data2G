@@ -137,7 +137,7 @@ taken to start there, and nothing of it decoded. The second copy now goes out wi
 apart, and from a second copy it knows where the burst began, `COPY` symbols (1.02 s) earlier, even if the receiver was still
 transmitting then.
 
-`scripts/single_carrier_copy.py` on the 500 Hz study's branch, seeds 994000 on, the same payload, path and noise in each arm,
+`scripts/single_carrier_copy.py` (removed since, in 200dcc3), seeds 994000 on, the same payload, path and noise in each arm,
 bursts of 8 to 14 codewords without fronts; `sc24-4-r1/2`, `8-r2/3` and `16-r3/4` on awgn, mpg, mpp and mpd:
 
 | Bursts | SNR about the mode's 10% point | Opening missed | Codewords decoded of those, before | Now |

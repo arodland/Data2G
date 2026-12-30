@@ -697,6 +697,7 @@ def singlecarrier_cpp() -> str:
     bits, a row per bit of a header's value) and what each mode's clipper leaves of a symbol (clipper)."""
     from data2g import singlecarrier as sc
 
+    assert all(b.hdr == sc.HDR for b in sc.BANDS.values())  # (one header length compiled in)
     out = [HEADER.format(src="data2g/singlecarrier.py"), '#include "tables/singlecarrier.hpp"\n\n',
            "namespace data2g::tables {\nnamespace {\n\n"]
     rows = []
@@ -709,13 +710,19 @@ def singlecarrier_cpp() -> str:
                     f"{s.coded_bits}, {s.bits_per_cu}, {s.copies}, {cxx(float(s.headroom))}, {cxx(float(s.regrowth))}, "
                     f"{cxx(gain)}, {cxx(var)}, perm_{i}}},\n")
     I, Q = sc._header_columns()
-    bands = [f'    {{"{b.name}", {b.front}, {cxx(float(b.rolloff))}, {cxx(float(b.fc))}, {b.up}, {b.down}, {b.resample[0]}, '
-             f"{b.resample[1]}}},\n" for b in sc.BANDS.values()]
+    bands = []
+    for i, b in enumerate(sc.BANDS.values()):
+        for name, v in (("word", b.word or sc.WORD_PHASES), ("hdr_cfo", b.hdr_cfo), ("pair_cfo", b.pair_cfo)):
+            out.append(f"constexpr double {name}_{i}[] = {{{', '.join(cxx(float(x)) for x in v)}}};\n")
+        bands.append(f'    {{"{b.name}", {b.front}, {cxx(float(b.rolloff))}, {cxx(float(b.fc))}, {b.up}, {b.down}, {b.resample[0]}, {b.resample[1]}, '
+                     f"{b.nu}, {b.nd}, {b.copy_at}, {b.span}, {b.clip_taps}, {b.seg}, {b.early}, {b.late}, {b.look[0]}, {b.look[1]}, {b.pad}, "
+                     f"{b.chunk}, {b.guard}, {b.around}, {cxx(float(b.margin))}, {str(b.skirts).lower()}, {str(b.pair_whole).lower()}, "
+                     f"{b.pair_near[0]}, {b.pair_near[1]}, {b.pair_tries}, {cxx(b.pair_min)}, {cxx(b.pair_hdr)}, {cxx(b.pair_like)}, "
+                     f"word_{i}, hdr_cfo_{i}, pair_cfo_{i}}},\n")
     out.append(f"\nconstexpr ScBand bands[] = {{\n{''.join(bands)}}};\nconstexpr ScMode modes[] = {{\n{''.join(rows)}}};\n")
-    out.append(f"constexpr double word_phases[] = {{{', '.join(cxx(float(x)) for x in sc.WORD_PHASES)}}};\n")
     out.append(f"constexpr std::uint16_t hdr_i[] = {{{ints(I)}}};\nconstexpr std::uint16_t hdr_q[] = {{{ints(Q)}}};\n")
     out.append("\n}  // namespace\n\nconst std::span<const ScBand> SC_BANDS = bands;\n"
-               "const std::span<const ScMode> SC_MODES = modes;\nconst std::span<const double> SC_WORD_PHASES = word_phases;\n"
+               "const std::span<const ScMode> SC_MODES = modes;\n"
                "const std::span<const std::uint16_t> SC_HDR_I = hdr_i, SC_HDR_Q = hdr_q;\n\n}  // namespace data2g::tables\n")
     return "".join(out)
 

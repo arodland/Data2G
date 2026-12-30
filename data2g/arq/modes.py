@@ -17,7 +17,7 @@ MODES = ({**SUBMODES, **cpm.SPECS} if FM else
          {**{n: s for n, s in SUBMODES.items() if s.sync_band in BANDS_CODE}, **cpm.SPECS})
 # The single-carrier modes the ARQ knows (HF), between two stations that have them on (frames.CAP_SINGLE). Not the
 # 2800 Hz ones: wider than any cap.
-SINGLE = {n: s for n, s in singlecarrier.MODES.items() if s.band == "s24"} if singlecarrier.HF else {}
+SINGLE = {n: s for n, s in singlecarrier.MODES.items() if s.band in ("s24", "s5")} if singlecarrier.HF else {}
 MODES |= SINGLE
 
 
@@ -88,7 +88,12 @@ def min_cw(spec, data: bool) -> int:
 # capability that replaces one cap per session is later M6 work
 CAP_HZ = {0: 500, 1: 2700, 2: 5350} if FM else {0: 500, 1: 1200, 2: 2400}
 BW_NAME = {0: "500", 1: "NARROW", 2: "WIDE"} if FM else {0: "500", 1: "1200", 2: "2300"}
-WIDTH_HZ = {"n4": 200, "n10": 500, "w": 1200, "w48": 2400, "f55": 2700, "f108": 5350, "s24": 2400}
+WIDTH_HZ = {"n4": 200, "n10": 500, "w": 1200, "w48": 2400, "f55": 2700, "f108": 5350, "s24": 2400, "s5": 500}
+
+
+def single_band(cap: int) -> str:
+    """singlecarrier.BANDS' that a session or port of this cap has: the widest that fits, and only that."""
+    return "s24" if cap == 2 else "s5"
 
 
 def width_hz(spec) -> float:
@@ -97,7 +102,8 @@ def width_hz(spec) -> float:
 
 def allowed(cap: int) -> list:
     """The modes within cap `cap`, MODES' order (policy.allowed: less the study's dropped ones)."""
-    return [s for s in MODES.values() if width_hz(s) <= CAP_HZ[cap] and s.name in SELECTABLE]
+    return [s for s in MODES.values() if width_hz(s) <= CAP_HZ[cap] and s.name in SELECTABLE
+            and (not is_single(s) or s.band == single_band(cap))]
 
 
 # --- the recommendation code ---------------------------------------------------------
@@ -153,10 +159,12 @@ FM_RECOMMEND = (
 )
 
 # Mode numbers: what the program, T_REPLY, T_REC_EXT and a broadcast's reports name a mode by, in every session.
-# RECOMMEND_TABLE's index, then single carrier from 64, by rate (53..63 stay free: a broadcast report holds 6 bits).
+# RECOMMEND_TABLE's index, then single carrier from 64, sc24 and then sc5, each by rate (53..63 stay free: a broadcast report holds 6 bits).
 SINGLE_IDS = {64 + i: n for i, n in enumerate((
     "sc24-4-r1/12", "sc24-4-r1/6", "sc24-4-r1/4", "sc24-4-r1/3", "sc24-4-r1/2", "sc24-8-r1/2",
-    "sc24-8-r2/3", "sc24-16-r2/3", "sc24-16-r3/4", "sc24-32-r3/4", "sc24-64-r3/4", "sc24-64-r5/6"))}
+    "sc24-8-r2/3", "sc24-16-r2/3", "sc24-16-r3/4", "sc24-32-r3/4", "sc24-64-r3/4", "sc24-64-r5/6",
+    "sc5-4-r1/5", "sc5-4-r1/3", "sc5-4-r1/2", "sc5-8-r1/2", "sc5-8-r2/3",
+    "sc5-16-r2/3", "sc5-16-r3/4", "sc5-32-r3/4", "sc5-64-r3/4", "sc5-64-r5/6"))}
 
 RECOMMEND_TABLE = FM_RECOMMEND if FM else HF_RECOMMEND
 _REC = dict(enumerate(RECOMMEND_TABLE)) | (SINGLE_IDS if SINGLE else {})  # number -> mode
@@ -169,7 +177,9 @@ assert set(_REC_BY_NAME) == SELECTABLE, set(_REC_BY_NAME) ^ SELECTABLE
 # where replies are nods: 1.0's CPM floor, then the slow single-carrier modes (runs/rec_order/order.py: 97.7% of nod
 # turns within a step, 97.9% at best). The rest as in 1.0, the fast single-carrier modes above w48. Left out, so in
 # T_REC_EXT: ack-1f, n4-ack-8f, n4-ack-2f (replies: T_REPLY's; data went in an ACK-only mode in 3 of 255,000 bursts).
-SINGLE_TABLES = {2: (*range(9), *range(64, 69), *range(9, 30), *range(69, 76), *range(30, 49), 50)} if SINGLE else {}
+# The narrower caps share one, with a code for every mode either has.
+_NARROW = (*range(6), *range(76, 86), 9, 10, 12, 14, 16, 18, *range(30, 53))
+SINGLE_TABLES = {0: _NARROW, 1: _NARROW, 2: (*range(9), *range(64, 69), *range(9, 30), *range(69, 76), *range(30, 49), 50)} if SINGLE else {}
 assert all(len(t) <= REC_EXT and set(t) < set(_REC) and len(set(t)) == len(t) for t in SINGLE_TABLES.values())
 
 

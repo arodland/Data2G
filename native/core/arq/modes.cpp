@@ -74,20 +74,30 @@ constexpr std::array<std::string_view, 48> FM_RECOMMEND = {
     "ack-4f", "ack-1f", "n10-ack-4f",
 };
 
-// modes.py SINGLE_IDS: single carrier's mode numbers, from 64, by rate
+// modes.py SINGLE_IDS: single carrier's mode numbers, from 64, sc24 and then sc5, each by rate
 constexpr int SINGLE_ID0 = 64;
-constexpr std::array<std::string_view, 12> SINGLE_IDS = {
+constexpr std::array<std::string_view, 22> SINGLE_IDS = {
     "sc24-4-r1/12", "sc24-4-r1/6", "sc24-4-r1/4", "sc24-4-r1/3", "sc24-4-r1/2", "sc24-8-r1/2",
-    "sc24-8-r2/3", "sc24-16-r2/3", "sc24-16-r3/4", "sc24-32-r3/4", "sc24-64-r3/4", "sc24-64-r5/6"};
+    "sc24-8-r2/3", "sc24-16-r2/3", "sc24-16-r3/4", "sc24-32-r3/4", "sc24-64-r3/4", "sc24-64-r5/6",
+    "sc5-4-r1/5", "sc5-4-r1/3", "sc5-4-r1/2", "sc5-8-r1/2", "sc5-8-r2/3",
+    "sc5-16-r2/3", "sc5-16-r3/4", "sc5-32-r3/4", "sc5-64-r3/4", "sc5-64-r5/6"};
 
-// modes.py SINGLE_TABLES[2]: Core.recommend's codes in a 2300 Hz session with CAP_SINGLE on both sides, as mode numbers
-constexpr auto SINGLE_TABLE = [] {
-    std::array<std::uint8_t, 62> t{};
+// modes.py SINGLE_TABLES: Core.recommend's codes in a session with CAP_SINGLE on both sides, as mode numbers
+template <std::size_t N>
+constexpr std::array<std::uint8_t, N> numbers(std::initializer_list<std::pair<int, int>> runs) {
+    std::array<std::uint8_t, N> t{};
     std::size_t n = 0;
-    for (const auto& [a, b] : {std::pair{0, 9}, {64, 69}, {9, 30}, {69, 76}, {30, 49}, {50, 51}})
+    for (const auto& [a, b] : runs)
         for (int id = a; id < b; ++id) t.at(n++) = static_cast<std::uint8_t>(id);
+    if (n != N) throw std::logic_error("SINGLE_TABLES");
     return t;
-}();
+}
+constexpr auto SINGLE_WIDE = numbers<62>({{0, 9}, {64, 69}, {9, 30}, {69, 76}, {30, 49}, {50, 51}});
+constexpr auto SINGLE_NARROW = numbers<45>({{0, 6}, {76, 86}, {9, 11}, {12, 13}, {14, 15}, {16, 17}, {18, 19}, {30, 53}});
+std::span<const std::uint8_t> single_table(int cap) {
+    if (cap == 2) return SINGLE_WIDE;
+    return SINGLE_NARROW;
+}
 
 std::span<const std::string_view> recommend_table() {
     if constexpr (FM) return FM_RECOMMEND;
@@ -107,7 +117,7 @@ std::span<const Mode> modes() {
         for (const auto* s : cpm::specs()) v.push_back({s->name, s->grid, nullptr, s});
         if (!FM)
             for (const auto& s : tables::SC_MODES)  // not the 2800 Hz ones: wider than any cap
-                if (const auto band = singlecarrier::band(s).name; band == "s24") v.push_back({s.name, band, nullptr, nullptr, &s});
+                if (const auto band = singlecarrier::band(s).name; band == "s24" || band == "s5") v.push_back({s.name, band, nullptr, nullptr, &s});
         return v;
     }();
     return all;
@@ -183,6 +193,7 @@ double width_hz(const Mode& m) {
     if (m.band == "n4") return 200;
     if (m.band == "n10") return 500;
     if (m.band == "w") return 1200;
+    if (m.band == "s5") return 500;
     if (m.band == "w48" || m.is_single()) return 2400;
     if (m.band == "f55") return 2700;
     if (m.band == "f108") return 5350;
@@ -197,11 +208,13 @@ bool selectable(const Mode& m) {
     return std::any_of(codes.begin(), codes.end(), [&](const auto& b) { return b.first == m.ofdm->sync_band; });
 }
 
+std::string_view single_band(int cap) { return cap == 2 ? "s24" : "s5"; }
+
 std::vector<const Mode*> allowed(int cap) {
     const int hz = cap_hz(cap);
     std::vector<const Mode*> out;
     for (const auto& m : modes())
-        if (width_hz(m) <= hz && selectable(m)) out.push_back(&m);
+        if (width_hz(m) <= hz && selectable(m) && (!m.is_single() || m.band == single_band(cap))) out.push_back(&m);
     return out;
 }
 
@@ -224,14 +237,16 @@ const Mode* decode(int rec) {
 }
 
 int rec_code(int rec, int cap, bool single) {
-    if (FM || !single || cap != 2) return std::min(rec, REC_EXT);
-    const auto it = std::find(SINGLE_TABLE.begin(), SINGLE_TABLE.end(), rec);
-    return it == SINGLE_TABLE.end() ? REC_EXT : static_cast<int>(it - SINGLE_TABLE.begin());
+    if (FM || !single) return std::min(rec, REC_EXT);
+    const auto t = single_table(cap);
+    const auto it = std::find(t.begin(), t.end(), rec);
+    return it == t.end() ? REC_EXT : static_cast<int>(it - t.begin());
 }
 
 int rec_number(int code, int cap, bool single) {
-    if (FM || !single || cap != 2) return code;
-    return code >= 0 && static_cast<std::size_t>(code) < SINGLE_TABLE.size() ? SINGLE_TABLE[static_cast<std::size_t>(code)] : REC_EXT;
+    if (FM || !single) return code;
+    const auto t = single_table(cap);
+    return code >= 0 && static_cast<std::size_t>(code) < t.size() ? t[static_cast<std::size_t>(code)] : REC_EXT;
 }
 
 }  // namespace data2g::arq
