@@ -189,6 +189,7 @@ ApplicationWindow {
                 Layout.leftMargin: 12
                 Layout.rightMargin: 12
                 Label { text: qsTr("Log"); font.bold: true; Layout.fillWidth: true }
+                ToolButton { text: qsTr("Share"); onClicked: tnc.shareLog() }
                 ToolButton { text: qsTr("Clear"); onClicked: tnc.clearLog() }
             }
             ListView {
