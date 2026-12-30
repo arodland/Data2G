@@ -885,8 +885,11 @@ void test_window(const QTemporaryDir& dir) {
         check::is_true(log->item(0, 1)->text().startsWith(QString::fromStdString(cq_mode)), "logged in the CQ's mode");
         check::equal(log->item(0, 3)->text().toStdString(), std::string("OK"), "logged ok");
         check::is_true(log->item(0, 2)->text() != QStringLiteral("-"), "an SNR logged");
-        check::is_true(mode->text().startsWith(QString::fromStdString(cq_mode)), "mode label shows it");
+        // The row can be a poll ahead of the label and the plot: the station gives out the mode only once the
+        // engine's block is done, and poll() reads both before it takes the bursts.
+        check::is_true(wait_for([&] { return mode->text().startsWith(QString::fromStdString(cq_mode)); }, 5000), "mode label shows it");
         const auto& plot = w.findChild<gui::ConstellationPlot*>(QStringLiteral("constellation"))->shown();
+        wait_for([&] { return plot.mode == cq_mode && !plot.live; }, 5000);
         check::equal(plot.mode, cq_mode, "constellation plot shows the CQ");
         check::is_true(!plot.live && !plot.lost, "the decoded burst's plot, not the live view");
         check::is_true(!plot.symbols.empty() && !plot.points.empty(), "with symbols and the mode's points");
