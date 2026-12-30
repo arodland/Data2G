@@ -148,8 +148,12 @@ def test_policy_helpers(A, pure):
         for last in (False, True):
             assert [A.connect_mode(cap, t, last) for t in range(8)] == [
                 G.GearShifter().connect_mode(cap, t, last=last) for t in range(8)]
-    for rec in range(64):
+    for rec in range(80):
         assert A.decode(rec) == G.decode(rec)
+        for cap in G.CAP_HZ:
+            for single in (False, True):
+                assert A.rec_code(rec, cap, single) == modes.rec_code(rec, cap, single)
+                assert rec >= 64 or A.rec_number(rec, cap, single) == modes.rec_number(rec, cap, single)
     for name, s in modes.MODES.items():
         if name not in modes.SELECTABLE:  # FM: compiled, never named on air (no code)
             continue

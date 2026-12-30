@@ -102,11 +102,11 @@ def allowed(cap: int) -> list:
 
 # --- the recommendation code ---------------------------------------------------------
 
-REC_EXT = 63  # sentinel in Core.recommend: read extended mode code from T_REC_EXT TLV
+REC_EXT = 63  # sentinel in Core.recommend: read the mode number from T_REC_EXT TLV
 
-# Flat 0..62 recommendation table (docs/arq.md §4). Ordered on HF to maximize
-# nods' +-2 step across the 500 Hz CPM floor, the wide CPM / OFDM crossover, and
-# each band's data ladder, with polar and ACK-only modes at the top.
+# Flat 0..62 recommendation table (docs/arq.md §4): 1.0's, and any session's without single carrier. Ordered on HF to
+# maximize nods' +-2 step across the 500 Hz CPM floor, the wide CPM / OFDM crossover, and each band's data ladder, with
+# polar and ACK-only modes at the top.
 HF_RECOMMEND = (
     # 0..5: 500 Hz CPM floor (all caps; r1/3<->r1/2 = +-1, cross-grid same rate = +-2)
     "fsk8w50-r1/3", "fsk8w50-r1/2",
@@ -152,16 +152,40 @@ FM_RECOMMEND = (
     "ack-4f", "ack-1f", "n10-ack-4f",
 )
 
-# 53..62: single carrier by rate, the last of the core word's codes; the two slowest take extended ones (T_REC_EXT, 3 B)
-SINGLE_RECOMMEND = {53: "sc24-4-r1/4", 54: "sc24-4-r1/3", 55: "sc24-4-r1/2", 56: "sc24-8-r1/2", 57: "sc24-8-r2/3",
-                    58: "sc24-16-r2/3", 59: "sc24-16-r3/4", 60: "sc24-32-r3/4", 61: "sc24-64-r3/4", 62: "sc24-64-r5/6",
-                    64: "sc24-4-r1/12", 65: "sc24-4-r1/6"}
+# Mode numbers: what the program, T_REPLY, T_REC_EXT and a broadcast's reports name a mode by, in every session.
+# RECOMMEND_TABLE's index, then single carrier from 64, by rate (53..63 stay free: a broadcast report holds 6 bits).
+SINGLE_IDS = {64 + i: n for i, n in enumerate((
+    "sc24-4-r1/12", "sc24-4-r1/6", "sc24-4-r1/4", "sc24-4-r1/3", "sc24-4-r1/2", "sc24-8-r1/2",
+    "sc24-8-r2/3", "sc24-16-r2/3", "sc24-16-r3/4", "sc24-32-r3/4", "sc24-64-r3/4", "sc24-64-r5/6"))}
 
 RECOMMEND_TABLE = FM_RECOMMEND if FM else HF_RECOMMEND
-_REC = dict(enumerate(RECOMMEND_TABLE)) | (SINGLE_RECOMMEND if SINGLE else {})  # code -> mode
+_REC = dict(enumerate(RECOMMEND_TABLE)) | (SINGLE_IDS if SINGLE else {})  # number -> mode
 _REC_BY_NAME = {name: i for i, name in _REC.items()}
-assert len(RECOMMEND_TABLE) <= min(SINGLE_RECOMMEND) and REC_EXT not in _REC and len(_REC_BY_NAME) == len(_REC)
+assert REC_EXT not in _REC and len(_REC_BY_NAME) == len(_REC)
 assert set(_REC_BY_NAME) == SELECTABLE, set(_REC_BY_NAME) ^ SELECTABLE
+
+# Core.recommend's 6 bits: a mode number, as in 1.0, or in a session with CAP_SINGLE on both sides the index in its cap's
+# table here (docs/arq.md §4). Fixed when the session starts: no state to disagree about. The order keeps nods' +-2 steps
+# where replies are nods: 1.0's CPM floor, then the slow single-carrier modes (runs/rec_order/order.py: 97.7% of nod
+# turns within a step, 97.9% at best). The rest as in 1.0, the fast single-carrier modes above w48. Left out, so in
+# T_REC_EXT: ack-1f, n4-ack-8f, n4-ack-2f (replies: T_REPLY's; data went in an ACK-only mode in 3 of 255,000 bursts).
+SINGLE_TABLES = {2: (*range(9), *range(64, 69), *range(9, 30), *range(69, 76), *range(30, 49), 50)} if SINGLE else {}
+assert all(len(t) <= REC_EXT and set(t) < set(_REC) and len(set(t)) == len(t) for t in SINGLE_TABLES.values())
+
+
+def rec_code(rec: int, cap: int, single: bool) -> int:
+    """Core.recommend for mode number `rec` in a session of cap `cap` (`single`: CAP_SINGLE agreed); REC_EXT: none has
+    it, so T_REC_EXT says the number."""
+    table = SINGLE_TABLES.get(cap) if single else None
+    if table is None:
+        return min(rec, REC_EXT)
+    return table.index(rec) if rec in table else REC_EXT
+
+
+def rec_number(code: int, cap: int, single: bool) -> int:
+    """The mode number Core.recommend's `code` stands for there (rec_code's inverse; decode() is None if no mode's)."""
+    table = SINGLE_TABLES.get(cap) if single else None
+    return code if table is None else table[code] if code < len(table) else REC_EXT
 
 
 def encode(submode: str) -> int:

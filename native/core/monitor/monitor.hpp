@@ -95,6 +95,10 @@ private:
         std::string caller, callee;  // direction 0's and 1's station; empty: not known
         std::string id;              // heard in an ID frame for this key, side unknown
         std::uint64_t seen = 0;      // when last heard (seen_)
+        // from its CONNECT, then its CONNECT_ACK: the bandwidth cap, and whether both take the single-carrier modes,
+        // which decide what a recommendation code means (modes.hpp rec_number); nullopt: not heard
+        int cap = 0, caps = 0;
+        std::optional<bool> single;
     };
     // Where a direction's stream stands between two codewords. An abandon
     // goes back to it (Side::before).

@@ -207,6 +207,8 @@ void bind_arq(py::module_& m) {
         const auto* md = arq::decode(rec);
         return md ? std::optional<std::string>(md->name) : std::nullopt;
     });
+    a.def("rec_code", &arq::rec_code);
+    a.def("rec_number", &arq::rec_number);
     a.def("pep_db", [](const std::string& n, int cap) { return arq::pep_db(n, cap); }, py::arg("name"), py::arg("cap") = 0);
     a.def("max_slots", [](const std::string& n) { return arq::max_slots(amode(n)); });
     a.def("ctl_slots", [](const std::string& n) { return arq::ctl_slots(amode(n)); });

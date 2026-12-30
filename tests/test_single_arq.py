@@ -83,7 +83,41 @@ def test_single_reading_is_the_same_signal_in_ofdm():
 
 def test_single_codes():
     assert all(MD.decode(MD.encode(m)) == m for m in MD.MODES)
-    assert MD.encode("sc24-64-r5/6") == 62 and MD.encode("sc24-4-r1/12") > MD.REC_EXT and MD.decode(MD.REC_EXT) is None
+    assert MD.encode("sc24-4-r1/12") > MD.REC_EXT and MD.decode(MD.REC_EXT) is None
+    for cap in MD.CAP_HZ:  # without CAP_SINGLE on both sides: 1.0's codes
+        assert all(MD.rec_code(i, cap, False) == i == MD.rec_number(i, cap, False) for i in range(len(MD.RECOMMEND_TABLE)))
+    # with it, every mode data is sent in has a code of its own; the CPM floor's are 1.0's
+    no_code = [n for n in map(MD.decode, map(MD.encode, MD.MODES)) if MD.rec_code(MD.encode(n), 2, True) == MD.REC_EXT]
+    assert sorted(no_code) == ["ack-1f", "n4-ack-2f", "n4-ack-8f"]
+    assert all(MD.rec_code(i, 2, True) == i for i in range(9))
+    assert all(MD.rec_number(MD.rec_code(MD.encode(n), 2, True), 2, True) == MD.encode(n) for n in MD.MODES if n not in no_code)
+
+
+@pytest.mark.parametrize("cap", [0, 1, 2])
+@pytest.mark.parametrize("single", [False, True])
+def test_every_mode_reaches_the_peer_as_itself(cap, single):
+    """Core.recommend, or T_REC_EXT: whatever the session's table, the peer reads the mode that was meant."""
+    from test_arq import FakeRx
+
+    from data2g.arq import link as L
+
+    class Asks(G.GearShifter):
+        rec = 0
+
+        def recommend(self, station):
+            return self.rec, 1, None
+
+    pb = Asks()
+    a = L.Station(0, Asks(), master=True, cap=cap, single=single)
+    b = L.Station(1, pb, cap=cap, single=single)
+    for m in MD.allowed(cap):
+        if MD.is_single(m) and not single:
+            continue
+        pb.rec = MD.encode(m.name)
+        for tx, rx in ((a, b), (b, a)):
+            burst = tx.build()
+            assert rx.handle(FakeRx(burst, random.Random(0), 0.0, {}, dict(mismatch=0)))
+        assert MD.decode(a.peer_recommend) == m.name
 
 
 class LossyPhy:
@@ -119,8 +153,7 @@ def test_sessions_deliver_through_losses(seed):
     assert any(MD.is_single(MD.MODES[m]) for m in used)
 
 
-def test_the_extended_codes_carry_a_session(monkeypatch):
-    """The two slowest modes, whose codes do not fit the core word."""
+def test_the_slowest_modes_carry_a_session(monkeypatch):
     import linksim as L
 
     recommend, turn = G.GearShifter.recommend, itertools.count()

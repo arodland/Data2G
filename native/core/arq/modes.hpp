@@ -51,11 +51,14 @@ double width_hz(const Mode& m);
 bool selectable(const Mode& m);  // modes.py SELECTABLE: the ARQ may choose it and name it on air
 std::vector<const Mode*> allowed(int cap);  // within the cap, MODES' order (policy.py allowed)
 
-// The recommendation code (the core word's 6-bit recommend): flat table 0..62
-// (modes.py RECOMMEND_TABLE), ordered on HF to maximize nods' +-2 step;
-// single carrier's 53..62, 64 and 65 (SINGLE_RECOMMEND).
-inline constexpr int REC_EXT = 63;  // sentinel: read extended mode code from T_REC_EXT TLV
+// Mode numbers, as T_REPLY, T_REC_EXT and broadcast reports have them in every session: modes.py RECOMMEND_TABLE's
+// index, ordered on HF to maximize nods' +-2 step, then single carrier from 64.
+inline constexpr int REC_EXT = 63;  // sentinel in Core::recommend: read the mode number from T_REC_EXT TLV
 int encode(std::string_view submode);  // throws for an unknown mode
 const Mode* decode(int rec);           // nullptr: no such mode
+// Core::recommend's 6 bits for a mode number, and back: the number itself, or with `single` (CAP_SINGLE agreed) its place
+// in the cap's own table (modes.py SINGLE_TABLES). REC_EXT: not in it.
+int rec_code(int rec, int cap, bool single);
+int rec_number(int code, int cap, bool single);
 
 }  // namespace data2g::arq

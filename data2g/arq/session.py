@@ -929,7 +929,8 @@ class Session:
             self.station = L.Station(1, self.policy, master=False, key=session_key(caller, self.call, nonce),
                                      cap=self.cap, max_misses=None, chat=self.chat,
                                      nod=self.nods, nod_peer=bool(c.caps & F.CAP_NODS),
-                                     nofront_peer=bool(c.caps & F.CAP_NOFRONT))
+                                     nofront_peer=bool(c.caps & F.CAP_NOFRONT),
+                                     single=bool(self.local_caps() & c.caps & F.CAP_SINGLE))
             if hasattr(self.policy, "front"):  # (my link's OFDM bursts: data2g.front; the peer's to me)
                 self.policy.front = not (c.caps & F.CAP_NOFRONT)
                 self.policy.rx_front = not (self.local_caps() & F.CAP_NOFRONT)
@@ -958,7 +959,8 @@ class Session:
             self.station = L.Station(0, self.policy, master=True, key=session_key(self.call, self.peer, self._nonce),
                                      cap=self.cap, max_misses=None, chat=self.chat,
                                      nod=self.nods, nod_peer=bool(a.caps & F.CAP_NODS),
-                                     nofront_peer=bool(a.caps & F.CAP_NOFRONT))
+                                     nofront_peer=bool(a.caps & F.CAP_NOFRONT),
+                                     single=bool(self.local_caps() & a.caps & F.CAP_SINGLE))
             if hasattr(self.policy, "front"):  # (my link's OFDM bursts: data2g.front; the peer's to me)
                 self.policy.front = not (a.caps & F.CAP_NOFRONT)
                 self.policy.rx_front = not (self.local_caps() & F.CAP_NOFRONT)
