@@ -319,7 +319,7 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     single_carrier_ = new QCheckBox(tr("Sin&gle-carrier modes"));
     single_carrier_->setObjectName(QStringLiteral("single_carrier"));
     single_carrier_->setChecked(a.single_carrier);
-    single_carrier_->setToolTip(tr("Faster modes for a 2300 Hz or wider session, used when both stations have them on. They take more work to receive. HF only. Takes effect at the next session."));
+    single_carrier_->setToolTip(tr("Faster modes on most paths, used when both stations have them on. They take more work to receive. HF only. Takes effect at the next session."));
     tx_const_env_ = new QCheckBox(tr("Constant-&envelope TX only (QDX / QMX DIGI)"));
     tx_const_env_->setObjectName(QStringLiteral("tx_const_env"));
     tx_const_env_->setChecked(a.tx_const_env);

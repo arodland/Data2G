@@ -66,8 +66,11 @@ def test_the_model_leaves_it_out():
     # a w48 burst through hilat-m at 19 dB, measured (session_data_sc2_loss.csv): 10 Hz of Doppler
     fast = dict(good, snr_est=9.1, spread_est=10.0, delay_est_ms=3.0, headroom=1.0, frames=80,
                 **{f"mi_{c}": v for c, v in zip(P.CONSTS, (0.594, 0.325, 0.208, 0.153))})
-    for reading, view in ((good, dict(cap=1)), (good, dict(cap=0)), (fast, {})):
-        assert not MD.is_single(MD.MODES[_single(reading, heard="w48-16qam-r1/3", **view)[1]])
+    assert not MD.is_single(MD.MODES[_single(fast, heard="w48-16qam-r1/3")[1]])
+    for cap in (0, 1):  # a narrower session has only its own band's
+        mode = MD.MODES[_single(good, heard="w48-16qam-r1/3", cap=cap)[1]]
+        assert mode in MD.allowed(cap) and (mode.band == "s5" or not MD.is_single(mode))
+    assert MD.MODES[_single(good, heard="n10-16qam-r1/2", cap=0)[1]].band == "s5"
     sh = G.GearShifter()  # a peer without the modes
     sh.observe(good, "ack-4f", 0.0)
     assert not MD.is_single(MD.MODES[G.decode(sh.recommend(G.StationView())[0])])

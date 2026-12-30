@@ -407,7 +407,7 @@ Things worth knowing:
 
 ### Reading a mode name
 
-Data2G has 65 submodes. You never choose one yourself in a connected session, but their names appear in the burst log and the monitor, and they are easier to follow once you can read them. A name has up to three parts:
+Data2G has 75 submodes. You never choose one yourself in a connected session, but their names appear in the burst log and the monitor, and they are easier to follow once you can read them. A name has up to three parts:
 
 ```
    w48 - 16qam - r3/4
@@ -421,6 +421,7 @@ Data2G has 65 submodes. You never choose one yourself in a connected session, bu
 |---|---|---|
 | `n4-` | 200 Hz | The narrowest. Slow, but gets through weak or crowded conditions. |
 | `n10-` | 500 Hz | Fits narrow-band segments. |
+| `sc5-` | 500 Hz | Fits narrow-band segments, sent as a single stream (see below). |
 | (none) | 1200 Hz | |
 | `w48-` | 2400 Hz | A full SSB channel. |
 | `sc24-` | 2400 Hz | A full SSB channel, sent as a single stream (see below). The fastest. |
@@ -439,7 +440,7 @@ The first four are OFDM modes: many slow carriers side by side, 4 of them in a 2
 
 The `fsk` modes work differently. They send one tone at a time, like a faster, denser RTTY. Because there is only one tone, the transmitter runs at constant full power, and that makes them the modes that get through when nothing else does. The name gives the number of tones and the speed: `fsk16r25` uses 16 tones at 25 symbols per second. `fsk8r50`, `fsk8w50` and `fsk16r25` fit in 500 Hz, and `fsk32r62` needs 2300 Hz.
 
-The `sc24` modes send one fast stream of symbols that fills 2400 Hz. A single stream keeps the transmitter closer to full power than OFDM does, so it reaches further at the same speed. The price is a receiver that works much harder to undo echoes. Their names give the number of points in the constellation and the code rate: `sc24-16-r3/4`. They are used when both stations have **Single-carrier modes** on (section 8), as it is by default.
+The `sc24` and `sc5` modes send one fast stream of symbols that fills 2400 Hz or 500 Hz. A single stream keeps the transmitter closer to full power than OFDM does, so it reaches further at the same speed. The price is a receiver that works much harder to undo echoes. Their names give the number of points in the constellation and the code rate: `sc24-16-r3/4`. They are used when both stations have **Single-carrier modes** on (section 8), as it is by default. A 2300 Hz session uses `sc24`, and a 500 or 1200 Hz one uses `sc5`.
 
 **Code rate** is the share of the transmitted bits that are your data. The rest are error correction. `r1/5` is one part data to four parts protection: slow and very hard to break. `r5/6` is almost all data: fast and fragile.
 
@@ -455,6 +456,7 @@ To give a feel for the range, here are a few modes from slowest to fastest. Spee
 | `n4-qpsk-r1/5` | 200 Hz | 51 | Very weak signals. |
 | `n10-qpsk-r1/2` | 500 Hz | 333 | Poor conditions, or a fair 500 Hz channel. |
 | `qpsk-r1/2` | 1200 Hz | 806 | Fair conditions. |
+| `sc5-16-r3/4` | 500 Hz | 1084 | A good 500 Hz channel, single carrier. |
 | `n10-256l-r3/4` | 500 Hz | 2067 | An excellent 500 Hz channel. |
 | `w48-qpsk-r3/4` | 2400 Hz | 2444 | Moderate conditions. |
 | `w48-16qam-r3/4` | 2400 Hz | 4944 | Good conditions. |
@@ -462,7 +464,7 @@ To give a feel for the range, here are a few modes from slowest to fastest. Spee
 | `w48-256l-r5/8` | 2400 Hz | 8222 | Strong, stable signals. |
 | `sc24-64-r5/6` | 2400 Hz | 9201 | The ceiling. The strongest, steadiest signals. |
 
-Why so many? Most modems have a ladder of a dozen or so modes ordered from slow to fast. Real HF paths don't line up that neatly. A steady weak signal, a strong signal with deep fast fading, and a signal with a noisy neighbour 400 Hz away each call for something different. Every one of the 65 is the best choice for some combination of signal strength, fading and available bandwidth. Any that weren't were removed. The gear shifter's job is to know which is which, so that you don't have to.
+Why so many? Most modems have a ladder of a dozen or so modes ordered from slow to fast. Real HF paths don't line up that neatly. A steady weak signal, a strong signal with deep fast fading, and a signal with a noisy neighbour 400 Hz away each call for something different. Every one of the 75 is the best choice for some combination of signal strength, fading and available bandwidth. Any that weren't were removed. The gear shifter's job is to know which is which, so that you don't have to.
 
 `data2g-host --list-modes` prints all of them.
 
@@ -577,7 +579,7 @@ The web UI's Settings tab has the same fields on one page, under the same four h
 - **Noise rule**: how cautious the gear shifter is about using parts of the passband where your receiver has recently heard interference. At 1.00, the default, a mode whose band has been noisy is treated as if the signal were weaker there. Slide it to 0 to turn the rule off. Most stations should leave it alone.
 - **Nods**: on the slowest modes, lets a station answer with a nod, a very short reply, in place of a full acknowledgment burst (section 6). Leave it on. Turn it off if the log shows nods repeatedly going unheard, which unsteady audio timing at either station can cause. Turning it off at either station stops nods in both directions. A change takes effect at the next session.
 - **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send most of its bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi 3B, or if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
-- **Single-carrier modes** (`--single-carrier`): lets the gear shifter use the `sc24` modes (section 6) in sessions of 2300 Hz or wider. They carry more than the other modes on most paths, and take more work to receive. Both stations must have the setting on. On by default; turn it off on a slow computer such as a Raspberry Pi 3B. HF only. A change takes effect at the next session.
+- **Single-carrier modes** (`--single-carrier`): lets the gear shifter use the `sc24` and `sc5` modes (section 6). They carry more than the other modes on most paths, and take more work to receive. Both stations must have the setting on. On by default; turn it off on a slow computer such as a Raspberry Pi 3B. HF only. A change takes effect at the next session.
 - **Constant-envelope TX only (QDX / QMX DIGI)** (`--tx-const-env`): restricts your station's transmissions to constant-envelope FSK/CPM modes, for Class-E or direct-synthesis transceivers such as the QDX or a QMX in DIGI mode. Your station still receives OFDM from linear-rig peers, and tells the other station at connect time to recommend only FSK/CPM modes to you. HF only. A change takes effect at the next session.
 
 ### Decoding
@@ -936,7 +938,7 @@ A good report includes:
 | QAM, QPSK | Modulations that encode bits in the phase and amplitude of a carrier. QPSK carries 2 bits per symbol, 16-QAM carries 4. |
 | rigctld | Hamlib's network daemon. It lets several programs share control of one radio. |
 | Session | One connected-mode contact, from connect to disconnect. |
-| Single carrier | One fast stream of symbols that fills the channel, in place of many slow carriers. Data2G's `sc24` modes. |
+| Single carrier | One fast stream of symbols that fills the channel, in place of many slow carriers. Data2G's `sc24` and `sc5` modes. |
 | SNR | Signal-to-noise ratio, in decibels. Data2G reports peak signal power against the noise in 2500 Hz. |
 | Sounding | A long sequence of bursts in many modes, recorded by another station to see which get through. |
 | Submode | One of Data2G's 65 combinations of width, modulation and code rate. Usually just "mode". |
