@@ -87,10 +87,13 @@ def test_single_codes():
     for cap in MD.CAP_HZ:  # without CAP_SINGLE on both sides: 1.0's codes
         assert all(MD.rec_code(i, cap, False) == i == MD.rec_number(i, cap, False) for i in range(len(MD.RECOMMEND_TABLE)))
     # with it, every mode data is sent in has a code of its own; the CPM floor's are 1.0's
-    no_code = [n for n in map(MD.decode, map(MD.encode, MD.MODES)) if MD.rec_code(MD.encode(n), 2, True) == MD.REC_EXT]
-    assert sorted(no_code) == ["ack-1f", "n4-ack-2f", "n4-ack-8f"]
-    assert all(MD.rec_code(i, 2, True) == i for i in range(9))
-    assert all(MD.rec_number(MD.rec_code(MD.encode(n), 2, True), 2, True) == MD.encode(n) for n in MD.MODES if n not in no_code)
+    for cap in MD.CAP_HZ:
+        names = [s.name for s in MD.allowed(cap)]
+        no_code = {n for n in names if MD.rec_code(MD.encode(n), cap, True) == MD.REC_EXT}
+        assert no_code == ({"ack-1f", "n4-ack-2f", "n4-ack-8f"} if cap == 2 else set())
+        assert all(MD.rec_code(i, cap, True) == i for i in range(9 if cap == 2 else 6))
+        assert all(MD.rec_number(MD.rec_code(MD.encode(n), cap, True), cap, True) == MD.encode(n) for n in names if n not in no_code)
+        assert {n[:4].rstrip("-") for n in names if MD.is_single(MD.MODES[n])} == {"sc24" if cap == 2 else "sc5"}
 
 
 @pytest.mark.parametrize("cap", [0, 1, 2])

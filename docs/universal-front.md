@@ -170,8 +170,8 @@ each. HF stations set it by default.
   sessions", `--no-drop-fronts`), and its peer keeps the fronts.
 - Floor bursts always keep their fronts. So do the session frames (CONNECT,
   DISC and their answers), broadcast, CQ and ID.
-- Single-carrier bursts from `sc24-4-r1/4` up leave theirs off too; the two
-  slowest keep it. Such a burst is found by its opening word and the word's
+- Single-carrier bursts leave theirs off too, but for the two
+  slowest modes of each width (`sc24`, `sc5`). Such a burst is found by its opening word and the word's
   repeat 60 ms on, near the CFO of the peer's last burst
   (`singlecarrier.find_words`, `Receiver.words_cfo`).
 - With or without is the sender's choice, burst by burst: the receiver looks

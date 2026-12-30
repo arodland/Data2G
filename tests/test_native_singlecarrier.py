@@ -23,7 +23,7 @@ def _heard(name, n_cw, pep_db, fading, seed):
     y = np.concatenate([np.zeros(FS // 2), sc.modulate_coded(coded, spec) / sc.full_level(spec), np.zeros(FS // 2)])
     y = hfchannel.apply_channel(y, snr_db=None, freq_offset_hz=3.0, ppm=10, fading_preset=fading, seed=seed)
     y = y + rng.normal(scale=np.sqrt(0.25 * FS / 2500 / 10 ** (pep_db / 10)), size=len(y))
-    return coded, y, AT + spec.air.samples(sc.SPAN)
+    return coded, y, AT + spec.air.samples(spec.air.span)
 
 
 def test_known_symbols_and_lengths(native):
@@ -48,23 +48,25 @@ def test_transmitted_audio(native, reference, name):
 
 
 @pytest.mark.parametrize("name,n_cw,pep,fading", [("sc24-4-r1/12", 1, 2, "mpp"), ("sc24-16-r3/4", 9, 20, "mpp"),
-                                                  ("sc28-64-r5/6", 14, 30, "mpg"), ("sc24-8-r2/3", 3, 40, None)])
+                                                  ("sc28-64-r5/6", 14, 30, "mpg"), ("sc24-8-r2/3", 3, 40, None),
+                                                  ("sc5-4-r1/3", 1, -2, "mpp"), ("sc5-16-r3/4", 6, 14, "mpg")])
 def test_read_header(native, reference, name, n_cw, pep, fading):
     _, y, at = _heard(name, n_cw, pep, fading, 11)
     band = sc.MODES[name].air
-    want = reference(sc, "read_header")(y, at, 0.0, band)
-    got = native.singlecarrier.read_header(y, at, 0.0, band.front)
+    want = reference(sc, "read_header")(y, at, 3.0, band)
+    got = native.singlecarrier.read_header(y, at, 3.0, band.front)
     assert want is not None and got[:3] == (want[0].name, *want[1:3]) and got[3] == pytest.approx(want[3], rel=1e-3)
     assert native.singlecarrier.read_header(y[: at + 100], at, 0.0, band.front) is None  # (not in yet)
 
 
 @pytest.mark.parametrize("name,n_cw,pep,fading", [("sc24-4-r1/2", 1, 10, "mpp"), ("sc24-4-r1/4", 1, 8, "mpp"), ("sc24-8-r2/3", 3, 16, "mpp"),
-                                                  ("sc24-64-r5/6", 2, 40, None), ("sc24-32-r3/4", 1, 30, None), ("sc24-4-r1/6", 2, 20, None)])
+                                                  ("sc24-64-r5/6", 2, 40, None), ("sc24-32-r3/4", 1, 30, None), ("sc24-4-r1/6", 2, 20, None),
+                                                  ("sc5-4-r1/2", 1, 3, "mpp"), ("sc5-16-r2/3", 2, 14, "mpd"), ("sc5-4-r1/3", 1, 10, None)])
 def test_find_words(native, reference, name, n_cw, pep, fading):
     """A burst without its front, hop by hop. The two slowest modes are not taken without one."""
-    spec, band, hop = sc.MODES[name], sc.BANDS["s24"], 2000
+    spec, band, hop = sc.MODES[name], sc.MODES[name].air, 2000
     _, y, at = _heard(name, n_cw, pep, fading, 11)
-    y[: at - spec.air.samples(sc.SPAN)] = np.random.default_rng(1).normal(scale=1e-3, size=at - spec.air.samples(sc.SPAN))
+    y[: at - band.samples(band.span)] = np.random.default_rng(1).normal(scale=1e-3, size=at - band.samples(band.span))
     want, got = [], []
     # (the last: all at once, where sc24-32-r3/4 x1's last two words are as far apart as the first two)
     for lo, hop in [(lo, hop) for lo in range(0, len(y) - sc.words_end(band) - hop, hop)] + [(0, len(y))]:
@@ -79,10 +81,11 @@ def test_find_words(native, reference, name, n_cw, pep, fading):
     assert here == ({(name, n_cw)} if name in sc.FRONTLESS else set())
 
 
-@pytest.mark.parametrize("name,n_cw,pep,fading,cut", [("sc24-4-r1/2", 8, 6, "mpp", 0.3), ("sc24-8-r2/3", 12, 16, "mpp", 0.8), ("sc24-16-r3/4", 14, 22, "mpg", 1.0)])
+@pytest.mark.parametrize("name,n_cw,pep,fading,cut", [("sc24-4-r1/2", 8, 6, "mpp", 0.3), ("sc24-8-r2/3", 12, 16, "mpp", 0.8), ("sc24-16-r3/4", 14, 22, "mpg", 1.0),
+                                                      ("sc5-4-r1/2", 5, 2, "mpp", 0.3), ("sc5-16-r3/4", 6, 18, "mpg", 1.2)])
 def test_find_words_by_the_second_copy(native, reference, name, n_cw, pep, fading, cut):
     """The opening not heard, nor the audio before it: the same start, before the audio's."""
-    band, hop = sc.BANDS["s24"], 2000
+    band, hop = sc.MODES[name].air, 2000
     _, y, at = _heard(name, n_cw, pep, fading, 12)
     y, at = y[at + int(cut * FS):], -int(cut * FS)
     got = []
@@ -95,6 +98,7 @@ def test_find_words_by_the_second_copy(native, reference, name, n_cw, pep, fadin
 @pytest.mark.parametrize("name,n_cw,pep,fading,carriers", [
     ("sc24-4-r1/12", 2, 3, "mpp", ()), ("sc24-4-r1/2", 5, 10, "mpp", ()), ("sc24-8-r2/3", 11, 18, "mpd", ()),
     ("sc24-16-r3/4", 9, 24, "mpp", ()), ("sc24-64-r3/4", 40, 30, "mpg", ()), ("sc28-32-r3/4", 12, 40, None, ()),
+    ("sc5-4-r1/3", 3, -2, "mpp", ()), ("sc5-8-r2/3", 6, 9, "mpd", ()), ("sc5-64-r3/4", 5, 24, "mpg", ()),
     ("sc24-16-r3/4", 9, 24, "mpp", (1043.3, 1810.7))])
 def test_turbo_passes(native, reference, name, n_cw, pep, fading, carriers):
     """The first look and three more passes: the same estimates and LLRs, whatever is decoded."""

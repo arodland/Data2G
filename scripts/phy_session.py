@@ -359,6 +359,7 @@ class RealPhy:
         self.last_rx = rx
         try:
             from data2g import front
+            from data2g.arq.modes import single_band
 
             s = self.sessions.get(rx) if rx is not None and front.ENABLED else None
             kw = dict(band_search=s.band_search()) if s is not None else {}
@@ -367,7 +368,7 @@ class RealPhy:
             if kw.get("band_search") and s.policy.single:  # as the engine: fronts, then words, then the bands' searches
                 r = receive_any(y, lead=lead)
                 if r is None:
-                    w = singlecarrier.find_words(y, 0, lead, CFO_HZ, singlecarrier.BANDS["s24"], np.inf)
+                    w = singlecarrier.find_words(y, 0, lead, CFO_HZ, singlecarrier.BANDS[single_band(s.cap)], np.inf)
                     r = w and dict(w, audio=y, preamble_start=w["start"])
             r = neural.refine(r or receive_any(y, lead=lead, **kw), y, self.estimators[rx or 0])
             if r is not None and r["spec"].name not in PHY.MODES:  # (the engine's receiver takes no such lock: Accept.single_bands)

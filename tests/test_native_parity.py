@@ -56,6 +56,7 @@ def test_submode_table(native):
 
 
 def test_generated_tables_current():
+    import os
     import platform
     import subprocess
     import sys

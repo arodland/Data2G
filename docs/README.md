@@ -24,6 +24,8 @@ at the time, with names that may since have moved.
 | [neural-estimator-plan.md](neural-estimator-plan.md) | Proposal | A small neural channel estimator in the receiver: what the study found, distillation, and the gates to a release. |
 | [bicm-id-study.md](bicm-id-study.md) | Study (shelved) | Iterative demapping: up to 0.6 dB on the learned 64/256-point modes, not worth its CPU for now. |
 | [single-carrier-study.md](single-carrier-study.md) | Study (prototype) | #555: single-carrier modes in 2400 and 2800 Hz with a turbo receiver, against the OFDM and FSK modes at equal PEP. The 2400 Hz ones are on by default. |
+| [single-carrier-500hz-proposal.md](single-carrier-500hz-proposal.md) | Plan (proposal) | Single-carrier modes for the 500 Hz cap: a rough screen against `n10`, the waveform, compatibility, and a staged plan with a go/no-go first. |
+| [single-carrier-500hz-study.md](single-carrier-500hz-study.md) | Study | The 500 Hz single-carrier modes' go/no-go against `n10`: passed. The frozen design, the final measurement, dropped fronts, false locks. Python behind `DATA2G_SC500`. |
 
 Elsewhere: [native/README.md](../native/README.md) (the port's layout),
 [data2g/codes_data/README.md](../data2g/codes_data/README.md) (committed

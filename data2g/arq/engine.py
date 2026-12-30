@@ -40,7 +40,7 @@ from . import phy as PHY
 from . import ping as PG
 from . import probe as PR
 from . import session as S
-from .modes import MODES, SINGLE, burst_seconds, is_cpm, max_ctl
+from .modes import MODES, SINGLE, burst_seconds, is_cpm, max_ctl, single_band
 from .policy import CONNECT, ROBUST_CONNECT, ROBUST_MODES, GearShifter
 
 log = logging.getLogger("data2g.engine")
@@ -1160,6 +1160,7 @@ class Engine:
             self.receiver.band_search = self.session.band_search()
             single = self.receiver.band_search and getattr(self.session.policy, "single", False)
             self.receiver.words_cfo = self.peer_cfo if single else None  # ... and its single-carrier ones
+            self.receiver.words_band = single_band(self.session.cap)
         for kind, ev in self.receiver.feed(x):
             if "call" in (ev if kind == "header" else ev["header"]):
                 self._hear_call(kind, ev, t)

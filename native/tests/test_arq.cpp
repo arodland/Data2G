@@ -40,7 +40,7 @@ int main() {
 
     check::current_step = "modes";
     if (config::PROFILE == "hf") {
-        check::equal(static_cast<int>(arq::modes().size()), 65, "modes");  // 41 OFDM, 12 CPM, 12 single-carrier
+        check::equal(static_cast<int>(arq::modes().size()), 75, "modes");  // 41 OFDM, 12 CPM, 22 single-carrier
         check::equal(arq::encode("fsk8r50-r1/2"), 5, "encode fsk8r50-r1/2");
         check::equal(arq::encode("fsk32r62-r1/2"), 7, "encode fsk32r62-r1/2");
         check::equal(arq::encode("qpsk-r1/5"), 9, "encode qpsk-r1/5 (within +2 of fsk32r62-r1/2)");

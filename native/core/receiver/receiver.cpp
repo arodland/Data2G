@@ -943,9 +943,9 @@ void Receiver::hear_unknown(const front::NarrowHead& r, bool narrow) {
 }
 
 std::optional<Pending> Receiver::find_words() {
-    const auto& band = *singlecarrier::band_of_front(singlecarrier::S24_FRONT);
+    const auto& band = singlecarrier::band_named(words_band);
     // from before the buffer: right behind another burst, that one's end may have taken this one's pulse edge with it
-    const int64_t lo = std::max(words_lo_, off_ - singlecarrier::samples(band, singlecarrier::SPAN)), hi = off_ + len() - singlecarrier::words_end(band);
+    const int64_t lo = std::max(words_lo_, off_ - singlecarrier::samples(band, band.span)), hi = off_ + len() - singlecarrier::words_end(band);
     if (hi <= lo || !(accept_.single_s > 0)) return std::nullopt;
     words_lo_ = hi;
     const auto l = singlecarrier::find_words(buf_, lo - off_, hi - off_, *words_cfo, band, accept_.single_s);

@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <numbers>
@@ -34,20 +35,16 @@ constexpr std::size_t MEASURE_BINS = 32;
 constexpr double N0_STEPS[] = {0.4, 0.63, 1, 1.6, 2.5};
 
 // data2g/singlecarrier.py's, where they are explained
-constexpr double RX_MARGIN_HZ = 200;
-constexpr int SEG = 64;
-constexpr int EARLY = 40, LATE = 56, LAGS = EARLY + LATE;
+constexpr double SKIRT_NEAR_HZ = 12.0, SKIRT_FAR_HZ = 15.0;  // SKIRT_HZ
 constexpr std::array<double, 6> SPREADS = {0.15, 0.5, 1.2, 2.5, 5.0, 10.0};
 constexpr int CG_STEPS = 12;
 constexpr double CG_TOL = 1e-5;
 constexpr int WORD_EM = 1, EM = 2;
 constexpr int BASIS_MIN = 16;
 constexpr double BASIS_RATE = 6;
-constexpr int LOOK0 = 40, LOOK1 = 90;
 constexpr double WORDS_MIN = 3.0;
 const double PRUNE = std::pow(10.0, -38.0 / 10);
 constexpr float V_MIN = 1e-4f;
-constexpr int PAD = 80;
 constexpr int EQ_STEPS = 12;
 constexpr double EQ_TOL = 0.003;
 constexpr float V_FLOOR = 0.03f;
@@ -55,10 +52,15 @@ constexpr int EVEN_STEPS = 4, EQ_POLY = 3, MARKS = 8;
 constexpr float EP_MIN = 0.25f, LLR_CLIP = 30.0f;
 constexpr int TRUST_EVERY = 4;
 constexpr std::array<float, 9> TRUST = {0.05f, 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.8f, 1.0f};
-constexpr int CHUNK = 8, BACK = 8, AHEAD = 1, SECTION = 32, MARGIN = 4;
+constexpr int AHEAD = 1, SECTION = 32, MARGIN = 4;
 
-constexpr int M = OS * FRAME;     // receiver samples a frame
-constexpr int OBS0 = -4, OBS = OS * NU + 24 - OBS0;  // _word_model's samples from a word's first symbol
+constexpr int OBS0 = -4;          // _word_model's samples from a word's first symbol: from here
+int obs_of(const Band& b) { return OS * b.nu + 24 - OBS0; }  // ... and how many
+int lags_of(const Band& b) { return b.early + b.late; }
+int frame_of(const Band& b) { return b.nd + (b.guard ? b.guard : b.nu); }  // Band.frame
+int pair_of(const Band& b) { return b.nu + HDR; }                          // Band.pair
+int copy_of(const Band& b) { return pair_of(b) + b.copy_at * (b.nu + b.nd); }  // Band.copy
+constexpr int ND_MAX = 224;       // the longest data block of any band
 constexpr int GROUP = 4;          // blocks equalized together: FFTs go four lines to a vector at the least
 constexpr int LANES = 8;          // symbols demapped together
 
@@ -139,10 +141,10 @@ double clip(double x, double lo, double hi) { return std::min(std::max(x, lo), h
 
 // --- the bands' pulses and filters ------------------------------------------------------
 
-double rx_cut(const Band& b) { return rate(b) * (1 + b.rolloff) / 2 + RX_MARGIN_HZ; }
+double rx_cut(const Band& b) { return rate(b) * (1 + b.rolloff) / 2 + b.margin; }
 double density(const Band& b) { return OS * rate(b) / (2 * rx_cut(b)); }
 
-double rrc(double t, double a) {  // _rrc
+double rrc(double t, double a, int span) {  // _rrc
     double p;
     if (std::abs(t) < 1e-9)
         p = 1 - a + 4 * a / PI;
@@ -151,7 +153,7 @@ double rrc(double t, double a) {  // _rrc
     else
         p = (std::sin(PI * t * (1 - a)) + 4 * a * t * std::cos(PI * t * (1 + a))) /
             (PI * t * (1 - (4 * a * t) * (4 * a * t)));
-    return std::abs(t) <= SPAN ? p * std::cos(PI * t / (2 * (SPAN + 1))) : 0.0;
+    return std::abs(t) <= span ? p * std::cos(PI * t / (2 * (span + 1))) : 0.0;
 }
 
 double bessel_i0(double x) {
@@ -160,35 +162,74 @@ double bessel_i0(double x) {
     return s;
 }
 
-const std::vector<cd>& word() {
-    static const std::vector<cd> w = [] {
-        std::vector<cd> v;
-        for (const double p : tables::SC_WORD_PHASES) v.push_back(std::polar(1.0, 2 * PI * p));
-        return v;
-    }();
-    return w;
+std::vector<cd> make_word(const Band& b) {
+    std::vector<cd> v;
+    for (const double p : b.word) v.push_back(std::polar(1.0, 2 * PI * p));
+    return v;
+}
+
+// The equalizer's fixed tables: a sample's place in its frame to the powers 0 .. EQ_POLY - 1, the marks, and the
+// polynomial through the marks (np.linalg.pinv).
+struct Frame {
+    int n;  // receiver samples, two a symbol
+    std::vector<float> U[EQ_POLY];
+    int at[MARKS];
+    float fit[EQ_POLY][MARKS];
+};
+Frame make_frame(int M) {
+    Frame r;
+    r.n = M;
+    for (auto& u : r.U) u.resize(static_cast<std::size_t>(M));
+    for (int j = 0; j < M; ++j) {
+        const double u = (j - (M - 1) / 2.0) / (M / 2.0);
+        double p = 1.0;
+        for (int q = 0; q < EQ_POLY; ++q, p *= u) r.U[q][static_cast<std::size_t>(j)] = static_cast<float>(p);
+    }
+    double V[MARKS][EQ_POLY];
+    for (int k = 0; k < MARKS; ++k) {
+        r.at[k] = static_cast<int>(std::nearbyint(static_cast<double>(k) * (M - 1) / (MARKS - 1)));
+        const double u = (r.at[k] - (M - 1) / 2.0) / (M / 2.0);
+        double p = 1.0;
+        for (int q = 0; q < EQ_POLY; ++q, p *= u) V[k][q] = p;
+    }
+    double A[EQ_POLY * EQ_POLY] = {}, B[EQ_POLY * MARKS];
+    for (int i = 0; i < EQ_POLY; ++i) {
+        for (int j = 0; j < EQ_POLY; ++j)
+            for (int k = 0; k < MARKS; ++k) A[i * EQ_POLY + j] += V[k][i] * V[k][j];
+        for (int k = 0; k < MARKS; ++k) B[i * MARKS + k] = V[k][i];
+    }
+    linalg::lu_solve(A, EQ_POLY, B, MARKS);
+    for (int i = 0; i < EQ_POLY; ++i)
+        for (int k = 0; k < MARKS; ++k) r.fit[i][k] = static_cast<float>(B[i * MARKS + k]);
+    return r;
 }
 
 // What the receiver needs of a band, made once.
 struct Air {
-    std::vector<double> g;            // _rx_pulse, 2 SPAN OS + 1
+    std::vector<cd> word;             // the known word
+    std::vector<double> g;            // _rx_pulse, 2 span OS + 1
     std::vector<float> gf, g2;        // ... and its square
-    std::vector<cd> s;                // the known word through it, from SPAN symbols before
+    std::vector<cd> s;                // the known word through it, from span symbols before
     std::vector<std::vector<float>> taps;  // _rx_fir by phase: resample_poly's sums, over x[first - t]
     int half;                         // the filter's middle, at FS * rs_up
-    std::array<double, LAGS> corr{};  // _band_corr: the pulse's correlation so many receiver samples apart, 1 at 0
-    Mat<double> S_re, S_im, leak;     // _word_model's (OBS, LAGS)
-    std::vector<cf> spectrum;         // _frame_pulse, M
+    std::vector<double> corr;         // _band_corr: the pulse's correlation so many receiver samples apart, 1 at 0
+    Mat<double> S_re, S_im, leak;     // _word_model's (obs_of, lags_of)
+    std::vector<cf> spectrum;         // _frame_pulse, a frame's samples
+    Frame frame;
 };
 
 Air make_air(const Band& b) {
+    const int NU = b.nu, SPAN = b.span, EARLY = b.early, LATE = b.late, LAGS = lags_of(b), OBS = obs_of(b), M = OS * frame_of(b);
     Air a;
-    for (int i = -SPAN * OS; i <= SPAN * OS; ++i) a.g.push_back(rrc(static_cast<double>(i) / OS, b.rolloff));
+    a.word = make_word(b);
+    a.frame = make_frame(M);
+    a.corr.assign(static_cast<std::size_t>(LAGS), 0.0);
+    for (int i = -SPAN * OS; i <= SPAN * OS; ++i) a.g.push_back(rrc(static_cast<double>(i) / OS, b.rolloff, SPAN));
     for (const double x : a.g) a.gf.push_back(static_cast<float>(x)), a.g2.push_back(static_cast<float>(x * x));
     const int ng = static_cast<int>(a.g.size());
     a.s.assign(static_cast<std::size_t>(OS * (NU - 1) + ng), 0.0);
     for (int k = 0; k < NU; ++k)
-        for (int i = 0; i < ng; ++i) a.s[static_cast<std::size_t>(OS * k + i)] += word()[static_cast<std::size_t>(k)] * a.g[static_cast<std::size_t>(i)];
+        for (int i = 0; i < ng; ++i) a.s[static_cast<std::size_t>(OS * k + i)] += a.word[static_cast<std::size_t>(k)] * a.g[static_cast<std::size_t>(i)];
 
     // signal.firwin(1601, rx_cut, window=("kaiser", 7.0)) at FS * rs_up, gain rs_up
     constexpr int N = 1601;
@@ -206,11 +247,11 @@ Air make_air(const Band& b) {
         for (int i = p; i < N; i += b.rs_up) a.taps[static_cast<std::size_t>(p)].push_back(static_cast<float>(h[static_cast<std::size_t>(i)] / sum * b.rs_up));
 
     for (std::size_t d = 0; d < a.corr.size(); ++d)
-        for (std::size_t i = 0, k = std::min<std::size_t>(d, 2 * SPAN); i + k < a.g.size(); ++i) a.corr[d] += a.g[i] * a.g[i + k];
+        for (std::size_t i = 0, k = std::min(d, static_cast<std::size_t>(2 * SPAN)); i + k < a.g.size(); ++i) a.corr[d] += a.g[i] * a.g[i + k];
     for (std::size_t d = a.corr.size(); d-- > 0;) a.corr[d] /= a.corr[0];
 
     const int ns = static_cast<int>(a.s.size());
-    a.S_re = a.S_im = a.leak = Mat<double>(OBS, LAGS);
+    a.S_re = a.S_im = a.leak = Mat<double>(static_cast<std::size_t>(OBS), static_cast<std::size_t>(LAGS));
     for (int o = 0; o < OBS; ++o)
         for (int l = 0; l < LAGS; ++l) {
             const int i = o + OBS0 - (l - EARLY) + OS * SPAN;
@@ -224,7 +265,7 @@ Air make_air(const Band& b) {
             for (int k = NU; k < NU + 3 * SPAN + LATE; ++k) add(k);
             a.leak[O][L] = e;
         }
-    std::vector<cd> f(M, 0.0);
+    std::vector<cd> f(static_cast<std::size_t>(M), 0.0);
     for (int i = 0; i < ng; ++i) f[static_cast<std::size_t>((i - OS * SPAN + M) % M)] = a.g[static_cast<std::size_t>(i)];
     for (const cd& x : dsp::fft(f, true)) a.spectrum.emplace_back(x);
     return a;
@@ -715,24 +756,30 @@ const Band* band_of_front(int i) {
         if (b.front == i) return &b;
     return nullptr;
 }
+const Band& band_named(std::string_view name) {
+    for (const auto& b : tables::SC_BANDS)
+        if (b.name == name) return b;
+    throw std::out_of_range("no single-carrier band " + std::string(name));
+}
 double rate(const Band& b) { return FS * b.down / b.up; }
 std::int64_t samples(const Band& b, double n) { return static_cast<std::int64_t>(std::nearbyint(n * b.up / b.down)); }
 int n_data(const Mode& m, int n_cw) { return n_cw * m.copies * m.coded_bits / m.bits_per_cu; }
 
-Layout layout(int n) {
+Layout layout(int n, const Band& b) {
+    const int NU = b.nu, ND = b.nd;
     Layout l;
-    l.is_data.assign(2 * NU + HDR, 0);
+    l.is_data.assign(static_cast<std::size_t>(2 * NU + HDR), 0);
     l.heads = {NU};
     for (int i = 0; n > 0; ++i, n -= ND) {
-        if (i == COPY_AT) {
+        if (i == b.copy_at) {
             l.heads.push_back(static_cast<int>(l.is_data.size()));
-            l.is_data.resize(l.is_data.size() + HDR + NU, 0);
+            l.is_data.resize(l.is_data.size() + static_cast<std::size_t>(HDR + NU), 0);
         }
         const int len = std::min(n, ND);
         l.starts.push_back(static_cast<int>(l.is_data.size()));
         l.lens.push_back(len);
         l.is_data.resize(l.is_data.size() + static_cast<std::size_t>(len), 1);
-        l.is_data.resize(l.is_data.size() + NU, 0);
+        l.is_data.resize(l.is_data.size() + static_cast<std::size_t>(NU), 0);
     }
     return l;
 }
@@ -740,7 +787,7 @@ Layout layout(int n) {
 namespace {
 std::int64_t body_samples(const Mode& m, int n_cw) {
     const Band& b = band(m);
-    const auto n = static_cast<std::int64_t>(layout(n_data(m, n_cw)).is_data.size()) + 2 * SPAN;
+    const auto n = static_cast<std::int64_t>(layout(n_data(m, n_cw), b).is_data.size()) + 2 * b.span;
     return (n * b.up + b.down - 1) / b.down;
 }
 }  // namespace
@@ -752,7 +799,8 @@ double burst_seconds(const Mode& m, int n_cw, bool with_front) {
 int header_value(const Mode& m, int n_cw) { return m.index << COUNT_BITS | (n_cw - 1); }  // (version 0)
 
 std::vector<cf> known_symbols(const Mode& m, int n_cw) {
-    const auto l = layout(n_data(m, n_cw));
+    const auto l = layout(n_data(m, n_cw), band(m));
+    const auto word = make_word(band(m));
     std::vector<cf> a(l.is_data.size(), cf(0));
     const auto v = static_cast<unsigned>(header_value(m, n_cw));
     std::vector<std::uint8_t> head(a.size(), 0);
@@ -766,7 +814,7 @@ std::vector<cf> known_symbols(const Mode& m, int n_cw) {
         }
     std::size_t w = 0;
     for (std::size_t i = 0; i < a.size(); ++i)
-        if (!l.is_data[i] && !head[i]) a[i] = cf(word()[w++ % NU]);
+        if (!l.is_data[i] && !head[i]) a[i] = cf(word[w++ % word.size()]);
     return a;
 }
 
@@ -774,7 +822,6 @@ std::vector<cf> known_symbols(const Mode& m, int n_cw) {
 
 namespace {
 constexpr int PASSES = 12;       // clip and filter
-constexpr int CLIP_TAPS = 201;
 
 // Which of a codeword's coded bits its sent bit `pos` is: copy i is rolled by i (repeat).
 inline int coded_of(int pos, int n) { return (pos % n - pos / n + n) % n; }
@@ -800,42 +847,42 @@ DATA2G_SIMD_CLONES bool clip_envelope(std::vector<cf>& xc, float top) {
 // np.convolve(x, h, "same") for a short odd-length real h, by overlap-save
 class Filter {
 public:
-    explicit Filter(const std::vector<double>& h) : half_(static_cast<int>(h.size() / 2)) {
-        std::vector<cd> f(N, 0.0);
+    explicit Filter(const std::vector<double>& h) : N(h.size() > 512 ? 4096 : 1024), half_(static_cast<int>(h.size() / 2)) {
+        std::vector<cd> f(static_cast<std::size_t>(N), 0.0);
         std::copy(h.begin(), h.end(), f.begin());
         for (const cd& c : dsp::fft(f, true)) H_.emplace_back(c);
     }
     void operator()(std::vector<cf>& x) {
         const auto n = static_cast<std::ptrdiff_t>(x.size());
         const int step = N - 2 * half_;
+        const auto L = static_cast<std::size_t>(N);
         const auto rows = static_cast<std::size_t>((n + step - 1) / step);
-        in_.assign(rows * N, cf(0));
+        in_.assign(rows * L, cf(0));
         for (std::size_t r = 0; r < rows; ++r) {
             const std::ptrdiff_t from = static_cast<std::ptrdiff_t>(r) * step - half_, lo = std::max<std::ptrdiff_t>(from, 0),
                                  hi = std::min(from + N, n);
-            std::copy(x.begin() + lo, x.begin() + hi, in_.begin() + static_cast<std::ptrdiff_t>(r * N) + (lo - from));
+            std::copy(x.begin() + lo, x.begin() + hi, in_.begin() + static_cast<std::ptrdiff_t>(r * L) + (lo - from));
         }
         out_.assign(in_.size(), cf(0));
-        dsp::fft_rows_into(in_.data(), in_.data(), rows, N, true);
-        for (std::size_t r = 0; r < rows; ++r) mul_add<false>(out_.data() + r * N, in_.data() + r * N, H_.data(), N);
-        dsp::fft_rows_into(out_.data(), out_.data(), rows, N, false);
+        dsp::fft_rows_into(in_.data(), in_.data(), rows, L, true);
+        for (std::size_t r = 0; r < rows; ++r) mul_add<false>(out_.data() + r * L, in_.data() + r * L, H_.data(), N);
+        dsp::fft_rows_into(out_.data(), out_.data(), rows, L, false);
         for (std::size_t r = 0; r < rows; ++r) {
             const std::ptrdiff_t at = static_cast<std::ptrdiff_t>(r) * step;
-            std::copy_n(out_.begin() + static_cast<std::ptrdiff_t>(r * N) + 2 * half_, std::min<std::ptrdiff_t>(step, n - at), x.begin() + at);
+            std::copy_n(out_.begin() + static_cast<std::ptrdiff_t>(r * L) + 2 * half_, std::min<std::ptrdiff_t>(step, n - at), x.begin() + at);
         }
     }
 
 private:
-    static constexpr int N = 1024;
-    int half_;
+    int N, half_;
     std::vector<cf> H_, in_, out_;
 };
 
-// Symbols -> the burst's complex envelope at FS, clipped, from SPAN symbols before the first (shape)
+// Symbols -> the burst's complex envelope at FS, clipped, from span symbols before the first (shape)
 std::vector<cf> shape(const std::vector<cf>& a, double headroom, const Band& b) {
-    const int ng = 2 * SPAN * b.up + 1, n = static_cast<int>(a.size());
+    const int SPAN = b.span, ng = 2 * SPAN * b.up + 1, n = static_cast<int>(a.size());
     std::vector<float> g;
-    for (int i = -SPAN * b.up; i <= SPAN * b.up; ++i) g.push_back(static_cast<float>(rrc(static_cast<double>(i) / b.up, b.rolloff)));
+    for (int i = -SPAN * b.up; i <= SPAN * b.up; ++i) g.push_back(static_cast<float>(rrc(static_cast<double>(i) / b.up, b.rolloff, SPAN)));
     std::vector<cf> x(static_cast<std::size_t>(((n - 1) * b.up + ng + b.down - 1) / b.down));
     for (int k = 0; k < static_cast<int>(x.size()); ++k) {  // upfirdn
         const int at = k * b.down;
@@ -844,7 +891,7 @@ std::vector<cf> shape(const std::vector<cf>& a, double headroom, const Band& b) 
             s += a[static_cast<std::size_t>(i)] * g[static_cast<std::size_t>(at - i * b.up)];
         x[static_cast<std::size_t>(k)] = s;
     }
-    Filter filter(dsp::firwin_lowpass(CLIP_TAPS, rate(b) * (1 + b.rolloff) / 2, FS));
+    Filter filter(dsp::firwin_lowpass(b.clip_taps, rate(b) * (1 + b.rolloff) / 2, FS));
     const auto top = static_cast<float>(std::pow(10.0, headroom / 20));
     for (int i = 0; i < PASSES && clip_envelope(x, top); ++i) filter(x);
     return x;
@@ -868,7 +915,7 @@ std::vector<double> modulate_coded(const Mat<std::uint8_t>& coded, const Mode& m
     const Band& b = band(m);
     const auto* points = constellation::find(m.constellation);
     if (!points) throw std::invalid_argument("no constellation " + std::string(m.constellation));
-    const auto l = layout(n_data(m, n_cw));
+    const auto l = layout(n_data(m, n_cw), b);
     auto a = known_symbols(m, n_cw);
     for (std::size_t s = 0, j = 0; s < a.size(); ++s) {
         if (!l.is_data[s]) continue;
@@ -962,6 +1009,7 @@ public:
     Rx(std::span<const double> y, std::int64_t at, double cfo, const Mode& m, const Layout& l, int b0, int b1,
        const Seen* like, std::span<const Seen> after)
         : air_(air(band(m))), band_(band(m)), gain_(m.clip_gain), clip_var_(m.clip_var), density_(density(band_)), cfo(cfo) {
+        const int NU = band_.nu, PAD = band_.pad, SEG = band_.seg;
         const auto B0 = static_cast<std::size_t>(b0), B1 = static_cast<std::size_t>(b1);
         const int total = static_cast<int>(l.is_data.size());
         const int lo = b0 ? l.starts[B0] - NU : 0, hi = l.starts[B1 - 1] + l.lens[B1 - 1] + NU;
@@ -998,6 +1046,7 @@ public:
         r_.resize(z.size());
         const auto k = static_cast<float>(std::sqrt(2.0) / scale_);
         for (std::size_t i = 0; i < z.size(); ++i) r_[i] = z[i] * k;
+        if (band_.skirts) beside_ = skirts();
         for (int j = SEG / 2; j < n_; j += SEG) grid_.push_back(time(j));
         if (after.empty())
             find_words(like);
@@ -1058,7 +1107,7 @@ private:
     std::vector<float> w_;         // 1 / noise a sample
     std::vector<double> sv_;       // unknown energy a sample
     std::vector<double> grid_, seg_t_;
-    double scale_ = 0, n0_ = 0, spread_ = 0;
+    double scale_ = 0, n0_ = 0, spread_ = 0, beside_ = 0;
     int lag0_ = 0;
     std::vector<double> gam_;
     double n0_read_ = 0.0;         // singlecarrier.Rx.n0_read
@@ -1073,7 +1122,8 @@ public:
     double cfo, words = 0.0;       // words: how far the known words stand out
 
 private:
-    double time(double j) const { return (j - PAD) / (OS * rate(band_)); }
+    double time(double j) const { return (j - band_.pad) / (OS * rate(band_)); }
+    double skirts() const;
     void find_words(const Seen* like);
     void take(std::span<const Seen> after);
     std::vector<cf> sent(std::span<const cf> a) const;
@@ -1081,13 +1131,37 @@ private:
     std::vector<double> spread_energy() const;  // sv_ through the taps' powers
     // grid row and fraction of sample j (_h_at)
     std::pair<std::size_t, float> place(int j) const {
+        const int SEG = band_.seg;
         const double x = clip(static_cast<double>(j - SEG / 2) / SEG, 0, static_cast<double>(grid_.size()) - 1.001);
         const auto i = static_cast<std::size_t>(x);
         return {i, static_cast<float>(x - static_cast<double>(i))};
     }
 };
 
+double Rx::skirts() const {  // _skirts
+    const auto n = static_cast<std::size_t>(n_);
+    std::vector<cd> x(n);
+    double sum = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double w = 0.5 - 0.5 * std::cos(2 * PI * static_cast<double>(i) / static_cast<double>(n - 1));  // np.hanning
+        x[i] = cd(r_[i]) * w, sum += w * w;
+    }
+    x = dsp::fft(x, true);
+    const double bin = OS * rate(band_) / n_, near = rate(band_) * (1 + band_.rolloff) / 2 + SKIRT_NEAR_HZ, far = rx_cut(band_) - SKIRT_FAR_HZ;
+    double least = std::numeric_limits<double>::infinity();
+    for (const bool up : {false, true}) {
+        double p = 0.0;
+        int k = 0;
+        for (int i = 1; i <= (n_ - 1) / 2; ++i)
+            if (const double f = i * bin; f > near && f < far) p += std::norm(x[static_cast<std::size_t>(up ? i : n_ - i)]), ++k;
+        least = std::min(least, p / (sum * k));
+    }
+    return least;
+}
+
 void Rx::find_words(const Seen* like) {  // _words, _word_model
+    const int NU = band_.nu, SPAN = band_.span, PAD = band_.pad, EARLY = band_.early, LAGS = lags_of(band_), OBS = obs_of(band_);
+    const auto NL = static_cast<std::size_t>(LAGS), NO = static_cast<std::size_t>(OBS);
     const auto nw = word_at_.size();
     const int ns = static_cast<int>(air_.s.size());
     double ss = 0.0;
@@ -1096,7 +1170,7 @@ void Rx::find_words(const Seen* like) {  // _words, _word_model
     std::vector<cf> padded(static_cast<std::size_t>(n_ + 2 * (LAGS + ns)), cf(0));  // (zeros past either end)
     const int off = LAGS + ns;
     std::copy(r_.begin(), r_.end(), padded.begin() + off);
-    Mat<cd> c(nw, LAGS);
+    Mat<cd> c(nw, NL);
     for (std::size_t i = 0; i < nw; ++i)
         for (int l = 0; l < LAGS; ++l)
             c[i][static_cast<std::size_t>(l)] =
@@ -1109,24 +1183,24 @@ void Rx::find_words(const Seen* like) {  // _words, _word_model
     cd turn = 0.0;
     for (std::size_t i = 1; i < nw; ++i)
         if (std::abs(gap[i - 1] - usual) < 1e-9)
-            for (std::size_t l = 0; l < LAGS; ++l) turn += c[i][l] * std::conj(c[i - 1][l]);
+            for (std::size_t l = 0; l < NL; ++l) turn += c[i][l] * std::conj(c[i - 1][l]);
     const double f = std::arg(turn) / (2 * PI * usual);
     cfo += f;
     for (int j = 0; j < n_; ++j) r_[static_cast<std::size_t>(j)] *= cf(std::polar(1.0, -2 * PI * f * time(j)));
 
-    std::array<double, LAGS> p{}, q{}, floor{};
-    for (std::size_t l = 0; l < LAGS; ++l) {
+    std::vector<double> p(NL), q(NL), floor(NL);
+    for (std::size_t l = 0; l < NL; ++l) {
         for (std::size_t i = 0; i < nw; ++i) p[l] += std::norm(c[i][l]);
         p[l] /= static_cast<double>(nw);
     }
     const double top = *std::max_element(p.begin(), p.end());
     words = top / dsp::quantile({p.begin(), p.end()}, 0.5);
     auto peak = [&] {
-        for (std::size_t l = 0; l < LAGS; ++l) q[l] = p[l] == top ? p[l] : 0.0;
+        for (std::size_t l = 0; l < NL; ++l) q[l] = p[l] == top ? p[l] : 0.0;
     };
     peak();
     for (int it = 0; it < 4; ++it) {
-        std::vector<double> rest(LAGS);
+        std::vector<double> rest(NL);
         for (int l = 0; l < LAGS; ++l) {
             double far = 0.0;
             for (int k = 0; k < LAGS; ++k)
@@ -1136,7 +1210,7 @@ void Rx::find_words(const Seen* like) {  // _words, _word_model
         }
         const double low = std::max(dsp::quantile(rest, 0.2), 0.0);
         bool any = false;
-        for (std::size_t l = 0; l < LAGS; ++l) {
+        for (std::size_t l = 0; l < NL; ++l) {
             const double fl_ = floor[l] + low;
             q[l] = p[l] > std::max(fl_ * (1 + 5 / std::sqrt(static_cast<double>(nw))), 0.01 * top) ? p[l] - fl_ : 0.0;
             any = any || q[l] != 0.0;
@@ -1146,13 +1220,13 @@ void Rx::find_words(const Seen* like) {  // _words, _word_model
     int on0 = 0, on1 = LAGS - 1;
     while (on0 < LAGS - 1 && q[static_cast<std::size_t>(on0)] == 0.0) ++on0;
     while (on1 > on0 && q[static_cast<std::size_t>(on1)] == 0.0) --on1;
-    const int l0 = std::max(0, on0 - 6), l1 = std::min(LAGS, on1 + 7), nt = l1 - l0;
+    const int l0 = std::max(0, on0 - band_.around), l1 = std::min(LAGS, on1 + 1 + band_.around), nt = l1 - l0;
     lag0_ = l0 - EARLY;
     std::vector<double> gam(static_cast<std::size_t>(nt));
     const double q_top = *std::max_element(q.begin(), q.end());
     for (int l = l0; l < l1; ++l) gam[static_cast<std::size_t>(l - l0)] = std::max(q[static_cast<std::size_t>(l)], 1e-3 * q_top);
 
-    Mat<cf> Y(nw, OBS);
+    Mat<cf> Y(nw, NO);
     std::vector<double> t(nw);
     for (std::size_t i = 0; i < nw; ++i) {
         t[i] = (word_at_[i] + NU / 2.0) / rate(band_);
@@ -1165,7 +1239,7 @@ void Rx::find_words(const Seen* like) {  // _words, _word_model
         Observed o{static_cast<int>(nw), nt, true, std::vector<cf>(NT * NT), std::vector<cf>(nw * NT), 0.0};
         std::vector<cd> G(NT * NT), b(nw * NT);
         std::vector<double> Gr(NT * NT), Gi(NT * NT), br(nw * NT), bi(nw * NT);
-        for (std::size_t k = 0; k < OBS; ++k) {
+        for (std::size_t k = 0; k < NO; ++k) {
             double v = n0;
             for (std::size_t l = 0; l < NT; ++l) v += leak * air_.leak[k][l + static_cast<std::size_t>(l0)] * g[l];
             const double w = 1 / v;
@@ -1232,7 +1306,7 @@ void Rx::find_words(const Seen* like) {  // _words, _word_model
         n0_read_ = v[i].n0 * density_ * std::pow(N0_STEPS[3], std::clamp(off, -1.5, 1.5));
     }
     spread_ = best.spread;
-    n0_ = best.n0 * density_;
+    n0_ = std::max(best.n0 * density_, beside_);
     auto got = fit(observed(n0_, density_, best.f.gam), basis(t, spread_, grid_), best.f.gam, 1, air_);
     h_ = std::move(got.h), mse_ = std::move(got.mse), gam_ = std::move(got.gam);
 }
@@ -1257,7 +1331,7 @@ void Rx::take(std::span<const Seen> after) {  // Rx.after
 }
 
 // symbols at gain a (data) through the pulse, from receiver sample 0
-DATA2G_SIMD_CLONES void pulse_through(const cf* a, int n_sym, const float* g, int ng, cf* out, int n) {
+DATA2G_SIMD_CLONES void pulse_through(const cf* a, int n_sym, const float* g, int ng, cf* out, int n, int PAD, int SPAN) {
     for (int k = 0; k < n_sym; ++k) {
         const int j0 = PAD + OS * (k - SPAN), lo = std::max(0, -j0), hi = std::min(ng, n - j0);
         const float re = a[k].real(), im = a[k].imag();
@@ -1270,15 +1344,15 @@ std::vector<cf> Rx::sent(std::span<const cf> a) const {
     std::vector<cf> b(a.begin(), a.end()), s(static_cast<std::size_t>(n_), cf(0));
     for (std::size_t i = 0; i < b.size(); ++i)
         if (is_data[i]) b[i] *= static_cast<float>(gain_);
-    pulse_through(b.data(), static_cast<int>(b.size()), air_.gf.data(), static_cast<int>(air_.gf.size()), s.data(), n_);
+    pulse_through(b.data(), static_cast<int>(b.size()), air_.gf.data(), static_cast<int>(air_.gf.size()), s.data(), n_, band_.pad, band_.span);
     return s;
 }
 
-DATA2G_SIMD_CLONES void add_path(cf* __restrict out, const cf* __restrict s, cf h, cf dh, float f0, int n) {
+DATA2G_SIMD_CLONES void add_path(cf* __restrict out, const cf* __restrict s, cf h, cf dh, float f0, int n, float step) {
     float* __restrict o = fl(out);
     const float* __restrict q = fl(s);
     for (int j = 0; j < n; ++j) {
-        const float f = f0 + static_cast<float>(j) * (1.0f / SEG);
+        const float f = f0 + static_cast<float>(j) * step;
         const float a = h.real() + f * dh.real(), b = h.imag() + f * dh.imag();
         o[2 * j] += a * q[2 * j] - b * q[2 * j + 1];
         o[2 * j + 1] += a * q[2 * j + 1] + b * q[2 * j];
@@ -1286,6 +1360,7 @@ DATA2G_SIMD_CLONES void add_path(cf* __restrict out, const cf* __restrict s, cf 
 }
 
 std::vector<cf> Rx::through(const std::vector<cf>& s) const {
+    const int SEG = band_.seg, LAGS = lags_of(band_);
     // (s is zero by its ends, so np.roll's wrap is nothing)
     std::vector<cf> padded(static_cast<std::size_t>(n_ + 2 * LAGS), cf(0)), out(static_cast<std::size_t>(n_), cf(0));
     std::copy(s.begin(), s.end(), padded.begin() + LAGS);
@@ -1297,7 +1372,7 @@ std::vector<cf> Rx::through(const std::vector<cf>& s) const {
             if (!(gam_[l] > 0)) continue;
             cf h = h_[i][l], dh = h_[i + 1][l] - h;
             if (flat) h += f * dh, dh = 0;
-            add_path(out.data() + j, padded.data() + LAGS + j - lag0_ - static_cast<int>(l), h, dh, flat ? 0.0f : f, end - j);
+            add_path(out.data() + j, padded.data() + LAGS + j - lag0_ - static_cast<int>(l), h, dh, flat ? 0.0f : f, end - j, 1.0f / static_cast<float>(SEG));
         }
         j = end;
     }
@@ -1316,17 +1391,18 @@ std::vector<double> Rx::spread_energy() const {
 }
 
 void Rx::prepare(std::span<const cf> a, std::span<const float> v) {
+    const int PAD = band_.pad, SEG = band_.seg, LAGS = lags_of(band_), MORE = PAD / OS;
     s_ = sent(a);
     // unknown energy a sample; past a cut nothing is known of what is on air
-    constexpr int MORE = PAD / OS;
-    std::vector<cf> e(v.size() + 2 * MORE);
+    const auto more = static_cast<std::size_t>(MORE);
+    std::vector<cf> e(v.size() + 2 * more);
     const double g2 = gain_ * gain_;
     for (std::size_t i = 0; i < e.size(); ++i)
-        e[i] = static_cast<float>((i < MORE ? cut0_ : i >= v.size() + MORE ? cut1_ : v[i - MORE]) * g2);
+        e[i] = static_cast<float>((i < more ? cut0_ : i >= v.size() + more ? cut1_ : v[i - more]) * g2);
     std::vector<cf> sv(static_cast<std::size_t>(n_ + PAD), cf(0));
-    pulse_through(e.data(), static_cast<int>(e.size()), air_.g2.data(), static_cast<int>(air_.g2.size()), sv.data(), n_ + PAD);
+    pulse_through(e.data(), static_cast<int>(e.size()), air_.g2.data(), static_cast<int>(air_.g2.size()), sv.data(), n_ + PAD, PAD, band_.span);
     sv_.resize(static_cast<std::size_t>(n_));
-    for (std::size_t i = 0; i < sv_.size(); ++i) sv_[i] = sv[i + PAD].real();
+    for (std::size_t i = 0; i < sv_.size(); ++i) sv_[i] = sv[i + static_cast<std::size_t>(PAD)].real();
 
     const int segs = n_ / SEG, nt = static_cast<int>(gam_.size());
     const auto NT = static_cast<std::size_t>(nt);
@@ -1353,14 +1429,14 @@ void Rx::prepare(std::span<const cf> a, std::span<const float> v) {
         const cf* at = s0 + s * SEG;
         // G[p, q] = sum conj(s[j - p]) s[j - q]: down a diagonal, one sample in and one out
         for (std::size_t q = 0; q < NT; ++q) {
-            cd g = cdot(at, at - q, SEG);
+            cd g = cdot(at, at - q, static_cast<std::size_t>(SEG));
             for (std::size_t p = 0; p + q < NT; ++p) {
                 const cf z = cf(g * w);
                 G[p * NT + p + q] = z, G[(p + q) * NT + p] = std::conj(z);
                 const auto P = static_cast<std::ptrdiff_t>(p), Q = static_cast<std::ptrdiff_t>(p + q);
                 g += std::conj(cd(at[-1 - P])) * cd(at[-1 - Q]) - std::conj(cd(at[SEG - 1 - P])) * cd(at[SEG - 1 - Q]);
             }
-            o.b[S * NT + q] = cf(cdot(at - q, r_.data() + s * SEG, SEG) * w);
+            o.b[S * NT + q] = cf(cdot(at - q, r_.data() + s * SEG, static_cast<std::size_t>(SEG)) * w);
         }
     }
     const auto i = static_cast<std::size_t>(std::find(SPREADS.begin(), SPREADS.end(), spread_) - SPREADS.begin());
@@ -1375,6 +1451,7 @@ void Rx::finish() {
         if (found_[i].ev > found_[best].ev + 2) best = i;
     spread_ = SPREADS[cands_[best]];
     h_ = std::move(found_[best].h), mse_ = std::move(found_[best].mse), gam_ = std::move(found_[best].gam);
+    const int PAD = band_.pad;
     // thermal noise: what is left where the symbols are surest
     const auto t = through(s_);
     const auto q = spread_energy();
@@ -1385,10 +1462,11 @@ void Rx::finish() {
         num += w * (std::norm(r_[J] - t[J]) - q[J]), den += w;
     }
     const double n0 = density_ * (num / den - clip_var_ * std::accumulate(gam_.begin(), gam_.end(), 0.0));
-    n0_ = clip(n0, 0.25 * n0_, 4 * n0_);
+    n0_ = std::max(clip(n0, 0.25 * n0_, 4 * n0_), beside_);
 }
 
 void Rx::residual(std::span<const cf> a) {
+    const int SEG = band_.seg;
     const auto t = through(sent(a));
     e_.resize(r_.size()), w_.resize(r_.size());
     for (int j = 0; j < n_; ++j) {
@@ -1402,56 +1480,27 @@ void Rx::residual(std::span<const cf> a) {
 }
 
 namespace {
-// The equalizer's fixed tables: a sample's place in its frame to the powers 0 .. EQ_POLY - 1, the marks, and the
-// polynomial through the marks (np.linalg.pinv).
-struct Frame {
-    float U[EQ_POLY][M];
-    int at[MARKS];
-    float fit[EQ_POLY][MARKS];
-};
-const Frame& frame() {
-    static const Frame f = [] {
-        Frame r;
-        for (int j = 0; j < M; ++j) {
-            const double u = (j - (M - 1) / 2.0) / (M / 2.0);
-            double p = 1.0;
-            for (int q = 0; q < EQ_POLY; ++q, p *= u) r.U[q][j] = static_cast<float>(p);
-        }
-        double V[MARKS][EQ_POLY];
-        for (int k = 0; k < MARKS; ++k) {
-            r.at[k] = static_cast<int>(std::nearbyint(static_cast<double>(k) * (M - 1) / (MARKS - 1)));
-            const double u = (r.at[k] - (M - 1) / 2.0) / (M / 2.0);
-            double p = 1.0;
-            for (int q = 0; q < EQ_POLY; ++q, p *= u) V[k][q] = p;
-        }
-        double A[EQ_POLY * EQ_POLY] = {}, B[EQ_POLY * MARKS];
-        for (int i = 0; i < EQ_POLY; ++i) {
-            for (int j = 0; j < EQ_POLY; ++j)
-                for (int k = 0; k < MARKS; ++k) A[i * EQ_POLY + j] += V[k][i] * V[k][j];
-            for (int k = 0; k < MARKS; ++k) B[i * MARKS + k] = V[k][i];
-        }
-        linalg::lu_solve(A, EQ_POLY, B, MARKS);
-        for (int i = 0; i < EQ_POLY; ++i)
-            for (int k = 0; k < MARKS; ++k) r.fit[i][k] = static_cast<float>(B[i * MARKS + k]);
-        return r;
-    }();
-    return f;
-}
-
 // Up to GROUP frames' channels and the work space of their solves.
 struct Solver {
+    const Frame& f;
+    int M, FRAME;                // a frame: receiver samples, symbols
     int k;                       // blocks
     int lens[GROUP];
     std::vector<cf> H, t, D, z;  // (k, EQ_POLY, M) channel polynomials; scratch; (k, FRAME); (k, M)
     std::vector<float> w;        // (k, M)
 
-    explicit Solver(int n) : k(n), H(size(EQ_POLY * M)), t(size(EQ_POLY * M)), D(size(FRAME)), z(size(M)), w(static_cast<std::size_t>(n * M)) {}
+    Solver(int n, const Frame& of)
+        : f(of), M(of.n), FRAME(of.n / OS), k(n), H(size(EQ_POLY * M)), t(size(EQ_POLY * M)), D(size(FRAME)), z(size(M)), w(static_cast<std::size_t>(n * M)) {}
     std::size_t size(int each) const { return static_cast<std::size_t>(k * each); }
 };
 
 // z = w * (d through the channel), a frame a block
 DATA2G_SIMD_CLONES void frames_through(Solver& s, const cf* d) {
-    dsp::fft_rows_into(d, s.D.data(), static_cast<std::size_t>(s.k), FRAME, true);
+    const int FRAME = s.FRAME;
+    const auto NF = static_cast<std::size_t>(FRAME);
+    const int M = s.M;
+    const auto NM = static_cast<std::size_t>(M);
+    dsp::fft_rows_into(d, s.D.data(), static_cast<std::size_t>(s.k), NF, true);
     std::fill(s.t.begin(), s.t.end(), cf(0));
     for (int b = 0; b < s.k; ++b)
         for (int q = 0; q < EQ_POLY; ++q)
@@ -1459,15 +1508,16 @@ DATA2G_SIMD_CLONES void frames_through(Solver& s, const cf* d) {
                 const int at = (b * EQ_POLY + q) * M + half * FRAME;
                 mul_add<false>(s.t.data() + at, s.D.data() + b * FRAME, s.H.data() + at, FRAME);
             }
-    dsp::fft_rows_into(s.t.data(), s.t.data(), static_cast<std::size_t>(s.k * EQ_POLY), M, false);
-    const Frame& f = frame();
+    dsp::fft_rows_into(s.t.data(), s.t.data(), static_cast<std::size_t>(s.k * EQ_POLY), NM, false);
+    const Frame& f = s.f;
     for (int b = 0; b < s.k; ++b) {
         float* __restrict o = fl(s.z.data() + b * M);
         const float* __restrict w = s.w.data() + b * M;
         const float *x0 = fl(s.t.data() + b * EQ_POLY * M), *x1 = x0 + 2 * M, *x2 = x1 + 2 * M;
         static_assert(EQ_POLY == 3);
+        const float *__restrict U1 = f.U[1].data(), *__restrict U2 = f.U[2].data();
         for (int j = 0; j < M; ++j) {
-            const float u1 = f.U[1][j], u2 = f.U[2][j];
+            const float u1 = U1[j], u2 = U2[j];
             o[2 * j] = w[j] * (x0[2 * j] + u1 * x1[2 * j] + u2 * x2[2 * j]);
             o[2 * j + 1] = w[j] * (x0[2 * j + 1] + u1 * x1[2 * j + 1] + u2 * x2[2 * j + 1]);
         }
@@ -1476,15 +1526,19 @@ DATA2G_SIMD_CLONES void frames_through(Solver& s, const cf* d) {
 
 // out = the adjoint of the channel on s.z, zero past each block's own symbols
 DATA2G_SIMD_CLONES void frames_back(Solver& s, cf* out) {
-    const Frame& f = frame();
+    const int FRAME = s.FRAME;
+    const auto NF = static_cast<std::size_t>(FRAME);
+    const int M = s.M;
+    const auto NM = static_cast<std::size_t>(M);
+    const Frame& f = s.f;
     for (int b = 0; b < s.k; ++b)
         for (int q = 0; q < EQ_POLY; ++q) {
             float* __restrict o = fl(s.t.data() + (b * EQ_POLY + q) * M);
             const float* __restrict z = fl(s.z.data() + b * M);
-            const float* __restrict u = f.U[q];
+            const float* __restrict u = f.U[q].data();
             for (int j = 0; j < M; ++j) o[2 * j] = z[2 * j] * u[j], o[2 * j + 1] = z[2 * j + 1] * u[j];
         }
-    dsp::fft_rows_into(s.t.data(), s.t.data(), static_cast<std::size_t>(s.k * EQ_POLY), M, true);
+    dsp::fft_rows_into(s.t.data(), s.t.data(), static_cast<std::size_t>(s.k * EQ_POLY), NM, true);
     std::fill(s.D.begin(), s.D.end(), cf(0));
     for (int b = 0; b < s.k; ++b)
         for (int q = 0; q < EQ_POLY; ++q)
@@ -1492,7 +1546,7 @@ DATA2G_SIMD_CLONES void frames_back(Solver& s, cf* out) {
                 const int at = (b * EQ_POLY + q) * M + half * FRAME;
                 mul_add<true>(s.D.data() + b * FRAME, s.t.data() + at, s.H.data() + at, FRAME);
             }
-    dsp::fft_rows_into(s.D.data(), out, static_cast<std::size_t>(s.k), FRAME, false);
+    dsp::fft_rows_into(s.D.data(), out, static_cast<std::size_t>(s.k), NF, false);
     for (int b = 0; b < s.k; ++b) {
         float* o = fl(out + b * FRAME);
         for (int i = 0; i < 2 * s.lens[b]; ++i) o[i] *= 1.0f / OS;
@@ -1502,10 +1556,12 @@ DATA2G_SIMD_CLONES void frames_back(Solver& s, cf* out) {
 
 // out = pre applied to q in the frame's spectrum, zero past each block's own symbols
 DATA2G_SIMD_CLONES void frames_solve(Solver& s, const cf* q, const float* pre, cf* out) {
-    dsp::fft_rows_into(q, s.D.data(), static_cast<std::size_t>(s.k), FRAME, true);
+    const int FRAME = s.FRAME;
+    const auto NF = static_cast<std::size_t>(FRAME);
+    dsp::fft_rows_into(q, s.D.data(), static_cast<std::size_t>(s.k), NF, true);
     float* __restrict d = fl(s.D.data());
     for (int i = 0; i < s.k * FRAME; ++i) d[2 * i] *= pre[i], d[2 * i + 1] *= pre[i];
-    dsp::fft_rows_into(s.D.data(), out, static_cast<std::size_t>(s.k), FRAME, false);
+    dsp::fft_rows_into(s.D.data(), out, static_cast<std::size_t>(s.k), NF, false);
     for (int b = 0; b < s.k; ++b) std::fill(out + b * FRAME + s.lens[b], out + (b + 1) * FRAME, cf(0));
 }
 
@@ -1522,11 +1578,11 @@ inline float sum_inverse(const float* x, float a, int n) {
 }
 
 // A mark's `own` (equalize): from the channel's snr a symbol there, and the variances vb (inverses ivb) of the n symbols
-DATA2G_SIMD_CLONES float own_precision(const float* snr, const float* vb, int n, float* even_out) {
+DATA2G_SIMD_CLONES float own_precision(const float* snr, int FRAME, const float* vb, int n, float* even_out) {
     float mean = 0;
     for (int i = 0; i < n; ++i) mean += vb[i];
     float even = static_cast<float>(n) / mean;
-    auto own_at = [&](float e) { return std::max(FRAME / sum_inverse(snr, e, FRAME) - e, 1e-9f); };
+    auto own_at = [&](float e) { return std::max(static_cast<float>(FRAME) / sum_inverse(snr, e, FRAME) - e, 1e-9f); };
     for (int it = 0; it < EVEN_STEPS; ++it) {
         const float own = own_at(even);
         // sum of 1 / (1 / vb + own) = (n - sum of 1 / (1 + own vb)) / own, but safe for a small own
@@ -1544,14 +1600,15 @@ DATA2G_SIMD_CLONES float own_precision(const float* snr, const float* vb, int n,
 }  // namespace
 
 void Rx::equalize(int b0, int k, std::span<const cf> a, std::span<const float> v, cf* x, float* var) const {
-    const Frame& f = frame();
+    const Frame& f = air_.frame;
+    const int PAD = band_.pad, M = f.n, FRAME = M / OS;
     std::vector<int> on;
     for (std::size_t l = 0; l < gam_.size(); ++l)
         if (gam_[l] > 0) on.push_back(static_cast<int>(l));
-    const int base = lag0_ + on[0] - 12;
-    Solver s(k);
+    const int base = lag0_ + on[0] - (band_.guard ? band_.guard : 12);
+    Solver s(k, f);
     const auto SZ = s.size(FRAME);
-    std::vector<float> vb(SZ, 1.0f), ivb(SZ, 1.0f), pre(SZ), snr(FRAME);
+    std::vector<float> vb(SZ, 1.0f), ivb(SZ, 1.0f), pre(SZ), snr(static_cast<std::size_t>(FRAME));
     float own[GROUP][MARKS];
     std::vector<cf> Hm(static_cast<std::size_t>(k * MARKS * M), cf(0));
     std::vector<float> wm(static_cast<std::size_t>(k * MARKS));
@@ -1580,7 +1637,7 @@ void Rx::equalize(int b0, int k, std::span<const cf> a, std::span<const float> v
             vb[I] = std::max(vs[i], least), ivb[I] = 1 / vb[I];
         }
     }
-    dsp::fft_rows_into(Hm.data(), Hm.data(), static_cast<std::size_t>(k * MARKS), M, true);
+    dsp::fft_rows_into(Hm.data(), Hm.data(), static_cast<std::size_t>(k * MARKS), static_cast<std::size_t>(M), true);
     const auto g = static_cast<float>(gain_);
     for (int b = 0; b < k; ++b) {
         float* p = pre.data() + b * FRAME;
@@ -1593,7 +1650,7 @@ void Rx::equalize(int b0, int k, std::span<const cf> a, std::span<const float> v
             const float w = wm[static_cast<std::size_t>(b * MARKS + q)] / OS;
             for (int i = 0; i < FRAME; ++i) snr[static_cast<std::size_t>(i)] = (std::norm(H[i]) + std::norm(H[i + FRAME])) * w;
             float even;
-            own[b][q] = -std::log(own_precision(snr.data(), vb.data() + b * FRAME, s.lens[b], &even));
+            own[b][q] = -std::log(own_precision(snr.data(), FRAME, vb.data() + b * FRAME, s.lens[b], &even));
             for (int i = 0; i < FRAME; ++i) p[i] += 1.0f / (snr[static_cast<std::size_t>(i)] + even) / MARKS;
             for (int r = 0; r < EQ_POLY; ++r)
                 axpy(fl(s.H.data() + (b * EQ_POLY + r) * M), fl(H), f.fit[r][q], 2 * M);
@@ -1607,7 +1664,7 @@ void Rx::equalize(int b0, int k, std::span<const cf> a, std::span<const float> v
         bool going[GROUP] = {}, any = false;
         for (int b = 0; b < k; ++b) {
             const int o = b * FRAME;
-            const double now = dot(res.data() + o, z.data() + o, FRAME);
+            const double now = dot(res.data() + o, z.data() + o, static_cast<std::size_t>(FRAME));
             const auto be = static_cast<float>(step ? now / std::max(rz[b], 1e-30) : 0.0);
             for (int i = o; i < o + FRAME; ++i) p[static_cast<std::size_t>(i)] = z[static_cast<std::size_t>(i)] + be * p[static_cast<std::size_t>(i)];
             rz[b] = now;
@@ -1621,7 +1678,7 @@ void Rx::equalize(int b0, int k, std::span<const cf> a, std::span<const float> v
             if (!going[b]) continue;
             const int o = b * FRAME;
             for (int i = o; i < o + s.lens[b]; ++i) q[static_cast<std::size_t>(i)] += p[static_cast<std::size_t>(i)] * ivb[static_cast<std::size_t>(i)];
-            const auto al = static_cast<float>(rz[b] / std::max(dot(p.data() + o, q.data() + o, FRAME), 1e-30));
+            const auto al = static_cast<float>(rz[b] / std::max(dot(p.data() + o, q.data() + o, static_cast<std::size_t>(FRAME)), 1e-30));
             axpy(fl(d.data() + o), fl(p.data() + o), al, 2 * FRAME);
             axpy(fl(res.data() + o), fl(q.data() + o), -al, 2 * FRAME);
         }
@@ -1643,7 +1700,7 @@ void Rx::equalize(int b0, int k, std::span<const cf> a, std::span<const float> v
 // --- the turbo decoder ------------------------------------------------------------------
 
 Turbo::Turbo(const Mode& m, int n_cw, double cfo)
-    : mode_(&m), n_cw_(n_cw), cfo_(cfo), lay_(layout(n_data(m, n_cw))), a_(known_symbols(m, n_cw)) {
+    : mode_(&m), n_cw_(n_cw), cfo_(cfo), lay_(layout(n_data(m, n_cw), band(m))), a_(known_symbols(m, n_cw)) {
     for (std::size_t i = 1; i < lay_.starts.size(); ++i) ends_.push_back(lay_.starts[i]);
     ends_.push_back(static_cast<int>(lay_.is_data.size()));
     for (const auto d : lay_.is_data) v_.push_back(d);
@@ -1686,17 +1743,18 @@ Turbo::Turbo(Turbo&&) noexcept = default;
 Turbo& Turbo::operator=(Turbo&&) noexcept = default;
 
 void Turbo::first(std::span<const double> y, std::int64_t at, bool over) {
-    const int n = blocks();
+    const Band& b = band(*mode_);
+    const int n = blocks(), CHUNK = b.chunk;
     while (looked_ < n) {
-        const int b0 = looked_, b1 = std::min(looked_ + CHUNK, n), lo = std::max(0, b0 - BACK), hi = std::min(b1 + AHEAD, n);
-        if (!over && static_cast<std::int64_t>(y.size()) < at + samples(band(*mode_), ends_[static_cast<std::size_t>(hi - 1)] + 2 * PAD / OS)) return;
+        const int b0 = looked_, b1 = std::min(looked_ + CHUNK, n), lo = std::max(0, b0 - CHUNK), hi = std::min(b1 + AHEAD, n);
+        if (!over && static_cast<std::int64_t>(y.size()) < at + samples(band(*mode_), ends_[static_cast<std::size_t>(hi - 1)] + 2 * b.pad / OS)) return;
         Part part{std::make_unique<Rx>(y, at, cfo_, *mode_, lay_, lo, hi, seen_.empty() ? nullptr : &seen_.back(), std::span<const Seen>{}),
                   b0 - lo, b1 - lo};
         seen_.push_back(part.rx->seen());
         cfo_ = part.rx->cfo;
         look({&part, 1}, std::vector<float>(ext_.size(), 0.0f));
         looked_ = b1;
-        dark_s_ = part.rx->words < WORDS_MIN ? dark_s_ + (b1 - b0) * FRAME / rate(band(*mode_)) : 0.0;
+        dark_s_ = part.rx->words < WORDS_MIN ? dark_s_ + (b1 - b0) * (b.nu + b.nd) / rate(b) : 0.0;
     }
 }
 
@@ -1731,8 +1789,8 @@ void Turbo::look(std::span<Part> parts, const std::vector<float>& L) {
         const Rx& rx = *parts[p].rx;
         Mine& s = mine[p];
         const int n = rx.lens[b];
-        std::array<cf, ND> mu;
-        std::array<float, ND> pv;
+        std::array<cf, ND_MAX> mu;
+        std::array<float, ND_MAX> pv;
         demap(pts, s.x.data() + d, s.var.data() + d, L.data() + (static_cast<std::size_t>(rx.data0) + d) * m, n, nullptr, mu.data(), pv.data());
         for (int i = 0; i < n; ++i) {
             const auto I = static_cast<std::size_t>(i), at = static_cast<std::size_t>(rx.starts[b]) + I;
@@ -1769,7 +1827,7 @@ Mat<double> Turbo::soft() const {
 }
 
 void Turbo::again(std::span<const double> y, std::int64_t at, const Mat<double>& post, std::span<const std::uint8_t> ok) {
-    const int m = mode_->bits_per_cu, n = mode_->coded_bits, nb = blocks(), nd = static_cast<int>(x_.size());
+    const int m = mode_->bits_per_cu, n = mode_->coded_bits, nb = blocks(), nd = static_cast<int>(x_.size()), CHUNK = band(*mode_).chunk;
     if (post.rows != static_cast<std::size_t>(n_cw_) || post.cols != static_cast<std::size_t>(n) || ok.size() != post.rows)
         throw std::invalid_argument("Turbo::again: a posterior a coded bit, an ok a codeword");
     if (parts_.empty()) {
@@ -1855,10 +1913,8 @@ void Turbo::again(std::span<const double> y, std::int64_t at, const Mat<double>&
 // --- the header -------------------------------------------------------------------------
 
 namespace {
-constexpr int VALUES = 1 << HDR_BITS, DELAYS = LOOK0 + LOOK1;
+constexpr int VALUES = 1 << HDR_BITS;
 using Near = std::pair<int, int>;  // the delays looked at, receiver samples before and after
-constexpr Near LOOK{LOOK0, LOOK1};
-constexpr int COPY = 2 * NU + HDR + COPY_AT * FRAME - NU;  // symbols from the first copy's leading word to the second's
 
 struct Copy {
     Mat<float> c, turned;  // (delays, values): as a first copy, as a second (empty: not asked for)
@@ -1885,7 +1941,7 @@ DATA2G_SIMD_CLONES void header_powers(const float* x, float cr, float ci, float 
 }
 
 Copy look_at(std::span<const double> y, std::int64_t at, double cfo, const Band& b, int k, Near near, bool first, bool second) {  // read_header's look
-    constexpr int n = 2 * NU + HDR;
+    const int NU = b.nu, SPAN = b.span, n = 2 * NU + HDR;
     const int delays = near.first + near.second, lead = near.first / OS + SPAN + 8, m = n + delays / OS + 2 * SPAN + 16;
     const Air& a = air(b);
     Copy out;
@@ -1902,21 +1958,22 @@ Copy look_at(std::span<const double> y, std::int64_t at, double cfo, const Band&
             f[static_cast<std::size_t>(j)] += z[static_cast<std::size_t>(j + i - OS * SPAN)] * a.gf[static_cast<std::size_t>(i)];
     std::vector<double> e(static_cast<std::size_t>(delays), 0.0);
     pool::parallel_for(static_cast<std::size_t>(delays), [&](std::size_t d) {
-        std::array<cf, n> r;
+        std::vector<cf> r(static_cast<std::size_t>(n));
         for (int i = 0; i < n; ++i) r[static_cast<std::size_t>(i)] = f[static_cast<std::size_t>(std::clamp(lead * OS + static_cast<int>(d) - near.first + OS * i, 0, nz - 1))];
         for (const cf& q : r) e[d] += std::norm(q);
         cd c = 0.0;
-        for (std::size_t i = 0; i < NU; ++i) c += cd(r[i] + r[NU + HDR + i]) * std::conj(word()[i]);
+        const auto nu = static_cast<std::size_t>(NU);
+        for (std::size_t i = 0; i < nu; ++i) c += cd(r[i] + r[nu + HDR + i]) * std::conj(a.word[i]);
         std::vector<cf> x(VALUES, cf(0));
         for (std::size_t i = 0; i < HDR; ++i) {
-            const cf q = r[NU + i];
+            const cf q = r[nu + i];
             x[tables::SC_HDR_I[i]] += q;
             x[tables::SC_HDR_Q[i]] += cf(q.imag(), -q.real());
         }
         hadamard(fl(x.data()));
         const auto re = static_cast<float>(c.real()), im = static_cast<float>(c.imag());
-        if (first) header_powers(fl(x.data()), re, im, 1.0f / n, out.c[d]);
-        if (second) header_powers(fl(x.data()), -re, -im, 1.0f / n, out.turned[d]);  // |words - header|^2
+        if (first) header_powers(fl(x.data()), re, im, 1.0f / static_cast<float>(n), out.c[d]);
+        if (second) header_powers(fl(x.data()), -re, -im, 1.0f / static_cast<float>(n), out.turned[d]);  // |words - header|^2
     });
     out.energy = std::accumulate(e.begin(), e.end(), 0.0) / delays;
     return out;
@@ -1953,18 +2010,18 @@ const Mode* header_mode(int v, const Band& b) {  // header_of's; the version is 
 
 bool twice(int v, const Band& b) {  // _twice
     const Mode* m = header_mode(v, b);
-    return m && n_data(*m, (v & (MAX_CODEWORDS - 1)) + 1) > COPY_AT * ND;
+    return m && n_data(*m, (v & (MAX_CODEWORDS - 1)) + 1) > b.copy_at * b.nd;
 }
 }  // namespace
 
 namespace {
-std::optional<Header> read_near(std::span<const double> y, std::int64_t at, double cfo, const Band& b, Near near, int copies) {
+std::optional<Header> read_near(std::span<const double> y, std::int64_t at, double cfo, const Band& b, Near near, int copies, double least = HDR_MIN) {
     auto c1 = look_at(y, at, cfo, b, 0, near, true, copies == 1);
     std::vector<float> p1(VALUES), p2(VALUES, 0.0f);
     path_energy(c1.c, p1.data());
     Copy c2;
     if (copies > 1) {
-        c2 = look_at(y, at, cfo, b, COPY, near, false, true);
+        c2 = look_at(y, at, cfo, b, copy_of(b), near, false, true);
         path_energy(c2.turned, p2.data());
     }
     int best = 0;
@@ -1979,10 +2036,10 @@ std::optional<Header> read_near(std::span<const double> y, std::int64_t at, doub
         bool second = false;
         for (int v = 0; v < VALUES; ++v)
             if (const double s = p2[static_cast<std::size_t>(v)] / c1.energy; s > score && twice(v, b)) score = s, best = v, second = true;
-        if (second) std::swap(c1.c, c1.turned), at -= samples(b, COPY);
+        if (second) std::swap(c1.c, c1.turned), at -= samples(b, copy_of(b));
     }
     const Mode* m = header_mode(best, b);
-    if (!m || !(score >= HDR_MIN)) return std::nullopt;
+    if (!m || !(score >= least)) return std::nullopt;
     int d = 0;
     float top = -1.0f;
     for (int i = 0; i < near.first + near.second; ++i)
@@ -1992,8 +2049,18 @@ std::optional<Header> read_near(std::span<const double> y, std::int64_t at, doub
 }  // namespace
 
 std::optional<Header> read_header(std::span<const double> y, std::int64_t at, double cfo, const Band& b) {
-    return read_near(y, at, cfo, b, LOOK, 2);
+    return read_near(y, at, cfo, b, {b.look0, b.look1}, 2);
 }
+
+namespace {
+// _read_near: read_header at each of the band's hdr_cfo about cfo, the best and its CFO
+std::optional<std::pair<Header, double>> read_round(std::span<const double> y, std::int64_t at, double cfo, const Band& b) {
+    std::optional<std::pair<Header, double>> best;
+    for (const double d : b.hdr_cfo)
+        if (const auto h = read_header(y, at, cfo + d, b); h && (!best || h->score > best->first.score)) best = {*h, cfo + d};
+    return best;
+}
+}  // namespace
 
 // --- a burst's lock and its first look ---------------------------------------------------
 
@@ -2008,14 +2075,15 @@ const Band& band_of(const front::Hit& hit) {
 namespace {
 std::optional<Lock> lock_of(const Header& h, std::int64_t start, double cfo, double max_s, bool with_front) {  // _lock
     if (burst_seconds(*h.mode, h.n_cw) > max_s) return std::nullopt;
-    const auto n = static_cast<double>(layout(n_data(*h.mode, h.n_cw)).is_data.size());
+    const auto n = static_cast<double>(layout(n_data(*h.mode, h.n_cw), band(*h.mode)).is_data.size());
     return Lock{h.mode, h.n_cw, start, h.at + samples(band(*h.mode), n), h.at, cfo, h.score, with_front};
 }
 }  // namespace
 
 std::int64_t header_end(const front::Hit& hit, int copies) {
-    const int n = 2 * NU + HDR + (copies > 1 ? COPY_AT * FRAME + NU + HDR : 0);
-    return hit.start + front::ofdm_samples() + samples(band_of(hit), n + LOOK1 / OS + 3 * SPAN + 16);
+    const Band& b = band_of(hit);
+    const int n = b.nu + pair_of(b) + (copies > 1 ? copy_of(b) : 0);
+    return hit.start + front::ofdm_samples() + samples(b, n + b.look1 / OS + 3 * b.span + 16);
 }
 
 std::optional<Lock> lock(std::span<const double> y, const front::Hit& found, double max_s) {
@@ -2025,18 +2093,14 @@ std::optional<Lock> lock(std::span<const double> y, const front::Hit& found, dou
     bool first = true;
     for (const auto& h : front::scan(y, std::max<std::int64_t>(0, found.start - reach), found.start + reach))
         if (h.kind == found.kind && h.index == found.index && (first || h.lam > hit.lam)) hit = h, first = false;
-    const auto h = read_header(y, hit.start + front::ofdm_samples() + samples(b, SPAN), hit.cfo, b);
-    return h ? lock_of(*h, hit.start, hit.cfo, max_s, true) : std::nullopt;
+    const auto h = read_round(y, hit.start + front::ofdm_samples() + samples(b, b.span), hit.cfo, b);
+    return h ? lock_of(h->first, hit.start, h->second, max_s, true) : std::nullopt;
 }
 
 // --- a burst without its front (singlecarrier.find_words) --------------------------------
 
 namespace {
-constexpr int PAIR = NU + HDR;
-constexpr std::array<double, 5> PAIR_CFO_HZ = {-8.0, -4.0, 0.0, 4.0, 8.0};
-constexpr Near PAIR_NEAR{22, 23};
-constexpr double PAIR_MIN = 0.25, PAIR_HDR_MIN = 0.25, PAIR_HDR_LIKE = 0.5;
-constexpr int PAIR_TRIES = 3;
+constexpr double PAIR_GLANCE = 0.12;
 
 // o += (wr + i wi) (re + i im)
 DATA2G_SIMD_CLONES void add_word(float* __restrict o_re, float* __restrict o_im, const float* __restrict re, const float* __restrict im, float wr, float wi, std::size_t n) {
@@ -2052,8 +2116,10 @@ struct Pairs {
 
 Pairs pair_scores(std::span<const double> y, std::int64_t a0, std::int64_t a1, double cfo, const Band& b) {  // of y[a0:a1]
     const Air& a = air(b);
+    const int NU = b.nu, SPAN = b.span, PAIR = pair_of(b);
+    const auto& word = a.word;
     const auto n_fs = static_cast<int>(a1 - a0), nz = (n_fs * b.rs_up + b.rs_down - 1) / b.rs_down;
-    constexpr int gap = PAIR * OS, n_w = NU * OS;
+    const int gap = PAIR * OS, n_w = NU * OS;
     const int n = nz - gap - n_w;
     if (n <= 0) return {};
     const auto z = baseband(y, a0, n_fs, b.fc + cfo, 0, b, a, nz);
@@ -2066,10 +2132,10 @@ Pairs pair_scores(std::span<const double> y, std::int64_t a0, std::int64_t a1, d
     const auto m = static_cast<std::size_t>(n + gap);
     std::vector<float> re(f.size()), im(f.size()), cr(m), ci(m);
     for (std::size_t i = 0; i < f.size(); ++i) re[i] = f[i].real(), im[i] = f[i].imag();
-    for (std::size_t k = 0; k < NU; ++k)
-        add_word(cr.data(), ci.data(), re.data() + k * OS, im.data() + k * OS, static_cast<float>(word()[k].real()), static_cast<float>(-word()[k].imag()), m);
-    std::array<cd, PAIR_CFO_HZ.size()> turn;
-    for (std::size_t i = 0; i < turn.size(); ++i) turn[i] = std::polar(1.0, -2 * PI * PAIR_CFO_HZ[i] * PAIR / rate(b));
+    for (std::size_t k = 0; k < word.size(); ++k)
+        add_word(cr.data(), ci.data(), re.data() + k * OS, im.data() + k * OS, static_cast<float>(word[k].real()), static_cast<float>(-word[k].imag()), m);
+    std::vector<cd> turn(b.pair_cfo.size());
+    for (std::size_t i = 0; i < turn.size(); ++i) turn[i] = std::polar(1.0, -2 * PI * b.pair_cfo[i] * PAIR / rate(b));
     const auto energy = [&](int i) {
         const auto at = [&](int k) { return up[static_cast<std::size_t>(k + n_w)] - up[static_cast<std::size_t>(k)]; };
         return at(i) + at(i + gap);
@@ -2078,37 +2144,60 @@ Pairs pair_scores(std::span<const double> y, std::int64_t a0, std::int64_t a1, d
     for (int i = 0; i < n; ++i) top = std::max(top, energy(i));
     Pairs out{std::vector<double>(static_cast<std::size_t>(n)), std::vector<double>(static_cast<std::size_t>(n))};
     for (int i = 0; i < n; ++i) {
-        const auto I = static_cast<std::size_t>(i);
-        const cd p{static_cast<double>(cr[I]) * cr[I + gap] + static_cast<double>(ci[I]) * ci[I + gap],
-                   static_cast<double>(cr[I]) * ci[I + gap] - static_cast<double>(ci[I]) * cr[I + gap]};
+        const auto I = static_cast<std::size_t>(i), J = static_cast<std::size_t>(i + gap);
+        const cd p{static_cast<double>(cr[I]) * cr[J] + static_cast<double>(ci[I]) * ci[J],
+                   static_cast<double>(cr[I]) * ci[J] - static_cast<double>(ci[I]) * cr[J]};
         double best = -std::numeric_limits<double>::infinity();
         for (std::size_t k = 0; k < turn.size(); ++k)
-            if (const double v = p.real() * turn[k].real() - p.imag() * turn[k].imag(); v > best) best = v, out.cfo[I] = cfo + PAIR_CFO_HZ[k];
-        out.s[I] = 2 * best / (NU * std::max(energy(i), 1e-3 * top + 1e-30));
+            if (const double v = p.real() * turn[k].real() - p.imag() * turn[k].imag(); v > best) best = v, out.cfo[I] = cfo + b.pair_cfo[k];
+        double s = 2 * best;
+        if (b.pair_whole) s = (s + std::norm(cd(cr[I], ci[I])) + std::norm(cd(cr[J], ci[J]))) / 2;
+        out.s[I] = s / (NU * std::max(energy(i), 1e-3 * top + 1e-30));
     }
     return out;
 }
 }  // namespace
 
-std::int64_t words_end(const Band& b) { return samples(b, PAIR + NU + PAIR_NEAR.second / OS + 3 * SPAN + 16); }
+std::int64_t words_end(const Band& b) { return samples(b, pair_of(b) + b.nu + b.pair_near1 / OS + 3 * b.span + 16); }
 
 std::optional<Lock> find_words(std::span<const double> y, std::int64_t lo, std::int64_t hi, double cfo, const Band& b, double max_s) {
-    const std::int64_t first = samples(b, SPAN), a0 = std::max<std::int64_t>(0, lo + first - samples(b, 2 * SPAN));
+    const Near NEAR{b.pair_near0, b.pair_near1};
+    const std::int64_t first = samples(b, b.span), a0 = std::max<std::int64_t>(0, lo + first - samples(b, 2 * b.span));
     auto [s, f] = pair_scores(y, a0, std::min<std::int64_t>(hi + words_end(b), static_cast<std::int64_t>(y.size())), cfo, b);
     const auto at = [&](std::size_t i) { return a0 + static_cast<std::int64_t>(std::nearbyint(static_cast<double>(i) / OS * b.up / b.down)); };
     for (std::size_t k = 0; k < s.size(); ++k)
         if (at(k) < lo + first || at(k) >= hi + first) s[k] = 0;
-    for (int turn = 0; turn < PAIR_TRIES && !s.empty(); ++turn) {
+    for (int turn = 0; turn < b.pair_tries && !s.empty(); ++turn) {
         const auto i = static_cast<std::size_t>(std::max_element(s.begin(), s.end()) - s.begin());
-        const std::size_t from = i - std::min<std::size_t>(i, static_cast<std::size_t>(PAIR_NEAR.first)),
-                          to = std::min(s.size(), i + static_cast<std::size_t>(PAIR_NEAR.second));
+        const std::size_t from = i - std::min<std::size_t>(i, static_cast<std::size_t>(NEAR.first)),
+                          to = std::min(s.size(), i + static_cast<std::size_t>(NEAR.second));
         double other = 0.0;  // another path: a symbol away at least
         for (std::size_t k = from; k < to; ++k)
             if (std::max(k, i) - std::min(k, i) >= OS) other = std::max(other, s[k]);
         const double pair = s[i] + other;
-        if (pair < PAIR_MIN) return std::nullopt;
-        const auto h = read_near(y, at(i), f[i], b, PAIR_NEAR, 1);
-        if (h && h->score >= std::max(PAIR_HDR_MIN, PAIR_HDR_LIKE * pair) && frontless(*h->mode)) return lock_of(*h, h->at - first, f[i], max_s, false);
+        if (pair < b.pair_min) return std::nullopt;
+        // (the pair looks the same a turn of its gap's away: a long gap has more than one CFO in reach)
+        const double round = rate(b) / pair_of(b), reach = *std::max_element(b.pair_cfo.begin(), b.pair_cfo.end()) + 1e-6;
+        std::vector<double> cfos;
+        for (int k = -3; k <= 3; ++k)
+            if (const double g = f[i] + round * k; std::abs(g - cfo) <= reach) cfos.push_back(g);
+        if (cfos.size() > 1 || b.pair_whole) {
+            std::vector<double> glance;
+            for (const double g : cfos) {
+                const auto h = read_near(y, at(i), g, b, {0, 1}, 1, 0.0);
+                glance.push_back(h ? h->score : 0.0);
+            }
+            const double least = std::max(PAIR_GLANCE, glance.empty() ? 0.0 : *std::max_element(glance.begin(), glance.end()) / 2);
+            std::vector<double> kept;
+            for (std::size_t k = 0; k < cfos.size(); ++k)
+                if (glance[k] >= least) kept.push_back(cfos[k]);
+            cfos = std::move(kept);
+        }
+        std::optional<Header> h;
+        double g = 0.0;
+        for (const double c : cfos)
+            if (const auto q = read_near(y, at(i), c, b, NEAR, 1); q && (!h || q->score > h->score)) h = q, g = c;
+        if (h && h->score >= std::max(b.pair_hdr, b.pair_like * pair) && frontless(*h->mode)) return lock_of(*h, h->at - first, g, max_s, false);
         std::fill(s.begin() + static_cast<std::ptrdiff_t>(from), s.begin() + static_cast<std::ptrdiff_t>(to), 0.0);
     }
     return std::nullopt;

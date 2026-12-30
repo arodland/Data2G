@@ -52,7 +52,7 @@ def substitutions(native):
         def __init__(self, accept, cpm_grids=(), blank=True):
             cls = type(self)
             self._n = None
-            if cls._stats is PyReceiver._stats and cls._searched is PyReceiver._searched and same_config():
+            if (cls._stats is PyReceiver._stats and cls._searched is PyReceiver._searched and same_config()):
                 self.accept, self.bands = accept, accept.bands
                 self._n = T.Receiver(accept, list(cpm_grids), blank)
                 self._n.release_s = self.RELEASE_S  # a test's patched class value too
@@ -116,6 +116,17 @@ def substitutions(native):
                 self.__dict__["_words_cfo"] = v
             else:
                 self._n.words_cfo = v
+
+        @property
+        def words_band(self):
+            return self.__dict__.get("_words_band", "s24") if self._n is None else self._n.words_band
+
+        @words_band.setter
+        def words_band(self, v):
+            if self._n is None:
+                self.__dict__["_words_band"] = v
+            else:
+                self._n.words_band = v
 
         @property
         def band_search(self):
