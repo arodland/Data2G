@@ -20,19 +20,19 @@ OUT = Path(__file__).resolve().parent
 # paper / pactor: the IONOS SIM paper, sim-mar-2021.xlsx (WGN / MPG 2 / MPP 2).
 BW2300 = {
     "AWGN": {
-        "data2g": [[40, 49887], [35, 49887], [30, 49887], [25, 48666], [20, 31332], [15, 25242], [10, 12764], [5, 6209], [0, 2826], [-5, 1201]],
+        "data2g": [[40, 56964], [35, 56833], [30, 56833], [25, 56754], [20, 49695], [15, 31203], [10, 21426], [5, 15651], [0, 6055], [-5, 1326]],
         "vara": [[40, 42159], [35, 41942], [30, 42046], [25, 29924], [20, 20034], [15, 8605], [10, 4599], [5, 1803, 5, "5 of 6 transfers completed"], [0, 1121], [-5, 342]],
         "paper": [[40, 46227], [35, 46055], [30, 46208], [25, 37490], [20, 23511], [15, 11446], [10, 5456], [5, 2331], [0, 1158], [-5, 514]],
         "pactor": [[40, 40326], [35, 40162], [30, 40336], [25, 40286], [20, 40249], [15, 24261], [10, 15872], [5, 3994], [0, 1635], [-5, 621]],
     },
     "MPG": {
-        "data2g": [[40, 49887], [35, 49760], [30, 45210], [25, 31460], [20, 23577], [15, 14944], [10, 8142], [5, 3579], [0, 1426], [-5, 637]],
+        "data2g": [[40, 56045], [35, 56087], [30, 55157], [25, 41103], [20, 31588], [15, 21509], [10, 14439], [5, 7435], [0, 2574], [-5, 777]],
         "vara": [[40, 26037], [35, 25599], [30, 20566], [25, 15512], [20, 8604], [15, 4153], [10, 1897], [5, 900], [0, 333, 5, "5 of 6 transfers completed"], [-5, 88, 1, "1 of 2 transfers completed, then cancelled"]],
         "paper": [[40, 31158], [35, 31284], [30, 28972], [25, 19282], [20, 11745], [15, 6829], [10, 3060], [5, 1482], [0, 839], [-5, 214]],
         "pactor": [[40, 39762], [35, 40375], [30, 37572], [25, 28527], [20, 21421], [15, 15653], [10, 7565], [5, 2232], [0, 1361], [-5, 455]],
     },
     "MPP": {
-        "data2g": [[40, 47735], [35, 45277], [30, 41255], [25, 35499], [20, 25208], [15, 18335], [10, 9490], [5, 4862], [0, 1610], [-5, 760]],
+        "data2g": [[40, 56868], [35, 56938], [30, 56404], [25, 48540], [20, 33861], [15, 27359], [10, 16125], [5, 8944], [0, 3910], [-5, 831]],
         "vara": [[40, 25493], [35, 22750], [30, 20589], [25, 14970], [20, 9171], [15, 5511], [10, 2006], [5, 1073], [0, 465], [-5, 120, 2, "2 of 2 transfers completed, then cancelled"]],
         "paper": [[40, 19711], [35, 21031], [30, 17911], [25, 17694], [20, 10945], [15, 7215], [10, 3672], [5, 1421], [0, 988], [-5, 326]],
         "pactor": [[40, 38515], [35, 35766], [30, 34175], [25, 24062], [20, 22078], [15, 15161], [10, 10134], [5, 2762], [0, 1121], [-5, 431]],
@@ -41,17 +41,17 @@ BW2300 = {
 
 BW500 = {
     "AWGN": {
-        "data2g": [[40, 11025], [35, 11025], [30, 11025], [25, 11025], [20, 8264], [15, 8194], [10, 5436], [5, 3567], [0, 2100], [-5, 893]],
+        "data2g": [[40, 11025], [35, 11025], [30, 11025], [25, 11025], [20, 8264], [15, 8148], [10, 5433], [5, 3555], [0, 2247], [-5, 1041]],
         "paper": [[40, 10377], [35, 10388], [30, 10402], [25, 10322], [20, 7853], [15, 5897], [10, 3199], [5, 1183], [0, 462], [-5, 211]],
         "pactor": [[40, 4060], [35, 4052], [30, 4074], [25, 4163], [20, 4183], [15, 4049], [10, 2372], [5, 2362], [0, 1161], [-5, 541]],
     },
     "MPG": {
-        "data2g": [[40, 11025], [35, 11025], [30, 10463], [25, 7969], [20, 6138], [15, 4626], [10, 3284], [5, 1960], [0, 840], [-5, 269]],
+        "data2g": [[40, 11025], [35, 11018], [30, 10500], [25, 8090], [20, 6369], [15, 4760], [10, 3249], [5, 2045], [0, 959], [-5, 278]],
         "paper": [[40, 7640], [35, 7344], [30, 6955], [25, 5443], [20, 4749], [15, 2389], [10, 1382], [5, 526], [0, 193], [-5, 84]],
         "pactor": [[40, 3416], [35, 3450], [30, 3544], [25, 3283], [20, 2691], [15, 2480], [10, 1731], [5, 1353], [0, 726], [-5, 355]],
     },
     "MPP": {
-        "data2g": [[40, 10239], [35, 10022], [30, 9477], [25, 8162], [20, 7311], [15, 5360], [10, 3480], [5, 2212], [0, 1091], [-5, 327]],
+        "data2g": [[40, 10323], [35, 10087], [30, 9826], [25, 8096], [20, 7563], [15, 5360], [10, 3651], [5, 2262], [0, 1171], [-5, 341]],
         "paper": [[40, 6269], [35, 5883], [30, 5072], [25, 4897], [20, 4336], [15, 2590], [10, 1601], [5, 839], [0, 312], [-5, 104]],
         "pactor": [[40, 1031], [35, 1037], [30, 2028], [25, 1825], [20, 1497], [15, 1432], [10, 1282], [5, 894], [0, 672], [-5, 250]],
     },
@@ -171,7 +171,9 @@ Payload throughput against SNR (PEP over noise in 3 kHz), mean of the middle 3
 of 5 seeds.
 
 - **Data2G** at its 2400 Hz cap is our speed test: the same channel model
-  (`noise.py`, `channel.py`) simulated, with the host's turnaround latency.
+  (`noise.py`, `channel.py`) simulated, with the host's turnaround latency and
+  the apps' default settings (single-carrier modes on, channel estimator
+  `lite`).
 - **VARA, ours** is VARA HF 4.8.9 measured through our real-time PipeWire
   loopback on that model.
 - **VARA, paper** is VARA 4.0 on the IONOS SIM, from the March 2021
@@ -228,7 +230,8 @@ of 5 seeds.
 
 - **Data2G** at its 500 Hz cap (BW500) is our speed test: the same channel
   model (`noise.py`, `channel.py`) simulated, with the host's turnaround
-  latency.
+  latency and the apps' default settings (channel estimator `lite`; the
+  single-carrier modes are wider than 500 Hz).
 - **VARA HF 500** (VARA 4.0) and **PACTOR 2** are the IONOS SIM paper's
   figures, from the March 2021 spreadsheet, HF 500 sheet, on WGN, MPG 2 and
   MPP 2.
@@ -292,11 +295,15 @@ the new values with the release.
 
        tools/build_native.sh
 
-3. Run all 60 points of `scripts/cpu_profile/paper_points.txt` (each point:
-   seeds from 0 until 5 transfers complete or 10 fail; ~1.1 GB a job):
+3. Run all 60 points of `scripts/cpu_profile/paper_points.txt` with the
+   apps' defaults, single-carrier modes on and channel estimator `lite` (the
+   scripts' own defaults are both off). Each point: seeds from 0 until 5
+   transfers complete or 10 fail; ~1.1 GB a job:
 
-       JOBS=12 scripts/cpu_profile/speed_sweep.sh . runs/speedtrials
+       CHANNEL_ESTIMATOR=lite SINGLE_CARRIER=1 JOBS=12 scripts/cpu_profile/speed_sweep.sh . runs/speedtrials
 
+   The reports are named `..._lite_sc.txt`. Without the two settings, or with
+   one, the same folder gets `....txt`, `..._sc.txt` or `..._lite.txt`.
    It finds the main checkout's `.venv` when the worktree has none. A point
    with a finished report is skipped, so a stopped sweep resumes. `NATIVE=0`
    runs the Python reference instead (much slower; not what is published).
@@ -307,7 +314,11 @@ the new values with the release.
 4. Compare with the published values; `--arrays` prints the new `data2g`
    lists for `make_charts.py`:
 
-       python docs/speedtests/compare.py runs/speedtrials --arrays
+       python docs/speedtests/compare.py runs/speedtrials --suffix _lite_sc --arrays
+
+   To attribute a change, sweep with a setting off too and compare within the
+   folder: `--suffix _lite_sc --against _lite` is single carrier's part,
+   `--suffix _lite --against ""` the estimator's.
 
    Seeds are fixed, so a point whose code path did not change repeats to the
    byte. Points marked `<--` moved 5% or more, or had a failed transfer:

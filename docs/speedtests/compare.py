@@ -5,7 +5,7 @@ make_charts.py's "data2g" lists, to paste in.
 
     python docs/speedtests/compare.py runs/speedtrials [--flag 5] [--arrays] [--suffix _lite] [--against SUFFIX]
 
---suffix: the reports of a sweep with that suffix (speed_sweep.sh's CHANNEL_ESTIMATOR=lite: _lite). --against:
+--suffix: the reports of a sweep with that suffix (speed_sweep.sh as the apps ship, CHANNEL_ESTIMATOR=lite SINGLE_CARRIER=1: _lite_sc). --against:
 the old values from the same folder's reports with that suffix ("" for the plain sweep) instead of make_charts.py.
 """
 
