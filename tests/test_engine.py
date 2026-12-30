@@ -1079,6 +1079,15 @@ def test_bcast_commands_and_statuses():
     assert all(tuple(99.0 if v == "-" else float(v) for v in t[2:]) == MODE_THRESHOLDS[t[1]] for t in thr)
     if any(99.0 in MODE_THRESHOLDS[t[1]] for t in thr):  # the 99 mapping is exercised (FM's fitted table has none)
         assert "-" in {v for t in thr for v in t[2:]}
+    if PROFILE == "hf":  # the single-carrier modes are listed only while the station has them on
+        listed = {}
+        for on in (True, False):
+            h.engine.set_single(on)
+            h.out_cmd.clear()
+            h.command("MODES")
+            listed[on] = [ln.split()[1] for ln in h.out_cmd if ln.startswith("MODE ")]
+            assert [ln.split()[1] for ln in h.out_cmd if ln.startswith("THRESHOLD ")] == listed[on]
+        assert [n for n in listed[True] if not n.startswith("sc24")] == listed[False] != listed[True]
     h.client_gone()
     assert list(link.ports) == [0] and (link.ports[0].mode, link.ports[0].auto, link.ports[0].dup) == (BROADCAST[2],
                                                                                                        False, False)

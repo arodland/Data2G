@@ -82,8 +82,9 @@ std::optional<int> bw_cap(std::string_view cmd) {
     return std::nullopt;
 }
 
-std::vector<std::string> mode_lines(int cap) {
+std::vector<std::string> mode_lines(int cap, bool single) {
     auto ms = arq::allowed(cap);
+    if (!single) std::erase_if(ms, [](const arq::Mode* m) { return m->is_single(); });
     std::sort(ms.begin(), ms.end(), [](const arq::Mode* x, const arq::Mode* y) {
         const double wx = arq::width_hz(*x), wy = arq::width_hz(*y);
         return wx != wy ? wx < wy : x->name < y->name;
@@ -380,7 +381,7 @@ void Host::command(std::string_view line, std::string_view peer) {
         out_cmd.push_back(bcast_command(args).value_or("WRONG"));
         return;
     } else if (cmd == "MODES" && e.kiss()) {
-        for (auto& l : mode_lines(e.kiss()->cap)) out_cmd.push_back(std::move(l));
+        for (auto& l : mode_lines(e.kiss()->cap, e.single())) out_cmd.push_back(std::move(l));
     } else if (ignored(cmd)) {
         arq::log_write(LOG, INFO, "accepted, not implemented: " + std::string(strip(line)));
     } else if (cmd == "VERSION") {

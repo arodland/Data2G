@@ -59,11 +59,11 @@ std::optional<Addr> parse_addr(std::string_view s, std::string_view default_host
 bool ignored(std::string_view cmd);
 // BW500 -> 0, BW1200 -> 1, BW2300/BW2750 -> 2; nullopt: not a BW command.
 std::optional<int> bw_cap(std::string_view cmd);
-// MODES (and --list-modes): one line per mode within the cap, narrowest
-// first: MODE name bandwidth-Hz bytes-per-codeword max-codewords
+// MODES (and --list-modes): one line per mode within the cap (single: the
+// single-carrier ones too, as the station has them on), narrowest first: MODE name bandwidth-Hz bytes-per-codeword max-codewords
 // seconds-at-1 seconds-at-max. Then CHANNELS c... and, same order,
 // THRESHOLD name dB... (mode_thresholds.json, 99 as "-"): host.py mode_lines.
-std::vector<std::string> mode_lines(int cap);
+std::vector<std::string> mode_lines(int cap, bool single = true);
 // BITRATE's speed level (from 1) and bit/s for a data mode: a burst of the
 // most codewords' payload over its airtime, and its rank by that among all
 // data modes. nullopt: an ACK-only mode, or no such mode. host.py bitrates.

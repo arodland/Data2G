@@ -110,7 +110,8 @@ const char* HELP =
     "  --no-log              no log files: the same as --log-max-kb 0\n"
     "  --stats-interval S            log a connection's throughput this often (0: only at disconnect)\n"
     "                                (default 60)\n"
-    "  --list-modes                  modes within --kiss-bw, narrowest first\n"
+    "  --list-modes                  modes within --kiss-bw, narrowest first (no single-carrier ones with\n"
+    "                                --no-single-carrier)\n"
     "  --noise-rule W                the gear shifter's noise rule: a mode whose band is noisier in the\n"
     "                                receiver's noise profile than the band last measured is predicted at\n"
     "                                a lower SNR; W weighs its often-loud moments (0: off) (default 1)\n"
@@ -566,8 +567,8 @@ std::optional<std::string> check(const Args& a) {
     return std::nullopt;
 }
 
-void list_modes(int kiss_bw) {
-    for (const auto& l : host::mode_lines(kiss_cap(kiss_bw))) std::printf("%s\n", l.c_str());
+void list_modes(int kiss_bw, bool single) {
+    for (const auto& l : host::mode_lines(kiss_cap(kiss_bw), single)) std::printf("%s\n", l.c_str());
 }
 
 }  // namespace data2g::app
