@@ -31,6 +31,9 @@ std::optional<modem::Accept> accept_of(const py::object& a) {
     }
     out.min_score = a.attr("min_score").cast<double>();
     out.single_s = a.attr("single_s").cast<double>();
+    for (const auto& name : a.attr("single_bands").cast<std::vector<std::string>>())
+        for (const auto& b : tables::SC_BANDS)
+            if (b.name == name) out.single_bands.push_back(b.name);
     return out;
 }
 
