@@ -201,6 +201,8 @@ def test_engines_stream_a_transfer(tmp_path, monkeypatch, nofront):
     a.set_nofront(nofront), b.set_nofront(nofront)
     sent = []
     tx_audio = PHY.tx_audio
+    for m in MD.MODES:  # each mode's peak is measured once, on a burst of its own: not one of those sent
+        G.pep_db(m)
     monkeypatch.setattr(PHY, "tx_audio", lambda burst, *x, **k: (sent.append((burst.submode, PHY.has_front(burst))), tx_audio(burst, *x, **k))[1])
     b.listen()
     a.connect("K2XYZ", 2)
