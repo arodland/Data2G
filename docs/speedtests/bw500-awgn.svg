@@ -1,23 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 450" width="760" height="450" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-<rect width="760" height="450" fill="#fcfcfb"/>
-<text x="52" y="22" font-size="15" font-weight="600" fill="#0b0b0b">AWGN — Data2G BW500, VARA HF 500, PACTOR 2</text>
-<text x="736" y="22" font-size="12" fill="#898781" text-anchor="end">B/min, log scale</text>
-<line x1="52" x2="736" y1="350.1" y2="350.1" stroke="#e1e0d9"/>
-<text x="46" y="354.1" font-size="11" fill="#898781" text-anchor="end">100</text>
-<line x1="52" x2="736" y1="309.5" y2="309.5" stroke="#e1e0d9"/>
-<text x="46" y="313.5" font-size="11" fill="#898781" text-anchor="end">200</text>
-<line x1="52" x2="736" y1="255.9" y2="255.9" stroke="#e1e0d9"/>
-<text x="46" y="259.9" font-size="11" fill="#898781" text-anchor="end">500</text>
-<line x1="52" x2="736" y1="215.3" y2="215.3" stroke="#e1e0d9"/>
-<text x="46" y="219.3" font-size="11" fill="#898781" text-anchor="end">1k</text>
-<line x1="52" x2="736" y1="174.8" y2="174.8" stroke="#e1e0d9"/>
-<text x="46" y="178.8" font-size="11" fill="#898781" text-anchor="end">2k</text>
-<line x1="52" x2="736" y1="121.1" y2="121.1" stroke="#e1e0d9"/>
-<text x="46" y="125.1" font-size="11" fill="#898781" text-anchor="end">5k</text>
-<line x1="52" x2="736" y1="80.6" y2="80.6" stroke="#e1e0d9"/>
-<text x="46" y="84.6" font-size="11" fill="#898781" text-anchor="end">10k</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 468" width="760" height="468" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<rect width="760" height="468" fill="#fcfcfb"/>
+<text x="52" y="22" font-size="15" font-weight="600" fill="#0b0b0b">AWGN — 500 Hz modes</text>
+<text x="736" y="22" font-size="12" fill="#898781" text-anchor="end">bits per second, log scale</text>
+<line x1="52" x2="736" y1="380.0" y2="380.0" stroke="#e1e0d9"/>
+<text x="46" y="384.0" font-size="11" fill="#898781" text-anchor="end">10</text>
+<line x1="52" x2="736" y1="335.5" y2="335.5" stroke="#e1e0d9"/>
+<text x="46" y="339.5" font-size="11" fill="#898781" text-anchor="end">20</text>
+<line x1="52" x2="736" y1="276.7" y2="276.7" stroke="#e1e0d9"/>
+<text x="46" y="280.7" font-size="11" fill="#898781" text-anchor="end">50</text>
+<line x1="52" x2="736" y1="232.2" y2="232.2" stroke="#e1e0d9"/>
+<text x="46" y="236.2" font-size="11" fill="#898781" text-anchor="end">100</text>
+<line x1="52" x2="736" y1="187.8" y2="187.8" stroke="#e1e0d9"/>
+<text x="46" y="191.8" font-size="11" fill="#898781" text-anchor="end">200</text>
+<line x1="52" x2="736" y1="129.0" y2="129.0" stroke="#e1e0d9"/>
+<text x="46" y="133.0" font-size="11" fill="#898781" text-anchor="end">500</text>
+<line x1="52" x2="736" y1="84.5" y2="84.5" stroke="#e1e0d9"/>
+<text x="46" y="88.5" font-size="11" fill="#898781" text-anchor="end">1k</text>
 <line x1="52" x2="736" y1="40.0" y2="40.0" stroke="#e1e0d9"/>
-<text x="46" y="44.0" font-size="11" fill="#898781" text-anchor="end">20k</text>
+<text x="46" y="44.0" font-size="11" fill="#898781" text-anchor="end">2k</text>
 <line x1="52.0" x2="52.0" y1="40" y2="380" stroke="#e1e0d9" stroke-dasharray="2 3"/>
 <text x="52.0" y="396" font-size="11" fill="#898781" text-anchor="middle">-5</text>
 <line x1="128.0" x2="128.0" y1="40" y2="380" stroke="#e1e0d9" stroke-dasharray="2 3"/>
@@ -40,46 +40,46 @@
 <text x="736.0" y="396" font-size="11" fill="#898781" text-anchor="middle">40</text>
 <line x1="52" x2="736" y1="380" y2="380" stroke="#c3c2b7"/>
 <text x="394.0" y="414" font-size="11" fill="#898781" text-anchor="middle">SNR, dB (PEP over noise in 3 kHz)</text>
-<path d="M52.0,251.3L128.0,206.6L204.0,165.0L280.0,164.8L356.0,133.5L432.0,131.6L508.0,131.9L584.0,133.1L660.0,133.4L736.0,133.3" fill="none" stroke="#1baf7a" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 4"/>
-<circle cx="52.0" cy="251.3" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="128.0" cy="206.6" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="204.0" cy="165.0" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="280.0" cy="164.8" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="356.0" cy="133.5" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="432.0" cy="131.6" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="508.0" cy="131.9" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="584.0" cy="133.1" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="660.0" cy="133.4" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="736.0" cy="133.3" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<path d="M52.0,306.4L128.0,260.5L204.0,205.5L280.0,147.3L356.0,111.5L432.0,94.7L508.0,78.7L584.0,78.3L660.0,78.3L736.0,78.4" fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 4"/>
-<circle cx="52.0" cy="306.4" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="128.0" cy="260.5" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="204.0" cy="205.5" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="280.0" cy="147.3" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="356.0" cy="111.5" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="432.0" cy="94.7" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="508.0" cy="78.7" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="584.0" cy="78.3" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="660.0" cy="78.3" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="736.0" cy="78.4" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<path d="M52.0,186.8L128.0,157.4L204.0,124.1L280.0,113.4L356.0,89.5L432.0,88.9L508.0,85.5L584.0,74.9L660.0,74.9L736.0,74.9" fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="52.0" cy="186.8" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="128.0" cy="157.4" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="204.0" cy="124.1" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="280.0" cy="113.4" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="356.0" cy="89.5" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="432.0" cy="88.9" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="508.0" cy="85.5" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="584.0" cy="74.9" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="660.0" cy="74.9" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="736.0" cy="74.9" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<line x1="247.5" x2="275.5" y1="436" y2="436" stroke="#1baf7a" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4"/>
-<circle cx="261.5" cy="436" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<text x="281.5" y="440" font-size="11" font-weight="600" fill="#52514e">PACTOR 2</text>
-<line x1="357.5" x2="385.5" y1="436" y2="436" stroke="#2a78d6" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4"/>
-<circle cx="371.5" cy="436" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<text x="391.5" y="440" font-size="11" font-weight="600" fill="#52514e">VARA 500</text>
-<line x1="467.5" x2="495.5" y1="436" y2="436" stroke="#eb6834" stroke-width="2" stroke-linecap="round"/>
-<circle cx="481.5" cy="436" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<text x="501.5" y="440" font-size="11" font-weight="600" fill="#52514e">Data2G</text>
+<path d="M52.0,182.5L128.0,150.2L204.0,113.7L280.0,102.0L356.0,75.8L432.0,75.1L508.0,71.4L584.0,59.8L660.0,59.8L736.0,59.8" fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="52.0" cy="182.5" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="128.0" cy="150.2" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="204.0" cy="113.7" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="280.0" cy="102.0" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="356.0" cy="75.8" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="432.0" cy="75.1" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="508.0" cy="71.4" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="584.0" cy="59.8" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="660.0" cy="59.8" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="736.0" cy="59.8" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<path d="M52.0,313.9L128.0,262.9L204.0,202.9L280.0,139.1L356.0,99.9L432.0,81.5L508.0,64.0L584.0,63.5L660.0,63.6L736.0,63.6" fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 4"/>
+<circle cx="52.0" cy="313.9" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="128.0" cy="262.9" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="204.0" cy="202.9" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="280.0" cy="139.1" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="356.0" cy="99.9" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="432.0" cy="81.5" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="508.0" cy="64.0" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="584.0" cy="63.5" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="660.0" cy="63.6" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="736.0" cy="63.6" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<path d="M52.0,253.3L128.0,204.1L204.0,158.6L280.0,158.4L356.0,124.0L432.0,121.9L508.0,122.3L584.0,123.7L660.0,124.0L736.0,123.9" fill="none" stroke="#1baf7a" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 4"/>
+<circle cx="52.0" cy="253.3" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="128.0" cy="204.1" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="204.0" cy="158.6" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="280.0" cy="158.4" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="356.0" cy="124.0" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="432.0" cy="121.9" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="508.0" cy="122.3" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="584.0" cy="123.7" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="660.0" cy="124.0" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="736.0" cy="123.9" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<line x1="154.0" x2="182.0" y1="436" y2="436" stroke="#eb6834" stroke-width="2" stroke-linecap="round"/>
+<circle cx="168.0" cy="436" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<text x="188.0" y="440" font-size="11" font-weight="600" fill="#52514e">Data2G 1.1.0-dev</text>
+<line x1="308.0" x2="336.0" y1="436" y2="436" stroke="#2a78d6" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4"/>
+<circle cx="322.0" cy="436" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="342.0" y="440" font-size="11" font-weight="600" fill="#52514e">VARA HF 500 4.0 (paper)</text>
+<line x1="504.0" x2="532.0" y1="436" y2="436" stroke="#1baf7a" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4"/>
+<circle cx="518.0" cy="436" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<text x="538.0" y="440" font-size="11" font-weight="600" fill="#52514e">PACTOR 2 (paper)</text>
 </svg>
