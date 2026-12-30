@@ -110,6 +110,31 @@ void test_two_writers() {
     check::is_true(names(d).count("data2g-20261201-001.log") == 1, "a file in use is not deleted");
 }
 
+void test_join() {
+    check::current_step = "join";
+    const fs::path d = fresh("join"), out = fresh("joined.txt");
+    const auto joins = [&](const fs::path& to) {
+        try {
+            app::join_logs(d, to);
+        } catch (const std::runtime_error&) {
+            return false;
+        }
+        return true;
+    };
+    check::is_true(!joins(out), "no directory: an error");
+    put(d / "data2g-20261202-001.log", "c\n");
+    put(d / "data2g-20261201-002.log", "b\n");
+    put(d / "data2g-20261201-001.log", "a\n");
+    put(d / "data2g-20261201-003.log", "");
+    put(d / "notes.txt", "not a log\n");
+    app::LogFile f(d, "data2g", LIMIT);
+    f.write("d", date(2));  // still open
+    put(out, "an earlier, longer copy of the log\n");
+    check::is_true(joins(out), "joined");
+    check::equal(text(out), std::string("a\nb\nc\nd\n"), "every log, oldest first, over an empty one, the open one too");
+    check::is_true(!joins(d / "missing" / "out.txt"), "nowhere to write: an error");
+}
+
 void test_unusable() {
     check::current_step = "unusable directory";
     const fs::path d = fresh("unusable");
@@ -163,6 +188,7 @@ int main() {
     test_restart();
     test_other_files();
     test_two_writers();
+    test_join();
     test_unusable();
     test_log_line();
     std::error_code ec;
