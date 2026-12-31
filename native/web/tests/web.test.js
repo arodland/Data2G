@@ -327,6 +327,26 @@ test("the log files turn off and on again, live", async () => {
   await page.close();
 });
 
+test("monitor: following other stations' sessions is off, needs monitoring, and is remembered", async () => {
+  let page = await open();
+  const follow = p => p.getByLabel("Follow other stations' sessions");
+  await follow(page).waitFor();
+  assert.equal(await follow(page).isChecked(), false);
+  assert.equal(await follow(page).isDisabled(), true, "nothing to follow into while the monitor is off");
+  await page.check("#monitoring");
+  await follow(page).check();
+  await page.waitForTimeout(500);  // the server has it, and has pushed it back
+  assert.deepEqual(page.errors, []);
+  await page.close();
+  page = await open();
+  await page.waitForFunction(() => document.getElementById("follow").checked && !document.getElementById("follow").disabled);
+  await page.uncheck("#follow");
+  await page.uncheck("#monitoring");
+  await page.waitForFunction(() => document.getElementById("follow").disabled);
+  await page.waitForTimeout(300);
+  await page.close();
+});
+
 test("monitor: data sent again is labelled, and in a colour of its own", async () => {
   const page = await open();
   const got = await page.evaluate(() => {

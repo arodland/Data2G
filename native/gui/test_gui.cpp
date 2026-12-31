@@ -60,6 +60,7 @@
 #include "constellation.hpp"
 #include "waterfall.hpp"
 #include "settings_dialog.hpp"
+#include "singlecarrier/singlecarrier.hpp"
 #include "app/settings.hpp"
 #include "app/station.hpp"
 #include "rig/controller.hpp"
@@ -763,7 +764,17 @@ void test_config_file(const QTemporaryDir& dir) {
 void test_window(const QTemporaryDir& dir) {
     check::current_step = "window: synthesize a CQ";
     std::string cq_mode;
-    const auto burst = cq_burst(&cq_mode);
+    auto burst = cq_burst(&cq_mode);
+    if (config::PROFILE == "hf") {  // 4 s on, a burst of someone's session, without its front
+        std::mt19937 rng(3);
+        std::normal_distribution<float> noise(0.0f, 0.005f);
+        Mat<std::uint8_t> coded(2, static_cast<std::size_t>(singlecarrier::mode("sc24-8-r2/3")->coded_bits));
+        for (auto& bit : coded.data) bit = rng() & 1;
+        const auto x = singlecarrier::modulate_coded(coded, *singlecarrier::mode("sc24-8-r2/3"), false);
+        for (int i = 0; i < 4 * config::FS; ++i) burst.push_back(noise(rng));
+        for (const double v : x) burst.push_back(static_cast<float>(0.1 * v) + noise(rng));
+        for (int i = 0; i < 2 * config::FS; ++i) burst.push_back(noise(rng));
+    }
     check::is_true(!cq_mode.empty() && burst.size() > 2u * config::FS, "a CQ burst synthesized");
     const std::string in = dir.filePath(QStringLiteral("in.f32")).toStdString();
     const std::string out = dir.filePath(QStringLiteral("out.f32")).toStdString();
@@ -840,6 +851,14 @@ void test_window(const QTemporaryDir& dir) {
     if (!(monitoring && monitor && monitor_format)) return;
     monitoring->setChecked(true);
     check::is_true(store.value(QStringLiteral("gui/monitoring")).toBool(), "monitoring saved");
+    auto* follow = w.findChild<QCheckBox*>(QStringLiteral("follow"));
+    check::is_true(follow && !follow->isChecked() && follow->isEnabled(), "following off at first, and offered while monitoring");
+    if (!follow) return;
+    monitoring->setChecked(false);
+    check::is_true(!follow->isEnabled(), "not offered without monitoring");
+    monitoring->setChecked(true);
+    follow->setChecked(true);
+    check::is_true(store.value(QStringLiteral("gui/follow_sessions")).toBool(), "following saved");
 
     check::current_step = "window: VARA client";
     QTcpSocket client;
@@ -915,6 +934,9 @@ void test_window(const QTemporaryDir& dir) {
                        return said.contains(QByteArray::fromStdString("CQFRAME N0CQ " + arq::bw_name(2)));
                    }, 5000),
                    "the client heard CQFRAME");
+    if (config::PROFILE == "hf")
+        check::is_true(wait_for([&] { return monitor->toPlainText().contains(QStringLiteral("sc24-8-r2/3")); }, 15000),
+                       "following: a burst without its front is in the monitor");
     const app::AudioCounters c = w.station().counters();
     check::is_true(c.overflows == 0 && c.dropped == 0 && c.underruns == 0 && c.decode_dropped == 0, "no audio faults");
 

@@ -1240,10 +1240,12 @@ void Engine::preview() {
     if (added) on_preview_(out);
 }
 
-void Engine::store_searches() {  // what the receiver looks for besides fronts (engine.py _hear; set_monitor is the port's alone)
+void Engine::store_searches() {  // what the receiver looks for besides fronts (engine.py _hear; set_follow is the port's alone)
     const bool bare = front::enabled() && session_->band_search();
+    // From a call on, the session alone decides (its CAP_NOFRONT, set_nofront): following has no say
     const auto state = session_->state;
-    const bool wide = front::enabled() && monitor_.load(std::memory_order_relaxed) && state != SessionState::CONNECTED && state != SessionState::DISCONNECTING;
+    const bool free = state == SessionState::IDLE || state == SessionState::LISTEN || state == SessionState::CLOSED;
+    const bool wide = front::enabled() && free && follow_.load(std::memory_order_relaxed);
     band_search_.store(bare || wide, std::memory_order_relaxed);
     words_wide_.store(wide, std::memory_order_relaxed);
     words_cap_.store(session_->cap, std::memory_order_relaxed);

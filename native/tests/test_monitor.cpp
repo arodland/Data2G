@@ -607,32 +607,38 @@ void show_of_hands(bool wide, bool overhear) {
     if (std::getenv("SHOW")) std::fputs((all(dumps[0]) + all(dumps[1])).c_str(), stderr);
 }
 
+// Two codewords of `mode` without a front, 2 s in, in noise
+std::vector<double> frontless_audio(const std::string& mode) {
+    std::mt19937 rng(9);
+    std::vector<double> x;
+    if (const auto* m = singlecarrier::mode(mode)) {
+        Mat<std::uint8_t> coded(2, static_cast<std::size_t>(m->coded_bits));
+        for (auto& bit : coded.data) bit = rng() & 1;
+        x = singlecarrier::modulate_coded(coded, *m, false);
+    } else {
+        const auto& spec = *config::submode(mode);
+        const std::vector<Bytes> payloads(2, Bytes(static_cast<std::size_t>(codes::spec(spec).payload_bytes), 0x5A));
+        x = modem::modulate(payloads, spec);
+        x.erase(x.begin(), x.begin() + front::ofdm_samples());
+    }
+    x.insert(x.begin(), 2 * config::FS, 0.0);
+    x.resize((x.size() / BLOCK + 20) * BLOCK, 0.0);
+    std::normal_distribution<double> noise(0.0, 0.1);
+    for (auto& v : x) v += noise(rng);
+    return x;
+}
+
 // Bursts of a session never heard before, sent without their fronts (CAP_NOFRONT): data2g-monitor's receiver takes
-// them, and so does a station that monitors, out of a session and whatever its single-carrier setting; one that doesn't, not.
+// them, and so does a station that follows others' sessions, out of one of its own and whatever its single-carrier setting; one that doesn't, not.
 void frontless() {
     check::current_step = "frontless";
-    const auto heard = [](const std::string& mode, bool monitoring) {
-        std::mt19937 rng(9);
-        std::vector<double> x;
-        if (const auto* m = singlecarrier::mode(mode)) {
-            Mat<std::uint8_t> coded(2, static_cast<std::size_t>(m->coded_bits));
-            for (auto& bit : coded.data) bit = rng() & 1;
-            x = singlecarrier::modulate_coded(coded, *m, false);
-        } else {
-            const auto& spec = *config::submode(mode);
-            const std::vector<Bytes> payloads(2, Bytes(static_cast<std::size_t>(codes::spec(spec).payload_bytes), 0x5A));
-            x = modem::modulate(payloads, spec);
-            x.erase(x.begin(), x.begin() + front::ofdm_samples());
-        }
-        x.insert(x.begin(), 2 * config::FS, 0.0);
-        x.resize((x.size() / BLOCK + 20) * BLOCK, 0.0);
-        std::normal_distribution<double> noise(0.0, 0.1);
-        for (auto& v : x) v += noise(rng);
+    const auto heard = [](const std::string& mode, bool follow) {
+        const auto x = frontless_audio(mode);
         EngineConfig c;
         c.seed = 1;
         Engine e("W1AW", c);
         e.set_single(false);
-        e.set_monitor(monitoring);
+        e.set_follow(follow);
         monitor::Monitor m;
         std::string station, cli;
         e.set_on_burst([&](const BurstHeard& b) { station += b.submode + (b.lost ? "(lost) " : " "); });
@@ -645,8 +651,36 @@ void frontless() {
         return station;
     };
     for (const std::string mode : {"sc24-8-r2/3", "sc5-8-r2/3", "n10-qpsk-r1/2"}) {
-        check::equal(heard(mode, true), mode + " ", mode + ", monitoring");
-        check::equal(heard(mode, false), std::string(), mode + ", not monitoring");
+        check::equal(heard(mode, true), mode + " ", mode + ", following");
+        check::equal(heard(mode, false), std::string(), mode + ", not following");
+    }
+}
+
+// Following leaves a session of our own alone: there, what is looked for without a front is set_nofront's to say.
+void following_in_session() {
+    check::current_step = "following, in a session";
+    for (const bool nofront : {false, true}) {
+        EngineConfig ca, cb;
+        ca.seed = 81;
+        cb.seed = 82;
+        Engine a("W1AW", ca), b("K2XYZ", cb);
+        b.set_nofront(nofront);
+        b.set_follow(true);
+        std::string got;
+        b.set_on_burst([&](const BurstHeard& h) { got += h.submode + " "; });
+        monitor::Monitor m;
+        std::vector<Dump> dumps;
+        b.listen();
+        a.connect("K2XYZ", 2);
+        g_feed = false;
+        const auto up = [&] { return a.session().state == SessionState::CONNECTED && b.session().state == SessionState::CONNECTED; };
+        check::is_true(run(a, b, m, dumps, 60, up, 11), "connected");
+        g_feed = true;
+        got.clear();
+        const auto x = frontless_audio("n10-qpsk-r1/2");  // somebody else's, and a goes quiet
+        for (std::size_t i = 0; i < x.size(); i += BLOCK) b.step(std::span<const double>(x).subspan(i, BLOCK));
+        check::is_true(b.session().state == SessionState::CONNECTED, "still in the session");
+        check::equal(got, nofront ? std::string("n10-qpsk-r1/2 ") : std::string(), nofront ? "fronts dropped: searched" : "fronts kept: not searched");
     }
 }
 
@@ -659,6 +693,7 @@ int main() {
     malformed_session_frames();
     if (config::PROFILE == "hf") {  // FM has no Hand calls, nor fronts to leave off
         frontless();
+        following_in_session();
         show_of_hands(false, false);
         show_of_hands(true, true);
     }

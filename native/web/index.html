@@ -65,6 +65,7 @@ td.res-lost, td.res-undecoded { color: var(--dim); }
 td.res-incomplete { color: var(--busy-text); }
 h2 { font-size: 0.8125rem; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 h2 .spacer { flex: 1; }
+h2 label { font-weight: 400; text-transform: none; letter-spacing: 0; }
 #dumps { background: #000; color: #d8d8d8; font: 0.75rem/1.35 ui-monospace, monospace; height: 420px; overflow: auto; margin: 0; padding: 6px 8px; border-radius: 4px; white-space: pre; }
 #dumps .tx { color: #f0a040; }
 #dumps .resent { color: #8c8c8c; }
@@ -157,6 +158,7 @@ input[type=range] { flex: 1; min-width: 120px; }
     <div class="panel">
       <h2>Monitor <span class="spacer"></span>
         <label>Payloads <select id="fmt"><option value="text">Text</option><option value="hex">Hex dump</option></select></label>
+        <label id="follow-row" class="check" style="margin:0" title="Also look for the bursts that other stations' sessions send without a start signal. Uses much more CPU. Paused during your own session." hidden><input type="checkbox" id="follow"> Follow other stations' sessions</label>
         <button class="act" id="clear-dumps">Clear</button></h2>
       <pre id="dumps"></pre>
     </div>
@@ -549,7 +551,8 @@ let ws = null;
 const send = m => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
 $("fmt").onchange = () => send({cmd: "fmt", fmt: $("fmt").value});
 $("clear-dumps").onclick = () => { $("dumps").textContent = ""; };
-$("monitoring").onchange = e => send({cmd: "monitor", on: e.target.checked});
+$("monitoring").onchange = e => { $("follow").disabled = !e.target.checked; send({cmd: "monitor", on: e.target.checked}); };
+$("follow").onchange = e => send({cmd: "follow", on: e.target.checked});
 $("abort").onclick = () => send({cmd: "abort"});
 
 // ---- sounding (gui/main_window.cpp's SoundingDialog)
@@ -627,6 +630,9 @@ function show(s) {
   tell({running: s.running, busy: s.busy, tx: s.ptt, link: $("link").textContent, station: s.station});
   $("abort").disabled = !s.abortable;
   if (document.activeElement !== $("monitoring")) $("monitoring").checked = s.monitoring;
+  $("follow-row").hidden = !("follow" in s);
+  $("follow").disabled = !s.monitoring;
+  if (document.activeElement !== $("follow")) $("follow").checked = s.follow;
   showSounding(s.sounding);
   addBursts(s.bursts);
   if (s.reset_dumps) $("dumps").textContent = "";

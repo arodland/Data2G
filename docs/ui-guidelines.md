@@ -255,7 +255,7 @@ release notes.
 | **TX** | Data2G is transmitting. Red lamp. It lights whenever Data2G sends audio, whoever keys the radio, so it is right with keying set to None too. | PTT (as the lamp), ON AIR, keyed |
 | **burst log** | The table of bursts: Time, Mode, SNR (dB), Result. | activity, history, bursts |
 | **log** | The program's own message log. | activity, console, debug output |
-| **monitor** | The decoded dump of every burst heard and sent. Its on/off control is **Monitor packets**. | packets, packet log, sniffer |
+| **monitor** | The decoded dump of every burst heard and sent. Its on/off control is **Monitor packets**. **Follow other stations' sessions**, beside Payloads in the monitor, also searches for bursts sent without a front. | packets, packet log, sniffer |
 | **Audio counters** | Overflows, dropped, backlog, late, underruns, decode dropped. | audio trouble, audio errors |
 | **dial** | The radio's frequency, from rig control or TCI. | frequency, VFO, QRG |
 | **status bar** | The line with the callsign, ports and audio devices. | |

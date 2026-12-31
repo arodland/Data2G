@@ -81,6 +81,7 @@ QJsonArray points(const std::vector<std::complex<float>>& zs) {
 
 WebUi::WebUi(app::Args args, QSettings& store) : store_(store) {
     monitoring_ = store_.value(QStringLiteral("web/monitoring"), false).toBool();
+    follow_ = store_.value(QStringLiteral("web/follow_sessions"), false).toBool();
     connect(&server_, &QTcpServer::newConnection, this, [this] {
         while (QTcpSocket* s = server_.nextPendingConnection()) {
             connect(s, &QTcpSocket::readyRead, this, [this, s] { read(s); });
@@ -165,7 +166,7 @@ void WebUi::poll() {
         s.stop();
         error_ = QStringLiteral("the engine stopped (see the log)");
     }
-    s.set_monitor(monitoring_);
+    s.set_monitor(monitoring_, follow_);
     for (auto& d : s.take_dumps()) dumps_.push(std::move(d));
     if (auto c = s.take_constellation()) {
         QJsonArray weights;
@@ -262,7 +263,11 @@ void WebUi::command(Client& c, const QString& message) {
     } else if (cmd == QLatin1String("monitor")) {
         monitoring_ = in.value(QStringLiteral("on")).toBool();
         store_.setValue(QStringLiteral("web/monitoring"), monitoring_);
-        station_->set_monitor(monitoring_);
+        station_->set_monitor(monitoring_, follow_);
+    } else if (cmd == QLatin1String("follow")) {
+        follow_ = in.value(QStringLiteral("on")).toBool();
+        store_.setValue(QStringLiteral("web/follow_sessions"), follow_);
+        station_->set_monitor(monitoring_, follow_);
     }
 }
 
@@ -321,7 +326,8 @@ QJsonObject WebUi::status(Seqs& seq, bool hex) const {
                                 {"late", double(c.late)},           {"underruns", double(c.underruns)},
                                 {"decode_dropped", double(c.decode_dropped)}};
     o["monitoring"] = monitoring_;
-    if constexpr (config::PROFILE == "hf") {  // absent: the page has no Sounding tab
+    if constexpr (config::PROFILE == "hf") {  // absent: the page has no Sounding tab, nor sessions to follow
+        o["follow"] = follow_;
         const auto so = s.sounding();
         o["sounding"] = QJsonObject{{"sending", so.sending && s.running()}, {"elapsed_s", so.elapsed_s}, {"total_s", so.total_s}, {"refused", qs(so.refused)}};
     }

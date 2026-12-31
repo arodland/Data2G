@@ -539,11 +539,13 @@ A scattering of "Incomplete data" results in a session is normal and healthy. It
 
 ### Monitor
 
-With monitoring on, Data2G decodes every burst it can hear and prints what is inside, for any station, not only bursts addressed to you. It works like the monitor window of a packet TNC. Monitoring keeps running whether or not the monitor window is open, so the scrollback is complete when you do open it.
+With monitoring on, Data2G decodes every burst it hears and prints what is inside: your own transmissions and sessions, and other stations' calls, CQs, IDs and broadcasts. It works like the monitor window of a packet TNC. Monitoring keeps running whether or not the monitor window is open, so the scrollback is complete when you do open it.
 
 ![The monitor window at the start of a session](user-guide-img/gui-monitor.png)
 
 Each burst gets an entry: the time, mode, size and SNR, then one or more lines saying what the burst was, then any data it carried. Your own transmissions are shown in orange and marked `TX`. Section 9 explains how to read the entries.
+
+**Follow other stations' sessions** shows the rest of what other stations send each other. Stations in a session leave out the start signal of most bursts to save time, and finding those takes a much wider search. Without this setting you see other sessions only in part. With it, BUSY also lights for those bursts, and the burst log lists them, mostly as "Undecoded". It works while **Monitor packets** is on. During a session of your own, or a call, it pauses, and **Drop fronts in sessions** (section 8) decides what Data2G searches for. It uses much more CPU: about two thirds of one core on a Raspberry Pi CM4. It is off by default.
 
 **Payloads** switches between showing data as text or as a hex dump. **Clear** empties the display.
 
@@ -648,10 +650,8 @@ Data2G's protocol is open, and any station can follow the traffic it hears. This
 
 There are two ways to monitor.
 
-- **On a working station**, tick **Monitor packets** (section 7). Your station carries on as normal, and the monitor shows both sides of your own sessions as well as everyone else's.
-- **On a receive-only setup**, run `data2g-monitor`. It has no transmitter, no rig control and no network ports. It listens to a sound card and prints what it decodes. It is the safe choice for a spare receiver or an SDR.
-
-Stations in a session leave out the start signal most bursts have, to save time. A monitor has to look harder for those bursts, so monitoring uses more CPU than listening for calls. On a Raspberry Pi, turn **Monitor packets** off when you don't need it.
+- **On a working station**, tick **Monitor packets** (section 7). Your station carries on as normal, and the monitor shows both sides of your own sessions. To read everyone else's too, tick **Follow other stations' sessions** in the monitor.
+- **On a receive-only setup**, run `data2g-monitor`. It has no transmitter, no rig control and no network ports. It listens to a sound card and prints what it decodes. It is the safe choice for a spare receiver or an SDR. It always follows every session it can hear, so it uses the CPU that goes with that.
 
 You can also make the full GUI receive-only by setting both **Radio** and **Keyed by** to None. It then can't key a radio, and you keep the waterfall and burst log.
 

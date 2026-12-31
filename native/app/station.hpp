@@ -185,7 +185,9 @@ public:
     // also decoded as a packet dump (core/monitor), whoever it is for, on a
     // thread of its own. Its sessions are followed from one turning on to
     // the next stop().
-    void set_monitor(bool on);
+    // follow: the bursts other stations' sessions send without fronts are looked for too
+    // (arq::Engine::set_follow), at a cost in CPU; without it, only what the station hears anyway.
+    void set_monitor(bool on, bool follow);
     // The operator's Abort: any session under way is dropped at once and the
     // command clients told DISCONNECTED (host::Host::abort_session).
     void abort_session();
@@ -245,6 +247,7 @@ private:
     std::unique_ptr<rig::RigController> rig_;
     std::unique_ptr<MonitorThread> monitor_;  // made in start(), before the engine runs
     std::atomic<bool> monitor_on_{false};
+    bool follow_ = false;  // set_monitor: on and follow
     std::unique_ptr<Transmitter> tx_;  // made last in start(), its thread with it; the engine thread submits to it
     std::thread engine_thread_;
     std::atomic<bool> stop_{false}, failed_{false};

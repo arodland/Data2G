@@ -437,9 +437,10 @@ bool Station::update(const Args& b) {
     return true;
 }
 
-void Station::set_monitor(bool on) {
+void Station::set_monitor(bool on, bool follow) {
     monitor_on_ = on;
-    if (engine_) engine_->set_monitor(on);
+    follow_ = on && follow;
+    if (engine_) engine_->set_follow(follow_);
 }
 
 std::vector<monitor::Dump> Station::take_dumps() {
@@ -632,7 +633,7 @@ void Station::start() {
         engine_->set_nods(a_.nods);
         engine_->set_nofront(a_.drop_fronts);
         engine_->set_single(a_.single_carrier);
-        engine_->set_monitor(monitor_on_);
+        engine_->set_follow(follow_);
         engine_->set_tx_const_env(a_.tx_const_env);
         engine_->set_sense(a_.busy_sense);
         host_ = std::make_unique<host::Host>(*engine_, a_.buffer_credit < 0 ? std::nullopt : std::optional<int>(a_.buffer_credit));
