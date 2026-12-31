@@ -77,7 +77,7 @@ def x_of(bps: float) -> float:
 def snr_txt(v) -> str:
     if v is None or math.isnan(v):
         return "\u2014"
-    return f"{v:.1f}".replace("-", "\u2212")
+    return f"{round(v, 1) + 0.0:.1f}".replace("-", "\u2212")
 
 
 def load(path=None) -> dict:
@@ -250,6 +250,10 @@ def modes_of(avg: dict) -> list:
 WORD = {"front": "frontier", "niche": "frontier, fading only", "standby": "standby", "beaten": "beaten", "unused": "not used"}
 
 
+def word(d, k) -> str:
+    return f'kept for {d["role"]}' if d[k]["is"] == "front" and d[k]["beat"] else WORD[d[k]["is"]]
+
+
 def build(avg: dict) -> str:
     modes = modes_of(avg)
     svg, H = lanes_svg(modes)
@@ -275,7 +279,7 @@ def build(avg: dict) -> str:
         what = d["mod"] + (", single carrier" if d["lane"] == SC else ", polar" if d["polar"] else "")
         rows.append(f'<tr class="{classes(d)}"><td class="nm">{html.escape(d["name"])}</td><td>{d["band"]}</td><td class="tl">{what}</td>'
                     f'<td>{d["rate"]}</td><td>{d["bps"]:.0f}</td><td>{d["peak"]:.1f}</td>{cells}'
-                    f'<td class="tl">{WORD[d["on"]["is"]]}</td><td class="tl">{WORD[d["off"]["is"]]}</td></tr>')
+                    f'<td class="tl">{word(d, "on")}</td><td class="tl">{word(d, "off")}</td></tr>')
     return (TEMPLATE.replace("{SVG}", doc).replace("{DATA}", json.dumps(data)).replace("{ROWS}", "\n".join(rows))
             .replace("{N}", str(len(modes))))
 
