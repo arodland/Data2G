@@ -394,3 +394,26 @@ by 38 dB (`sc24`) or 34 (`sc5`). "<": under the range tried.
   it from 0.7 more.
 - Trained for 24 to 30.5 dB instead, the sets come out within 0.2 dB on AWGN and within the error on MPP (300 fades).
 - A 10 s burst on MPP: 79 ms for the first look and 120 ms a pass, for `64-r5/6`'s 57 and 77 (one desktop core).
+
+### 256 points on a Raspberry Pi
+
+2026-12-31, Compute Module 4, 1.5 GHz, 4 threads, the bursts fed as they arrive, a 1 s budget. Decode time after the burst's end, on MPP at 4 dB over
+the 10% point ("read") and 1 dB under it ("hard"), two fades each for the hard ones, 10 s bursts:
+
+| | read, before -> now | hard, before -> now |
+|---|---:|---:|
+| sc24-64-r5/6 | 177 -> 177 ms | 551, 1030 -> 504, 783 ms |
+| sc24-256-r3/4 | 1160 -> 1088 ms | 1069, 1345 -> 829, 1017 ms |
+| sc24-256-r5/6 | 668 -> 638 ms | 2586, 2985 -> 1877, 2279 ms (nothing reads) |
+| sc5-256-r3/4 | 227 -> 194 ms | 575, 730 -> 502, 632 ms |
+| sc5-256-r5/6 | 617 -> 541 ms | 1187, 519 -> 1024, 462 ms |
+
+- 15 s bursts: 1469 ms at most (`sc24-256-r5/6`), from 1690. On AWGN 209 ms at most. While a burst arrives: 4% of a core at most.
+- The peer waits its `t_turn` (1 s) and 2.5 s more for the reply's header, so all of these are in time. They use up most of the second in which a reply is
+  keyed at once.
+- Before: after a pass the codewords were decoded one at a time, on one core, as they were asked for. They are decoded at once now (`ModemRx::decode_ahead`),
+  with the same results.
+- The first pass of a burst has no earlier one to tell how long it takes. It is now given up after its first decodes if it would end more than 0.7 s past
+  the budget (`SINGLE_LATE_S`). With 4 threads none of these bursts met that. With one thread, slow bursts end at about 2 s for 2.4 to 4.4, and some codewords that
+  read before are sent again.
+- Most of the time is the LDPC decoder on codewords that fail, and the channel fit. The demapper, four times the points, is 3 to 7%.

@@ -1055,7 +1055,8 @@ const ModemRx::Raw& ModemRx::decoded(int slot, const codes::Spec& s) {
             out = {std::move(d.cands.data), std::move(d.usable.data)};
             break;
         }
-        auto p = codes::decode_posterior(s, slot_soft(slot));
+        auto known_already = ahead_.extract(slot);
+        auto p = known_already ? std::move(known_already.mapped()) : codes::decode_posterior(s, slot_soft(slot));
         out = {codes::descramble(s, p.bits, slot), {static_cast<std::uint8_t>(p.ok)}};
         if (p.ok) {
             Mat<std::uint8_t> b(1, p.bits.size());
@@ -1148,6 +1149,30 @@ std::optional<Bytes> ModemRx::stored_read(int slot, const MaskId& mask, int rv, 
 // asks for them one at a time. Only on the burst's own estimate (a DD re-estimate changes every slot's soft bits)
 // and with every key distinct (two slots sharing one combine into the same stored buffer, in order).
 void ModemRx::prepare(std::span<const DecodeRequest> reqs) {
+    if (r_.single) requests_.assign(reqs.begin(), reqs.end());
+    prepare_requests(reqs);
+}
+
+// What another_pass leaves unread, for decode() and decoded() to use.
+// split: a slot's decode each.
+void ModemRx::decode_ahead(const codes::Spec& s) {
+    if (pool::threads() < 2 || passes_ >= singlecarrier::TURBO) return;
+    if (!requests_.empty()) {
+        std::vector<DecodeRequest> left;
+        for (const auto& q : requests_)
+            if (!post_.count(q.slot) && !asked_.count(q.slot)) left.push_back(q);
+        prepare_requests(left);
+        return;
+    }
+    std::vector<int> todo;
+    for (int k = 0; k < n_cw_; ++k)
+        if (!post_.count(k) && !raw_.count(k) && !asked_.count(k)) todo.push_back(k);
+    std::vector<codes::Posterior> got(todo.size());
+    pool::parallel_for(todo.size(), [&](std::size_t t) { got[t] = codes::decode_posterior(s, (*soft_)[static_cast<std::size_t>(todo[t])]); });
+    for (std::size_t t = 0; t < todo.size(); ++t) ahead_[todo[t]] = std::move(got[t]);
+}
+
+void ModemRx::prepare_requests(std::span<const DecodeRequest> reqs) {
     prepared_.clear();
     if (reqs.size() < 2 || cur_.refined() || pool::threads() < 2) return;
     std::set<SoftKey> keys;
@@ -1209,8 +1234,7 @@ std::optional<Measured> ModemRx::measure_data(const Measured& m) {
 bool ModemRx::refine(int slot, const codes::Spec& s, std::vector<double> post) {
     ++refines_;
     if (r_.single) {
-        another_pass(slot, s, std::move(post));
-        return true;
+        return another_pass(slot, s, std::move(post));
     }
     post_[slot] = std::move(post);
     // The budget holds inside the work, not just between passes: a pass can cost seconds on a slow machine.
@@ -1229,8 +1253,9 @@ bool ModemRx::refine(int slot, const codes::Spec& s, std::vector<double> post) {
 // phy.ModemRx._pass, a single-carrier burst's refine: another pass over all of it (singlecarrier::Turbo::again), from
 // what every slot decodes to now: with what was kept of it, if it was asked for so; else as sent at RV 0, which parity
 // checks bear out or not. What a pass got wrong the next one weighs, so nothing is undone.
+// False: given up once its first decodes were in, as the rest and the decodes after it would end past SINGLE_LATE_S.
 // split: a slot's decode each.
-void ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> post) {
+bool ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> post) {
     const double t0 = clock_();
     std::vector<int> todo;
     for (int k = 0; k < n_cw_; ++k)
@@ -1245,7 +1270,8 @@ void ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> p
         const auto& soft = (*soft_)[static_cast<std::size_t>(k)];
         const auto a = asked_.find(k);
         if (a == asked_.end() || (a->second.rv == 0 && !a->second.buf)) {
-            got[t] = {codes::decode_posterior(s, soft), true};
+            const auto done = ahead_.find(k);  // decoded on these soft bits after the last pass
+            got[t] = {done != ahead_.end() ? done->second : codes::decode_posterior(s, soft), true};
             return;
         }
         const auto& [rv, kept, top] = a->second;
@@ -1267,6 +1293,12 @@ void ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> p
             std::copy(p.post.begin(), p.post.end(), P[static_cast<std::size_t>(k)]);
         }
     }
+    if (const double t = clock_(); dd_until_ && t + 2 * (t - t0) > *dd_until_ + SINGLE_LATE_S) {
+        for (std::size_t i = 0; i < todo.size(); ++i)  // (not decoded once more to fail again)
+            if (!got[i].p.ok && got[i].alone) raw_[todo[i]] = Raw{codes::descramble(s, got[i].p.bits, todo[i]), {0}};
+        dd_until_ = t;  // spent
+        return false;
+    }
     std::vector<std::uint8_t> ok(static_cast<std::size_t>(n_cw_), 0);
     for (const auto& [k, v] : post_) {
         std::copy(v.begin(), v.end(), P[static_cast<std::size_t>(k)]);
@@ -1286,7 +1318,10 @@ void ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> p
     pinned_.clear();
     pairs_.clear();
     ++passes_;
+    ahead_.clear();
+    decode_ahead(s);
     pass_s_ = clock_() - t0;
+    return true;
 }
 
 // The blind pass (once), then the estimate re-made from every posterior held.

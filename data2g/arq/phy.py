@@ -52,6 +52,11 @@ CPM_DD_ITERS = 4
 # DD gets what the plain decode leaves, which may be nothing. inf: no limit
 # at all (paired studies, tools/with_native.py --dd-budget inf)
 DD_BUDGET_S = 1.0
+# A single-carrier pass is not started if one as long as the last would end past the budget. The first has no last: once its
+# decodes are in, it is given up if the rest and the decodes after it (as long again, each) would end this far past the budget. The peer
+# waits session.REPLY_START_S (2.5 s) past my t_turn for the reply's header. A Pi's (CM4) first pass over a 10 s sc24-256
+# burst took up to 3.0 s, a readable one's 0.7 to 1.7 (docs/single-carrier-study.md).
+SINGLE_LATE_S = 0.7
 # A control is a few bytes (median 12, at most 28 in linksim sessions) zeroed
 # to its codeword's payload (frames.Control.pack). A control slot that fails
 # is decoded again with the control stream past each of these byte counts in
@@ -723,7 +728,8 @@ class ModemRx:
                 return payload
             if it == self._iters() or self._late():
                 break
-            self._refine(slot, spec, codes.plain(spec, post, slot, rv))  # back to the codeword as sent
+            if self._refine(slot, spec, codes.plain(spec, post, slot, rv)) is False:  # back to the codeword as sent
+                break
         if self._est is not soft0[0]:
             self._undo(slot, soft0)
             plain = codes.plain(spec, self._soft(slot), slot, rv)
@@ -939,7 +945,8 @@ class ModemRx:
                     break
                 if it == self._iters() or self._late():
                     break
-                self._refine(slot, spec, post)
+                if self._refine(slot, spec, post) is False:
+                    break
             if not usable.any():
                 self._undo(slot, soft0)
             self._raw[slot] = cands, usable
@@ -976,11 +983,11 @@ class ModemRx:
     def _single(self) -> bool:
         return self.r.get("family") == "single"
 
-    def _pass(self, slot: int, post: np.ndarray) -> None:
+    def _pass(self, slot: int, post: np.ndarray) -> bool:
         """A single-carrier burst's _refine: another pass over all of it (singlecarrier.Turbo.again), from what every slot
         decodes to now: with what was kept of it, if it was asked for so; else as sent at RV 0, which parity checks bear
-        out or not. What a pass got wrong the next one weighs (singlecarrier.trust), so nothing is undone."""
-        t0, spec = time.monotonic(), self.spec
+        out or not. What a pass got wrong the next one weighs (singlecarrier.trust), so nothing is undone. False: given up (SINGLE_LATE_S)."""
+        t0, spec, failed = time.monotonic(), self.spec, {}
         P, ok = np.zeros((self.n_cw, spec.coded_bits)), np.zeros(self.n_cw, bool)
         for s in range(self.n_cw):
             if s == slot:
@@ -993,6 +1000,8 @@ class ModemRx:
                     if conv:
                         self._raw[s] = codes.descramble(spec, bits, s)[None], np.array([True])
                         self._early.add(s)
+                    else:
+                        failed[s] = codes.descramble(spec, bits, s)[None], np.array([False])
                 else:
                     buf = codes.combine(spec, None if buf is None else buf.copy(), codes.plain(spec, self.soft[s], s, rv), rv)
                     _, conv, p = codes.decode_posterior(spec, buf=buf, max_rv=top, rv=rv)
@@ -1001,6 +1010,11 @@ class ModemRx:
                     self._post[s] = _sure(spec, P[s] < 0)
             if s in self._post:
                 P[s], ok[s] = self._post[s], True
+        t = time.monotonic()
+        if self.dd_until is not None and t + 2 * (t - t0) > self.dd_until + SINGLE_LATE_S:
+            self._raw |= failed  # (not decoded once more to fail again)
+            self.dd_until = t  # spent
+            return False
         turbo = singlecarrier.turbo(self.r)
         turbo.again(self.r["audio"], self.r["at"], P, ok)
         self.soft = turbo.soft()
@@ -1010,6 +1024,7 @@ class ModemRx:
         self._pin, self._pairs = {}, {}
         self._passes += 1
         self._pass_s = time.monotonic() - t0
+        return True
 
     def _learn(self, slot: int, spec, payload: bytes, rv: int, m: int) -> None:
         is_ofdm = not self.n_ctl_slots and self.r.get("family") != "cpm"
