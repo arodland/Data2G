@@ -807,7 +807,8 @@ std::vector<cf> known_symbols(const Mode& m, int n_cw) {
     for (const int h : l.heads)
         for (int i = 0; i < HDR; ++i) {
             const auto I = static_cast<std::size_t>(i);
-            const double r = std::sqrt(0.5) * (h == l.heads.front() ? 1 : -1);  // the second copy: its sign turned
+            // gray-qam4, whose bit 0 is the negative side. The second copy: its sign turned
+            const double r = std::sqrt(0.5) * (h == l.heads.front() ? -1 : 1);
             a[static_cast<std::size_t>(h + i)] = cf(cd(std::popcount(v & tables::SC_HDR_I[I]) & 1 ? -r : r,
                                                        std::popcount(v & tables::SC_HDR_Q[I]) & 1 ? -r : r));
             head[static_cast<std::size_t>(h + i)] = 1;
@@ -1987,8 +1988,9 @@ Copy look_at(std::span<const double> y, std::int64_t at, double cfo, const Band&
         }
         hadamard(fl(x.data()));
         const auto re = static_cast<float>(c.real()), im = static_cast<float>(c.imag());
-        if (first) header_powers(fl(x.data()), re, im, 1.0f / static_cast<float>(n), out.c[d]);
-        if (second) header_powers(fl(x.data()), -re, -im, 1.0f / static_cast<float>(n), out.turned[d]);  // |words - header|^2
+        // x is minus the headers' correlation (gray-qam4: bit 0 is the negative side): |words + header|^2 is |x - words|^2
+        if (first) header_powers(fl(x.data()), -re, -im, 1.0f / static_cast<float>(n), out.c[d]);
+        if (second) header_powers(fl(x.data()), re, im, 1.0f / static_cast<float>(n), out.turned[d]);  // |words - header|^2
     });
     out.energy = std::accumulate(e.begin(), e.end(), 0.0) / delays;
     return out;

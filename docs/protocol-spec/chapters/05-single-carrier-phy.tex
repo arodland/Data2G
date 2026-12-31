@@ -130,13 +130,10 @@ with a $2$-bit \code{version}, a $5$-bit \code{mode\_index} (Table~\ref{tab:sc-m
 The value is coded with the $13 \times 192$ binary matrix $\mathbf{G}_{\text{sc}}$ from \datafile{single\_carrier.json}, the same for both bands. Row $i$ belongs to bit $i$ of $v$, where bit~$0$ is the \emph{least} significant:
 \begin{equation}
   c_j = \bigoplus_{i=0}^{12} \bigl((v \gg i) \mathbin{\&} 1\bigr)\,G_{\text{sc}}[i, j], \qquad
-  h_t = \frac{(1 - 2 c_{2t}) + j\,(1 - 2 c_{2t+1})}{\sqrt{2}}, \qquad t \in \{0, \dots, 95\}.
+  h_t = \frac{(2 c_{2t} - 1) + j\,(2 c_{2t+1} - 1)}{\sqrt{2}}, \qquad t \in \{0, \dots, 95\}.
   \label{eq:sc-header}
 \end{equation}
-
-\begin{important}
-\textbf{The header's QPSK has the opposite sign to \code{gray-qam4}.} In Equation~\ref{eq:sc-header} bit~$0$ gives a \emph{positive} coordinate. In \code{gray-qam4}, which the QPSK data symbols of this chapter use, bit~$0$ gives a negative one (Table~\ref{tab:gray-constellations}).
-\end{important}
+This is \code{gray-qam4} (Table~\ref{tab:gray-constellations}), as on the QPSK data symbols.
 
 $\mathbf{G}_{\text{sc}}$ is the first $312$ bytes of SHAKE-256 over the ASCII string \code{data2g single-carrier header}, unpacked MSB first and filled in row by row.
 
