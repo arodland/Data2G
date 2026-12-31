@@ -345,3 +345,23 @@ What mattered, by paired ablation on MPP and MPD (16 to 22 fades, seeds 700000 a
 2. The gear shifter's outcome model. Until it knows these modes, the ARQ picks them on steady paths alone. Its bursts are
    often shorter than 4 s, and these modes' fixed costs weigh more there. The 2800 Hz modes have no cap or codes.
 3. A CW carrier, and fast fading.
+
+## The limiter, looked at again
+
+2026-12-31. The headrooms from 16 points up were learned with the constellations, at one SNR on AWGN and for `sc28`. Swept since for each
+`sc24` and `sc5` mode but `sc24-4-r1/12`: headroom, passes, over-clipping and the limiter's filter, by bit-metric information at equal peak power,
+steady and Rayleigh.
+
+- At the same width no setting beats the shipped one by more than about 0.1 dB, but for `64-r5/6`. It had `64-r3/4`'s 3.3 dB, and now has 4.0.
+- A filter 12% wider gains 0.3 to 0.45 dB on most modes and makes the signal 11% wider (`sc5` 490 to 540 Hz). Not taken.
+
+`64-r5/6` at 4.0 dB against 3.3, PEP needed for 10% codeword loss, 4 codewords (native, 120 bursts a point on AWGN, 400 fading; positive is less):
+
+| | AWGN | MPP | MPG |
+|---|---:|---:|---:|
+| sc24 | +0.36 (0.03) | +0.40 (0.10) | +0.30 (0.15) |
+| sc5 | +0.46 (0.05) | +0.67 (0.08) | +0.79 (0.18) |
+
+- The receiver had 3.3 dB's clip constants for these, so an older one gains as much. 1.0 dB more was level with 0.7, 1.4 worse.
+- Sessions on strong paths gain nothing measurable (24 cells, 12 paired seeds 41000+ x 600 s: +0.2% at 500 Hz, 0.0% at 2400): they are cells where
+  the mode had signal to spare.

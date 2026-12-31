@@ -176,7 +176,7 @@ class Spec:
     name: str
     constellation: str  # learned through this clipper (scripts/single_carrier_constellation.py)
     k: int  # info bits a codeword, CRC included
-    headroom: float  # clip threshold over the unclipped power, dB
+    headroom: float  # clip threshold over the unclipped power, dB: learned with the points, 64-r5/6's swept (the study's end)
     # The clipper's filter regrows the envelope this far past the threshold, dB: the 10th percentile over bursts, as
     # config.tx_regrowth_db's (scripts/single_carrier_study.py levels)
     regrowth: float
@@ -217,7 +217,7 @@ _MODES = (
     ("16-r3/4", "c16-sc-r34", 2880, 3840, 1.5, {"s24": 0.14}),
     ("32-r3/4", "c32-sc-r34", 2880, 3840, 2.6, {"s28": 0.06, "s24": 0.12}),
     ("64-r3/4", "c64-sc-r34", 2880, 3840, 3.3, {"s24": 0.11}),
-    ("64-r5/6", "c64-sc-r34", 3200, 3840, 3.3, {"s28": 0.05, "s24": 0.1}),
+    ("64-r5/6", "c64-sc-r34", 3200, 3840, 4.0, {"s28": 0.04, "s24": 0.09}),
 )
 _MODES_500 = (
     ("4-r1/5", "gray-qam4", 200, 1000, -3.0, 0.27),
@@ -229,7 +229,7 @@ _MODES_500 = (
     ("16-r3/4", "c16-sc-r34", 1504, 2000, 1.5, 0.22),
     ("32-r3/4", "c32-sc-r34", 1880, 2500, 2.6, 0.2),
     ("64-r3/4", "c64-sc-r34", 2256, 3000, 3.3, 0.19),
-    ("64-r5/6", "c64-sc-r34", 2504, 3000, 3.3, 0.19),
+    ("64-r5/6", "c64-sc-r34", 2504, 3000, 4.0, 0.19),
 )
 MODES = {s.name: s for band, prefix in (("s28", "sc28-"), ("s24", "sc24-"))
          for i, (name, points, k, n, headroom, regrowth, *copies) in enumerate(_MODES)
