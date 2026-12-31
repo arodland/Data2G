@@ -274,6 +274,14 @@ PEP 5, `DATA2G_SINGLE_CARRIER=1`, on master c4928d1 with the modes added, steere
 | `session_data_s6a_high.csv` | `--caps 0,0,1 --high --sessions 300 --first 33400000` | the `s5` sets were made before #647, whose receiver lost some strong `sc5` bursts | 14,282 |
 | `session_data_s6a.csv` | `--caps 0,0,1 --sessions 500 --first 33500000` | the same, the general draw | 23,410 |
 
+Round 2 (`runs/sc256/round2.sh`), steered by k6s, held at the cells it gave up:
+
+| File | Command | Rows |
+|---|---|---:|
+| `session_data_s7_wide.csv` | `--caps 2 --sessions 210 --first 33600000 --cells` mpg:22..27, mpp:24..27 | 20,305 |
+| `session_data_s7_500.csv` | `--caps 0 --sessions 160 --first 33700000 --cells` mpg:-11..-6, mpp:-10/-8 | 12,343 |
+| `session_data_s7_off.csv` | no single carrier, `--caps 2 --sessions 160 --first 33800000 --cells` lowlat-d:0..20 by 5, mpg:-4 | 13,409 |
+
 **500 Hz single-carrier rounds (the `sc5` modes; `runs/sc500r/`, archived with the rest).** `with_native session_data --agc
 --estimators`, PEP 5, `DATA2G_SINGLE_CARRIER=1`, on master 6baa6cc with the `sc5` port. `--caps 0,0,1`: 500 Hz two sessions in three,
 1200 Hz the third.
@@ -538,7 +546,10 @@ sent at the same moment; one row per candidate.
     on: +56.0% (seeds 30000+), +55.6% (31000+), +55.2% (32000+, untouched). Switch off: -0.1% on all three.
     `mpp` -8 -7.0% (SE 1.9) and `mpg` -8 -5.0% (2.4) over 60 seeds with the switch on; the table is in docs/arq.md §8.
     The FM profile's predictor holds the same weights and was not judged.
-- **k6 (k6s installed; CNP, knows the 256-point modes; `runs/sc256/train.sh`, models in `runs/sc256/`):** k3's twelve members and student given
+- **k7 (k7s installed; `runs/sc256/train.sh k7`):** k6's twelve members and student continued the same way on k6's mix and the `s7` sets.
+  - Against k6s: mpg +25 at 2400 Hz +1.6% (SE 0.4, 36 seeds). The 500 Hz floor (mpg -10 to -8), which it was also meant for: no change (+0.6%, SE 5,
+    on 24 fresh seeds after +13.6% on the first 12). lowlat-d +10 without single carrier: +1.7% (SE 4.4).
+- **k6 (CNP, knows the 256-point modes; `runs/sc256/train.sh`, models in `runs/sc256/`):** k3's twelve members and student given
   the four modes (`cnp_outcome --extend --add single`), continued (`--labels --init --gap-weight 5`, lr 2e-4, 15 epochs; student at LCB
   0.5, 20 epochs, mean |dP| 0.0038) on k3's mix and the `s6` sets. `session_data_pilot`, `_ctl` and `_r2` (`runs/pilot487`) were part of that mix
   and are no longer on disk: trained without.

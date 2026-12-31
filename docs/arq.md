@@ -1151,8 +1151,9 @@ As built (data2g/arq/policy.py):
     | 500 Hz | awgn +12: +10% (0.4), +15: +38% (0.4), +20: +31% (2), +25 and +30: +22% (0); mpg +20: +14% (2), +25: +26% (1), +30: +21% (0.4); mpp +20: +17% (2), +30: +30% (3) |
     | 1200 Hz | awgn +20: +23% (1), +25: +22% (0); mpg +20: +10% (3); mpp +20: +23% (2) |
 
-    Over the 39 cells of the table above: +4.7% at 500 Hz, 0.0% at 2400. 500 Hz chat delay: no cell of 14 slower by more than 2 standard errors, two faster.
-  - How they were trained: `docs/outcome-training-data.md` (r4s of #609; k3s; k6s).
+    Those are k6s's. k7s, the one installed, is k6s with more rows about MPG +25: +1.6% there (SE 0.4, 36 seeds 56000+ to 57100+), level elsewhere (48
+    cells, +0.6 and +0.9% on average). Over the 39 cells of the table above: +4.7% at 500 Hz, 0.0% at 2400. 500 Hz chat delay: no cell of 14 slower by more than 2 standard errors, two faster.
+  - How they were trained: `docs/outcome-training-data.md` (r4s of #609; k3s; k6s, k7s).
 - **Nod probe (`NOD_PROBE_AFTER`, issue #460).** A CPM reply recommendation the peer nods
   in brings back no measurement to revisit it. Measured in a CPM band, the shifter recommends
   the fsk32r62 reply where the same reading in an OFDM band gives ack-4f. One CPM data burst

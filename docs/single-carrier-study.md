@@ -409,8 +409,7 @@ the 10% point ("read") and 1 dB under it ("hard"), two fades each for the hard o
 | sc5-256-r5/6 | 617 -> 541 ms | 1187, 519 -> 1024, 462 ms |
 
 - 15 s bursts: 1469 ms at most (`sc24-256-r5/6`), from 1690. On AWGN 209 ms at most. While a burst arrives: 4% of a core at most.
-- The peer waits its `t_turn` (1 s) and 2.5 s more for the reply's header, so all of these are in time. They use up most of the second in which a reply is
-  keyed at once.
+- The peer waits its `t_turn` (1 s) and 2.5 s more for the reply's header, so all of these are in time, though the slow ones are answered up to 1.3 s late.
 - Before: after a pass the codewords were decoded one at a time, on one core, as they were asked for. They are decoded at once now (`ModemRx::decode_ahead`),
   with the same results.
 - The first pass of a burst has no earlier one to tell how long it takes. It is now given up after its first decodes if it would end more than 0.7 s past
