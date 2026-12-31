@@ -99,7 +99,7 @@ public:
 private:
     struct Pair {
         std::string caller, callee;  // direction 0's and 1's station; empty: not known
-        std::string id;              // heard in an ID frame for this key, side unknown
+        std::string id;              // heard in an ID frame for this key; its side unknown if both of these are
         std::uint64_t seen = 0;      // when last heard (seen_)
         // from its CONNECT, then its CONNECT_ACK: the bandwidth cap, and whether both take the single-carrier modes,
         // which decide what a recommendation code means (modes.hpp rec_number); nullopt: not heard

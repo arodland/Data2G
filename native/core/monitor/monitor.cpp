@@ -164,7 +164,7 @@ std::string Monitor::who(int key, int direction) const {
     const Pair p = it == keys_.end() ? Pair{} : it->second;
     auto name = [](const std::string& s) { return s.empty() ? std::string("?") : s; };
     std::string s = direction == 0 ? name(p.caller) + ">" + name(p.callee) : name(p.callee) + ">" + name(p.caller);
-    if (p.caller.empty() && !p.id.empty()) s += " (" + p.id + "'s session)";
+    if (p.caller.empty() && p.callee.empty() && !p.id.empty()) s += " (" + p.id + "'s session)";
     return s;
 }
 
@@ -172,13 +172,14 @@ std::string Monitor::sender(int key, int direction) const {
     const auto it = keys_.find(key);
     if (it == keys_.end()) return {};
     const Pair& p = it->second;
-    if (p.caller.empty() && !p.id.empty()) return p.id + "'s session";
+    if (p.caller.empty() && p.callee.empty() && !p.id.empty()) return p.id + "'s session";
     return direction == 0 ? p.caller : p.callee;
 }
 
 void Monitor::learn(int key, const std::string& caller, const std::string& callee, const std::string& id) {
     Pair& p = keys_[key];
-    if (!caller.empty()) p.caller = caller, p.callee = callee;
+    if (!caller.empty()) p.caller = caller;
+    if (!callee.empty()) p.callee = callee;
     if (!id.empty()) p.id = id;
     p.seen = ++seen_;
     if (keys_.size() <= MAX_KEYS) return;
@@ -395,9 +396,16 @@ bool Monitor::keyed(PlainRx& rx, Dump& d) {
                 if (const auto it = ctl.ext.find(T_SESS); it != ctl.ext.end()) session_frame(it->second, key, dir, d);
                 else if (const auto id = ctl.ext.find(T_ID); id != ctl.ext.end() && id->second.size() >= 10) {
                     const auto [call, k] = unpack_id(id->second);
+                    std::string side;
+                    if (const auto e = ctl.ext.find(T_ID_SIDE); e != ctl.ext.end()) try {
+                        const auto [dir, peer] = unpack_id_side(e->second);
+                        learn(k, dir == 0 ? call : peer, dir == 0 ? peer : call);
+                        side = std::string(dir == 0 ? ", caller" : ", called") + (peer.empty() ? "" : (dir == 0 ? " to " : " by ") + peer);
+                    } catch (const std::invalid_argument&) {  // the ID stands without it
+                    }
                     learn(k, {}, {}, call);
                     d.from = call;
-                    d.head += "  ID " + call + " (session key " + hex4(k) + ")\n";
+                    d.head += "  ID " + call + " (session key " + hex4(k) + side + ")\n";
                 } else if (const auto cq = ctl.ext.find(T_CQ); cq != ctl.ext.end() && cq->second.size() >= 9) {
                     const auto [call, cap] = unpack_cq(cq->second);
                     d.from = call;

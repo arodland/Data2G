@@ -3039,6 +3039,7 @@
   },
   "arq_and_broadcast": {
     "connect_20B_hex": "1584b0523700000aef213822940042af8a000300",
+    "id_frame_control_hex": "40000001100a05dc05700000000017e118090102dd6196a6880000",
     "core_4B_hex": "06888156",
     "connect_with_cap_single_20B_hex": "1584b0523700000aef213822940042af8a000700",
     "deflate_with_zdict_hex": "730e5480201757857043c77008e1cdcb45450900",

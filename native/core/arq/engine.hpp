@@ -369,7 +369,8 @@ public:
     void cancel_sounding();  // off the air at once; nothing else is touched
     bool sounding() const;
     // A control-only burst anyone can read (frame type SESSION, mask 0), in the cap's connect mode.
-    TxBurstPtr open_frame(int cap, int ext, const Bytes& body) const;
+    // more: the first of these extensions that leaves it one codeword goes too
+    TxBurstPtr open_frame(int cap, int ext, const Bytes& body, const std::vector<std::pair<int, Bytes>>& more = {}) const;
     double id_interval_s = ID_INTERVAL_S;
     std::string cw_id = "off";  // "off", "add", "only" (CW_PLAN_S)
     double cw_wpm = cwid::WPM;

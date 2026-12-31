@@ -165,6 +165,26 @@ def test_id_frames_during_and_after_a_session(tmp_path):
     is_id = lambda e: bytes.fromhex(e["slots"][0]["payload"])[4:5] == bytes([F.T_ID])  # noqa: E731 (first TLV's type)
     pairs = [(p, q) for p, q in zip(tx, tx[1:]) if is_id(p) and q["slots"][0]["mask"][0]]
     assert pairs and all(abs(q["t"] - (p["t"] + p["seconds"])) < 1e-9 for p, q in pairs)
+    # and says it is the caller's, with the station it is with
+    ids = [F.Control.unpack([bytes.fromhex(s["payload"]) for s in e["slots"]]).ext for e in tx if is_id(e)]
+    assert all(F.unpack_id_side(ext[F.T_ID_SIDE]) == (0, "K2XYZ") for ext in ids)
+
+
+@pytest.mark.python_only("the C++ engine's frame builder isn't bound; test_native_engine.py compares what it sends")
+@pytest.mark.parametrize("cap", [0, 1, 2])
+@pytest.mark.parametrize("const_env", [False, pytest.param(True, marks=pytest.mark.skipif(PROFILE == "fm", reason="no CPM on FM"))])
+def test_an_id_frame_stays_one_codeword(cap, const_env):
+    """With its side and the other station, or where that is too long (FSK) its side alone; the longest calls there are."""
+    from types import SimpleNamespace
+
+    e = Engine("W1AW", seed=1)
+    e.session.policy.tx_const_env = const_env
+    call, peer = "WA1WWW-15", "WB2XYZ-15"
+    b = e._id_frame(SimpleNamespace(call=call, cap=cap, peer=peer, station=SimpleNamespace(key=0x17E1, direction=1)))
+    assert len(b.slots) == 1
+    ext = F.Control.unpack([b.slots[0].payload]).ext
+    assert F.unpack_id(ext[F.T_ID]) == (call, 0x17E1)
+    assert F.unpack_id_side(ext[F.T_ID_SIDE]) == (1, "" if const_env else peer)
 
 
 def _tx_spans(path) -> list:
