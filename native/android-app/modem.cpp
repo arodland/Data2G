@@ -2,7 +2,9 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QJniObject>
 #include <QSettings>
+#include <QtCore/qcoreapplication_platform.h>
 #include <QtGlobal>
 
 #include <algorithm>
@@ -37,14 +39,14 @@ std::string clock_text(std::chrono::system_clock::time_point t) {
     return buf;
 }
 
-std::string burst_line(const app::BurstLogEntry& b) {
+std::string burst_text(const app::BurstLogEntry& b) {
     char snr[24] = "";
     if (b.snr_db) std::snprintf(snr, sizeof snr, ", SNR %.1f dB", *b.snr_db);
     const std::string result = b.lost ? "Lost"
                                : b.decoded == 0 ? "Undecoded"
                                : b.failed ? "Incomplete data (" + std::to_string(b.n_cw - b.failed) + "/" + std::to_string(b.n_cw) + ")"
                                           : "OK";
-    return clock_text(b.when) + " heard " + b.mode + " x" + std::to_string(b.n_cw) + snr + ": " + result;
+    return "heard " + b.mode + " x" + std::to_string(b.n_cw) + snr + ": " + result;
 }
 
 std::string link_text(const app::LinkStatus& l) {
@@ -80,6 +82,12 @@ std::string rig_connection() {
     return QSettings().value(QLatin1String(RIG_CONNECTION_KEY), QStringLiteral("usb")).toString().toStdString();
 }
 
+std::filesystem::path log_dir() {
+    const QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+    const QJniObject dir = ctx.callObjectMethod("getNoBackupFilesDir", "()Ljava/io/File;");
+    return std::filesystem::path(dir.callObjectMethod("getAbsolutePath", "()Ljava/lang/String;").toString().toStdString()) / "logs";
+}
+
 Modem& Modem::instance() {
     // Never destroyed: main() ends with _Exit (see there), and a static
     // destructor racing the engine threads is what that avoids.
@@ -95,6 +103,14 @@ Modem::Modem() {
         const char* tag = level >= app::ERROR ? " ERROR: " : level >= app::WARNING ? " WARNING: " : " ";
         add_log(clock_text(std::chrono::system_clock::now()) + tag + msg);
     });
+    // Not app::open_log(), which sends Qt's messages to the log too: the sink above would log its own
+    // qInfo() again and deadlock, and Qt warns dozens of times whenever a screen reader reads the page.
+    app::set_log_file(log_dir(), "data2g", static_cast<std::uintmax_t>(app::Args{}.log_max_kb) * 1024);
+    const auto build = [](const char* cls, const char* field) {
+        return QJniObject::getStaticObjectField<jstring>(cls, field).toString().toStdString();
+    };
+    app::log_line(app::INFO, "Android " + build("android/os/Build$VERSION", "RELEASE") + " on " + build("android/os/Build", "MANUFACTURER") + " " +
+                                 build("android/os/Build", "MODEL"));
     QObject::connect(&poll_, &QTimer::timeout, [this] { poll(); });
     poll_.start(500);
 }
@@ -194,12 +210,12 @@ void Modem::poll() {
         if (state_ != State::Starting) set_status(error().empty() ? "Stopped" : "Stopped: " + error());
         return;
     }
-    for (const auto& b : station_->take_bursts()) add_log(burst_line(b));
+    for (const auto& b : station_->take_bursts()) add_activity(b.when, burst_text(b));
     const app::Args& a = station_->args();
     // ponytail: PTT sampled at the poll (0.5 s), so a shorter key-down goes unlogged; take
     // the Transmitter's announce_ptt edges if that matters.
     const bool ptt = station_->ptt();
-    if (ptt && !was_ptt_) add_log(clock_text(std::chrono::system_clock::now()) + " transmitting");
+    if (ptt && !was_ptt_) add_activity(std::chrono::system_clock::now(), "transmitting");
     was_ptt_ = ptt;
     std::string s = link_text(station_->link());  // the header's TX lamp says when it transmits
     s += " · KISS " + std::to_string(a.kiss_port) + ", VARA " + std::to_string(a.command_port);
@@ -226,6 +242,11 @@ void Modem::add_log(std::string line) {
     log_.push_back(std::move(line));
     ++log_seq_;
     while (log_.size() > MAX_LOG_LINES) log_.pop_front();
+}
+
+void Modem::add_activity(std::chrono::system_clock::time_point when, const std::string& text) {
+    add_log(clock_text(when) + " " + text);
+    app::log_to_file(app::INFO, text);
 }
 
 std::vector<std::string> Modem::log_after(std::uint64_t after, std::uint64_t* newest) const {

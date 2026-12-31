@@ -17,8 +17,10 @@
 #include <QTimer>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -37,6 +39,8 @@ app::Args load_args();
 // rig_device itself). Picked in Settings, not guessed from the device string.
 inline constexpr const char* RIG_CONNECTION_KEY = "android/rig_connection";
 std::string rig_connection();
+// The log files' directory: private to the app, and left out of Android's backups.
+std::filesystem::path log_dir();
 
 class Modem {
 public:
@@ -57,7 +61,8 @@ public:
     // Qt's thread only. Null when stopped.
     app::Station* station() { return station_ && station_->running() ? station_.get() : nullptr; }
 
-    // The activity log: the station's log lines and every burst, newest last.
+    // The activity log: the station's log lines and every burst, newest last. The
+    // log files (log_dir()) have the same lines, and outlive the process.
     // Lines with sequence numbers above `after`, and the newest number.
     std::vector<std::string> log_after(std::uint64_t after, std::uint64_t* newest) const;
     void clear_log();
@@ -68,6 +73,7 @@ private:
     void stop();
     void poll();
     void add_log(std::string line);
+    void add_activity(std::chrono::system_clock::time_point when, const std::string& text);  // to the files too
     void set_status(std::string s);
 
     std::unique_ptr<app::Station> station_;
