@@ -230,6 +230,8 @@ void session() {
     check::is_true(out.find("ARQ K2XYZ>W1AW key") != std::string::npos, "B's bursts named");
     check::is_true(out.find("ok(z)") != std::string::npos, "compressed codewords read");
     check::is_true(out.find("DISC") != std::string::npos, "DISC");
+    check::is_true(std::all_of(dumps.begin(), dumps.end(), [](const Dump& d) { return d.another || d.head.find("  ARQ ") == std::string::npos; }),
+                   "to a receiver, the session's bursts are of another");
     check::is_true(out.find("ID W1AW") != std::string::npos || out.find("ID K2XYZ") != std::string::npos, "ID frame");
     check::is_true(stream(dumps, "W1AW>K2XYZ stream") == text(up), "A's stream as sent");
     check::is_true(stream(dumps, "K2XYZ>W1AW stream") == text(down), "B's stream as sent");
@@ -341,6 +343,7 @@ void own_side() {
     check::is_true(out.find("ARQ W1AW>K2XYZ key") != std::string::npos, "our bursts named");
     check::is_true(out.find("ARQ K2XYZ>W1AW key") != std::string::npos, "theirs named");
     check::is_true(out.find("unidentified") == std::string::npos, "no burst unidentified");
+    check::is_true(std::none_of(dumps.begin(), dumps.end(), [](const Dump& d) { return d.another; }), "our own session is no other");
     check::is_true(stream(dumps, "W1AW>K2XYZ stream") == text(up), "our stream as sent");
     check::is_true(stream(dumps, "K2XYZ>W1AW stream") == text(down), "theirs as sent");
     check::equal(redone, 0, "the session's reads reused, nothing decoded again");

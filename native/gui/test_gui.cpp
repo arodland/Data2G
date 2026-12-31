@@ -114,6 +114,37 @@ std::vector<float> cq_burst(std::string* mode) {
     return out;
 }
 
+// Two stations' session, as a third hears it: from the CONNECT to 300 bytes across
+std::vector<float> session_audio() {
+    arq::EngineConfig ca, cb;
+    ca.seed = 5, cb.seed = 6;
+    arq::Engine x("W1AW", ca), y("K2XYZ", cb);
+    y.listen();
+    x.connect("K2XYZ", 2);
+    std::mt19937 rng(4);
+    std::normal_distribution<double> noise(0.0, 0.02);
+    const std::size_t n = config::FS / 10;
+    std::vector<double> xo(n, 0.0), yo(n, 0.0), in(n);
+    std::vector<float> out;
+    bool sent = false;
+    std::size_t got = 0;
+    for (int i = 0; i < 600 && got < 300; ++i) {
+        for (std::size_t k = 0; k < n; ++k) out.push_back(static_cast<float>(0.5 * (xo[k] + yo[k]) + noise(rng)));
+        for (std::size_t k = 0; k < n; ++k) in[k] = yo[k] + noise(rng);
+        auto next = x.step(in).audio;
+        for (std::size_t k = 0; k < n; ++k) in[k] = xo[k] + noise(rng);
+        yo = y.step(in).audio;
+        xo = std::move(next);
+        if (!sent && x.session().state == arq::SessionState::CONNECTED) {
+            x.session().write(arq::Bytes(300, 'e'));
+            sent = true;
+        }
+        got += y.session().read().size();
+    }
+    check::is_true(got >= 300, "a session between two others synthesized");
+    return out;
+}
+
 app::Args persisted() {
     app::Args a;
     a.mycall = "W1AW";
@@ -774,6 +805,9 @@ void test_window(const QTemporaryDir& dir) {
         for (int i = 0; i < 4 * config::FS; ++i) burst.push_back(noise(rng));
         for (const double v : x) burst.push_back(static_cast<float>(0.1 * v) + noise(rng));
         for (int i = 0; i < 2 * config::FS; ++i) burst.push_back(noise(rng));
+        const auto others = session_audio();
+        burst.insert(burst.end(), others.begin(), others.end());
+        for (int i = 0; i < 2 * config::FS; ++i) burst.push_back(noise(rng));
     }
     check::is_true(!cq_mode.empty() && burst.size() > 2u * config::FS, "a CQ burst synthesized");
     const std::string in = dir.filePath(QStringLiteral("in.f32")).toStdString();
@@ -937,6 +971,12 @@ void test_window(const QTemporaryDir& dir) {
     if (config::PROFILE == "hf")
         check::is_true(wait_for([&] { return monitor->toPlainText().contains(QStringLiteral("sc24-8-r2/3")); }, 15000),
                        "following: a burst without its front is in the monitor");
+    if (config::PROFILE == "hf") {
+        const auto result = [&](const QString& r) { return !log->findItems(r, Qt::MatchExactly).isEmpty(); };
+        check::is_true(wait_for([&] { return result(QStringLiteral("Undecoded")); }, 5000), "nobody's: undecoded");
+        check::is_true(wait_for([&] { return result(QStringLiteral("Another session")); }, 60000), "a session of others', read by the monitor");
+        wait_for([&] { return !busy->property("lit").toBool(); }, 20000);
+    }
     const app::AudioCounters c = w.station().counters();
     check::is_true(c.overflows == 0 && c.dropped == 0 && c.underruns == 0 && c.decode_dropped == 0, "no audio faults");
 

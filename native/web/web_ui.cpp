@@ -179,6 +179,7 @@ void WebUi::poll() {
     }
     for (const auto& b : s.take_bursts()) {
         const QString result = b.lost           ? QStringLiteral("Lost")
+                               : b.another    ? QStringLiteral("Another session")  // read by the monitor
                                : b.decoded == 0 ? QStringLiteral("Undecoded")  // none of it ours, or none of it decoded
                                : b.failed       ? QStringLiteral("Incomplete data (%1/%2)").arg(b.n_cw - b.failed).arg(b.n_cw)
                                                 : QStringLiteral("OK");

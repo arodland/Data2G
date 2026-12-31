@@ -268,8 +268,9 @@ release notes.
 - **Link states**: Listening, Not listening, Connecting to W1AW, Connected to
   W1AW (BW2300), Disconnecting from W1AW, Stopped. Use the same words in the
   GUI, the web UI, the Android status line and its notification.
-- **Burst results**: OK, Incomplete data (5/8), Undecoded, Lost. Same words,
-  same order, everywhere.
+- **Burst results**: OK, Incomplete data (5/8), Another session, Undecoded,
+  Lost. Same words, same order, everywhere (only the monitor tells another
+  session, so the Android app never shows that one).
 - **SNR** is always the displayed (PEP) scale: peak signal power against the
   noise in 2500 Hz (see AGENTS.md section 11). A number on another scale must
   not appear next to it unlabelled.

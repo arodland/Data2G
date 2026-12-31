@@ -606,6 +606,7 @@ void MainWindow::append_bursts(const std::vector<app::BurstLogEntry>& bursts) {
         const QStringList cells = {when.toString(QStringLiteral("HH:mm:ss")), tr("%1 x%2").arg(qs(b.mode)).arg(b.n_cw),
                                    b.snr_db ? QString::number(*b.snr_db, 'f', 1) : QStringLiteral("-"),
                                    b.lost             ? tr("Lost")
+                                   : b.another        ? tr("Another session")  // read by the monitor
                                    : b.decoded == 0   ? tr("Undecoded")  // none of it ours, or none of it decoded
                                    : b.failed         ? tr("Incomplete data (%1/%2)").arg(b.n_cw - b.failed).arg(b.n_cw)
                                                       : tr("OK")};
