@@ -99,7 +99,7 @@ def test_find_words_by_the_second_copy(native, reference, name, n_cw, pep, fadin
     ("sc24-4-r1/12", 2, 3, "mpp", ()), ("sc24-4-r1/2", 5, 10, "mpp", ()), ("sc24-8-r2/3", 11, 18, "mpd", ()),
     ("sc24-16-r3/4", 9, 24, "mpp", ()), ("sc24-64-r3/4", 40, 30, "mpg", ()), ("sc28-32-r3/4", 12, 40, None, ()),
     ("sc5-4-r1/3", 3, -2, "mpp", ()), ("sc5-8-r2/3", 6, 9, "mpd", ()), ("sc5-64-r3/4", 5, 24, "mpg", ()),
-    ("sc24-16-r3/4", 9, 24, "mpp", (1043.3, 1810.7))])
+    ("sc24-16-r3/4", 9, 24, "mpp", (1043.3, 1810.7)), ("sc5-16-r3/4", 7, 24, "mpp", (1433.1,))])
 def test_turbo_passes(native, reference, name, n_cw, pep, fading, carriers):
     """The first look and three more passes: the same estimates and LLRs, whatever is decoded."""
     spec = sc.MODES[name]

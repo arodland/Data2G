@@ -87,3 +87,23 @@ def test_a_missed_opening_is_found_by_its_second_copy(heard_from):
     got = [ev for at in range(cut, len(y), 800) for k, ev in rx.feed(y[at : at + 800]) if k == "burst"]
     assert len(got) == 1 and abs(got[0]["header"]["start"] + int(heard_from * FS)) < 80
     assert sum(ok for _, ok in sc.decode(got[0]["rx"])) == 5
+
+
+@pytest.mark.parametrize("seed", [128, 136, 146])
+def test_the_known_words_are_not_taken_for_carriers(seed):
+    """Data whose known words, the same every 48 symbols, showed as a steady carrier: taken out, it cost every codeword."""
+    payloads, y = _burst("sc5-64-r5/6", 2, 30, seed=seed)
+    assert sc.decode(receive_any(y, lead=2 * FS)) == [(p, True) for p in payloads]
+
+
+def test_a_carrier_is_still_taken_out(reference):
+    """At a known word's own repeat rate too, where the search must not take the words for it."""
+    band, rng = sc.BANDS["s5"], np.random.default_rng(3)
+    rate, look = sc.OS * band.rate, np.ones(2400)
+    look[(np.arange(2400) // sc.OS) % (band.nu + band.nd) < band.nu] = 0.0
+    t = np.arange(2400) / rate
+    for f in (70.3, 3 * band.rate / (band.nu + band.nd)):
+        z = (rng.normal(size=2400) + 1j * rng.normal(size=2400)) / np.sqrt(2)
+        tone = 0.5 * np.exp(2j * np.pi * f * t)
+        left = reference(sc, "without_lines")(z + tone, rate, look) - z
+        assert np.mean(np.abs(left) ** 2) < 0.1 * np.mean(np.abs(tone) ** 2)

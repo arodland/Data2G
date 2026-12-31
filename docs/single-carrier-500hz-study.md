@@ -344,3 +344,20 @@ word searches on, no fronts unless said, a 1 s budget for passes. MPP. Best of 4
   `n10` data.
 - A burst whose opening is missed is still read. The search then took 1.9 s over the 11.8 s of audio for 0.7 s, and its longest feed 286 ms.
 - The search runs only in a session with single carrier on and fronts dropped.
+
+## The receiver took its own known words for a carrier
+
+2026-12-31. `without_lines` takes steady carriers out of a burst before anything else. The 8 known symbols that come every 48 are a comb of
+steady lines themselves. In 8 to 26% of strong `sc5` bursts one passed for a carrier, and 5 Hz went with it: 1% of the band, for `sc24`'s 0.2%.
+Some bursts lost every codeword at any SNR, the same data each time. Carriers are now looked for between the words only.
+
+| Bursts lost whole, no fading (native, 800 each, before -> after) | |
+|---|---:|
+| `sc5-64-r5/6`, 2 codewords, 26 dB PEP | 22 -> 0 |
+| `sc5-64-r5/6`, 7 codewords, 26 dB | 13 -> 0 |
+| `sc5-64-r3/4`, 2 codewords, 24 dB | 8 -> 0 |
+
+- Real carriers, 14 to 30 dB under full scale (160 bursts a cell, `sc5-16-r3/4`, `sc5-64-r3/4`, `sc24-16-r3/4`, AWGN and MPP): taken out as before or
+  better. One cell of 18 reads worse, 42% of codewords lost for 40%, within its noise.
+- 500 Hz sessions (`loss_study`, 12 paired seeds 41000+ x 600 s, PEP 5, `lite`): +4.1% over 14 cells. nvis-d 20 +14% (SE 2), mpp 20 +8% (1), mpp 10
+  +7% (2), mpg 20 +6% (1), awgn 18 +6% (1). None loses more than its error.
