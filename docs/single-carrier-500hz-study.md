@@ -373,10 +373,12 @@ Listening on the same CM4, build and harness as above, % of one core of four:
 | Fronts only | 3 | 8 |
 | and OFDM bands without fronts | 28 | 47 |
 | and `sc5` words near one CFO (a session) | 36 | 52 |
-| and both bands' words at any CFO (a monitor) | 66 | 68 |
+| and both bands' words at any CFO (a monitor that follows others' sessions) | 66 | 68 |
 
 - The longest feed of 100 ms of audio is 262 ms on noise and 512 ms on `n10` data.
 - The search near one CFO took 42% and 56% before: the C++ now filters a place's audio once for all the CFOs it is read at.
+
+- The tables are from before the header moved to gray-qam4 (#648). Run again after it (`miss --n 200`, `false --hours 2`), nothing changed beyond chance.
 
 ## The receiver took its own known words for a carrier
 
