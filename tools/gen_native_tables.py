@@ -717,7 +717,7 @@ def singlecarrier_cpp() -> str:
         bands.append(f'    {{"{b.name}", {b.front}, {cxx(float(b.rolloff))}, {cxx(float(b.fc))}, {b.up}, {b.down}, {b.resample[0]}, {b.resample[1]}, '
                      f"{b.nu}, {b.nd}, {b.copy_at}, {b.span}, {b.clip_taps}, {b.seg}, {b.early}, {b.late}, {b.look[0]}, {b.look[1]}, {b.pad}, "
                      f"{b.chunk}, {b.guard}, {b.around}, {cxx(float(b.margin))}, {str(b.skirts).lower()}, {str(b.pair_whole).lower()}, "
-                     f"{b.pair_near[0]}, {b.pair_near[1]}, {b.pair_tries}, {cxx(b.pair_min)}, {cxx(b.pair_hdr)}, {cxx(b.pair_like)}, "
+                     f"{b.pair_near[0]}, {b.pair_near[1]}, {b.pair_tries}, {cxx(b.pair_min)}, {cxx(b.pair_hdr)}, {cxx(b.pair_like)}, {cxx(b.pair_wide)}, "
                      f"word_{i}, hdr_cfo_{i}, pair_cfo_{i}}},\n")
     out.append(f"\nconstexpr ScBand bands[] = {{\n{''.join(bands)}}};\nconstexpr ScMode modes[] = {{\n{''.join(rows)}}};\n")
     out.append(f"constexpr std::uint16_t hdr_i[] = {{{ints(I)}}};\nconstexpr std::uint16_t hdr_q[] = {{{ints(Q)}}};\n")

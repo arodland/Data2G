@@ -343,7 +343,7 @@ word searches on, no fronts unless said, a 1 s budget for passes. MPP. Best of 4
 - So the word search costs 13% of a core on noise, for `sc24`'s 0.5%. The longest feed goes from 165 to 208 ms on noise, and is 340 ms with or without it on
   `n10` data.
 - A burst whose opening is missed is still read. The search then took 1.9 s over the 11.8 s of audio for 0.7 s, and its longest feed 286 ms.
-- The search runs only in a session with single carrier on and fronts dropped.
+- The search runs in a session with single carrier on and fronts dropped, and in a monitor: "With no CFO known" below. Its cost here is from before that.
 
 ## The receiver took its own known words for a carrier
 

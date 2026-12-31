@@ -651,6 +651,8 @@ There are two ways to monitor.
 - **On a working station**, tick **Monitor packets** (section 7). Your station carries on as normal, and the monitor shows both sides of your own sessions as well as everyone else's.
 - **On a receive-only setup**, run `data2g-monitor`. It has no transmitter, no rig control and no network ports. It listens to a sound card and prints what it decodes. It is the safe choice for a spare receiver or an SDR.
 
+Stations in a session leave out the start signal most bursts have, to save time. A monitor has to look harder for those bursts, so monitoring uses more CPU than listening for calls. On a Raspberry Pi, turn **Monitor packets** off when you don't need it.
+
 You can also make the full GUI receive-only by setting both **Radio** and **Keyed by** to None. It then can't key a radio, and you keep the waterfall and burst log.
 
 ### data2g-monitor

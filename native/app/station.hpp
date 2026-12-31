@@ -185,7 +185,7 @@ public:
     // also decoded as a packet dump (core/monitor), whoever it is for, on a
     // thread of its own. Its sessions are followed from one turning on to
     // the next stop().
-    void set_monitor(bool on) { monitor_on_ = on; }
+    void set_monitor(bool on);
     // The operator's Abort: any session under way is dropped at once and the
     // command clients told DISCONNECTED (host::Host::abort_session).
     void abort_session();

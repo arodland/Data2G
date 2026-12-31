@@ -847,6 +847,8 @@ Engine::Out Engine::step(std::span<const double> x) {
     receiver_.band_search = band_search_.load(std::memory_order_relaxed);  // (CAP_NOFRONT: the peer may drop fronts)
     const double words = words_cfo_.load(std::memory_order_relaxed);
     receiver_.words_cfo = std::isnan(words) ? std::nullopt : std::optional(words);
+    receiver_.words_wide = words_wide_.load(std::memory_order_relaxed);
+    receiver_.set_single(receiver_.words_wide ? MAX_BURST_S : accept_.single_s);
     receiver_.words_band = single_band(words_cap_.load(std::memory_order_relaxed));
     Block b;
     b.arrived = std::chrono::steady_clock::now();
@@ -1238,9 +1240,12 @@ void Engine::preview() {
     if (added) on_preview_(out);
 }
 
-void Engine::store_searches() {  // what the receiver looks for besides fronts (engine.py _hear)
+void Engine::store_searches() {  // what the receiver looks for besides fronts (engine.py _hear; set_monitor is the port's alone)
     const bool bare = front::enabled() && session_->band_search();
-    band_search_.store(bare, std::memory_order_relaxed);
+    const auto state = session_->state;
+    const bool wide = front::enabled() && monitor_.load(std::memory_order_relaxed) && state != SessionState::CONNECTED && state != SessionState::DISCONNECTING;
+    band_search_.store(bare || wide, std::memory_order_relaxed);
+    words_wide_.store(wide, std::memory_order_relaxed);
     words_cap_.store(session_->cap, std::memory_order_relaxed);
     words_cfo_.store(bare && session_->single_agreed() && peer_cfo_ ? *peer_cfo_ : std::numeric_limits<double>::quiet_NaN(),
                      std::memory_order_relaxed);

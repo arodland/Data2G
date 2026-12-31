@@ -62,7 +62,8 @@ def test_read_header(native, reference, name, n_cw, pep, fading):
 @pytest.mark.parametrize("name,n_cw,pep,fading", [("sc24-4-r1/2", 1, 10, "mpp"), ("sc24-4-r1/4", 1, 8, "mpp"), ("sc24-8-r2/3", 3, 16, "mpp"),
                                                   ("sc24-64-r5/6", 2, 40, None), ("sc24-32-r3/4", 1, 30, None), ("sc24-4-r1/6", 2, 20, None),
                                                   ("sc5-4-r1/2", 1, 3, "mpp"), ("sc5-16-r2/3", 2, 14, "mpd"), ("sc5-4-r1/3", 1, 10, None)])
-def test_find_words(native, reference, name, n_cw, pep, fading):
+@pytest.mark.parametrize("cfo", [2.0, None])
+def test_find_words(native, reference, name, n_cw, pep, fading, cfo):
     """A burst without its front, hop by hop. The two slowest modes are not taken without one."""
     spec, band, hop = sc.MODES[name], sc.MODES[name].air, 2000
     _, y, at = _heard(name, n_cw, pep, fading, 11)
@@ -70,8 +71,8 @@ def test_find_words(native, reference, name, n_cw, pep, fading):
     want, got = [], []
     # (the last: all at once, where sc24-32-r3/4 x1's last two words are as far apart as the first two)
     for lo, hop in [(lo, hop) for lo in range(0, len(y) - sc.words_end(band) - hop, hop)] + [(0, len(y))]:
-        w = reference(sc, "find_words")(y, lo, lo + hop, 2.0, band, 60.0)
-        g = native.singlecarrier.find_words(y, lo, lo + hop, 2.0, band.front, 60.0)
+        w = reference(sc, "find_words")(y, lo, lo + hop, cfo, band, 60.0)
+        g = native.singlecarrier.find_words(y, lo, lo + hop, cfo, band.front, 60.0)
         want += [] if w is None else [(w["spec"].name, w["n_cw"], w["start"], w["end"], w["at"], w["cfo"])]
         got += [] if g is None else [g[:6]]
     assert got == want

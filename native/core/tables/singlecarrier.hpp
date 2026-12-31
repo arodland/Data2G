@@ -19,7 +19,7 @@ struct ScBand {
     double margin;            // Hz
     bool skirts, pair_whole;
     int pair_near0, pair_near1, pair_tries;
-    double pair_min, pair_hdr, pair_like;
+    double pair_min, pair_hdr, pair_like, pair_wide;
     std::span<const double> word;               // the known word's phases, turns
     std::span<const double> hdr_cfo, pair_cfo;  // Hz
 };

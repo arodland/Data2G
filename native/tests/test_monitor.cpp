@@ -15,7 +15,11 @@
 
 #include "arq/frames.hpp"
 #include "check.hpp"
+#include "codes/codes.hpp"
+#include "front/front.hpp"
+#include "modem/modem.hpp"
 #include "monitor/monitor.hpp"
+#include "singlecarrier/singlecarrier.hpp"
 
 using namespace data2g;
 using namespace data2g::arq;
@@ -603,6 +607,49 @@ void show_of_hands(bool wide, bool overhear) {
     if (std::getenv("SHOW")) std::fputs((all(dumps[0]) + all(dumps[1])).c_str(), stderr);
 }
 
+// Bursts of a session never heard before, sent without their fronts (CAP_NOFRONT): data2g-monitor's receiver takes
+// them, and so does a station that monitors, out of a session and whatever its single-carrier setting; one that doesn't, not.
+void frontless() {
+    check::current_step = "frontless";
+    const auto heard = [](const std::string& mode, bool monitoring) {
+        std::mt19937 rng(9);
+        std::vector<double> x;
+        if (const auto* m = singlecarrier::mode(mode)) {
+            Mat<std::uint8_t> coded(2, static_cast<std::size_t>(m->coded_bits));
+            for (auto& bit : coded.data) bit = rng() & 1;
+            x = singlecarrier::modulate_coded(coded, *m, false);
+        } else {
+            const auto& spec = *config::submode(mode);
+            const std::vector<Bytes> payloads(2, Bytes(static_cast<std::size_t>(codes::spec(spec).payload_bytes), 0x5A));
+            x = modem::modulate(payloads, spec);
+            x.erase(x.begin(), x.begin() + front::ofdm_samples());
+        }
+        x.insert(x.begin(), 2 * config::FS, 0.0);
+        x.resize((x.size() / BLOCK + 20) * BLOCK, 0.0);
+        std::normal_distribution<double> noise(0.0, 0.1);
+        for (auto& v : x) v += noise(rng);
+        EngineConfig c;
+        c.seed = 1;
+        Engine e("W1AW", c);
+        e.set_single(false);
+        e.set_monitor(monitoring);
+        monitor::Monitor m;
+        std::string station, cli;
+        e.set_on_burst([&](const BurstHeard& b) { station += b.submode + (b.lost ? "(lost) " : " "); });
+        for (std::size_t i = 0; i < x.size(); i += BLOCK) {
+            const auto block = std::span<const double>(x).subspan(i, BLOCK);
+            e.step(block);
+            for (const auto& d : m.feed(block, [](double) { return std::string("t"); })) cli += d.head;
+        }
+        check::is_true(cli.find(mode) != std::string::npos, mode + ": data2g-monitor: " + cli);
+        return station;
+    };
+    for (const std::string mode : {"sc24-8-r2/3", "sc5-8-r2/3", "n10-qpsk-r1/2"}) {
+        check::equal(heard(mode, true), mode + " ", mode + ", monitoring");
+        check::equal(heard(mode, false), std::string(), mode + ", not monitoring");
+    }
+}
+
 int main() {
     check::report_crashes_instead_of_prompting();
     check::Watchdog dog(900, "test_monitor");
@@ -610,7 +657,8 @@ int main() {
     nods();
     if (config::PROFILE == "hf") recommendations();
     malformed_session_frames();
-    if (config::PROFILE == "hf") {  // FM has no Hand calls
+    if (config::PROFILE == "hf") {  // FM has no Hand calls, nor fronts to leave off
+        frontless();
         show_of_hands(false, false);
         show_of_hands(true, true);
     }

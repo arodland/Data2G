@@ -31,7 +31,7 @@ void bind_singlecarrier(py::module_& m) {
         }
         return np(x);
     }, py::arg("coded"), py::arg("name"), py::arg("with_front") = true);
-    s.def("find_words", [](const In<double>& y, std::int64_t lo, std::int64_t hi, double cfo, int front, double max_s) -> py::object {
+    s.def("find_words", [](const In<double>& y, std::int64_t lo, std::int64_t hi, std::optional<double> cfo, int front, double max_s) -> py::object {
         const auto* b = sc::band_of_front(front);
         if (!b) throw std::invalid_argument("not a single-carrier front");
         std::optional<sc::Lock> l;

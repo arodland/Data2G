@@ -752,6 +752,10 @@ std::vector<Dump> Monitor::feed(std::span<const double> x, const std::function<s
         receiver_ = std::make_unique<receiver::Receiver>(receive_accept(), all_grids());
         // the sessions it reads may drop their OFDM fronts (CAP_NOFRONT): their peers band-search, and so does it
         receiver_->band_search = true;
+        if (front::enabled()) {  // ... and their single-carrier ones, in either band and at whatever CFO
+            receiver_->set_single(MAX_BURST_S);
+            receiver_->words_wide = true;
+        }
         receiver_->calls = front::enabled();  // Hand calls (FM has none)
     }
     fed_ += static_cast<std::int64_t>(x.size());
