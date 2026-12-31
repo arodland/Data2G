@@ -89,5 +89,6 @@ start-up count.
   high SNR, down to 8,640 B), so Data2G and VARA include the same start-up
   share. PACTOR 2 used smaller files in the paper (69,311 B on WGN, 19,451 B
   on fading, down to 8,654 B), which costs it some rate to start-up.
-- ARDOP2 occupies 680 to 960 Hz at −26 dB, Data2G 500 to 600 Hz. By 99% of the
+- Measured at −26 dB, ARDOP2 occupies 680 to 960 Hz, open-hf-2800 about 470 Hz
+  and Data2G 500 to 600 Hz. By 99% of the
   power, ARDOP2's fast modes take 458 Hz and its slow ones 575 to 655.

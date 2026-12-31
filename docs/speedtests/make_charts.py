@@ -205,10 +205,11 @@ def page_2300():
 - **{OHF}** (about 2760 Hz wide, commit fe174cd)
   ran on its own simulator
   (`ohf_trials.py`): two of its link engines with its app's defaults, on the
-  same channels, SNRs, message sizes, latency and one-hour limit. Its daemon in
-  real time, at 11 of the points with 5 seeds each, was 3% slower on AWGN and
-  0 to 10% on fading, but for MPP at 15 dB and AWGN at 0 dB (1% faster). Most
-  of that is a longer turnaround (`ohf_realtime.py`).
+  same channels, SNRs, message sizes, latency and one-hour limit. These
+  figures are slightly kind to it: its daemon in real time was 2 to 4% slower
+  on AWGN from 5 dB up, and 10% slower to 1% faster on fading (20 points where
+  transfers finished, 5 seeds each). Most of that is a longer turnaround
+  (`ohf_realtime.py`).
 - **{ARDOP}** (field-test.626, HF) at its 2400 Hz setting ran in real time:
   two of its TNCs through the same channel model (`ardoptrials.py`), full drive,
   bursts from the start. Data2G's own host gave its simulated figures on that
@@ -229,7 +230,8 @@ def page_2300():
   500 Hz mode carries more.
 - ARDOP2's clock stops when the data has arrived, about 2 s before the last
   acknowledgement.
-- ARDOP2 occupies 2620 to 3140 Hz at −26 dB, Data2G 2340 Hz.
+- Measured at −26 dB, ARDOP2 occupies 2620 to 3140 Hz, open-hf-2800 about
+  2740 Hz and Data2G 2340 Hz.
 - SNR is set by the audio's peak. A transmitter's envelope peak is higher: by
   1.3 dB (fastest modes) to 3.5 dB (slowest) for ARDOP2, 0.3 to 0.4 dB for
   Data2G. At equal PEP, ARDOP2's curve would move right by about 1 dB at the
@@ -266,7 +268,8 @@ def page_500():
   high SNR, down to 8,640 B), so Data2G and VARA include the same start-up
   share. PACTOR 2 used smaller files in the paper (69,311 B on WGN, 19,451 B
   on fading, down to 8,654 B), which costs it some rate to start-up.
-- ARDOP2 occupies 680 to 960 Hz at −26 dB, Data2G 500 to 600 Hz. By 99% of the
+- Measured at −26 dB, ARDOP2 occupies 680 to 960 Hz, open-hf-2800 about 470 Hz
+  and Data2G 500 to 600 Hz. By 99% of the
   power, ARDOP2's fast modes take 458 Hz and its slow ones 575 to 655.
 """
 
