@@ -1142,8 +1142,17 @@ As built (data2g/arq/policy.py):
     +0.1%. With single carrier off the new model is level with the old: +0.6% at 500 Hz, -0.2% at 2400.
   - 500 Hz chat messages (`CHAT_PROBE_CAP=0`, 16 paired seeds x 900 s): mean delay down 9.2 s on `mpp` -6 (16.9 to 7.8), 6.9 on `mpg` -4,
     3.7 on `awgn` -8, 2.4 on `nvis-d` 8 and 1.9 on `mpp` 0. No cell of 14 is slower.
-  - At +20 dB on awgn `n10-256l-r3/4` is the faster mode, and a session on `sc5` can be slow to leave for it.
-  - How they were trained: `docs/outcome-training-data.md` (r4s of #609; k3s).
+  - The 256-point modes (`sc24-256-*`, `sc5-256-*`) with the model that knows them, as installed, against the one before (k3s), single carrier on,
+    `lite`, 12 paired seeds x 600 s that nothing was tuned on (52000+, 53000+; 51000+ for `awgn` +25 and +30 and `mpg`, `mpp` +30 at 500 Hz):
+
+    | Session | Gain by cell SNR |
+    |---|---|
+    | 2400 Hz | awgn +20: +12% (0.4), +25: +36% (0.3), +30: +36% (0.1); mpg +25: -4% (1), +30: +18% (1); mpp +25: 0% (1), +30: +32% (1) |
+    | 500 Hz | awgn +12: +10% (0.4), +15: +38% (0.4), +20: +31% (2), +25 and +30: +22% (0); mpg +20: +14% (2), +25: +26% (1), +30: +21% (0.4); mpp +20: +17% (2), +30: +30% (3) |
+    | 1200 Hz | awgn +20: +23% (1), +25: +22% (0); mpg +20: +10% (3); mpp +20: +23% (2) |
+
+    Over the 39 cells of the table above: +4.7% at 500 Hz, 0.0% at 2400. 500 Hz chat delay: no cell of 14 slower by more than 2 standard errors, two faster.
+  - How they were trained: `docs/outcome-training-data.md` (r4s of #609; k3s; k6s).
 - **Nod probe (`NOD_PROBE_AFTER`, issue #460).** A CPM reply recommendation the peer nods
   in brings back no measurement to revisit it. Measured in a CPM band, the shifter recommends
   the fsk32r62 reply where the same reading in an OFDM band gives ack-4f. One CPM data burst

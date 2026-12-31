@@ -263,6 +263,17 @@ cells j1s lost. Round 1 took no new rows.
 | `session_data_j2_sc.csv` | `DATA2G_SINGLE_CARRIER=1`, `--sessions 540 --first 31000000 --cells` mpp:-9/-8/-7/-6, mpg:-8, hilat-m:15/20/22 | 43,973 |
 | `session_data_j2_off.csv` | no single carrier, `--sessions 240 --first 31010000 --cells` awgn:9/10/11, hilat-m:20 | 22,726 |
 
+**256-point single-carrier round (`sc24-256-*`, `sc5-256-*`; `runs/sc256/round1.sh`).** `with_native session_data --agc --estimators`,
+PEP 5, `DATA2G_SINGLE_CARRIER=1`, on master c4928d1 with the modes added, steered by k3s with their rows added untrained.
+
+| File | Command | Why | Rows |
+|---|---|---|---:|
+| `session_data_s6b_wide.csv` | `--caps 2 --explore-faster --sessions 600 --first 33100000 --cells` awgn:16..24/28, mpg:20..32, mpp:22..33, mpa:24/28, mpd, nvis-d:22/28 (`round1.sh`); stopped at 286 sessions | strong paths, faster modes tried on purpose | 30,024 |
+| `session_data_s6b_500.csv` | `--caps 0 --explore-faster --sessions 360 --first 33200000 --cells` awgn:10..16/20, mpg:16..26, mpp:16..25, mpa:18/22, mpd:18/24, nvis-d:20; stopped at 158 | the same at 500 Hz | 16,265 |
+| `session_data_s6a_whigh.csv` | `--caps 2 --high --sessions 300 --first 33300000` | | 14,539 |
+| `session_data_s6a_high.csv` | `--caps 0,0,1 --high --sessions 300 --first 33400000` | the `s5` sets were made before #647, whose receiver lost some strong `sc5` bursts | 14,282 |
+| `session_data_s6a.csv` | `--caps 0,0,1 --sessions 500 --first 33500000` | the same, the general draw | 23,410 |
+
 **500 Hz single-carrier rounds (the `sc5` modes; `runs/sc500r/`, archived with the rest).** `with_native session_data --agc
 --estimators`, PEP 5, `DATA2G_SINGLE_CARRIER=1`, on master 6baa6cc with the `sc5` port. `--caps 0,0,1`: 500 Hz two sessions in three,
 1200 Hz the third.
@@ -527,7 +538,14 @@ sent at the same moment; one row per candidate.
     on: +56.0% (seeds 30000+), +55.6% (31000+), +55.2% (32000+, untouched). Switch off: -0.1% on all three.
     `mpp` -8 -7.0% (SE 1.9) and `mpg` -8 -5.0% (2.4) over 60 seeds with the switch on; the table is in docs/arq.md §8.
     The FM profile's predictor holds the same weights and was not judged.
-- **k1, k2, k3 (k3s installed; CNP, knows the `sc5` modes; `runs/sc500r/train.sh`, models archived in `runs/sc500r/`):** j2's
+- **k6 (k6s installed; CNP, knows the 256-point modes; `runs/sc256/train.sh`, models in `runs/sc256/`):** k3's twelve members and student given
+  the four modes (`cnp_outcome --extend --add single`), continued (`--labels --init --gap-weight 5`, lr 2e-4, 15 epochs; student at LCB
+  0.5, 20 epochs, mean |dP| 0.0038) on k3's mix and the `s6` sets. `session_data_pilot`, `_ctl` and `_r2` (`runs/pilot487`) were part of that mix
+  and are no longer on disk: trained without.
+  - Untrained (`zero.npz`) the modes already gave +17% on strong 500 Hz cells, but -5% and -8% on mpp and mpg +25 at 2400 Hz.
+  - Judged on seeds 51000+ to 55000+: docs/arq.md §8.
+  - The FM profile's predictor holds the same weights and was not judged.
+- **k1, k2, k3 (CNP, knows the `sc5` modes; `runs/sc500r/train.sh`, models archived in `runs/sc500r/`):** j2's
   twelve members and student given the band `s5`, its weights `s24`'s, and the ten modes (`cnp_outcome --extend --add single`), then
   continued three times (`--labels --init --gap-weight 5`, lr 2e-4, 15 epochs; student at LCB 0.5, 20 epochs) on j2's mix and the
   `s5a` sets (k1), and `s5b` (k2), and `s5c` (k3). Students' mean |dP| 0.0036 to 0.0037.
