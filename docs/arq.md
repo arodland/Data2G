@@ -380,7 +380,7 @@ modes of both
 `modes.SINGLE_TABLES` (`rec_code`, `rec_number`). The table is settled by `CONNECT` and `CONNECT_ACK` and never changes
 in a session, so there is no state to disagree about.
 
-| Code (2300 Hz, `CAP_SINGLE`) | Mode numbers | |
+| Code (2400 Hz, `CAP_SINGLE`) | Mode numbers | |
 |---|---|---|
 | 0..8 | 0..8 | CPM, as without single carrier |
 | 9..13 | 64..68 | `sc24-4-r1/12` to `sc24-4-r1/2` |
@@ -399,8 +399,8 @@ in a session, so there is no state to disagree about.
 | 18..23 | 9, 10, 12, 14, 16, 18 | `w` (1200 Hz only) |
 | 24..46 | 30..52 | `n10`, `n4`, polar, ACK-only |
 
-- A session has one band of single-carrier modes, by its cap: `sc24` at 2300 Hz, `sc5` at 500 and 1200 (`modes.single_band`).
-- Left out at 2300 Hz, so sent by `T_REC_EXT` if ever recommended for data: `n4-16qam-r1/3`, 200 Hz wide and never the best there,
+- A session has one band of single-carrier modes, by its cap: `sc24` at 2400 Hz, `sc5` at 500 and 1200 (`modes.single_band`).
+- Left out at 2400 Hz, so sent by `T_REC_EXT` if ever recommended for data: `n4-16qam-r1/3`, 200 Hz wide and never the best there,
   and `ack-1f`, `n4-ack-8f`, `n4-ack-2f`. Data went in an
   ACK-only mode in 3 of 255,028 simulated data bursts.
 - The slow `sc24` modes sit beside CPM for the nods' steps of ±2 (§3b). Of 2219 consecutive recommendations made with a
@@ -1102,7 +1102,7 @@ As built (data2g/arq/policy.py):
     +0.0% (no cell negative).
 
 - **Single carrier (issue #609).** In a session where both ends have them (`CAP_SINGLE`, §7) the single-carrier modes
-  are candidates like any other, `sc24` at 2300 Hz and `sc5` at 500 and 1200 (`modes.single_band`): the outcome model knows them, and nothing else treats them apart.
+  are candidates like any other, `sc24` at 2400 Hz and `sc5` at 500 and 1200 (`modes.single_band`): the outcome model knows them, and nothing else treats them apart.
   - A single-carrier burst's readings are kept as `w48-16qam-r1/2`'s sent at the same peak would be (`SINGLE_AS`), one
     scale for the shifter's rules. The model is told the band they came from (`s24`, `s5`).
   - `sc24` measured (`scripts/loss_study.py`, native modem, `DATA2G_PEP_REF_DB=5`, `--dd-budget inf`, 12 paired seeds
@@ -1138,8 +1138,8 @@ As built (data2g/arq/policy.py):
     | hilat-m (10 Hz) | 0: -23% (6), +10: -11% (6), +20: +6% (6); 49 to 132 bps |
     | hilat-d, lowlat-d (30, 10 Hz) | within 2 standard errors of 0 |
 
-    The mean of 39 cells is +22%. At 1200 Hz it is +3.4%, where `w` carries most of it and `sc5` helps under -6 dB, and at 2300 Hz
-    +0.1%. With single carrier off the new model is level with the old: +0.6% at 500 Hz, -0.2% at 2300.
+    The mean of 39 cells is +22%. At 1200 Hz it is +3.4%, where `w` carries most of it and `sc5` helps under -6 dB, and at 2400 Hz
+    +0.1%. With single carrier off the new model is level with the old: +0.6% at 500 Hz, -0.2% at 2400.
   - 500 Hz chat messages (`CHAT_PROBE_CAP=0`, 16 paired seeds x 900 s): mean delay down 9.2 s on `mpp` -6 (16.9 to 7.8), 6.9 on `mpg` -4,
     3.7 on `awgn` -8, 2.4 on `nvis-d` 8 and 1.9 on `mpp` 0. No cell of 14 is slower.
   - At +20 dB on awgn `n10-256l-r3/4` is the faster mode, and a session on `sc5` can be slow to leave for it.

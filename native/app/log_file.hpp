@@ -43,4 +43,8 @@ private:
     std::unique_ptr<std::FILE, Close> f_;
 };
 
+// Every log file in `dir`, oldest first, as one file at `out` (replaced). They may
+// be in use. Throws std::runtime_error when there are none or `out` can't be written.
+void join_logs(const std::filesystem::path& dir, const std::filesystem::path& out);
+
 }  // namespace data2g::app

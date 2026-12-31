@@ -1,5 +1,5 @@
 {
-  "format": "Data2G 1.0 Non-Binary GF(2^p) LDPC Mother Codes for CPM Data Modes",
+  "format": "Data2G 1.1 Non-Binary GF(2^p) LDPC Mother Codes for CPM Data Modes",
   "field_representation": "Elements 0..q-1 represent polynomials over GF(2) reduced modulo primitive_poly_int; addition is bitwise XOR.",
   "modes": {
     "fsk16r25-r1/3": {

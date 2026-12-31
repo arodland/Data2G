@@ -1,4 +1,4 @@
-% Chapter 6: Shared Identifiers, Callsign Encodings, and TLV Primitives
+% Chapter 7: Shared Identifiers, Callsign Encodings, and TLV Primitives
 \chapter{Shared Identifiers, Callsign Encodings, and TLV Primitives}
 \label{ch:primitives}
 
@@ -71,7 +71,7 @@ Four protocol identifiers derive from the 32-bit FNV-1a hash over a byte sequenc
   h_{i+1} = \bigl((h_i \oplus B_i) \times \hex{01000193}\bigr) \mathbin{\&} \hex{FFFFFFFF}.
   \label{eq:fnv1a}
 \end{equation}
-Table~\ref{tab:hashes} specifies the exact input byte representation and output folding of every FNV-1a derivative in Data2G~1.0. Pay particular attention to \code{session\_key}, which hashes the ASCII string \code{"<CALLER>|\allowbreak<CALLEE>|\allowbreak<DECIMAL\_NONCE>"} with \code{nonce} formatted in base-10 ASCII digits (no leading zeros except \code{"0"}), whereas \code{group\_key} hashes the 8-byte binary output of \code{pack\_call(group)}.
+Table~\ref{tab:hashes} specifies the exact input byte representation and output folding of every FNV-1a derivative in Data2G. Pay particular attention to \code{session\_key}, which hashes the ASCII string \code{"<CALLER>|\allowbreak<CALLEE>|\allowbreak<DECIMAL\_NONCE>"} with \code{nonce} formatted in base-10 ASCII digits (no leading zeros except \code{"0"}), whereas \code{group\_key} hashes the 8-byte binary output of \code{pack\_call(group)}.
 
 \begin{table}[htbp]
 \centering

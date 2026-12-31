@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstring>
+#include <fstream>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -63,6 +64,10 @@ std::vector<Entry> logs(const fs::path& dir) {
         if (auto e = parse_name(it->path())) out.push_back(std::move(*e));
     }
     return out;
+}
+
+void sort_oldest_first(std::vector<Entry>& v) {
+    std::sort(v.begin(), v.end(), [](const Entry& a, const Entry& b) { return std::pair(a.day, a.number) < std::pair(b.day, b.number); });
 }
 
 std::uintmax_t size_of(const fs::path& p) {
@@ -154,8 +159,7 @@ void LogFile::prepare(std::uintmax_t bytes, const std::tm& now) {
 void LogFile::prune() {
     std::vector<Entry> others = logs(dir_);
     std::erase_if(others, [this](const Entry& e) { return e.path == path_; });
-    std::sort(others.begin(), others.end(),
-              [](const Entry& a, const Entry& b) { return std::pair(a.day, a.number) < std::pair(b.day, b.number); });
+    sort_oldest_first(others);
     std::uintmax_t total = 0;
     for (const Entry& e : others) total += size_of(e.path);
     for (const Entry& e : others) {
@@ -176,6 +180,20 @@ void LogFile::write(const std::string& line, const std::tm& now) {
         throw std::runtime_error(std::strerror(err));
     }
     size_ += s.size();
+}
+
+void join_logs(const fs::path& dir, const fs::path& out) {
+    std::vector<Entry> files = logs(dir);
+    if (files.empty()) throw std::runtime_error("no log files");
+    sort_oldest_first(files);
+    std::ofstream to(out, std::ios::binary | std::ios::trunc);
+    for (const Entry& e : files) {
+        std::ifstream from(e.path, std::ios::binary);
+        // One pruned since the listing is passed over; and streaming an empty file would set failbit on `to`.
+        if (from && from.peek() != std::ifstream::traits_type::eof()) to << from.rdbuf();
+    }
+    to.close();
+    if (!to) throw std::runtime_error("can't write " + out.filename().string());
 }
 
 }  // namespace data2g::app

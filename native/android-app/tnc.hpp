@@ -85,7 +85,9 @@ public:
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void refreshDevices();
-    Q_INVOKABLE void clearLog();
+    Q_INVOKABLE void clearLog();  // the screen's; the log files stay
+    // Android's share sheet with the log files as one text file.
+    Q_INVOKABLE void shareLog();
     // Back while running: the task goes to the background (Background.java),
     // since ending the activity ends the process, and the modem with it.
     Q_INVOKABLE void moveToBackground();

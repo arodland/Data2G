@@ -7,17 +7,17 @@
 
 Data2G is an open, high-performance digital communication protocol designed for amateur radio transmissions over High Frequency (HF) Single-Sideband (SSB) audio channels. It supports both connected, half-duplex Hybrid Automatic Repeat Request (HARQ) byte-stream sessions and unconnected Forward Error Correction (FEC) broadcast group transmissions, alongside lightweight multi-station net roll-call waveforms (\emph{Show of Hands}) and Morse Code (\emph{CW}) station identification.
 
-This document specifies the \textbf{Data2G 1.0} on-air wire protocol (corresponding to the stabilized \code{v1.0.0-beta4} / \code{1.0.0} release baseline). Together with the machine-readable external reference tables in \code{data/} (cataloged with SHA-256 digests in Appendix~\ref{app:manifest}), this specification provides all normative definitions required to construct an independent, fully interoperable transmitter, receiver, or passive protocol monitor.
+This document specifies the \textbf{Data2G 1.1} on-air wire protocol (release \code{1.1.0}). It is compatible with Data2G~1.0: no version identifier changed, and a 1.1 station uses what is new only with a peer that says it has it. Appendix~\ref{app:revisions} lists the changes. Together with the machine-readable external reference tables in \code{data/} (cataloged with SHA-256 digests in Appendix~\ref{app:manifest}), this specification provides all normative definitions required to construct an independent, fully interoperable transmitter, receiver, or passive protocol monitor.
 
-Table~\ref{tab:version-baseline} lists the frozen version identifiers that define a compliant Data2G~1.0 HF station on the air.
+Table~\ref{tab:version-baseline} lists the frozen version identifiers that define a compliant Data2G~1.x HF station on the air.
 
 \begin{table}[htbp]
 \centering
-\caption{Data2G 1.0 Frozen Wire Version Identifiers (HF Profile)}
+\caption{Data2G 1.x Frozen Wire Version Identifiers (HF Profile, the Same in 1.0 and 1.1)}
 \label{tab:version-baseline}
 \begin{tabular}{@{}llrl@{}}
 \toprule
-\textbf{Protocol Layer} & \textbf{Identifier} & \textbf{1.0 Value} & \textbf{On-Air Role} \\
+\textbf{Protocol Layer} & \textbf{Identifier} & \textbf{1.x Value} & \textbf{On-Air Role} \\
 \midrule
 Radio Service Profile & \code{PROFILE} / \code{PROFILE\_TAG} & \code{"hf"} / \hex{00} & XORed into 6-bit PHY header CRC seed \\
 OFDM \& Light-CPM PHY & \code{PROTOCOL\_VERSION} & \code{16} & Seeds 6-bit PHY header CRC (\hex{10}) \\
@@ -29,7 +29,7 @@ Connected ARQ Session & \code{session.VERSION} & \code{1} & Upper 4 bits of 20-b
 \end{table}
 
 \begin{infonote}{Scope Note: VHF/UHF FM Profile Isolation}
-The Data2G reference codebase also contains an experimental VHF/UHF FM profile (\code{PROFILE = "fm"}, $F_s = 16000\text{ Hz}$, wider \code{f55} and \code{f108} bands, FM level-check probes, and time-slotted Hands). As of Data2G~1.0, the FM profile is \emph{draft and unfrozen} and is outside the scope of this specification. To prevent accidental cross-decoding where carrier grids overlap, FM headers XOR \code{PROFILE\_TAG = 0x20} into the PHY header CRC-6 seed, ensuring HF and FM headers are mutually orthogonal on the air.
+The Data2G reference codebase also contains an experimental VHF/UHF FM profile (\code{PROFILE = "fm"}, $F_s = 16000\text{ Hz}$, wider \code{f55} and \code{f108} bands, FM level-check probes, and time-slotted Hands). As of Data2G~1.1, the FM profile is \emph{draft and unfrozen} and is outside the scope of this specification. To prevent accidental cross-decoding where carrier grids overlap, FM headers XOR \code{PROFILE\_TAG = 0x20} into the PHY header CRC-6 seed, ensuring HF and FM headers are mutually orthogonal on the air.
 \end{infonote}
 
 \section{Normative Requirements vs.\ Implementation Freedom}
@@ -40,7 +40,7 @@ The key words \MUST, \MUSTNOT, \REQUIRED, \SHALL, \SHALLNOT, \SHOULD, \SHOULDNOT
 A guiding principle of Data2G is clean separation between \emph{on-air compatibility} (which binds every compliant implementation) and \emph{modem/link policy} (where an independent implementation is free to trade CPU complexity against sensitivity or throughput). Table~\ref{tab:normative-boundary} summarizes this boundary. Where Data2G's reference implementation (\code{data2g/} in Python and \code{native/} in C++20) employs specific signal-processing or rate-adaptation techniques that substantially improve HF performance, those choices are described in clearly marked informative sections.
 
 \paragraph{Normative Reference and Resolution of Conflicts:}
-Data2G's Python implementation (\code{data2g/}) is the normative reference for the Data2G~1.0 wire protocol. In case of any unintentional conflict or ambiguity between this specification document and the Python implementation, the benefit of the doubt goes to the Python implementation, while the protocol's author (\code{KC2G}) retains the right to decide between them or specify an interoperable compromise.
+Data2G's Python implementation (\code{data2g/}) is the normative reference for the Data2G~1.1 wire protocol. In case of any unintentional conflict or ambiguity between this specification document and the Python implementation, the benefit of the doubt goes to the Python implementation, while the protocol's author (\code{KC2G}) retains the right to decide between them or specify an interoperable compromise.
 
 \begin{table}[htbp]
 \centering
@@ -50,13 +50,13 @@ Data2G's Python implementation (\code{data2g/}) is the normative reference for t
 \toprule
 \textbf{Subsystem} & \textbf{Normative (Binding on Air)} & \textbf{Informative (Implementation Choice)} \\
 \midrule
-Waveforms \& Grids & Sample rate reference, carrier/tone frequencies, symbol durations, cyclic prefix, pilot phases, front tone sequences, spectral occupancy within bandwidth caps. & Internal resampling rate, FFT block sizes, iterative crest-factor clipper \& ACE implementation details (subject to spectral mask and reasonable distortion). \\
+Waveforms \& Grids & Sample rate reference, carrier/tone frequencies, symbol durations, cyclic prefix, pilot phases, single-carrier symbol rates, pulse, and unique words, front tone sequences, spectral occupancy within bandwidth caps. & Internal resampling rate, FFT block sizes, iterative crest-factor clipper \& ACE implementation details (subject to spectral mask and reasonable distortion). \\
 \addlinespace
-Headers \& Sync & Exact 16-bit OFDM/CPM header bit layout \& CRC-6, 12-bit Floor/Narrow header bit layout \& CRC-8, generator matrices, header-copy placement, \code{HOLD\_S} channel-hold durations. & Coarse/fine acquisition thresholds, Wiener header channel interpolation, candidate hypothesis pruning, streaming buffer management. \\
+Headers \& Sync & Exact 16-bit OFDM/CPM header bit layout \& CRC-6, 12-bit Floor/Narrow header bit layout \& CRC-8, 13-bit single-carrier header, generator matrices, header-copy placement, \code{HOLD\_S} channel-hold durations. & Coarse/fine acquisition thresholds, Wiener header channel interpolation, candidate hypothesis pruning, streaming buffer management. \\
 \addlinespace
 FEC \& Codewords & CRC polynomials/initial values, CRC mask derivation (\code{mask\_value}), slot-seeded PN9 scrambler, LDPC/GF-LDPC/Polar parity/generator definitions, RV bit/symbol selection, BICM interleavers, \code{CELL\_ROTATE} burst spreading. & Belief-propagation schedule (layered vs.\ flooding, min-sum vs.\ exact $\phi$), iteration limits, Polar SCL list size, soft-bit Bussgang scaling, padding-prior estimation. \\
 \addlinespace
-Equalization & Pilot cell coordinates and transmitted complex pilot values. & 2-D Slepian/LMMSE equalizer, neural channel estimator refinement, Decision-Directed (DD) soft-pilot re-estimation, sample-clock drift \& slip tracking. \\
+Equalization & Pilot cell coordinates and transmitted complex pilot values. & 2-D Slepian/LMMSE equalizer, neural channel estimator refinement, Decision-Directed (DD) soft-pilot re-estimation, sample-clock drift \& slip tracking, single-carrier turbo equalization. \\
 \addlinespace
 ARQ \& Broadcast & \code{Core} word, TLV formats and criticality rules, \code{CONNECT} handshake (\code{caps}/\code{req}), raw-DEFLATE dictionary \& window, Nods codebook \& SplitMix64 tone families, turn/timeout bounds, sequence/epoch rules, Broadcast COBS \& group masks. & Gear-shifter mode/size-hint selection algorithm (neural outcome predictor vs.\ SNR table), Primed Reception hypothesis retries, expected-slot \code{prime\_lock}. \\
 \bottomrule
@@ -87,19 +87,21 @@ ARQ \& Broadcast & \code{Core} word, TLV formats and criticality rules, \code{CO
 \end{enumerate}
 
 \subsection{Bandwidth Caps}
-Data2G defines three HF bandwidth cap codes used in session negotiation (\code{CONNECT}, \code{CONNECT\_ACK}), \code{CQ} frames, and CPM transmitter filtering (Table~\ref{tab:bw-caps}). Mode eligibility under cap $c$ gates on nominal mode width $\code{width\_hz}(\text{mode}) \le W_c$ ($n_c R_s \in \{200, 500, 1200, 2400\}\text{ Hz}$ for OFDM; $M R \in \{400, 2000\}\text{ Hz}$ for CPM). Note that OFDM bands are centered at $1525\text{ Hz}$ and their post-clip TX bandpass filters include transition skirts slightly wider than $W_c$ (e.g., $1225\text{--}1825\text{ Hz}$ [$600\text{ Hz}$] on \code{n10} and $275\text{--}2775\text{ Hz}$ [$2500\text{ Hz}$] on \code{w48}; Table~\ref{tab:ofdm-bands}).
+Data2G defines three HF bandwidth cap codes used in session negotiation (\code{CONNECT}, \code{CONNECT\_ACK}), \code{CQ} frames, and CPM transmitter filtering (Table~\ref{tab:bw-caps}). Mode eligibility under cap $c$ gates on nominal mode width $\code{width\_hz}(\text{mode}) \le W_c$ ($n_c R_s \in \{200, 500, 1200, 2400\}\text{ Hz}$ for OFDM; $M R \in \{400, 2000\}\text{ Hz}$ for CPM; $500$ or $2400\text{ Hz}$ for single carrier, which also has only one band per cap: \code{s24} at cap~\code{2}, \code{s5} below it). Note that OFDM bands are centered at $1525\text{ Hz}$ and their post-clip TX bandpass filters include transition skirts slightly wider than $W_c$ (e.g., $1225\text{--}1825\text{ Hz}$ [$600\text{ Hz}$] on \code{n10} and $275\text{--}2775\text{ Hz}$ [$2500\text{ Hz}$] on \code{w48}; Table~\ref{tab:ofdm-bands}).
 
 \begin{table}[htbp]
 \centering
 \caption{HF Bandwidth Cap Codes}
 \label{tab:bw-caps}
+\small
+\setlength{\tabcolsep}{4.5pt}
 \begin{tabular}{@{}ccrrl@{}}
 \toprule
 \textbf{Cap Code} & \textbf{Host Name} & \textbf{Max Width $W_c$ (Hz)} & \textbf{Nominal Passband (Hz)} & \textbf{Permitted Bands / Grids} \\
 \midrule
-\code{0} & \code{500} & $500$ & $1250\text{--}1750$ & \code{n4}, \code{n10}, \code{c16r25}, \code{c8r50}, \code{c8w50} \\
+\code{0} & \code{500} & $500$ & $1250\text{--}1750$ & \code{n4}, \code{n10}, \code{s5}, \code{c16r25}, \code{c8r50}, \code{c8w50} \\
 \code{1} & \code{1200} & $1200$ & $900\text{--}2100$ & Cap \code{0} + \code{w} \\
-\code{2} & \code{2300} & $2400$ & $300\text{--}2700$ & Cap \code{1} + \code{w48}, \code{c32r62} \\
+\code{2} & \code{2300} & $2400$ & $300\text{--}2700$ & Cap \code{1} + \code{w48}, \code{c32r62}, and \code{s24} in place of \code{s5} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -147,7 +149,7 @@ Amateur radio regulations (e.g., 47~CFR~\S97.113(a)(4)) prohibit messages encode
 \section{Protocol Architecture and Transmission Taxonomy}
 \label{sec:taxonomy}
 
-Figure~\ref{fig:protocol-stack} illustrates the layered architecture of Data2G~1.0 from host data streams down to the $8\text{ kHz}$ passband audio signal, and Table~\ref{tab:tx-taxonomy} summarizes the eight distinct physical transmission formats that can appear on an HF channel.
+Figure~\ref{fig:protocol-stack} illustrates the layered architecture of Data2G~1.1 from host data streams down to the $8\text{ kHz}$ passband audio signal, and Table~\ref{tab:tx-taxonomy} summarizes the nine distinct physical transmission formats that can appear on an HF channel.
 
 \begin{figure}[htbp]
 \centering
@@ -157,6 +159,7 @@ Figure~\ref{fig:protocol-stack} illustrates the layered architecture of Data2G~1
     layer/.style={draw=navy!80, rounded corners=2.5pt, fill=navy!5, inner xsep=0.20cm, inner ysep=0.16cm, minimum height=1.12cm, align=center, thick},
     subbox/.style={draw=navy!60, rounded corners=2.5pt, fill=white, inner xsep=0.20cm, inner ysep=0.16cm, minimum height=1.12cm, align=center, thick},
     col1/.style={text width=5.60cm},
+    colq/.style={text width=4.00cm},
     col2/.style={text width=12.00cm},
     col3/.style={text width=18.40cm},
     arr/.style={-{Stealth[length=2.2mm]}, thick, draw=navy!80}
@@ -180,9 +183,10 @@ Figure~\ref{fig:protocol-stack} illustrates the layered architecture of Data2G~1
   \node[layer, col2] (codec) at (-3.20, 2.60) {\textbf{Codeword Codec Pipeline} (Ch.~\ref{ch:fec})\\Masked CRC $\rightarrow$ Slot PN9 $\rightarrow$ QC / GF($M$) LDPC, Polar $\rightarrow$ RV $\rightarrow$ BICM $\rightarrow$ \code{spread}};
 
   % Row 4 (y = 1.10): PHY Modem Layer
-  \node[subbox, col1, fill=blue!5] (ofdm) at (-6.40, 1.10) {\textbf{OFDM Burst Modem} (Ch.~\ref{ch:ofdm})\\Bands \code{w}, \code{w48}, \code{n10}, \code{n4} (44 modes)};
-  \node[subbox, col1, fill=orange!6] (cpm) at (0.00, 1.10) {\textbf{CPM Burst Modem} (Ch.~\ref{ch:cpm})\\Grids \code{c16r25}, \code{c8r50}, \code{c8w50}, \code{c32r62}};
-  \node[subbox, col1, fill=teal!6, draw=teal!70!black] (ufront) at (6.40, 1.10) {\textbf{Universal Front} (Ch.~\ref{ch:front})\\\code{F0}--\code{F7}, Floor \code{C}/\code{C'}, Narrow \code{N}};
+  \node[subbox, colq, fill=blue!5] (ofdm) at (-7.20, 1.10) {\textbf{OFDM} (Ch.~\ref{ch:ofdm})\\\code{w}, \code{w48}, \code{n10}, \code{n4}};
+  \node[subbox, colq, fill=violet!6] (sc) at (-2.40, 1.10) {\textbf{Single Carrier} (Ch.~\ref{ch:single})\\\code{s24}, \code{s5}};
+  \node[subbox, colq, fill=orange!6] (cpm) at (2.40, 1.10) {\textbf{CPM} (Ch.~\ref{ch:cpm})\\\code{c16r25}, \code{c8r50}, \code{c8w50}, \code{c32r62}};
+  \node[subbox, colq, fill=teal!6, draw=teal!70!black] (ufront) at (7.20, 1.10) {\textbf{Universal Front} (Ch.~\ref{ch:front})\\\code{F0}--\code{F7}, Floor \code{C}/\code{C'}, Narrow \code{N}};
 
   % Row 5 (y = -0.35): Audio Layer
   \node[layer, col3, fill=gray!10, draw=gray!70!black, minimum height=0.95cm] (audio) at (0.00, -0.35) {\textbf{HF SSB Passband Audio Interface} ($F_s = 8000\text{ Hz}$, centered at $1500\text{ Hz}$, $500 / 1200 / 2400\text{ Hz}$ caps)};
@@ -192,20 +196,22 @@ Figure~\ref{fig:protocol-stack} illustrates the layered architecture of Data2G~1
   \draw[arr] (auxapp.south)   -- (nodbox.north);
   \draw[arr] (framing.south)  -- (codec.north);
   \draw[arr] (codec.south -| ofdm.north) -- (ofdm.north);
+  \draw[arr] (codec.south -| sc.north)   -- (sc.north);
   \draw[arr] (codec.south -| cpm.north)  -- (cpm.north);
-  \draw[arr] (nodbox.south)   -- (ufront.north);
+  \draw[arr] (nodbox.south -| ufront.north) -- (ufront.north);
   \draw[arr] (ofdm.south)     -- (ofdm.south   |- audio.north);
+  \draw[arr] (sc.south)       -- (sc.south     |- audio.north);
   \draw[arr] (cpm.south)      -- (cpm.south    |- audio.north);
   \draw[arr] (ufront.south)   -- (ufront.south |- audio.north);
 \end{tikzpicture}%
 }
-\caption{Data2G 1.0 Layered Protocol Architecture}
+\caption{Data2G 1.1 Layered Protocol Architecture}
 \label{fig:protocol-stack}
 \end{figure}
 
 \begin{table}[htbp]
 \centering
-\caption{Taxonomy of Data2G 1.0 On-Air Transmissions}
+\caption{Taxonomy of Data2G 1.1 On-Air Transmissions}
 \label{tab:tx-taxonomy}
 \footnotesize
 \setlength{\tabcolsep}{4.5pt}
@@ -216,6 +222,8 @@ Figure~\ref{fig:protocol-stack} illustrates the layered architecture of Data2G~1
 Fronted OFDM Burst & \code{F0} (\code{w}), \code{F1} (\code{n10}/\code{n4}), or \code{F2} (\code{w48}) ($0.32\text{ s}$) & 20\,ms silence, 8-repeat OFDM preamble, 16-bit QPSK PHY header, 6-symbol scattered-pilot frames (+ header copy on \code{w}/\code{w48}), closing pilot, 20\,ms silence. & Ch.~\ref{ch:front}, \ref{ch:ofdm} \\
 \addlinespace[2.5pt]
 In-Session Frontless OFDM & 8-repeat OFDM preamble (no FSK front) & Identical to Fronted OFDM without the leading $0.32\text{ s}$ FSK front; permitted \emph{only} for in-session ARQ bursts to a peer advertising \code{CAP\_NOFRONT}. & \S\ref{sec:cap-nofront}, Ch.~\ref{ch:ofdm} \\
+\addlinespace[2.5pt]
+Single-Carrier Burst & \code{F5} (\code{s24}) or \code{F6} (\code{s5}) ($0.32\text{ s}$), which most modes \MAY{} omit in a session & Unique word (UW), 13-bit header in $96$ QPSK symbols, UW, then data blocks separated by UWs, with a second header copy in longer bursts. Only between stations that both set \code{CAP\_SINGLE}, or in Broadcast. & Ch.~\ref{ch:single} \\
 \addlinespace[2.5pt]
 Floor-Headed CPM Burst & \code{C} ($0.64\text{ s}$) + 12-bit Floor Header ($0.96\text{ s}$) & Continuous-phase M-FSK on \code{c16r25}, \code{c8r50}, or \code{c8w50}: 1 Polar control codeword ($\times 2$ if \code{dup}) + $0\text{--}8$ GF($M$) LDPC data codewords (+ mid \code{C'}+Header at $2.48\text{ s}$ if \code{dup}). & Ch.~\ref{ch:front}, \ref{ch:cpm} \\
 \addlinespace[2.5pt]

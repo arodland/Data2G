@@ -6,7 +6,7 @@ import os
 import numpy as np
 import pytest
 
-from data2g import codes, front, hfchannel, modem
+from data2g import codes, constellation, front, hfchannel, modem
 from data2g import singlecarrier as sc
 from data2g.config import FS, PROFILE
 from data2g.arq import phy
@@ -288,6 +288,16 @@ def test_fft_equalizer_is_the_dense_one_nearly(monkeypatch):
     (x0, v0), (x1, v1) = rx.equalize_dense(a, v), rx.equalize(a, v)
     assert np.mean(np.abs(x1 - x0) ** 2) < 0.03 * np.mean(v0)
     assert np.mean(v1) == pytest.approx(np.mean(v0), rel=0.1)
+
+
+def test_header_is_on_the_datas_qpsk():
+    qpsk = constellation.load("gray-qam4")
+    assert np.allclose(sc.header_words()[0], qpsk[0])  # value 0 codes to zeros
+    spec = sc.MODES["sc5-4-r1/2"]
+    n = next(n for n in range(1, 65) if len(sc.layout(sc.n_data(spec, n), spec.air)[2]) > 1)
+    a, (h1, h2) = sc.known_symbols(spec, n), sc.layout(sc.n_data(spec, n), spec.air)[2]
+    want = sc.header_words()[sc.header_value(spec, n)]
+    assert np.allclose(a[h1:h1 + sc.HDR], want) and np.allclose(a[h2:h2 + sc.HDR], -want)
 
 
 def test_header_transform_is_the_correlation():
