@@ -205,7 +205,10 @@ def page_2300():
 - **{OHF}** (about 2760 Hz wide, commit fe174cd)
   ran on its own simulator
   (`ohf_trials.py`): two of its link engines with its app's defaults, on the
-  same channels, SNRs, message sizes, latency and one-hour limit.
+  same channels, SNRs, message sizes, latency and one-hour limit. Its daemon in
+  real time, at 11 of the points with 5 seeds each, was 3% slower on AWGN and
+  0 to 10% on fading, but for MPP at 15 dB and AWGN at 0 dB (1% faster). Most
+  of that is a longer turnaround (`ohf_realtime.py`).
 - **{ARDOP}** (field-test.626, HF) at its 2400 Hz setting ran in real time:
   two of its TNCs through the same channel model (`ardoptrials.py`), full drive,
   bursts from the start. Data2G's own host gave its simulated figures on that
@@ -248,7 +251,7 @@ def page_500():
 - **{DATA2G}** at its 500 Hz cap (BW500)
   {OURS}
 - **{OHF}** in its 500 Hz mode, simulated as on the
-  [wide page](vara-2300.md#the-modems).
+  [wide page](vara-2300.md#the-modems). This mode was not checked in real time.
 - **{ARDOP}** (field-test.626, HF) at its 500 Hz setting ran in real time:
   two of its TNCs through the same channel model (`ardoptrials.py`), full drive,
   bursts from the start. Data2G's own host gave its simulated figures on that

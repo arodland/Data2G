@@ -24,7 +24,7 @@ start-up count.
   default settings (single-carrier modes on, channel estimator `lite`). Swept
   at master 3cdd2fb.
 - **open-hf-2800 0.7.1-beta.2** in its 500 Hz mode, simulated as on the
-  [wide page](vara-2300.md#the-modems).
+  [wide page](vara-2300.md#the-modems). This mode was not checked in real time.
 - **ARDOP2 2.0.0-ft626** (field-test.626, HF) at its 500 Hz setting ran in real time:
   two of its TNCs through the same channel model (`ardoptrials.py`), full drive,
   bursts from the start. Data2G's own host gave its simulated figures on that
