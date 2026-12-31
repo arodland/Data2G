@@ -62,6 +62,17 @@
 <circle cx="584.0" cy="90.3" r="4" fill="#9c2f7f" stroke="#fcfcfb" stroke-width="2"/>
 <circle cx="660.0" cy="88.5" r="4" fill="#9c2f7f" stroke="#fcfcfb" stroke-width="2"/>
 <circle cx="736.0" cy="87.7" r="4" fill="#9c2f7f" stroke="#fcfcfb" stroke-width="2"/>
+<path d="M52.0,243.4L128.0,202.9L204.0,154.1L280.0,125.5L356.0,104.5L432.0,89.3L508.0,70.1L584.0,57.9L660.0,52.7L736.0,46.9" fill="none" stroke="#8a5a00" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="52.0" cy="243.4" r="4" fill="#8a5a00" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="128.0" cy="202.9" r="4" fill="#8a5a00" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="204.0" cy="154.1" r="4" fill="#8a5a00" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="280.0" cy="125.5" r="4" fill="#8a5a00" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="356.0" cy="104.5" r="4" fill="#8a5a00" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="432.0" cy="89.3" r="4" fill="#8a5a00" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="508.0" cy="70.1" r="4" fill="#8a5a00" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="584.0" cy="57.9" r="4" fill="#8a5a00" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="660.0" cy="52.7" r="4" fill="#8a5a00" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="736.0" cy="46.9" r="4" fill="#8a5a00" stroke="#fcfcfb" stroke-width="2"/>
 <path d="M52.0,373.9L128.0,318.7L204.0,255.1L280.0,193.1L356.0,157.8L432.0,113.8L508.0,105.0L584.0,89.3L660.0,85.8L736.0,83.3" fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 4"/>
 <circle cx="52.0" cy="373.9" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
 <circle cx="128.0" cy="318.7" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
@@ -84,16 +95,19 @@
 <circle cx="584.0" cy="132.5" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
 <circle cx="660.0" cy="134.3" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
 <circle cx="736.0" cy="135.0" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<line x1="127.0" x2="155.0" y1="436" y2="436" stroke="#eb6834" stroke-width="2" stroke-linecap="round"/>
-<circle cx="141.0" cy="436" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<text x="161.0" y="440" font-size="11" font-weight="600" fill="#52514e">Data2G 1.1.0-dev</text>
-<line x1="281.0" x2="309.0" y1="436" y2="436" stroke="#9c2f7f" stroke-width="2" stroke-linecap="round"/>
-<circle cx="295.0" cy="436" r="4" fill="#9c2f7f" stroke="#fcfcfb" stroke-width="2"/>
-<text x="315.0" y="440" font-size="11" font-weight="600" fill="#52514e">open-hf-2800 0.7.1-beta.2</text>
-<line x1="489.0" x2="517.0" y1="436" y2="436" stroke="#2a78d6" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4"/>
-<circle cx="503.0" cy="436" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
-<text x="523.0" y="440" font-size="11" font-weight="600" fill="#52514e">VARA HF 500 4.0 (paper)</text>
-<line x1="329.0" x2="357.0" y1="454" y2="454" stroke="#1baf7a" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4"/>
-<circle cx="343.0" cy="454" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
-<text x="363.0" y="458" font-size="11" font-weight="600" fill="#52514e">PACTOR 2 (paper)</text>
+<line x1="142.0" x2="170.0" y1="436" y2="436" stroke="#eb6834" stroke-width="2" stroke-linecap="round"/>
+<circle cx="156.0" cy="436" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<text x="176.0" y="440" font-size="11" font-weight="600" fill="#52514e">Data2G 1.1.0-dev</text>
+<line x1="296.0" x2="324.0" y1="436" y2="436" stroke="#9c2f7f" stroke-width="2" stroke-linecap="round"/>
+<circle cx="310.0" cy="436" r="4" fill="#9c2f7f" stroke="#fcfcfb" stroke-width="2"/>
+<text x="330.0" y="440" font-size="11" font-weight="600" fill="#52514e">open-hf-2800 0.7.1-beta.2</text>
+<line x1="504.0" x2="532.0" y1="436" y2="436" stroke="#8a5a00" stroke-width="2" stroke-linecap="round"/>
+<circle cx="518.0" cy="436" r="4" fill="#8a5a00" stroke="#fcfcfb" stroke-width="2"/>
+<text x="538.0" y="440" font-size="11" font-weight="600" fill="#52514e">ARDOP2 2.0.0-ft626</text>
+<line x1="231.0" x2="259.0" y1="454" y2="454" stroke="#2a78d6" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4"/>
+<circle cx="245.0" cy="454" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="265.0" y="458" font-size="11" font-weight="600" fill="#52514e">VARA HF 500 4.0 (paper)</text>
+<line x1="427.0" x2="455.0" y1="454" y2="454" stroke="#1baf7a" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 4"/>
+<circle cx="441.0" cy="454" r="4" fill="#1baf7a" stroke="#fcfcfb" stroke-width="2"/>
+<text x="461.0" y="458" font-size="11" font-weight="600" fill="#52514e">PACTOR 2 (paper)</text>
 </svg>

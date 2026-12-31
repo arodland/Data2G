@@ -18,24 +18,27 @@ OUT = Path(__file__).resolve().parent
 #
 # data2g: speedtrials.py (simulated) with the paper's message sizes.
 # ohf: open-hf-2800, ohf_trials.py (its own bench, simulated).
-# ardop: ARDOP2 through our channel model in real time.
+# ardop: ARDOP2, ardoptrials.py (through our channel model in real time).
 # paper / pactor: the IONOS SIM paper, sim-mar-2021.xlsx (WGN / MPG 2 / MPP 2).
 BW2300 = {
     "AWGN": {
         "data2g": [[40, 57105], [35, 57105], [30, 56676], [25, 56833], [20, 48567], [15, 33377], [10, 21669], [5, 15702], [0, 5865], [-5, 1454]],
         "ohf": [[40, 59673], [35, 59004], [30, 58288], [25, 39429], [20, 31122], [15, 19828], [10, 9099], [5, 3806], [0, 1881], [-5, 128, 0]],
+        "ardop": [[40, 73909], [35, 74107], [30, 65253], [25, 53164], [20, 45618], [15, 34308], [10, 24114], [5, 11235], [0, 4156], [-5, 1442]],
         "paper": [[40, 46227], [35, 46055], [30, 46208], [25, 37490], [20, 23511], [15, 11446], [10, 5456], [5, 2331], [0, 1158], [-5, 514]],
         "pactor": [[40, 40326], [35, 40162], [30, 40336], [25, 40286], [20, 40249], [15, 24261], [10, 15872], [5, 3994], [0, 1635], [-5, 621]],
     },
     "MPG": {
         "data2g": [[40, 56272], [35, 55897], [30, 54472], [25, 42740], [20, 31584], [15, 22492], [10, 14597], [5, 7002], [0, 2513], [-5, 706]],
         "ohf": [[40, 40284], [35, 34728], [30, 32585], [25, 27045], [20, 17528], [15, 10223], [10, 5920], [5, 1548], [0, 153, 0]],
+        "ardop": [[40, 64718], [35, 55285], [30, 48498], [25, 39340], [20, 28646], [15, 19682], [10, 12509], [5, 6376], [0, 3490], [-5, 1002]],
         "paper": [[40, 31158], [35, 31284], [30, 28972], [25, 19282], [20, 11745], [15, 6829], [10, 3060], [5, 1482], [0, 839], [-5, 214]],
         "pactor": [[40, 39762], [35, 40375], [30, 37572], [25, 28527], [20, 21421], [15, 15653], [10, 7565], [5, 2232], [0, 1361], [-5, 455]],
     },
     "MPP": {
         "data2g": [[40, 57140], [35, 57114], [30, 56368], [25, 50474], [20, 33993], [15, 27408], [10, 16233], [5, 9507], [0, 3952], [-5, 823]],
         "ohf": [[40, 48733], [35, 36933], [30, 34880], [25, 30185], [20, 18638], [15, 8638], [10, 6566], [5, 1762], [0, 167, 0], [-5, 84, 0]],
+        "ardop": [[40, 52411], [35, 50029], [30, 48448], [25, 43249], [20, 32159], [15, 21861], [10, 13568], [5, 6969], [0, 3424], [-5, 896]],
         "paper": [[40, 19711], [35, 21031], [30, 17911], [25, 17694], [20, 10945], [15, 7215], [10, 3672], [5, 1421], [0, 988], [-5, 326]],
         "pactor": [[40, 38515], [35, 35766], [30, 34175], [25, 24062], [20, 22078], [15, 15161], [10, 10134], [5, 2762], [0, 1121], [-5, 431]],
     },
@@ -45,18 +48,21 @@ BW500 = {
     "AWGN": {
         "data2g": [[40, 11025], [35, 11025], [30, 11025], [25, 9197], [20, 8680], [15, 8583], [10, 5709], [5, 4753], [0, 2691], [-5, 1628]],
         "ohf": [[40, 7717], [35, 7717], [30, 7717], [25, 7717], [20, 7717], [15, 4958], [10, 3696], [5, 2181], [0, 784], [-5, 308]],
+        "ardop": [[40, 14238], [35, 14271], [30, 14266], [25, 12701], [20, 11000], [15, 9378], [10, 6578], [5, 4753], [0, 3104], [-5, 1113]],
         "paper": [[40, 10377], [35, 10388], [30, 10402], [25, 10322], [20, 7853], [15, 5897], [10, 3199], [5, 1183], [0, 462], [-5, 211]],
         "pactor": [[40, 4060], [35, 4052], [30, 4074], [25, 4163], [20, 4183], [15, 4049], [10, 2372], [5, 2362], [0, 1161], [-5, 541]],
     },
     "MPG": {
         "data2g": [[40, 11025], [35, 10937], [30, 9798], [25, 8223], [20, 7075], [15, 5358], [10, 4106], [5, 2601], [0, 1358], [-5, 509]],
         "ohf": [[40, 7135], [35, 7045], [30, 6855], [25, 6174], [20, 4900], [15, 3967], [10, 2480], [5, 1225], [0, 422], [-5, 104, 0]],
+        "ardop": [[40, 13459], [35, 12298], [30, 11341], [25, 9386], [20, 6958], [15, 5491], [10, 3963], [5, 2533], [0, 1186], [-5, 628]],
         "paper": [[40, 7640], [35, 7344], [30, 6955], [25, 5443], [20, 4749], [15, 2389], [10, 1382], [5, 526], [0, 193], [-5, 84]],
         "pactor": [[40, 3416], [35, 3450], [30, 3544], [25, 3283], [20, 2691], [15, 2480], [10, 1731], [5, 1353], [0, 726], [-5, 355]],
     },
     "MPP": {
         "data2g": [[40, 9775], [35, 9623], [30, 9326], [25, 8902], [20, 8492], [15, 7051], [10, 5014], [5, 3482], [0, 1837], [-5, 870]],
         "ohf": [[40, 5012], [35, 5013], [30, 4896], [25, 4560], [20, 4366], [15, 3390], [10, 2231], [5, 1372], [0, 751], [-5, 160]],
+        "ardop": [[40, 11587], [35, 11309], [30, 10910], [25, 10151], [20, 8606], [15, 6437], [10, 5205], [5, 3256], [0, 1582], [-5, 560]],
         "paper": [[40, 6269], [35, 5883], [30, 5072], [25, 4897], [20, 4336], [15, 2590], [10, 1601], [5, 839], [0, 312], [-5, 104]],
         "pactor": [[40, 1031], [35, 1037], [30, 2028], [25, 1825], [20, 1497], [15, 1432], [10, 1282], [5, 894], [0, 672], [-5, 250]],
     },
@@ -65,7 +71,7 @@ BW500 = {
 # The versions tested, as the legends and pages name them.
 DATA2G = "Data2G 1.1.0-dev"
 OHF = "open-hf-2800 0.7.1-beta.2"
-ARDOP = "ARDOP2 2.0.0-ft.626"
+ARDOP = "ARDOP2 2.0.0-ft626"
 
 ORANGE, BLUE, GREEN, PLUM, BROWN = "#eb6834", "#2a78d6", "#1baf7a", "#9c2f7f", "#8a5a00"  # apart for color-blind eyes too
 SNRS = [40, 35, 30, 25, 20, 15, 10, 5, 0, -5]
@@ -200,6 +206,10 @@ def page_2300():
   ran on its own simulator
   (`ohf_trials.py`): two of its link engines with its app's defaults, on the
   same channels, SNRs, message sizes, latency and one-hour limit.
+- **{ARDOP}** (field-test.626, HF) at its 2400 Hz setting ran in real time:
+  two of its TNCs through the same channel model (`ardoptrials.py`), full drive,
+  bursts from the start. Data2G's own host gave its simulated figures on that
+  path, within 1.3% on AWGN and 5% on fading (8 points, 3 seeds).
 - **VARA HF 2300** 4.0 and **PACTOR 4** (SCS DR-7800) are the IONOS SIM paper's
   figures, from the March 2021 spreadsheet.
 
@@ -214,6 +224,13 @@ def page_2300():
   spreads but other draws.
 - open-hf-2800 is held in its wide mode. At 0 dB and below on MPG and MPP its
   500 Hz mode carries more.
+- ARDOP2's clock stops when the data has arrived, about 2 s before the last
+  acknowledgement.
+- ARDOP2 occupies 2620 to 3140 Hz at −26 dB, Data2G 2340 Hz.
+- SNR is set by the audio's peak. A transmitter's envelope peak is higher: by
+  1.3 dB (fastest modes) to 3.5 dB (slowest) for ARDOP2, 0.3 to 0.4 dB for
+  Data2G. At equal PEP, ARDOP2's curve would move right by about 1 dB at the
+  top and 3 dB at the bottom.
 """
 
 
@@ -232,6 +249,10 @@ def page_500():
   {OURS}
 - **{OHF}** in its 500 Hz mode, simulated as on the
   [wide page](vara-2300.md#the-modems).
+- **{ARDOP}** (field-test.626, HF) at its 500 Hz setting ran in real time:
+  two of its TNCs through the same channel model (`ardoptrials.py`), full drive,
+  bursts from the start. Data2G's own host gave its simulated figures on that
+  path, within 1.3% on AWGN and 5% on fading (8 points, 3 seeds).
 - **VARA HF 500** 4.0 and **PACTOR 2** are the IONOS SIM paper's figures, from
   the March 2021 spreadsheet, HF 500 sheet.
 
@@ -242,6 +263,8 @@ def page_500():
   high SNR, down to 8,640 B), so Data2G and VARA include the same start-up
   share. PACTOR 2 used smaller files in the paper (69,311 B on WGN, 19,451 B
   on fading, down to 8,654 B), which costs it some rate to start-up.
+- ARDOP2 occupies 680 to 960 Hz at −26 dB, Data2G 500 to 600 Hz. By 99% of the
+  power, ARDOP2's fast modes take 458 Hz and its slow ones 575 to 655.
 """
 
 
@@ -256,8 +279,8 @@ IONOS SIM paper, from 40 dB down to −5 dB SNR:
 
 ## Results
 
-- [Wide: Data2G at 2400 Hz, open-hf-2800, VARA HF 2300 and PACTOR 4](vara-2300.md)
-- [Narrow: Data2G at 500 Hz, open-hf-2800, VARA HF 500 and PACTOR 2](vara-500.md)
+- [Wide: Data2G at 2400 Hz, open-hf-2800, ARDOP2, VARA HF 2300 and PACTOR 4](vara-2300.md)
+- [Narrow: Data2G at 500 Hz, open-hf-2800, ARDOP2, VARA HF 500 and PACTOR 2](vara-500.md)
 
 The charts and tables are generated by [`make_charts.py`](make_charts.py).
 

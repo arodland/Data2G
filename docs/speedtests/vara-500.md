@@ -25,6 +25,10 @@ start-up count.
   at master 3cdd2fb.
 - **open-hf-2800 0.7.1-beta.2** in its 500 Hz mode, simulated as on the
   [wide page](vara-2300.md#the-modems).
+- **ARDOP2 2.0.0-ft626** (field-test.626, HF) at its 500 Hz setting ran in real time:
+  two of its TNCs through the same channel model (`ardoptrials.py`), full drive,
+  bursts from the start. Data2G's own host gave its simulated figures on that
+  path, within 1.3% on AWGN and 5% on fading (8 points, 3 seeds).
 - **VARA HF 500** 4.0 and **PACTOR 2** are the IONOS SIM paper's figures, from
   the March 2021 spreadsheet, HF 500 sheet.
 
@@ -32,52 +36,52 @@ start-up count.
 
 ![AWGN: throughput of each modem against SNR](bw500-awgn.svg)
 
-| SNR | Data2G 1.1.0-dev | open-hf-2800 0.7.1-beta.2 | VARA HF 500 4.0 (paper) | PACTOR 2 (paper) |
-|---:|---:|---:|---:|---:|
-| 40 dB | 1,470 | 1,029 | 1,384 | 541 |
-| 35 dB | 1,470 | 1,029 | 1,385 | 540 |
-| 30 dB | 1,470 | 1,029 | 1,387 | 543 |
-| 25 dB | 1,226 | 1,029 | 1,376 | 555 |
-| 20 dB | 1,157 | 1,029 | 1,047 | 558 |
-| 15 dB | 1,144 | 661 | 786 | 540 |
-| 10 dB | 761 | 493 | 427 | 316 |
-| 5 dB | 634 | 291 | 158 | 315 |
-| 0 dB | 359 | 105 | 62 | 155 |
-| -5 dB | 217 | 41 | 28 | 72 |
+| SNR | Data2G 1.1.0-dev | open-hf-2800 0.7.1-beta.2 | ARDOP2 2.0.0-ft626 | VARA HF 500 4.0 (paper) | PACTOR 2 (paper) |
+|---:|---:|---:|---:|---:|---:|
+| 40 dB | 1,470 | 1,029 | 1,898 | 1,384 | 541 |
+| 35 dB | 1,470 | 1,029 | 1,903 | 1,385 | 540 |
+| 30 dB | 1,470 | 1,029 | 1,902 | 1,387 | 543 |
+| 25 dB | 1,226 | 1,029 | 1,693 | 1,376 | 555 |
+| 20 dB | 1,157 | 1,029 | 1,467 | 1,047 | 558 |
+| 15 dB | 1,144 | 661 | 1,250 | 786 | 540 |
+| 10 dB | 761 | 493 | 877 | 427 | 316 |
+| 5 dB | 634 | 291 | 634 | 158 | 315 |
+| 0 dB | 359 | 105 | 414 | 62 | 155 |
+| -5 dB | 217 | 41 | 148 | 28 | 72 |
 
 ## MPG
 
 ![MPG: throughput of each modem against SNR](bw500-mpg.svg)
 
-| SNR | Data2G 1.1.0-dev | open-hf-2800 0.7.1-beta.2 | VARA HF 500 4.0 (paper) | PACTOR 2 (paper) |
-|---:|---:|---:|---:|---:|
-| 40 dB | 1,470 | 951 | 1,019 | 455 |
-| 35 dB | 1,458 | 939 | 979 | 460 |
-| 30 dB | 1,306 | 914 | 927 | 473 |
-| 25 dB | 1,096 | 823 | 726 | 438 |
-| 20 dB | 943 | 653 | 633 | 359 |
-| 15 dB | 714 | 529 | 319 | 331 |
-| 10 dB | 547 | 331 | 184 | 231 |
-| 5 dB | 347 | 163 | 70 | 180 |
-| 0 dB | 181 | 56 | 26 | 97 |
-| -5 dB | 68 | 14 (0) | 11 | 47 |
+| SNR | Data2G 1.1.0-dev | open-hf-2800 0.7.1-beta.2 | ARDOP2 2.0.0-ft626 | VARA HF 500 4.0 (paper) | PACTOR 2 (paper) |
+|---:|---:|---:|---:|---:|---:|
+| 40 dB | 1,470 | 951 | 1,795 | 1,019 | 455 |
+| 35 dB | 1,458 | 939 | 1,640 | 979 | 460 |
+| 30 dB | 1,306 | 914 | 1,512 | 927 | 473 |
+| 25 dB | 1,096 | 823 | 1,251 | 726 | 438 |
+| 20 dB | 943 | 653 | 928 | 633 | 359 |
+| 15 dB | 714 | 529 | 732 | 319 | 331 |
+| 10 dB | 547 | 331 | 528 | 184 | 231 |
+| 5 dB | 347 | 163 | 338 | 70 | 180 |
+| 0 dB | 181 | 56 | 158 | 26 | 97 |
+| -5 dB | 68 | 14 (0) | 84 | 11 | 47 |
 
 ## MPP
 
 ![MPP: throughput of each modem against SNR](bw500-mpp.svg)
 
-| SNR | Data2G 1.1.0-dev | open-hf-2800 0.7.1-beta.2 | VARA HF 500 4.0 (paper) | PACTOR 2 (paper) |
-|---:|---:|---:|---:|---:|
-| 40 dB | 1,303 | 668 | 836 | 137 |
-| 35 dB | 1,283 | 668 | 784 | 138 |
-| 30 dB | 1,243 | 653 | 676 | 270 |
-| 25 dB | 1,187 | 608 | 653 | 243 |
-| 20 dB | 1,132 | 582 | 578 | 200 |
-| 15 dB | 940 | 452 | 345 | 191 |
-| 10 dB | 669 | 297 | 213 | 171 |
-| 5 dB | 464 | 183 | 112 | 119 |
-| 0 dB | 245 | 100 | 42 | 90 |
-| -5 dB | 116 | 21 | 14 | 33 |
+| SNR | Data2G 1.1.0-dev | open-hf-2800 0.7.1-beta.2 | ARDOP2 2.0.0-ft626 | VARA HF 500 4.0 (paper) | PACTOR 2 (paper) |
+|---:|---:|---:|---:|---:|---:|
+| 40 dB | 1,303 | 668 | 1,545 | 836 | 137 |
+| 35 dB | 1,283 | 668 | 1,508 | 784 | 138 |
+| 30 dB | 1,243 | 653 | 1,455 | 676 | 270 |
+| 25 dB | 1,187 | 608 | 1,353 | 653 | 243 |
+| 20 dB | 1,132 | 582 | 1,147 | 578 | 200 |
+| 15 dB | 940 | 452 | 858 | 345 | 191 |
+| 10 dB | 669 | 297 | 694 | 213 | 171 |
+| 5 dB | 464 | 183 | 434 | 112 | 119 |
+| 0 dB | 245 | 100 | 211 | 42 | 90 |
+| -5 dB | 116 | 21 | 75 | 14 | 33 |
 
 ## Notes
 
@@ -85,3 +89,5 @@ start-up count.
   high SNR, down to 8,640 B), so Data2G and VARA include the same start-up
   share. PACTOR 2 used smaller files in the paper (69,311 B on WGN, 19,451 B
   on fading, down to 8,654 B), which costs it some rate to start-up.
+- ARDOP2 occupies 680 to 960 Hz at −26 dB, Data2G 500 to 600 Hz. By 99% of the
+  power, ARDOP2's fast modes take 458 Hz and its slow ones 575 to 655.
