@@ -44,17 +44,17 @@
 <text x="736.0" y="396" font-size="11" fill="#898781" text-anchor="middle">40</text>
 <line x1="52" x2="736" y1="380" y2="380" stroke="#c3c2b7"/>
 <text x="394.0" y="414" font-size="11" fill="#898781" text-anchor="middle">SNR, dB (PEP over noise in 3 kHz)</text>
-<path d="M52.0,234.0L128.0,165.4L204.0,117.0L280.0,101.1L356.0,79.9L432.0,61.4L508.0,53.7L584.0,53.8L660.0,53.4L736.0,53.4" fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="52.0" cy="234.0" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="128.0" cy="165.4" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="204.0" cy="117.0" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="280.0" cy="101.1" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="356.0" cy="79.9" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="432.0" cy="61.4" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="508.0" cy="53.7" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="584.0" cy="53.8" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="660.0" cy="53.4" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
-<circle cx="736.0" cy="53.4" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<path d="M52.0,238.3L128.0,167.2L204.0,116.9L280.0,101.9L356.0,80.1L432.0,62.7L508.0,47.5L584.0,44.7L660.0,41.0L736.0,39.7" fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="52.0" cy="238.3" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="128.0" cy="167.2" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="204.0" cy="116.9" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="280.0" cy="101.9" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="356.0" cy="80.1" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="432.0" cy="62.7" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="508.0" cy="47.5" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="584.0" cy="44.7" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="660.0" cy="41.0" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<circle cx="736.0" cy="39.7" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
 <path d="M128.0,221.4L204.0,186.8L280.0,143.8L356.0,105.5L432.0,83.3L508.0,71.6L584.0,52.4L660.0,51.8L736.0,51.3" fill="none" stroke="#9c2f7f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="52.0" cy="353.9" r="4" fill="#fcfcfb" stroke="#9c2f7f" stroke-width="2"/>
 <circle cx="128.0" cy="221.4" r="4" fill="#9c2f7f" stroke="#fcfcfb" stroke-width="2"/>

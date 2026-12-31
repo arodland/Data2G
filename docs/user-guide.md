@@ -448,7 +448,7 @@ A few short modes don't follow the pattern. `ack-1f`, `n10-ack-4f`, `polar-k96-f
 
 In logs, a mode is followed by a count such as `x12`. That is the number of codewords in the burst.
 
-To give a feel for the range, here are a few modes from slowest to fastest. Speeds are the raw rate while transmitting. Real throughput is lower, because of turnarounds and resends, and tops out at about 7600 bits per second.
+To give a feel for the range, here are a few modes from slowest to fastest. Speeds are the raw rate while transmitting. Real throughput is lower, because of turnarounds and resends, and tops out at about 10,000 bits per second.
 
 | Mode | Width | Rate (bits/s) | Typical use |
 |---|---|---|---|
