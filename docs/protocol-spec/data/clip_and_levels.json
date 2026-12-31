@@ -1474,14 +1474,14 @@
       "headroom_db": -3.0,
       "tx_regrowth_db": 0.19,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 1.471
+      "measured_burst_peak_db": 1.473
     },
     "sc24-4-r1/3": {
       "band": "s24",
       "headroom_db": -3.0,
       "tx_regrowth_db": 0.19,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 1.453
+      "measured_burst_peak_db": 1.452
     },
     "sc24-4-r1/2": {
       "band": "s24",
@@ -1509,14 +1509,14 @@
       "headroom_db": 1.0,
       "tx_regrowth_db": 0.15,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 2.253
+      "measured_burst_peak_db": 2.252
     },
     "sc24-16-r3/4": {
       "band": "s24",
       "headroom_db": 1.5,
       "tx_regrowth_db": 0.14,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 2.453
+      "measured_burst_peak_db": 2.455
     },
     "sc24-32-r3/4": {
       "band": "s24",
@@ -1530,14 +1530,14 @@
       "headroom_db": 3.3,
       "tx_regrowth_db": 0.11,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 3.585
+      "measured_burst_peak_db": 3.584
     },
     "sc24-64-r5/6": {
       "band": "s24",
       "headroom_db": 3.3,
       "tx_regrowth_db": 0.1,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 3.643
+      "measured_burst_peak_db": 3.642
     },
     "sc5-4-r1/5": {
       "band": "s5",
@@ -1551,63 +1551,63 @@
       "headroom_db": -3.0,
       "tx_regrowth_db": 0.27,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 1.646
+      "measured_burst_peak_db": 1.648
     },
     "sc5-4-r1/2": {
       "band": "s5",
       "headroom_db": -3.0,
       "tx_regrowth_db": 0.27,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 1.568
+      "measured_burst_peak_db": 1.565
     },
     "sc5-8-r1/2": {
       "band": "s5",
       "headroom_db": -1.5,
       "tx_regrowth_db": 0.27,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 1.631
+      "measured_burst_peak_db": 1.635
     },
     "sc5-8-r2/3": {
       "band": "s5",
       "headroom_db": 0.0,
       "tx_regrowth_db": 0.26,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 1.8
+      "measured_burst_peak_db": 1.799
     },
     "sc5-16-r2/3": {
       "band": "s5",
       "headroom_db": 1.0,
       "tx_regrowth_db": 0.23,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 2.368
+      "measured_burst_peak_db": 2.369
     },
     "sc5-16-r3/4": {
       "band": "s5",
       "headroom_db": 1.5,
       "tx_regrowth_db": 0.22,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 2.554
+      "measured_burst_peak_db": 2.549
     },
     "sc5-32-r3/4": {
       "band": "s5",
       "headroom_db": 2.6,
       "tx_regrowth_db": 0.2,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 3.304
+      "measured_burst_peak_db": 3.305
     },
     "sc5-64-r3/4": {
       "band": "s5",
       "headroom_db": 3.3,
       "tx_regrowth_db": 0.19,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 3.773
+      "measured_burst_peak_db": 3.771
     },
     "sc5-64-r5/6": {
       "band": "s5",
       "headroom_db": 3.3,
       "tx_regrowth_db": 0.19,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 3.721
+      "measured_burst_peak_db": 3.719
     }
   }
 }

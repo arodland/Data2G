@@ -469,7 +469,7 @@ def export_submode_formats() -> None:
 def _sc_generator(hdr: int) -> np.ndarray:
     """(HDR_BITS, 2 hdr) the header's code, read back from its words: row i is what bit i (0: the lowest) adds."""
     words = singlecarrier.header_words(hdr)
-    bits = np.stack([words.real < 0, words.imag < 0], axis=-1).reshape(len(words), -1).astype(int)
+    bits = np.stack([words.real > 0, words.imag > 0], axis=-1).reshape(len(words), -1).astype(int)
     G = bits[1 << np.arange(singlecarrier.HDR_BITS)] ^ bits[0]
     v = np.arange(len(words))
     assert not bits[0].any() and np.array_equal(((v[:, None] >> np.arange(singlecarrier.HDR_BITS)) & 1) @ G % 2, bits)
@@ -522,7 +522,7 @@ def export_single_carrier() -> None:
             "header_value": "v = (version << 11) | (mode_index << 6) | (n_cw - 1), version 0",
             "header_rule": (
                 "coded[j] = XOR over i of ((v >> i) & 1) * generator[i][j] (row 0 is the LOWEST bit of v); symbol t is "
-                "((1 - 2 coded[2t]) + 1j (1 - 2 coded[2t+1])) / sqrt(2). The second copy is the first times -1."
+                "((2 coded[2t] - 1) + 1j (2 coded[2t+1] - 1)) / sqrt(2), as on gray-qam4. The second copy is the first times -1."
             ),
             "header_generator_matrix_13x192": _sc_generator(singlecarrier.HDR).tolist(),
             "bands": bands,

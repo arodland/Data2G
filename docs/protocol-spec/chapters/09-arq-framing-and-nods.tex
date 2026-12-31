@@ -161,7 +161,7 @@ Unlike link-adaptation protocols that feed quantized Channel State Information (
 \textbf{Code} & \textbf{Mode Name} & \textbf{Code} & \textbf{Mode Name} & \textbf{Code} & \textbf{Mode Name} & \textbf{Code} & \textbf{Mode Name} \\
 \midrule
 0  & \code{fsk8w50-r1/3}   & 14 & \code{16qam-r1/3}      & 28 & \code{w48-64l-r3/4}    & 42 & \code{n4-qpsk-r1/2} \\
-1  & \code{fsk8w50-r1/2}   & 15 & \code{w48-qpsk-r1/2}   & 29 & \code{w48-256l-r58}$^*$& 43 & \code{n4-qpsk-r2/3} \\
+1  & \code{fsk8w50-r1/2}   & 15 & \code{w48-qpsk-r1/2}   & 29 & \code{w48-256l-r5/8}  & 43 & \code{n4-qpsk-r2/3} \\
 2  & \code{fsk16r25-r1/3}  & 16 & \code{qpsk-r3/4}       & 30 & \code{n10-qpsk-r1/5}   & 44 & \code{n4-16qam-r1/3} \\
 3  & \code{fsk16r25-r1/2}  & 17 & \code{w48-16qam-r1/3}  & 31 & \code{n10-qpsk-r1/3}   & 45 & \code{polar-k96-f8} \\
 4  & \code{fsk8r50-r1/3}   & 18 & \code{16qam-r1/2}      & 32 & \code{n10-qpsk-r1/2}   & 46 & \code{polar-k96-f4} \\
@@ -175,7 +175,6 @@ Unlike link-adaptation protocols that feed quantized Channel State Information (
 12 & \code{qpsk-r1/2}      & 26 & \code{w48-16qam-r5/6}  & 40 & \code{n4-qpsk-r1/5}    & 63 & \code{REC\_EXT} (\code{T\_REC\_EXT}) \\
 13 & \code{w48-qpsk-r1/3}  & 27 & \code{w48-64l-r2/3}    & 41 & \code{n4-qpsk-r1/3}    &    & \\
 \bottomrule
-\multicolumn{8}{@{}l@{}}{\scriptsize $^*$Code~29 is submode \code{w48-256l-r5/8}.}
 \end{tabular}
 \end{table}
 
@@ -282,7 +281,7 @@ A receiver \MUST{} discard a \code{CONNECT} whose caller is empty or has a space
 \textbf{Field} & \textbf{Constant} & \textbf{Mask} & \textbf{Default} & \textbf{Normative Meaning} \\
 \midrule
 \code{caps} & \code{CAP\_NODS}    & \hex{0001} & Set ($1$) & Receiver listens for codewordless ARQ Nods (\S\ref{sec:nods}); peer \MAY{} transmit Nods to this station. \\
-\code{caps} & \code{CAP\_NOFRONT} & \hex{0002} & Set ($1$) & Receiver runs full-band OFDM searches during the session; peer \MUST{} omit Universal Fronts on in-session OFDM bursts and \MAY{} on single-carrier ones (\S\ref{sec:cap-nofront}). \\
+\code{caps} & \code{CAP\_NOFRONT} & \hex{0002} & Set ($1$) & Receiver runs full-band OFDM searches during the session; peer \MAY{} omit Universal Fronts on in-session OFDM and single-carrier bursts (\S\ref{sec:cap-nofront}). \\
 \code{caps} & \code{CAP\_SINGLE} & \hex{0004} & Set ($1$) & New in 1.1. Station sends and receives the single-carrier modes (Ch.~\ref{ch:single}). If both ends set it, they may be used and \code{Core.recommend} follows Table~\ref{tab:rec-single}. If either does not, the session is as in 1.0. A station clears it when its operator turns the modes off. \\
 \code{caps} & \code{CAP\_EXT}     & \hex{8000} & Clear ($0$) & Reserved escape: extended \code{T\_CAPS (23)} TLV follows. \\
 \midrule

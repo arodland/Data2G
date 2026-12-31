@@ -77,6 +77,9 @@ These bind receivers and were not written down in 1.0's specification. No compli
   \item A \code{CQ} with an empty callsign, or a space in it, is discarded (Section~\ref{sec:cq-id}).
 \end{itemize}
 
+\subsection{Correction to 1.0}
+1.0's specification said that a sender \MUST{} omit the front from in-session OFDM bursts to a peer that set \code{CAP\_NOFRONT}. That was an error. The rule is \MAY{}, as for single-carrier bursts (Section~\ref{sec:cap-nofront}). 1.0 stations already receive such bursts with their front, so nothing changes for them.
+
 \subsection{Changes to This Document and Its Data}
 \begin{itemize}
   \item Chapter~\ref{ch:single} is new, so the later chapters moved up by one.
