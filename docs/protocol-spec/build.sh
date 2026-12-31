@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the Data2G 1.0 Wire Protocol Specification PDF:
+# Build the Data2G 1.1 Wire Protocol Specification PDF:
 #   docs/protocol-spec/build.sh [out.pdf]
 #
 # If --regenerate is passed (or data/manifest.json is missing), regenerates
@@ -14,7 +14,7 @@ if [ "${1:-}" = "--regenerate" ]; then
     regen=1
     shift
 fi
-out="$(realpath -m "${1:-$here/data2g-1.0-protocol-spec.pdf}")"
+out="$(realpath -m "${1:-$here/data2g-1.1-protocol-spec.pdf}")"
 
 if [ "$regen" -eq 1 ] || [ ! -f "$here/data/manifest.json" ] || [ ! -f "$here/figures/fig_band_spectrum.pdf" ]; then
     py="${PYTHON:-$root/.venv/bin/python}"

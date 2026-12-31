@@ -19,9 +19,9 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
-from data2g import codes, cpm
+from data2g import codes, cpm, singlecarrier
 from data2g.arq import policy as G
-from data2g.arq.modes import MODES, is_cpm
+from data2g.arq.modes import MODES, is_cpm, is_single
 from data2g.config import FRAME_SAMPLES, FS
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -48,9 +48,11 @@ def const_name(s) -> str:
         return f"{c[3:]}-FSK"
     if "qam4" in c or c == "qpsk":
         return "QPSK"
-    for q in ("256", "64", "16"):
+    if c == "c8-psk":
+        return "8-PSK"
+    for q in ("256", "64", "32", "16"):
         if q in c:
-            return f"QAM{q}" + (" (learned)" if q in ("64", "256") else "")
+            return f"QAM{q}" + (" (learned)" if q in ("32", "64", "256") else "")
     return c
 
 
@@ -63,6 +65,9 @@ def bps(s) -> float:
     if is_cpm(s):
         g = cpm.GRIDS[s.grid]
         return codes.payload_bytes(s) * 8 / (cpm.DATA_N / g.bits / g.baud)
+    if is_single(s):
+        b = singlecarrier.BANDS[s.band]
+        return codes.payload_bytes(s) * 8 / (s.copies * s.coded_bits / s.bits_per_cu) * b.rate * b.nd / (b.nd + b.nu)
     return codes.payload_bytes(s) * 8 / (s.frames_per_cw * FRAME_SAMPLES / FS)
 
 

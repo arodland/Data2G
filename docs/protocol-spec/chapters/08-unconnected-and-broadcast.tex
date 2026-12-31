@@ -1,8 +1,8 @@
-% Chapter 7: Unconnected Frames, CW ID, and Broadcast Protocol
+% Chapter 8: Unconnected Frames, CW ID, and Broadcast Protocol
 \chapter{Unconnected Frames, CW ID, and Broadcast Protocol}
 \label{ch:bcast}
 
-Outside of an active ARQ session (or interspersed with one in the case of station identification), Data2G~1.0 supports three unconnected transmission mechanisms: single-burst \code{CQ} and digital \code{ID} frames, Morse Code (\emph{CW}) station identification, and multi-group FEC \textbf{Broadcast} framing over KISS.
+Outside of an active ARQ session (or interspersed with one in the case of station identification), Data2G supports three unconnected transmission mechanisms: single-burst \code{CQ} and digital \code{ID} frames, Morse Code (\emph{CW}) station identification, and multi-group FEC \textbf{Broadcast} framing over KISS.
 
 \section{Digital \code{CQ} and \code{ID} Bursts}
 \label{sec:cq-id}
@@ -13,7 +13,7 @@ Digital \code{CQ} and \code{ID} transmissions are control-only ARQ-format bursts
   \begin{equation*}
     \bigl[\,\code{type=13}\ (1\text{ B})\;\big|\;\code{len=9}\ (1\text{ B})\;\big|\;\code{pack\_call(caller)}\ (8\text{ B})\;\big|\;\code{cap}\ (1\text{ B},\ \in \{0,1,2\})\,\bigr].
   \end{equation*}
-  Receivers \MUST{} reject a \code{T\_CQ} TLV with length $< 9$ or $\code{cap} > 2$.
+  Receivers \MUST{} reject a \code{T\_CQ} TLV with length $< 9$, $\code{cap} > 2$, or a callsign that is empty or has a space in it.
   \item \textbf{Digital Station \code{ID} Frame (\code{T\_ID = 16}, length $10\text{ B}$):}
   \begin{equation*}
     \bigl[\,\code{type=16}\ (1\text{ B})\;\big|\;\code{len=10}\ (1\text{ B})\;\big|\;\code{pack\_call(call)}\ (8\text{ B})\;\big|\;\code{session\_key}\ (2\text{ B big-endian})\,\bigr].
@@ -43,6 +43,8 @@ In an active ARQ session, a station may append or prepend its periodic CW ID on 
 
 Data2G's Broadcast protocol transports unacknowledged, variable-length Layer-2 frames (such as AX.25 UI/APRS, connected AX.25, or custom application datagrams) addressed to named \textbf{broadcast groups} (up to 10 characters of \code{CALL\_ALPHABET}, e.g., \code{"APRS"}, \code{"CHAT"}, or default KISS Port~0's \code{"KISS 0"}) or to an individual destination callsign.
 
+A Broadcast burst \MAY{} be sent in any OFDM, CPM, or single-carrier mode within the sender's bandwidth cap. Broadcast negotiates nothing, so a single-carrier burst reaches only 1.1 stations that have those modes on (Section~\ref{sec:sc-use}). It always has its front.
+
 \subsection{Self-Verifying Group Masks}
 Every codeword in a Broadcast burst uses the nonzero 16-bit \code{group\_key} $K_g = \code{group\_key}(\text{group})$ (Table~\ref{tab:hashes}; $K_g = \hex{701A}$ for \code{"KISS 0"}):
 \begin{itemize}
@@ -56,7 +58,7 @@ Byte~$0$ of the Broadcast control stream (replacing ARQ's 4-byte \code{Core}) is
 \begin{equation}
   B_0 = (\code{version} \ll 4) \;\mid\; (\code{dup} \ll 3) \;\mid\; (\code{reserved} \ll 2) \;\mid\; (n_{\text{ctl}} - 1),
 \end{equation}
-where $\code{version} = 3$ in Data2G~1.0, $\code{dup} \in \{0, 1\}$ indicates that every control codeword is transmitted twice (RV~0 then RV~1, doubling the control span to $2 n_{\text{ctl}}$ slots), $\code{reserved}$ \MUST{} be set to \code{0} by senders and ignored by receivers, and $n_{\text{ctl}} \in \{1, 2, 3, 4\}$ ($n_{\text{ctl}} = 1$ on CPM).
+where $\code{version} = 3$ in Data2G~1.x so far, $\code{dup} \in \{0, 1\}$ indicates that every control codeword is transmitted twice (RV~0 then RV~1, doubling the control span to $2 n_{\text{ctl}}$ slots), $\code{reserved}$ \MUST{} be set to \code{0} by senders and ignored by receivers, and $n_{\text{ctl}} \in \{1, 2, 3, 4\}$ ($n_{\text{ctl}} = 1$ on CPM).
 
 \begin{figure}[htbp]
 \centering
@@ -87,7 +89,7 @@ Immediately following byte~$0$ are TLVs obeying Section~\ref{sec:tlv-rules}, dra
 \code{0} & \code{T\_PAD} & --- & Zero-padding terminator (remaining bytes \hex{00}). \\
 \code{1} & \code{T\_GROUP} & $8\text{ B}$ & \code{pack\_call(group)} (\S\ref{sec:pack-call-6}). Omitted on default group \code{"KISS 0"} when no sender callsign is attached. \\
 \code{2} & \code{T\_GROUP\_FROM} & $15\text{ B}$ & \code{pack\_pair(group, sender\_call)} (\S\ref{sec:pack-pair}), used in place of \code{T\_GROUP} when sender identification is enabled. \\
-\code{3} & \code{T\_REPORTS} & $2 + 3m\text{ B}$ & Opportunistic rate-shifting reports ($0 \le m \le 84$): 2-byte big-endian \code{station\_hash(sender)} followed by $m$ 3-byte entries \code{[peer\_hash (2 B BE) | ((rec\_code {<}{<} 2) | size\_hint) (1 B)]}, where \code{rec\_code} $\in 0..52$ is from Table~\ref{tab:hf-recommend} and \code{size\_hint} $\in 0..3$ ($m = 0$ when no recently measured peers exist yet). \\
+\code{3} & \code{T\_REPORTS} & $2 + 3m\text{ B}$ & Opportunistic rate-shifting reports ($0 \le m \le 84$): 2-byte big-endian \code{station\_hash(sender)} followed by $m$ 3-byte entries \code{[peer\_hash (2 B BE) | ((rec\_code {<}{<} 2) | size\_hint) (1 B)]}, where \code{rec\_code} $\in 0..52$ is a mode number from Table~\ref{tab:hf-recommend} (the field has 6 bits, so a report cannot name a single-carrier mode) and \code{size\_hint} $\in 0..3$ ($m = 0$ when no recently measured peers exist yet). \\
 \code{128} & \code{T\_FRAMES} & $1\dots 255\text{ B}$ & \emph{Critical TLV (OFDM TX only; RX accepts on any mode):} Burst's trailing frame(s) carried inline inside spare control bytes when doing so eliminates a data codeword. Contains $\ge 1$ COBS+tag segments separated by single \hex{00} bytes, with \emph{no} leading or trailing \hex{00}. \\
 \bottomrule
 \end{tabularx}
@@ -112,4 +114,4 @@ If slot~$0$ (and the slot~$0+1$ pair) fails to converge on OFDM (or fails CRC on
 
 \subsection{Frozen Broadcast Envelope Invariant and \code{NEWER} Bursts}
 \label{sec:bcast-newer}
-Every future Data2G~1.x Broadcast revision preserves four invariants on codeword~$0$: (1) byte~$0$'s layout \code{[version:4 | dup:1 | rsv:1 | n\_ctl-1:2]}, (2) TLV framing \code{[type][len][value]} terminated by \hex{00} padding, (3) group addressing via \code{T\_GROUP (1)} or \code{T\_GROUP\_FROM (2)} in codeword~$0$ (absent $=$ \code{"KISS 0"}), and (4) codeword~$0$'s CRC mask $\code{ctl\_mask}(0, 0, K_g)$ (plus RV~1 in slot~$1$ when $\code{dup}=1$). When a 1.0 receiver decodes a valid-CRC codeword~$0$ under $K_g$ with $\code{version} > 3$ or an unknown critical TLV ($\code{type} \ge 128$, $\code{type} \neq 128$), it identifies the burst as belonging to that group, suppresses control-lost data probing, delivers no frames, and reports \code{NEWER} to subscribed ports.
+Every future Data2G~1.x Broadcast revision preserves four invariants on codeword~$0$: (1) byte~$0$'s layout \code{[version:4 | dup:1 | rsv:1 | n\_ctl-1:2]}, (2) TLV framing \code{[type][len][value]} terminated by \hex{00} padding, (3) group addressing via \code{T\_GROUP (1)} or \code{T\_GROUP\_FROM (2)} in codeword~$0$ (absent $=$ \code{"KISS 0"}), and (4) codeword~$0$'s CRC mask $\code{ctl\_mask}(0, 0, K_g)$ (plus RV~1 in slot~$1$ when $\code{dup}=1$). When a 1.x receiver decodes a valid-CRC codeword~$0$ under $K_g$ with $\code{version} > 3$ or an unknown critical TLV ($\code{type} \ge 128$, $\code{type} \neq 128$), it identifies the burst as belonging to that group, suppresses control-lost data probing, delivers no frames, and reports \code{NEWER} to subscribed ports.

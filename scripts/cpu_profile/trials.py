@@ -8,14 +8,14 @@ import sys
 WINS, LOSSES = 5, 10
 
 
-def run(trial, first, head, extra=lambda results: ""):
+def run(trial, first, head, extra=lambda results: "", wins=WINS):
     """trial(seed) -> dict: phase ('done' or where it failed); when done,
     seconds, bps and bpm; when failed, optionally t (seconds). extra(results)
     -> text appended to a seed's line ([result]) and to the mean (those used).
-    Exits 1 if nothing completed."""
+    Exits 1 if nothing completed. wins: stop at fewer completed transfers."""
     ok, failed = [], {}
     seed = first
-    while len(ok) < WINS and sum(failed.values()) < LOSSES:
+    while len(ok) < wins and sum(failed.values()) < LOSSES:
         r = trial(seed)
         if r["phase"] == "done":
             ok.append(r)

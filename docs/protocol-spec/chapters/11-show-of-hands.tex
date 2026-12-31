@@ -1,8 +1,8 @@
-% Chapter 10: Show of Hands (Multi-Station Roll-Call Waveforms)
+% Chapter 11: Show of Hands (Multi-Station Roll-Call Waveforms)
 \chapter{Show of Hands (Roll-Call Waveforms)}
 \label{ch:hands}
 
-In directed HF nets and multicast file/chat distributions (e.g., FLAMP-style block fill-ins or net roll calls), sequentially polling dozens of stations via turn-by-turn ARQ or CSMA broadcast bursts would consume minutes of airtime. Data2G~1.0 provides a dedicated simultaneous frequency-division multi-station response mechanism called a \textbf{Show of Hands}:
+In directed HF nets and multicast file/chat distributions (e.g., FLAMP-style block fill-ins or net roll calls), sequentially polling dozens of stations via turn-by-turn ARQ or CSMA broadcast bursts would consume minutes of airtime. Data2G provides a dedicated simultaneous frequency-division multi-station response mechanism called a \textbf{Show of Hands}:
 \begin{enumerate}
   \item Net control transmits an opening burst---either a standard Broadcast frame carrying application roll-call metadata or a compact standalone \textbf{Hand Call} burst (Floor Header $\code{mode} = 14$)---ending at audio clock instant $t_{\text{end}}$ with receiver-measured frequency offset $\Delta f_{\text{ref}}$.
   \item After a lead delay $D$ ($1.0\text{ s} \le D \le 15.5\text{ s}$, typically $3.0\text{ s}$ to cover embedded decode and PTT latencies), participating stations simultaneously transmit $10.56\text{ s}$ constant-envelope 8-FSK \textbf{Hand} bursts in assigned frequency channels around $1500\text{ Hz}$, pre-shifted by $+\Delta f_{\text{ref}}$ so all Hands arrive aligned to net control's passband.

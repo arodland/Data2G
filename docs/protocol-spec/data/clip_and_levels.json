@@ -1,5 +1,5 @@
 {
-  "format": "Data2G 1.0 Transmitter Conditioning, Regrowth, Front Levels, and Demapper Bussgang Constants",
+  "format": "Data2G 1.1 Transmitter Conditioning, Regrowth, Front Levels, and Demapper Bussgang Constants",
   "ofdm_submodes": {
     "ack-4f": {
       "band": "w",
@@ -27,7 +27,7 @@
         0.64
       ],
       "measured_burst_peak_db": 2.874,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "polar-k96-f8": {
       "band": "w",
@@ -55,7 +55,7 @@
         0.66
       ],
       "measured_burst_peak_db": 3.082,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "polar-k96-f4": {
       "band": "w",
@@ -83,7 +83,7 @@
         0.65
       ],
       "measured_burst_peak_db": 2.898,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "polar-k192-f8": {
       "band": "w",
@@ -111,7 +111,7 @@
         0.65
       ],
       "measured_burst_peak_db": 3.026,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "ack-1f": {
       "band": "w",
@@ -139,7 +139,7 @@
         0.64
       ],
       "measured_burst_peak_db": 2.509,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "qpsk-r1/5": {
       "band": "w",
@@ -167,7 +167,7 @@
         0.66
       ],
       "measured_burst_peak_db": 3.019,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "qpsk-r1/3": {
       "band": "w",
@@ -195,7 +195,7 @@
         0.65
       ],
       "measured_burst_peak_db": 3.022,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "qpsk-r1/2": {
       "band": "w",
@@ -223,7 +223,7 @@
         0.66
       ],
       "measured_burst_peak_db": 3.061,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "16qam-r1/3": {
       "band": "w",
@@ -251,7 +251,7 @@
         0.66
       ],
       "measured_burst_peak_db": 2.903,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "qpsk-r3/4": {
       "band": "w",
@@ -279,7 +279,7 @@
         0.65
       ],
       "measured_burst_peak_db": 3.082,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "16qam-r1/2": {
       "band": "w",
@@ -307,7 +307,7 @@
         0.67
       ],
       "measured_burst_peak_db": 3.081,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n4-ack-8f": {
       "band": "n4",
@@ -335,7 +335,7 @@
         0.52
       ],
       "measured_burst_peak_db": 2.633,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n4-qpsk-r1/5": {
       "band": "n4",
@@ -363,7 +363,7 @@
         0.59
       ],
       "measured_burst_peak_db": 2.576,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n10-ack-4f": {
       "band": "n10",
@@ -391,7 +391,7 @@
         0.58
       ],
       "measured_burst_peak_db": 2.932,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n4-qpsk-r1/3": {
       "band": "n4",
@@ -419,7 +419,7 @@
         0.5
       ],
       "measured_burst_peak_db": 2.486,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n4-ack-2f": {
       "band": "n4",
@@ -447,7 +447,7 @@
         0.5
       ],
       "measured_burst_peak_db": 2.819,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n10-qpsk-r1/5": {
       "band": "n10",
@@ -475,7 +475,7 @@
         0.59
       ],
       "measured_burst_peak_db": 3.068,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n4-qpsk-r1/2": {
       "band": "n4",
@@ -503,7 +503,7 @@
         0.48
       ],
       "measured_burst_peak_db": 2.509,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n4-qpsk-r2/3": {
       "band": "n4",
@@ -531,7 +531,7 @@
         0.56
       ],
       "measured_burst_peak_db": 2.505,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n4-16qam-r1/3": {
       "band": "n4",
@@ -559,7 +559,7 @@
         0.58
       ],
       "measured_burst_peak_db": 2.624,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n10-qpsk-r1/3": {
       "band": "n10",
@@ -587,7 +587,7 @@
         0.59
       ],
       "measured_burst_peak_db": 3.107,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n10-qpsk-r1/2": {
       "band": "n10",
@@ -615,7 +615,7 @@
         0.59
       ],
       "measured_burst_peak_db": 3.003,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n10-16qam-r1/3": {
       "band": "n10",
@@ -643,7 +643,7 @@
         0.59
       ],
       "measured_burst_peak_db": 3.078,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n10-qpsk-r3/4": {
       "band": "n10",
@@ -671,7 +671,7 @@
         0.58
       ],
       "measured_burst_peak_db": 3.087,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n10-16qam-r1/2": {
       "band": "n10",
@@ -699,7 +699,7 @@
         0.59
       ],
       "measured_burst_peak_db": 3.125,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n10-16qam-r2/3": {
       "band": "n10",
@@ -727,7 +727,7 @@
         0.54
       ],
       "measured_burst_peak_db": 3.828,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n10-16qam-r3/4": {
       "band": "n10",
@@ -755,7 +755,7 @@
         0.5
       ],
       "measured_burst_peak_db": 4.381,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n10-64l-r3/4": {
       "band": "n10",
@@ -783,7 +783,7 @@
         0.37
       ],
       "measured_burst_peak_db": 6.46,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "n10-256l-r3/4": {
       "band": "n10",
@@ -811,7 +811,7 @@
         0.25
       ],
       "measured_burst_peak_db": 8.246,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "w48-qpsk-r1/5": {
       "band": "w48",
@@ -839,7 +839,7 @@
         2.14
       ],
       "measured_burst_peak_db": 4.261,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "w48-qpsk-r1/3": {
       "band": "w48",
@@ -867,7 +867,7 @@
         2.12
       ],
       "measured_burst_peak_db": 4.107,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "w48-qpsk-r1/2": {
       "band": "w48",
@@ -895,7 +895,7 @@
         2.15
       ],
       "measured_burst_peak_db": 4.101,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "w48-qpsk-r2/3": {
       "band": "w48",
@@ -923,7 +923,7 @@
         2.12
       ],
       "measured_burst_peak_db": 4.201,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "w48-16qam-r1/3": {
       "band": "w48",
@@ -951,7 +951,7 @@
         2.12
       ],
       "measured_burst_peak_db": 4.377,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "w48-qpsk-r3/4": {
       "band": "w48",
@@ -979,12 +979,12 @@
         2.16
       ],
       "measured_burst_peak_db": 4.057,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     },
     "w48-16qam-r1/2": {
       "band": "w48",
       "sync_band": "w48",
-      "headroom_db": 1.0,
+      "headroom_db": 0.0,
       "overshoot": [
         1.0,
         1.5,
@@ -994,386 +994,64 @@
         1.0,
         1.0
       ],
-      "bussgang_gain": 0.733,
-      "bussgang_gain_1frame": 0.7263,
-      "clip_noise_ratio": 0.041495404263436286,
-      "clip_sdr_db": 13.82,
-      "post_clip_peak_db": 4.68,
+      "bussgang_gain": 0.6995,
+      "bussgang_gain_1frame": 0.6926,
+      "clip_noise_ratio": 0.04275628861515862,
+      "clip_sdr_db": 13.69,
+      "post_clip_peak_db": 4.55,
       "tx_regrowth_db_by_cap": [
-        2.07,
-        2.07,
-        2.07
-      ],
-      "tx_front_db_by_cap": [
-        2.22,
-        2.22,
-        2.22
-      ],
-      "measured_burst_peak_db": 5.066,
-      "ace_pass_carrier_gains": [
-        [
-          0.817509,
-          0.820465,
-          0.82334,
-          0.8217,
-          0.82259,
-          0.8332,
-          0.828855,
-          0.82867,
-          0.825905,
-          0.823966,
-          0.829592,
-          0.826155,
-          0.834106,
-          0.827504,
-          0.829461,
-          0.828944,
-          0.826533,
-          0.830794,
-          0.829711,
-          0.832716,
-          0.826235,
-          0.831409,
-          0.830084,
-          0.828873,
-          0.829052,
-          0.8294,
-          0.826689,
-          0.827355,
-          0.830388,
-          0.831691,
-          0.823856,
-          0.829197,
-          0.827643,
-          0.828459,
-          0.828337,
-          0.826548,
-          0.830658,
-          0.82416,
-          0.829368,
-          0.824528,
-          0.830542,
-          0.831343,
-          0.824416,
-          0.830982,
-          0.823137,
-          0.824877,
-          0.822891,
-          0.812315
-        ],
-        [
-          0.736368,
-          0.742888,
-          0.746208,
-          0.743245,
-          0.745773,
-          0.759076,
-          0.753598,
-          0.751803,
-          0.750171,
-          0.745861,
-          0.752965,
-          0.751308,
-          0.759146,
-          0.752657,
-          0.754345,
-          0.754484,
-          0.751323,
-          0.754606,
-          0.752834,
-          0.758098,
-          0.750029,
-          0.755866,
-          0.754721,
-          0.752903,
-          0.752801,
-          0.752284,
-          0.749615,
-          0.750349,
-          0.75239,
-          0.754909,
-          0.743838,
-          0.750158,
-          0.750563,
-          0.747508,
-          0.748237,
-          0.745848,
-          0.749406,
-          0.742008,
-          0.748541,
-          0.741835,
-          0.748794,
-          0.74926,
-          0.740305,
-          0.747661,
-          0.736814,
-          0.740545,
-          0.737821,
-          0.721717
-        ],
-        [
-          0.699497,
-          0.709437,
-          0.71282,
-          0.709034,
-          0.713416,
-          0.727191,
-          0.721825,
-          0.718457,
-          0.718309,
-          0.712373,
-          0.720164,
-          0.720633,
-          0.726903,
-          0.721752,
-          0.722544,
-          0.723674,
-          0.719721,
-          0.72165,
-          0.719648,
-          0.726257,
-          0.717822,
-          0.723494,
-          0.722749,
-          0.720218,
-          0.720328,
-          0.718644,
-          0.716059,
-          0.717229,
-          0.717557,
-          0.720924,
-          0.707811,
-          0.714018,
-          0.716238,
-          0.709559,
-          0.711052,
-          0.70838,
-          0.710112,
-          0.703076,
-          0.709613,
-          0.702019,
-          0.708893,
-          0.708067,
-          0.698304,
-          0.70451,
-          0.692452,
-          0.697056,
-          0.6933,
-          0.67347
-        ]
-      ]
-    },
-    "w48-16qam-r2/3": {
-      "band": "w48",
-      "sync_band": "w48",
-      "headroom_db": 1.0,
-      "overshoot": [
-        1.0,
-        1.5,
-        2.0
-      ],
-      "ace_closing": [
-        1.0,
-        1.0
-      ],
-      "bussgang_gain": 0.733,
-      "bussgang_gain_1frame": 0.7263,
-      "clip_noise_ratio": 0.041495404263436286,
-      "clip_sdr_db": 13.82,
-      "post_clip_peak_db": 4.68,
-      "tx_regrowth_db_by_cap": [
-        2.04,
-        2.04,
-        2.04
+        1.99,
+        1.99,
+        1.99
       ],
       "tx_front_db_by_cap": [
         2.2,
         2.2,
         2.2
       ],
-      "measured_burst_peak_db": 5.022,
-      "ace_pass_carrier_gains": [
-        [
-          0.821619,
-          0.822601,
-          0.8256,
-          0.821529,
-          0.824475,
-          0.833134,
-          0.827413,
-          0.827335,
-          0.827266,
-          0.827096,
-          0.83076,
-          0.824674,
-          0.834554,
-          0.828804,
-          0.830013,
-          0.825195,
-          0.827349,
-          0.832482,
-          0.830783,
-          0.830865,
-          0.82714,
-          0.834132,
-          0.831378,
-          0.828547,
-          0.827793,
-          0.82708,
-          0.825859,
-          0.825747,
-          0.832151,
-          0.831213,
-          0.823542,
-          0.829417,
-          0.826745,
-          0.829175,
-          0.829903,
-          0.829059,
-          0.83379,
-          0.824032,
-          0.8301,
-          0.824624,
-          0.830236,
-          0.832316,
-          0.822783,
-          0.830284,
-          0.823797,
-          0.823237,
-          0.823404,
-          0.814625
-        ],
-        [
-          0.74302,
-          0.746385,
-          0.749223,
-          0.743337,
-          0.747708,
-          0.758491,
-          0.751486,
-          0.750218,
-          0.751209,
-          0.750723,
-          0.754096,
-          0.748501,
-          0.759669,
-          0.754518,
-          0.756172,
-          0.747595,
-          0.752961,
-          0.756572,
-          0.754869,
-          0.754488,
-          0.751346,
-          0.759519,
-          0.75568,
-          0.752101,
-          0.749644,
-          0.747743,
-          0.747899,
-          0.746168,
-          0.753989,
-          0.754585,
-          0.743679,
-          0.749556,
-          0.747826,
-          0.748954,
-          0.751131,
-          0.749499,
-          0.754572,
-          0.742585,
-          0.749457,
-          0.741793,
-          0.748015,
-          0.751439,
-          0.737981,
-          0.746598,
-          0.738377,
-          0.737178,
-          0.738503,
-          0.725204
-        ],
-        [
-          0.70764,
-          0.713492,
-          0.71611,
-          0.709606,
-          0.714414,
-          0.725835,
-          0.719071,
-          0.716958,
-          0.718672,
-          0.718411,
-          0.721248,
-          0.717306,
-          0.727492,
-          0.723587,
-          0.725251,
-          0.714952,
-          0.721995,
-          0.723471,
-          0.722657,
-          0.721326,
-          0.719608,
-          0.727468,
-          0.723069,
-          0.71921,
-          0.714937,
-          0.712366,
-          0.713634,
-          0.710682,
-          0.718252,
-          0.720737,
-          0.707936,
-          0.712365,
-          0.711647,
-          0.711663,
-          0.714758,
-          0.712427,
-          0.71647,
-          0.704696,
-          0.71058,
-          0.701656,
-          0.707841,
-          0.711048,
-          0.695602,
-          0.703506,
-          0.694906,
-          0.691989,
-          0.694458,
-          0.677985
-        ]
+      "measured_burst_peak_db": 4.76,
+      "ace_pass_gains": [
+        0.7727,
+        0.6833,
+        0.6455
       ]
     },
-    "w48-64l-r1/2": {
+    "w48-16qam-r2/3": {
       "band": "w48",
       "sync_band": "w48",
-      "headroom_db": 4.0,
+      "headroom_db": 0.0,
       "overshoot": [
         1.0,
         1.5,
         2.0
       ],
-      "ace_closing": [],
-      "bussgang_gain": 0.9305,
-      "bussgang_gain_1frame": 0.8727,
-      "clip_noise_ratio": 0.015417004529495591,
-      "clip_sdr_db": 18.12,
-      "post_clip_peak_db": 6.04,
+      "ace_closing": [
+        1.0,
+        1.0
+      ],
+      "bussgang_gain": 0.6995,
+      "bussgang_gain_1frame": 0.6926,
+      "clip_noise_ratio": 0.04275628861515862,
+      "clip_sdr_db": 13.69,
+      "post_clip_peak_db": 4.55,
       "tx_regrowth_db_by_cap": [
-        1.6,
-        1.6,
-        1.6
+        2.04,
+        2.04,
+        2.04
       ],
       "tx_front_db_by_cap": [
-        1.91,
-        1.91,
-        1.91
+        2.21,
+        2.21,
+        2.21
       ],
-      "measured_burst_peak_db": 5.882,
-      "ace_pass_carrier_gains": null
+      "measured_burst_peak_db": 4.818,
+      "ace_pass_gains": [
+        0.7727,
+        0.6833,
+        0.6455
+      ]
     },
-    "w48-16qam-r3/4": {
+    "w48-64l-r1/2": {
       "band": "w48",
       "sync_band": "w48",
       "headroom_db": 3.0,
@@ -1386,286 +1064,202 @@
         1.0,
         1.0
       ],
-      "bussgang_gain": 0.8692,
-      "bussgang_gain_1frame": 0.8598,
-      "clip_noise_ratio": 0.024378108183687526,
-      "clip_sdr_db": 16.13,
-      "post_clip_peak_db": 5.68,
+      "bussgang_gain": 0.8158,
+      "bussgang_gain_1frame": 0.8077,
+      "clip_noise_ratio": 0.0125025903021772,
+      "clip_sdr_db": 19.03,
+      "post_clip_peak_db": 5.99,
       "tx_regrowth_db_by_cap": [
-        1.98,
-        1.98,
-        1.98
+        1.84,
+        1.84,
+        1.84
       ],
       "tx_front_db_by_cap": [
-        2.11,
-        2.11,
-        2.11
+        2.02,
+        2.02,
+        2.02
       ],
-      "measured_burst_peak_db": 5.852,
-      "ace_pass_carrier_gains": [
-        [
-          0.909591,
-          0.915352,
-          0.916602,
-          0.917772,
-          0.918827,
-          0.923801,
-          0.921444,
-          0.921913,
-          0.920937,
-          0.920226,
-          0.924188,
-          0.919867,
-          0.925528,
-          0.921238,
-          0.922111,
-          0.921312,
-          0.920174,
-          0.925195,
-          0.922889,
-          0.925705,
-          0.921813,
-          0.922948,
-          0.923482,
-          0.92294,
-          0.923693,
-          0.922986,
-          0.922531,
-          0.92015,
-          0.925161,
-          0.924048,
-          0.919308,
-          0.923459,
-          0.920024,
-          0.923152,
-          0.92156,
-          0.921778,
-          0.92548,
-          0.918957,
-          0.922288,
-          0.919059,
-          0.923204,
-          0.922483,
-          0.917458,
-          0.922818,
-          0.917165,
-          0.917394,
-          0.914301,
-          0.907002
-        ],
-        [
-          0.86048,
-          0.871578,
-          0.872107,
-          0.873077,
-          0.874761,
-          0.881897,
-          0.877866,
-          0.877066,
-          0.876968,
-          0.875267,
-          0.880477,
-          0.875491,
-          0.882683,
-          0.877443,
-          0.879232,
-          0.875698,
-          0.876267,
-          0.881935,
-          0.877175,
-          0.883488,
-          0.878907,
-          0.878518,
-          0.879527,
-          0.879453,
-          0.879918,
-          0.877587,
-          0.878508,
-          0.87334,
-          0.881004,
-          0.879561,
-          0.872527,
-          0.877969,
-          0.873288,
-          0.877284,
-          0.874655,
-          0.874609,
-          0.880042,
-          0.869816,
-          0.875623,
-          0.869757,
-          0.875302,
-          0.875723,
-          0.867344,
-          0.875636,
-          0.866377,
-          0.869222,
-          0.865121,
-          0.852422
-        ],
-        [
-          0.833318,
-          0.849228,
-          0.849091,
-          0.850151,
-          0.852775,
-          0.860271,
-          0.855703,
-          0.854108,
-          0.855045,
-          0.852404,
-          0.85866,
-          0.853963,
-          0.860958,
-          0.855418,
-          0.858082,
-          0.852507,
-          0.854499,
-          0.860082,
-          0.85373,
-          0.862112,
-          0.857709,
-          0.855693,
-          0.857217,
-          0.857733,
-          0.857272,
-          0.853585,
-          0.855887,
-          0.848427,
-          0.857342,
-          0.856069,
-          0.847616,
-          0.853486,
-          0.847667,
-          0.852092,
-          0.848233,
-          0.848196,
-          0.853998,
-          0.841887,
-          0.848697,
-          0.841289,
-          0.84718,
-          0.847957,
-          0.837084,
-          0.846783,
-          0.835565,
-          0.839833,
-          0.834295,
-          0.817205
-        ]
+      "measured_burst_peak_db": 5.802,
+      "ace_pass_gains": [
+        0.9231,
+        0.8651,
+        0.8269
+      ]
+    },
+    "w48-16qam-r3/4": {
+      "band": "w48",
+      "sync_band": "w48",
+      "headroom_db": 1.0,
+      "overshoot": [
+        1.0,
+        1.5,
+        2.0
+      ],
+      "ace_closing": [
+        1.0,
+        1.0
+      ],
+      "bussgang_gain": 0.723,
+      "bussgang_gain_1frame": 0.7158,
+      "clip_noise_ratio": 0.03605786430216423,
+      "clip_sdr_db": 14.43,
+      "post_clip_peak_db": 4.87,
+      "tx_regrowth_db_by_cap": [
+        1.97,
+        1.97,
+        1.97
+      ],
+      "tx_front_db_by_cap": [
+        2.19,
+        2.19,
+        2.19
+      ],
+      "measured_burst_peak_db": 4.946,
+      "ace_pass_gains": [
+        0.8293,
+        0.7506,
+        0.714
       ]
     },
     "w48-16qam-r5/6": {
       "band": "w48",
       "sync_band": "w48",
-      "headroom_db": 5.0,
+      "headroom_db": 4.0,
       "overshoot": [
         1.0,
         1.5,
         2.0
       ],
-      "ace_closing": [],
-      "bussgang_gain": 0.9627,
-      "bussgang_gain_1frame": 0.9031,
-      "clip_noise_ratio": 0.007673614893618194,
-      "clip_sdr_db": 21.15,
-      "post_clip_peak_db": 6.7,
+      "ace_closing": [
+        1.0,
+        1.0
+      ],
+      "bussgang_gain": 0.9205,
+      "bussgang_gain_1frame": 0.9114,
+      "clip_noise_ratio": 0.013614446824659497,
+      "clip_sdr_db": 18.66,
+      "post_clip_peak_db": 6.16,
       "tx_regrowth_db_by_cap": [
-        1.6,
-        1.6,
-        1.6
+        1.76,
+        1.76,
+        1.76
       ],
       "tx_front_db_by_cap": [
-        1.8,
-        1.8,
-        1.8
+        1.97,
+        1.97,
+        1.97
       ],
-      "measured_burst_peak_db": 6.802,
-      "ace_pass_carrier_gains": null
+      "measured_burst_peak_db": 6.33,
+      "ace_pass_gains": [
+        0.9552,
+        0.9276,
+        0.9117
+      ]
     },
     "w48-64l-r7/12": {
       "band": "w48",
       "sync_band": "w48",
-      "headroom_db": 5.0,
+      "headroom_db": 3.0,
       "overshoot": [
         1.0,
         1.5,
         2.0
       ],
-      "ace_closing": [],
-      "bussgang_gain": 0.9627,
-      "bussgang_gain_1frame": 0.9031,
-      "clip_noise_ratio": 0.007673614893618194,
-      "clip_sdr_db": 21.15,
-      "post_clip_peak_db": 6.7,
+      "ace_closing": [
+        1.0,
+        1.0
+      ],
+      "bussgang_gain": 0.8146,
+      "bussgang_gain_1frame": 0.8066,
+      "clip_noise_ratio": 0.012217996601648722,
+      "clip_sdr_db": 19.13,
+      "post_clip_peak_db": 6.0,
       "tx_regrowth_db_by_cap": [
-        1.48,
-        1.48,
-        1.48
+        1.75,
+        1.75,
+        1.75
       ],
       "tx_front_db_by_cap": [
-        1.7,
-        1.7,
-        1.7
+        2.02,
+        2.02,
+        2.02
       ],
-      "measured_burst_peak_db": 6.643,
-      "ace_pass_carrier_gains": null
+      "measured_burst_peak_db": 5.785,
+      "ace_pass_gains": [
+        0.9231,
+        0.8651,
+        0.8269
+      ]
     },
     "w48-64l-r2/3": {
       "band": "w48",
       "sync_band": "w48",
-      "headroom_db": 6.0,
-      "overshoot": [
-        1.0,
-        1.5,
-        2.0
-      ],
-      "ace_closing": [],
-      "bussgang_gain": 0.983,
-      "bussgang_gain_1frame": 0.9223,
-      "clip_noise_ratio": 0.0032136605386403182,
-      "clip_sdr_db": 24.93,
-      "post_clip_peak_db": 7.34,
-      "tx_regrowth_db_by_cap": [
-        1.32,
-        1.32,
-        1.32
-      ],
-      "tx_front_db_by_cap": [
-        1.58,
-        1.58,
-        1.58
-      ],
-      "measured_burst_peak_db": 6.962,
-      "ace_pass_carrier_gains": null
-    },
-    "w48-64l-r3/4": {
-      "band": "w48",
-      "sync_band": "w48",
       "headroom_db": 5.0,
       "overshoot": [
         1.0,
         1.5,
         2.0
       ],
-      "ace_closing": [],
-      "bussgang_gain": 0.9627,
-      "bussgang_gain_1frame": 0.9031,
-      "clip_noise_ratio": 0.007673614893618194,
-      "clip_sdr_db": 21.15,
-      "post_clip_peak_db": 6.7,
+      "ace_closing": [
+        1.0,
+        1.0
+      ],
+      "bussgang_gain": 0.9355,
+      "bussgang_gain_1frame": 0.9262,
+      "clip_noise_ratio": 0.0047973344863668915,
+      "clip_sdr_db": 23.19,
+      "post_clip_peak_db": 6.97,
       "tx_regrowth_db_by_cap": [
-        1.53,
-        1.53,
-        1.53
+        1.67,
+        1.67,
+        1.67
       ],
       "tx_front_db_by_cap": [
-        1.81,
-        1.81,
-        1.81
+        1.84,
+        1.84,
+        1.84
       ],
-      "measured_burst_peak_db": 6.703,
-      "ace_pass_carrier_gains": null
+      "measured_burst_peak_db": 6.672,
+      "ace_pass_gains": [
+        0.9776,
+        0.9575,
+        0.9415
+      ]
+    },
+    "w48-64l-r3/4": {
+      "band": "w48",
+      "sync_band": "w48",
+      "headroom_db": 4.0,
+      "overshoot": [
+        1.0,
+        1.5,
+        2.0
+      ],
+      "ace_closing": [
+        1.0,
+        1.0
+      ],
+      "bussgang_gain": 0.8869,
+      "bussgang_gain_1frame": 0.8781,
+      "clip_noise_ratio": 0.009397233105646375,
+      "clip_sdr_db": 20.27,
+      "post_clip_peak_db": 6.37,
+      "tx_regrowth_db_by_cap": [
+        1.75,
+        1.75,
+        1.75
+      ],
+      "tx_front_db_by_cap": [
+        1.91,
+        1.91,
+        1.91
+      ],
+      "measured_burst_peak_db": 6.368,
+      "ace_pass_gains": [
+        0.9555,
+        0.9181,
+        0.8904
+      ]
     },
     "w48-256l-r5/8": {
       "band": "w48",
@@ -1693,7 +1287,7 @@
         1.62
       ],
       "measured_burst_peak_db": 7.422,
-      "ace_pass_carrier_gains": null
+      "ace_pass_gains": null
     }
   },
   "cpm_modes": {
@@ -1858,6 +1452,162 @@
         0.426,
         0.426
       ]
+    }
+  },
+  "single_carrier_modes": {
+    "sc24-4-r1/12": {
+      "band": "s24",
+      "headroom_db": -3.0,
+      "tx_regrowth_db": 0.19,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 1.497
+    },
+    "sc24-4-r1/6": {
+      "band": "s24",
+      "headroom_db": -3.0,
+      "tx_regrowth_db": 0.19,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 1.454
+    },
+    "sc24-4-r1/4": {
+      "band": "s24",
+      "headroom_db": -3.0,
+      "tx_regrowth_db": 0.19,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 1.473
+    },
+    "sc24-4-r1/3": {
+      "band": "s24",
+      "headroom_db": -3.0,
+      "tx_regrowth_db": 0.19,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 1.452
+    },
+    "sc24-4-r1/2": {
+      "band": "s24",
+      "headroom_db": -3.0,
+      "tx_regrowth_db": 0.19,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 1.464
+    },
+    "sc24-8-r1/2": {
+      "band": "s24",
+      "headroom_db": -1.5,
+      "tx_regrowth_db": 0.18,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 1.509
+    },
+    "sc24-8-r2/3": {
+      "band": "s24",
+      "headroom_db": 0.0,
+      "tx_regrowth_db": 0.18,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 1.645
+    },
+    "sc24-16-r2/3": {
+      "band": "s24",
+      "headroom_db": 1.0,
+      "tx_regrowth_db": 0.15,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 2.252
+    },
+    "sc24-16-r3/4": {
+      "band": "s24",
+      "headroom_db": 1.5,
+      "tx_regrowth_db": 0.14,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 2.455
+    },
+    "sc24-32-r3/4": {
+      "band": "s24",
+      "headroom_db": 2.6,
+      "tx_regrowth_db": 0.12,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 3.147
+    },
+    "sc24-64-r3/4": {
+      "band": "s24",
+      "headroom_db": 3.3,
+      "tx_regrowth_db": 0.11,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 3.584
+    },
+    "sc24-64-r5/6": {
+      "band": "s24",
+      "headroom_db": 3.3,
+      "tx_regrowth_db": 0.1,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 3.642
+    },
+    "sc5-4-r1/5": {
+      "band": "s5",
+      "headroom_db": -3.0,
+      "tx_regrowth_db": 0.27,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 1.639
+    },
+    "sc5-4-r1/3": {
+      "band": "s5",
+      "headroom_db": -3.0,
+      "tx_regrowth_db": 0.27,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 1.648
+    },
+    "sc5-4-r1/2": {
+      "band": "s5",
+      "headroom_db": -3.0,
+      "tx_regrowth_db": 0.27,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 1.565
+    },
+    "sc5-8-r1/2": {
+      "band": "s5",
+      "headroom_db": -1.5,
+      "tx_regrowth_db": 0.27,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 1.635
+    },
+    "sc5-8-r2/3": {
+      "band": "s5",
+      "headroom_db": 0.0,
+      "tx_regrowth_db": 0.26,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 1.799
+    },
+    "sc5-16-r2/3": {
+      "band": "s5",
+      "headroom_db": 1.0,
+      "tx_regrowth_db": 0.23,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 2.369
+    },
+    "sc5-16-r3/4": {
+      "band": "s5",
+      "headroom_db": 1.5,
+      "tx_regrowth_db": 0.22,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 2.549
+    },
+    "sc5-32-r3/4": {
+      "band": "s5",
+      "headroom_db": 2.6,
+      "tx_regrowth_db": 0.2,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 3.305
+    },
+    "sc5-64-r3/4": {
+      "band": "s5",
+      "headroom_db": 3.3,
+      "tx_regrowth_db": 0.19,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 3.771
+    },
+    "sc5-64-r5/6": {
+      "band": "s5",
+      "headroom_db": 3.3,
+      "tx_regrowth_db": 0.19,
+      "clip_passes_max": 12,
+      "measured_burst_peak_db": 3.719
     }
   }
 }

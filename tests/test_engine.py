@@ -103,6 +103,25 @@ def test_set_nofront_from_the_next_session():
     assert a.nofront and not a.session.nofront  # on mid-session: from the next one
 
 
+@pytest.mark.hf_only("CAP_NOFRONT: the universal front is HF's (data2g.front)")
+@pytest.mark.python_only("watches phy.tx_audio, which the native engine does not call")
+def test_fronts_kept_toward_a_peer_that_can_do_without(monkeypatch):
+    """CAP_NOFRONT lets a sender drop its fronts, it does not have to: one that keeps them loses only their airtime."""
+    a, b = Engine("W1AW", seed=31), Engine("K2XYZ", seed=32)
+    b.listen()
+    a.connect("K2XYZ", 2)
+    assert link(a, b, 12, 60, lambda: a.session.state == S.CONNECTED and b.session.state == S.CONNECTED)
+    assert a.session.station.nofront_peer and b.session.band_search()
+    a.session.station.nofront_peer, a.session.policy.front = False, True  # (b still advertises it)
+    sent, tx_audio = [], PHY.tx_audio
+    monkeypatch.setattr(PHY, "tx_audio", lambda burst, *k, **kw: (sent.append(PHY.has_front(burst)), tx_audio(burst, *k, **kw))[1])
+    data, got = bytes(range(256)) * 40, bytearray()
+    a.session.write(data)
+    assert link(a, b, 12, 120, lambda: got.extend(b.session.read()) or len(got) >= len(data), seed=5)
+    assert bytes(got) == data and True in sent and False in sent  # a's have it, b's do not
+    assert a.session.station.stats.get("timeouts", 0) == 0
+
+
 def test_id_frames_during_and_after_a_session(tmp_path):
     """ID frames (mask 0): each station's goes ahead of its own turn when due
     and once more after the session, and the peer hears every one without

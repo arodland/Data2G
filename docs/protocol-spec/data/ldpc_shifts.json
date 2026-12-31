@@ -1,5 +1,5 @@
 {
-  "format": "Data2G 1.0 Binary Quasi-Cyclic LDPC Base Graphs and Shift Tables",
+  "format": "Data2G 1.1 Binary Quasi-Cyclic LDPC Base Graphs and Shift Tables",
   "circulant_convention": "Entry s >= 0 at base (r, c) connects check (r*Z + i) to variable (c*Z + ((i + s) mod Z)) for i in 0..Z-1; s == -1 is an all-zero ZxZ block.",
   "rate_matching": "Information bits u[0..k-1] occupy columns 0..k-1; columns k..kb*Z-1 are known zero fillers (never transmitted); columns 0..2*Z-1 are punctured (never transmitted). Transmitted bits at RV r are indices ((r*n + j) mod mother_n) of the mother code's sent vector.",
   "submode_parameters": {
@@ -434,6 +434,270 @@
       "punctured_prefix_bits": 480,
       "filler_zero_bits": 0,
       "shift_table_key": "bg2_z240"
+    },
+    "sc24-4-r1/12": {
+      "base_graph": 2,
+      "Z": 60,
+      "kb": 10,
+      "k": 480,
+      "n": 2880,
+      "mb_active_rows": 42,
+      "mother_n": 2880,
+      "punctured_prefix_bits": 120,
+      "filler_zero_bits": 120,
+      "shift_table_key": "bg2_z60"
+    },
+    "sc24-4-r1/6": {
+      "base_graph": 2,
+      "Z": 60,
+      "kb": 10,
+      "k": 480,
+      "n": 2880,
+      "mb_active_rows": 42,
+      "mother_n": 2880,
+      "punctured_prefix_bits": 120,
+      "filler_zero_bits": 120,
+      "shift_table_key": "bg2_z60"
+    },
+    "sc24-4-r1/4": {
+      "base_graph": 2,
+      "Z": 96,
+      "kb": 10,
+      "k": 960,
+      "n": 3840,
+      "mb_active_rows": 32,
+      "mother_n": 4800,
+      "punctured_prefix_bits": 192,
+      "filler_zero_bits": 0,
+      "shift_table_key": "bg2_z96"
+    },
+    "sc24-4-r1/3": {
+      "base_graph": 2,
+      "Z": 128,
+      "kb": 10,
+      "k": 1280,
+      "n": 3840,
+      "mb_active_rows": 22,
+      "mother_n": 6400,
+      "punctured_prefix_bits": 256,
+      "filler_zero_bits": 0,
+      "shift_table_key": "bg2_z128"
+    },
+    "sc24-4-r1/2": {
+      "base_graph": 2,
+      "Z": 192,
+      "kb": 10,
+      "k": 1920,
+      "n": 3840,
+      "mb_active_rows": 12,
+      "mother_n": 9600,
+      "punctured_prefix_bits": 384,
+      "filler_zero_bits": 0,
+      "shift_table_key": "bg2_z192"
+    },
+    "sc24-8-r1/2": {
+      "base_graph": 2,
+      "Z": 192,
+      "kb": 10,
+      "k": 1920,
+      "n": 3840,
+      "mb_active_rows": 12,
+      "mother_n": 9600,
+      "punctured_prefix_bits": 384,
+      "filler_zero_bits": 0,
+      "shift_table_key": "bg2_z192"
+    },
+    "sc24-8-r2/3": {
+      "base_graph": 2,
+      "Z": 256,
+      "kb": 10,
+      "k": 2560,
+      "n": 3840,
+      "mb_active_rows": 7,
+      "mother_n": 12800,
+      "punctured_prefix_bits": 512,
+      "filler_zero_bits": 0,
+      "shift_table_key": "bg2_z256"
+    },
+    "sc24-16-r2/3": {
+      "base_graph": 2,
+      "Z": 256,
+      "kb": 10,
+      "k": 2560,
+      "n": 3840,
+      "mb_active_rows": 7,
+      "mother_n": 12800,
+      "punctured_prefix_bits": 512,
+      "filler_zero_bits": 0,
+      "shift_table_key": "bg2_z256"
+    },
+    "sc24-16-r3/4": {
+      "base_graph": 1,
+      "Z": 144,
+      "kb": 22,
+      "k": 2880,
+      "n": 3840,
+      "mb_active_rows": 9,
+      "mother_n": 9216,
+      "punctured_prefix_bits": 288,
+      "filler_zero_bits": 288,
+      "shift_table_key": "bg1_z144"
+    },
+    "sc24-32-r3/4": {
+      "base_graph": 1,
+      "Z": 144,
+      "kb": 22,
+      "k": 2880,
+      "n": 3840,
+      "mb_active_rows": 9,
+      "mother_n": 9216,
+      "punctured_prefix_bits": 288,
+      "filler_zero_bits": 288,
+      "shift_table_key": "bg1_z144"
+    },
+    "sc24-64-r3/4": {
+      "base_graph": 1,
+      "Z": 144,
+      "kb": 22,
+      "k": 2880,
+      "n": 3840,
+      "mb_active_rows": 9,
+      "mother_n": 9216,
+      "punctured_prefix_bits": 288,
+      "filler_zero_bits": 288,
+      "shift_table_key": "bg1_z144"
+    },
+    "sc24-64-r5/6": {
+      "base_graph": 1,
+      "Z": 160,
+      "kb": 22,
+      "k": 3200,
+      "n": 3840,
+      "mb_active_rows": 6,
+      "mother_n": 10240,
+      "punctured_prefix_bits": 320,
+      "filler_zero_bits": 320,
+      "shift_table_key": "bg1_z160"
+    },
+    "sc5-4-r1/5": {
+      "base_graph": 2,
+      "Z": 26,
+      "kb": 10,
+      "k": 200,
+      "n": 1000,
+      "mb_active_rows": 33,
+      "mother_n": 1240,
+      "punctured_prefix_bits": 52,
+      "filler_zero_bits": 60,
+      "shift_table_key": "bg2_z26"
+    },
+    "sc5-4-r1/3": {
+      "base_graph": 2,
+      "Z": 44,
+      "kb": 10,
+      "k": 336,
+      "n": 1000,
+      "mb_active_rows": 18,
+      "mother_n": 2096,
+      "punctured_prefix_bits": 88,
+      "filler_zero_bits": 104,
+      "shift_table_key": "bg2_z44"
+    },
+    "sc5-4-r1/2": {
+      "base_graph": 2,
+      "Z": 64,
+      "kb": 10,
+      "k": 496,
+      "n": 1000,
+      "mb_active_rows": 10,
+      "mother_n": 3056,
+      "punctured_prefix_bits": 128,
+      "filler_zero_bits": 144,
+      "shift_table_key": "bg2_z64"
+    },
+    "sc5-8-r1/2": {
+      "base_graph": 2,
+      "Z": 72,
+      "kb": 10,
+      "k": 720,
+      "n": 1440,
+      "mb_active_rows": 12,
+      "mother_n": 3600,
+      "punctured_prefix_bits": 144,
+      "filler_zero_bits": 0,
+      "shift_table_key": "bg2_z72"
+    },
+    "sc5-8-r2/3": {
+      "base_graph": 2,
+      "Z": 104,
+      "kb": 10,
+      "k": 1000,
+      "n": 1500,
+      "mb_active_rows": 7,
+      "mother_n": 5160,
+      "punctured_prefix_bits": 208,
+      "filler_zero_bits": 40,
+      "shift_table_key": "bg2_z104"
+    },
+    "sc5-16-r2/3": {
+      "base_graph": 2,
+      "Z": 144,
+      "kb": 10,
+      "k": 1336,
+      "n": 2000,
+      "mb_active_rows": 7,
+      "mother_n": 7096,
+      "punctured_prefix_bits": 288,
+      "filler_zero_bits": 104,
+      "shift_table_key": "bg2_z144"
+    },
+    "sc5-16-r3/4": {
+      "base_graph": 1,
+      "Z": 72,
+      "kb": 22,
+      "k": 1504,
+      "n": 2000,
+      "mb_active_rows": 9,
+      "mother_n": 4672,
+      "punctured_prefix_bits": 144,
+      "filler_zero_bits": 80,
+      "shift_table_key": "bg1_z72"
+    },
+    "sc5-32-r3/4": {
+      "base_graph": 1,
+      "Z": 88,
+      "kb": 22,
+      "k": 1880,
+      "n": 2500,
+      "mb_active_rows": 10,
+      "mother_n": 5752,
+      "punctured_prefix_bits": 176,
+      "filler_zero_bits": 56,
+      "shift_table_key": "bg1_z88"
+    },
+    "sc5-64-r3/4": {
+      "base_graph": 1,
+      "Z": 104,
+      "kb": 22,
+      "k": 2256,
+      "n": 3000,
+      "mb_active_rows": 10,
+      "mother_n": 6832,
+      "punctured_prefix_bits": 208,
+      "filler_zero_bits": 32,
+      "shift_table_key": "bg1_z104"
+    },
+    "sc5-64-r5/6": {
+      "base_graph": 1,
+      "Z": 120,
+      "kb": 22,
+      "k": 2504,
+      "n": 3000,
+      "mb_active_rows": 7,
+      "mother_n": 7784,
+      "punctured_prefix_bits": 240,
+      "filler_zero_bits": 136,
+      "shift_table_key": "bg1_z120"
     }
   },
   "shift_tables": {
@@ -443,9 +707,10 @@
       "rows": 46,
       "cols": 68,
       "kb": 22,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "n10-64l-r3/4",
-        "w48-64l-r3/4"
+        "w48-64l-r3/4",
+        "sc5-64-r3/4"
       ],
       "shifts": [
         [
@@ -3676,7 +3941,7 @@
       "rows": 46,
       "cols": 68,
       "kb": 22,
-      "used_by_hf_1_0_submodes": [],
+      "used_by_hf_modes": [],
       "shifts": [
         [
           16,
@@ -6906,7 +7171,9 @@
       "rows": 46,
       "cols": 68,
       "kb": 22,
-      "used_by_hf_1_0_submodes": [],
+      "used_by_hf_modes": [
+        "sc5-64-r5/6"
+      ],
       "shifts": [
         [
           84,
@@ -10136,7 +10403,7 @@
       "rows": 46,
       "cols": 68,
       "kb": 22,
-      "used_by_hf_1_0_submodes": [],
+      "used_by_hf_modes": [],
       "shifts": [
         [
           40,
@@ -13366,9 +13633,12 @@
       "rows": 46,
       "cols": 68,
       "kb": 22,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "n10-256l-r3/4",
-        "w48-16qam-r3/4"
+        "w48-16qam-r3/4",
+        "sc24-16-r3/4",
+        "sc24-32-r3/4",
+        "sc24-64-r3/4"
       ],
       "shifts": [
         [
@@ -16599,8 +16869,9 @@
       "rows": 46,
       "cols": 68,
       "kb": 22,
-      "used_by_hf_1_0_submodes": [
-        "w48-16qam-r5/6"
+      "used_by_hf_modes": [
+        "w48-16qam-r5/6",
+        "sc24-64-r5/6"
       ],
       "shifts": [
         [
@@ -19831,7 +20102,7 @@
       "rows": 46,
       "cols": 68,
       "kb": 22,
-      "used_by_hf_1_0_submodes": [],
+      "used_by_hf_modes": [],
       "shifts": [
         [
           68,
@@ -23061,7 +23332,7 @@
       "rows": 46,
       "cols": 68,
       "kb": 22,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "n10-qpsk-r3/4"
       ],
       "shifts": [
@@ -26293,10 +26564,11 @@
       "rows": 46,
       "cols": 68,
       "kb": 22,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "qpsk-r3/4",
         "n10-16qam-r3/4",
-        "w48-qpsk-r3/4"
+        "w48-qpsk-r3/4",
+        "sc5-16-r3/4"
       ],
       "shifts": [
         [
@@ -29527,7 +29799,7 @@
       "rows": 46,
       "cols": 68,
       "kb": 22,
-      "used_by_hf_1_0_submodes": [],
+      "used_by_hf_modes": [],
       "shifts": [
         [
           9,
@@ -32757,7 +33029,9 @@
       "rows": 46,
       "cols": 68,
       "kb": 22,
-      "used_by_hf_1_0_submodes": [],
+      "used_by_hf_modes": [
+        "sc5-32-r3/4"
+      ],
       "shifts": [
         [
           16,
@@ -35987,8 +36261,9 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
-        "n10-16qam-r1/2"
+      "used_by_hf_modes": [
+        "n10-16qam-r1/2",
+        "sc5-8-r2/3"
       ],
       "shifts": [
         [
@@ -38267,9 +38542,10 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "w48-qpsk-r2/3",
-        "w48-16qam-r1/3"
+        "w48-16qam-r1/3",
+        "sc24-4-r1/3"
       ],
       "shifts": [
         [
@@ -40548,9 +40824,10 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "n10-16qam-r2/3",
-        "w48-64l-r1/2"
+        "w48-64l-r1/2",
+        "sc5-16-r2/3"
       ],
       "shifts": [
         [
@@ -42829,7 +43106,7 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "w48-64l-r7/12"
       ],
       "shifts": [
@@ -45109,10 +45386,12 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "16qam-r1/2",
         "w48-16qam-r1/2",
-        "w48-64l-r2/3"
+        "w48-64l-r2/3",
+        "sc24-4-r1/2",
+        "sc24-8-r1/2"
       ],
       "shifts": [
         [
@@ -47391,7 +47670,7 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "w48-256l-r5/8"
       ],
       "shifts": [
@@ -49671,8 +49950,10 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
-        "w48-16qam-r2/3"
+      "used_by_hf_modes": [
+        "w48-16qam-r2/3",
+        "sc24-8-r2/3",
+        "sc24-16-r2/3"
       ],
       "shifts": [
         [
@@ -51951,8 +52232,9 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
-        "n10-qpsk-r1/5"
+      "used_by_hf_modes": [
+        "n10-qpsk-r1/5",
+        "sc5-4-r1/5"
       ],
       "shifts": [
         [
@@ -54231,7 +54513,7 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "n4-qpsk-r1/5"
       ],
       "shifts": [
@@ -56511,7 +56793,7 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "n4-qpsk-r1/3"
       ],
       "shifts": [
@@ -58791,8 +59073,9 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
-        "n10-qpsk-r1/3"
+      "used_by_hf_modes": [
+        "n10-qpsk-r1/3",
+        "sc5-4-r1/3"
       ],
       "shifts": [
         [
@@ -61071,7 +61354,7 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "qpsk-r1/5",
         "w48-qpsk-r1/5"
       ],
@@ -63352,8 +63635,10 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
-        "n4-qpsk-r1/2"
+      "used_by_hf_modes": [
+        "n4-qpsk-r1/2",
+        "sc24-4-r1/12",
+        "sc24-4-r1/6"
       ],
       "shifts": [
         [
@@ -65632,8 +65917,9 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
-        "n10-qpsk-r1/2"
+      "used_by_hf_modes": [
+        "n10-qpsk-r1/2",
+        "sc5-4-r1/2"
       ],
       "shifts": [
         [
@@ -67912,13 +68198,14 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "qpsk-r1/3",
         "16qam-r1/3",
         "n4-qpsk-r2/3",
         "n4-16qam-r1/3",
         "n10-16qam-r1/3",
-        "w48-qpsk-r1/3"
+        "w48-qpsk-r1/3",
+        "sc5-8-r1/2"
       ],
       "shifts": [
         [
@@ -70197,9 +70484,10 @@
       "rows": 42,
       "cols": 52,
       "kb": 10,
-      "used_by_hf_1_0_submodes": [
+      "used_by_hf_modes": [
         "qpsk-r1/2",
-        "w48-qpsk-r1/2"
+        "w48-qpsk-r1/2",
+        "sc24-4-r1/4"
       ],
       "shifts": [
         [

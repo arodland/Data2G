@@ -247,12 +247,12 @@ MODES |= {"sc5-" + name: Spec(i, "sc5-" + name, points, k, headroom, regrowth, n
 
 @lru_cache(maxsize=None)
 def header_words(hdr: int = HDR) -> np.ndarray:
-    """(2^HDR_BITS, hdr) every header's symbols, by its value (header_value): a random linear code on QPSK. Drawn from
+    """(2^HDR_BITS, hdr) every header's symbols, by its value (header_value): a random linear code on the data's QPSK. Drawn from
     SHAKE-256, so it is the same everywhere."""
     seed = np.frombuffer(hashlib.shake_256(b"data2g single-carrier header").digest(HDR_BITS * hdr * 2 // 8), np.uint8)
     G = np.unpackbits(seed).reshape(HDR_BITS, 2 * hdr)
     bits = ((np.arange(1 << HDR_BITS)[:, None] >> np.arange(HDR_BITS)) & 1) @ G % 2
-    return ((1 - 2.0 * bits[:, ::2]) + 1j * (1 - 2.0 * bits[:, 1::2])) / np.sqrt(2)
+    return constellation.load("gray-qam4")[2 * bits[:, ::2] + bits[:, 1::2]]
 
 
 def header_value(spec: Spec, n_cw: int) -> int:
@@ -1079,14 +1079,14 @@ def _against_headers(r: np.ndarray) -> np.ndarray:
     for b in range(HDR_BITS):
         x = x.reshape(len(r), -1, 2, 1 << b)
         x = np.concatenate([x[:, :, :1] + x[:, :, 1:], x[:, :, :1] - x[:, :, 1:]], 2)
-    return x.reshape(len(r), -1) / np.sqrt(np.float32(2))
+    return x.reshape(len(r), -1) / -np.sqrt(np.float32(2))  # (gray-qam4: bit 0 is the negative side)
 
 
 @lru_cache(maxsize=None)
 def _header_columns(hdr: int = HDR) -> tuple[np.ndarray, np.ndarray]:
     """Which bits of a header's value each symbol's I and Q are the parity of, as masks."""
     one = header_words(hdr)[1 << np.arange(HDR_BITS)]
-    return tuple((1 << np.arange(HDR_BITS)) @ (part < 0) for part in (one.real, one.imag))
+    return tuple((1 << np.arange(HDR_BITS)) @ (part > 0) for part in (one.real, one.imag))
 
 
 @lru_cache(maxsize=None)
