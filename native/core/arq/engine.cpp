@@ -435,7 +435,7 @@ void Engine::set_nofront(bool on) {
 void Engine::set_single(bool on) {
     single_ = on;
     accept_.single_s = config::PROFILE == "hf" && on ? MAX_BURST_S : 0.0;
-    receiver_.set_single(accept_.single_s);
+    single_s_.store(accept_.single_s, std::memory_order_relaxed);  // the receiver is the receiving thread's: step sets it
     if (!session_->station) session_->single = on;  // no station yet: this session's too
     if (cfg_.kiss) cfg_.kiss->set_single(on);
 }
@@ -848,7 +848,7 @@ Engine::Out Engine::step(std::span<const double> x) {
     const double words = words_cfo_.load(std::memory_order_relaxed);
     receiver_.words_cfo = std::isnan(words) ? std::nullopt : std::optional(words);
     receiver_.words_wide = words_wide_.load(std::memory_order_relaxed);
-    receiver_.set_single(receiver_.words_wide ? MAX_BURST_S : accept_.single_s);
+    receiver_.set_single(receiver_.words_wide ? MAX_BURST_S : single_s_.load(std::memory_order_relaxed));
     receiver_.words_band = single_band(words_cap_.load(std::memory_order_relaxed));
     Block b;
     b.arrived = std::chrono::steady_clock::now();
