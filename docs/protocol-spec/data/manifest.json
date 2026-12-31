@@ -1,6 +1,6 @@
 {
-  "specification": "Data2G 1.0 Wire Protocol Specification",
-  "reference_release": "1.0.0-beta4",
+  "specification": "Data2G 1.1 Wire Protocol Specification",
+  "reference_release": "1.1.0",
   "profile": "hf",
   "phy_protocol_version": 16,
   "arq_major_version": 1,
@@ -9,48 +9,53 @@
   "files": [
     {
       "filename": "clip_and_levels.json",
-      "bytes": 38593,
-      "sha256": "843cbbb17508917e877e4903dfecf0a680f78cb6f4ffb81c8b74701c6da57f11"
+      "bytes": 33849,
+      "sha256": "060c449cd2cf0695f7f357065f0dba297f3338b3f562775a41dba21e1f5ecb24"
     },
     {
       "filename": "constellations.json",
-      "bytes": 111818,
-      "sha256": "31875bc5d03785772e2e40cca32127dde9ec4c2406c96ba80334bf492ff2852f"
+      "bytes": 161099,
+      "sha256": "b04490dcbf1feb819d5b7d0c6e65a714f4108e85e3dbc20ea1b38036c2279fed"
     },
     {
       "filename": "floor_and_cpm_headers.json",
       "bytes": 59220,
-      "sha256": "4a4c188593f20a4681a00912b56bb31fffdbe77b4a344b6f75ec382a30c86373"
+      "sha256": "c25cbeadbd215687fbdc4ef5b26102875ac54e81ca7a63af015795d5c9b07716"
     },
     {
       "filename": "gf_codes.json",
       "bytes": 840630,
-      "sha256": "fb71ade49ef8fc81ba9e6077f38678ad3a644802df1bf0f008fb558e130a6adc"
+      "sha256": "73e3142d83578e780257fca5d7ea922ed62e455b88b80349d986e40adad16f2d"
     },
     {
       "filename": "hand_formats.json",
       "bytes": 63560,
-      "sha256": "216042fe5b3fa113b9563020977751a3637dd044e4fd3b3cc7bf119870642fef"
+      "sha256": "14c1b10cf4579c10f0d7bece23b845cd64d5be847be66d0c686cf671d36c2a1d"
     },
     {
       "filename": "ldpc_shifts.json",
-      "bytes": 1009394,
-      "sha256": "db4a3f3a22cbcc1d9800bbcded29606841755261a6d0055625af0d13dd5da38c"
+      "bytes": 1015656,
+      "sha256": "e738d19a9a3a3f00b56077aa77e8fa142975f1efe9c0c4522d2a341723f21854"
     },
     {
       "filename": "ofdm_header_codes.json",
       "bytes": 198888,
-      "sha256": "e99b8c359f9d38b4682923b57d48621e5c1fd6312d7d08ab9aa49dc99036ad3c"
+      "sha256": "d43e6b5fc84022ca558c9394247f2f3dc4767be0707b6da7f76efa847a3f5493"
+    },
+    {
+      "filename": "single_carrier.json",
+      "bytes": 34576,
+      "sha256": "8f1078bef6e8fe8219d1b660f1e4bf92df3fe204c3332e3f6a687b5a522db2da"
     },
     {
       "filename": "submode_formats.json",
-      "bytes": 1460243,
-      "sha256": "aac4d57f697f26288fff734784af007f8eba92b93e21e074d92758c6126d4abb"
+      "bytes": 2320209,
+      "sha256": "031ce82b0dda98d3e097053f3e6f81180bb82cdd57683dd9220073881e5539e1"
     },
     {
       "filename": "test_vectors.json",
-      "bytes": 10181,
-      "sha256": "1e375ff58ae4ecf0e3ec70bee6b40400ce8fdc6d952090f3fb5f9f45ecd92de3"
+      "bytes": 64729,
+      "sha256": "584fda134cf64d78cd39f23ccb306997e8f2e58c374535cf95abf0def8241ebe"
     },
     {
       "filename": "zdict.bin",

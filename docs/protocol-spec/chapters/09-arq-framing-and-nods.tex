@@ -1,4 +1,4 @@
-% Chapter 8: Connected ARQ Protocol -- Burst Framing, Compression, and Nods
+% Chapter 9: Connected ARQ Protocol -- Burst Framing, Compression, and Nods
 \chapter{Connected ARQ Protocol: Burst Framing, Compression, and Nods}
 \label{ch:arq-framing}
 
@@ -11,7 +11,7 @@ Every in-session ARQ burst ($n_{\text{cw}}$ total slots announced by the PHY hea
 \begin{enumerate}
   \item \textbf{Control Region ($S_{\text{ctl}} = \text{dup} \cdot n_{\text{ctl}}$ slots):}
     \begin{itemize}
-      \item $n_{\text{ctl}} \in \{1, 2, 3, 4\}$ control codewords on OFDM ($n_{\text{ctl}} = 1$ on CPM, using the grid's 20-byte Polar control spec).
+      \item $n_{\text{ctl}} \in \{1, 2, 3, 4\}$ control codewords on OFDM and single carrier ($n_{\text{ctl}} = 1$ on CPM, using the grid's 20-byte Polar control spec).
       \item When $\code{Core.ftype} \neq \code{ARQ\_DUP}$ ($\text{dup} = 1$), slot $i \in \{0, \dots, n_{\text{ctl}}-1\}$ carries control codeword $i$ at RV~$0$ under $\code{ctl\_mask}(d, i, K_s)$.
       \item When $\code{Core.ftype} = \code{ARQ\_DUP}$ ($\text{dup} = 2$, used only on data-bearing bursts when requested by the peer's \code{T\_DUPCTL}), each control codeword $i$ is transmitted twice in adjacent slots: slot $2i$ at RV~$0$ and slot $2i + 1$ at RV~$1$ (each scrambled by its own burst slot index!), both under $\code{ctl\_mask}(d, i, K_s)$.
     \end{itemize}
@@ -73,15 +73,70 @@ Bytes $0\dots 3$ of the concatenated control payload stream form a big-endian 32
 \code{cum} & 21..15 & $0\dots 127$ & Next peer data sequence number expected ($\code{rx.cum} \bmod 128$); cumulatively acknowledges all sequence numbers strictly below it. \\
 \code{reply\_lost} & 14 & $0, 1$ & Set to \code{1} for one turn when the last peer burst handled repeated a \code{burst\_seq} this station had already answered (previous reply lost), or when a stale ACK holds back a re-slice/abandon on a control-only turn (\S\ref{sec:arq-abandon}); prompts the caller to answer immediately rather than idling to a keepalive. \\
 \code{k} & 13..8 & $0\dots 63$ & Count $K$ of resent data codeword slots following the control slots. \\
-\code{recommend} & 7..2 & $0\dots 63$ & Recommended mode code ($0\dots 52$ in Table~\ref{tab:hf-recommend}) for the peer's next data burst, or sentinel \code{REC\_EXT = 63} deferring to TLV \code{T\_REC\_EXT}. \\
-\code{size\_hint} & 1..0 & $0\dots 3$ & Recommended target burst airtime class: \code{0} ($\sim 1.0\text{ s}$ OFDM / $4\text{ s}$ CPM), \code{1} ($\sim 3.0\text{ s}$ / $12\text{ s}$), \code{2} ($\sim 6.0\text{ s}$ / $24\text{ s}$), \code{3} ($\sim 12.05\text{ s}$ / $48\text{ s}$). \\
+\code{recommend} & 7..2 & $0\dots 63$ & Recommended mode for the peer's next data burst, as a code of the session's table (\S\ref{sec:hf-recommend}), or sentinel \code{REC\_EXT = 63} deferring to TLV \code{T\_REC\_EXT}. \\
+\code{size\_hint} & 1..0 & $0\dots 3$ & Recommended target burst airtime class: \code{0} ($\sim 1.0\text{ s}$ OFDM and single carrier / $4\text{ s}$ CPM), \code{1} ($\sim 3.0\text{ s}$ / $12\text{ s}$), \code{2} ($\sim 6.0\text{ s}$ / $24\text{ s}$), \code{3} ($\sim 12.05\text{ s}$ / $48\text{ s}$). \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
-\subsection{Mode Recommendation Code Table (\code{HF\_RECOMMEND}) and Advisory Semantics}
+\subsection{Mode Numbers, Recommendation Codes, and Advisory Semantics}
 \label{sec:hf-recommend}
-Table~\ref{tab:hf-recommend} defines the flat 6-bit mode recommendation table (\code{0..52}). Notice that indices are intentionally ordered so that $\pm 1$ and $\pm 2$ steps (used by codewordless Nods, Section~\ref{sec:nods}) step smoothly across adjacent rungs of the $500\text{ Hz}$ CPM floor, the wide CPM/OFDM crossover, and each band's data ladder. Codes \code{53..62} are unallocated in Data2G~1.0, and code \code{63} is \code{REC\_EXT}.
+Every mode has one \textbf{mode number}, the same in every session. \code{T\_REPLY}, \code{T\_REC\_EXT}, and Broadcast reports use it. Table~\ref{tab:hf-recommend} gives numbers \code{0..52}, and Table~\ref{tab:sc-modes} gives the single-carrier modes' \code{64..85}. Numbers \code{53..62} are unallocated, and \code{63} never names a mode.
+
+The 6-bit \code{Core.recommend} holds a \textbf{recommendation code}. Which mode a code stands for depends on the session:
+\begin{itemize}
+  \item \textbf{Unless both ends advertised \code{CAP\_SINGLE}}, the code is the mode number, as in 1.0.
+  \item \textbf{If both ends advertised \code{CAP\_SINGLE}}, the code is an index into the table for the session's agreed cap (Table~\ref{tab:rec-single}).
+\end{itemize}
+The table is settled by \code{CONNECT} and \code{CONNECT\_ACK} and does not change during a session, so the two ends cannot disagree about it. A mode that has no code in the session's table is recommended with $\code{Core.recommend} = \code{REC\_EXT} = 63$ and its mode number in \code{T\_REC\_EXT}. A code past the end of the table names no mode, and a receiver \MUST{} ignore it.
+
+\begin{table}[htbp]
+\centering
+\caption{Recommendation Codes in a Session Where Both Ends Advertised \code{CAP\_SINGLE}}
+\label{tab:rec-single}
+\footnotesize
+\begin{tabular}{@{}rl@{\hspace{1.2em}}rl@{\hspace{1.2em}}rl@{\hspace{1.2em}}rl@{}}
+\toprule
+\textbf{Code} & \textbf{Mode Name} & \textbf{Code} & \textbf{Mode Name} & \textbf{Code} & \textbf{Mode Name} & \textbf{Code} & \textbf{Mode Name} \\
+\midrule
+\multicolumn{8}{@{}l}{\textbf{Agreed cap \code{2} (2400 Hz): codes \code{0..61}. No code: \code{ack-1f}, \code{n4-ack-8f}, \code{n4-ack-2f}}} \\
+\addlinespace
+0 & \code{fsk8w50-r1/3} & 16 & \code{w48-qpsk-r1/5} & 32 & \code{w48-64l-r2/3} & 48 & \code{n10-16qam-r2/3} \\
+1 & \code{fsk8w50-r1/2} & 17 & \code{qpsk-r1/2} & 33 & \code{w48-64l-r3/4} & 49 & \code{n10-16qam-r3/4} \\
+2 & \code{fsk16r25-r1/3} & 18 & \code{w48-qpsk-r1/3} & 34 & \code{w48-256l-r5/8} & 50 & \code{n10-64l-r3/4} \\
+3 & \code{fsk16r25-r1/2} & 19 & \code{16qam-r1/3} & 35 & \code{sc24-8-r1/2} & 51 & \code{n10-256l-r3/4} \\
+4 & \code{fsk8r50-r1/3} & 20 & \code{w48-qpsk-r1/2} & 36 & \code{sc24-8-r2/3} & 52 & \code{n4-qpsk-r1/5} \\
+5 & \code{fsk8r50-r1/2} & 21 & \code{qpsk-r3/4} & 37 & \code{sc24-16-r2/3} & 53 & \code{n4-qpsk-r1/3} \\
+6 & \code{fsk32r62-r1/3} & 22 & \code{w48-16qam-r1/3} & 38 & \code{sc24-16-r3/4} & 54 & \code{n4-qpsk-r1/2} \\
+7 & \code{fsk32r62-r1/2} & 23 & \code{16qam-r1/2} & 39 & \code{sc24-32-r3/4} & 55 & \code{n4-qpsk-r2/3} \\
+8 & \code{fsk32r62-r2/3} & 24 & \code{w48-qpsk-r2/3} & 40 & \code{sc24-64-r3/4} & 56 & \code{n4-16qam-r1/3} \\
+9 & \code{sc24-4-r1/12} & 25 & \code{w48-qpsk-r3/4} & 41 & \code{sc24-64-r5/6} & 57 & \code{polar-k96-f8} \\
+10 & \code{sc24-4-r1/6} & 26 & \code{w48-16qam-r1/2} & 42 & \code{n10-qpsk-r1/5} & 58 & \code{polar-k96-f4} \\
+11 & \code{sc24-4-r1/4} & 27 & \code{w48-16qam-r2/3} & 43 & \code{n10-qpsk-r1/3} & 59 & \code{polar-k192-f8} \\
+12 & \code{sc24-4-r1/3} & 28 & \code{w48-64l-r1/2} & 44 & \code{n10-qpsk-r1/2} & 60 & \code{ack-4f} \\
+13 & \code{sc24-4-r1/2} & 29 & \code{w48-16qam-r3/4} & 45 & \code{n10-16qam-r1/3} & 61 & \code{n10-ack-4f} \\
+14 & \code{qpsk-r1/5} & 30 & \code{w48-64l-r7/12} & 46 & \code{n10-qpsk-r3/4} &  &  \\
+15 & \code{qpsk-r1/3} & 31 & \code{w48-16qam-r5/6} & 47 & \code{n10-16qam-r1/2} &  &  \\
+\midrule
+\multicolumn{8}{@{}l}{\textbf{Agreed cap \code{0} or \code{1} (500 or 1200 Hz): codes \code{0..44}. The \code{w} modes are used at cap~\code{1} only}} \\
+\addlinespace
+0 & \code{fsk8w50-r1/3} & 12 & \code{sc5-16-r3/4} & 24 & \code{n10-qpsk-r1/2} & 36 & \code{n4-16qam-r1/3} \\
+1 & \code{fsk8w50-r1/2} & 13 & \code{sc5-32-r3/4} & 25 & \code{n10-16qam-r1/3} & 37 & \code{polar-k96-f8} \\
+2 & \code{fsk16r25-r1/3} & 14 & \code{sc5-64-r3/4} & 26 & \code{n10-qpsk-r3/4} & 38 & \code{polar-k96-f4} \\
+3 & \code{fsk16r25-r1/2} & 15 & \code{sc5-64-r5/6} & 27 & \code{n10-16qam-r1/2} & 39 & \code{polar-k192-f8} \\
+4 & \code{fsk8r50-r1/3} & 16 & \code{qpsk-r1/5} & 28 & \code{n10-16qam-r2/3} & 40 & \code{ack-4f} \\
+5 & \code{fsk8r50-r1/2} & 17 & \code{qpsk-r1/3} & 29 & \code{n10-16qam-r3/4} & 41 & \code{ack-1f} \\
+6 & \code{sc5-4-r1/5} & 18 & \code{qpsk-r1/2} & 30 & \code{n10-64l-r3/4} & 42 & \code{n10-ack-4f} \\
+7 & \code{sc5-4-r1/3} & 19 & \code{16qam-r1/3} & 31 & \code{n10-256l-r3/4} & 43 & \code{n4-ack-8f} \\
+8 & \code{sc5-4-r1/2} & 20 & \code{qpsk-r3/4} & 32 & \code{n4-qpsk-r1/5} & 44 & \code{n4-ack-2f} \\
+9 & \code{sc5-8-r1/2} & 21 & \code{16qam-r1/2} & 33 & \code{n4-qpsk-r1/3} &  &  \\
+10 & \code{sc5-8-r2/3} & 22 & \code{n10-qpsk-r1/5} & 34 & \code{n4-qpsk-r1/2} &  &  \\
+11 & \code{sc5-16-r2/3} & 23 & \code{n10-qpsk-r1/3} & 35 & \code{n4-qpsk-r2/3} &  &  \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In all these tables indices are intentionally ordered so that $\pm 1$ and $\pm 2$ steps (used by codewordless Nods, Section~\ref{sec:nods}) step smoothly across adjacent rungs of the $500\text{ Hz}$ CPM floor, the wide CPM/OFDM crossover, and each band's data ladder. The slow single-carrier modes sit next to the CPM modes for the same reason.
 
 \paragraph{Recommendations Are Advisory, Not Binding:}
 A station is \textbf{not required} to transmit in the peer's recommended mode or burst duration (\code{Core.recommend} / \code{T\_REC\_EXT}, \code{Core.size\_hint}, \code{T\_REPLY}, or \code{T\_DUPCTL}), even when it has decoded that peer burst and cites its \code{burst\_seq} in \code{Core.acted\_on}. Because every burst's PHY or Floor header self-describes its waveform and codeword count---and receivers search all bands and CPM grids at full cadence throughout a session---a sender \MAY{} choose any mode permitted by the session's agreed bandwidth cap (\code{agreed\_cap}) and mandatory transmitter constraints (\code{REQ\_TX\_CONST\_ENV}), subject only to keeping in-flight resends in their original mode unless re-sliced via \code{T\_ABANDON} (Section~\ref{sec:arq-abandon}).
@@ -98,7 +153,7 @@ Unlike link-adaptation protocols that feed quantized Channel State Information (
 
 \begin{table}[htbp]
 \centering
-\caption{Normative HF 1.0 6-Bit Mode Recommendation Codes (\code{Core.recommend} and \code{T\_REPLY})}
+\caption{Mode Numbers of the OFDM and CPM Modes, and the 6-Bit Recommendation Codes of a Session Without Single Carrier}
 \label{tab:hf-recommend}
 \footnotesize
 \begin{tabular}{@{}rl@{\hspace{1.4em}}rl@{\hspace{1.4em}}rl@{\hspace{1.4em}}rl@{}}
@@ -127,7 +182,7 @@ Unlike link-adaptation protocols that feed quantized Channel State Information (
 \section{ARQ Control Extension TLVs}
 \label{sec:arq-tlvs}
 
-Bytes $4 \dots n_{\text{ctl}} P_{\text{ctl}} - 1$ of the control stream carry TLVs sorted by ascending \code{type} according to Section~\ref{sec:tlv-rules}. Table~\ref{tab:arq-tlvs} specifies every TLV defined in Data2G~1.0. When building a burst on a constrained control codeword (such as CPM's single 20-byte control), optional hint/request TLVs are shed in order \code{T\_BUFFER}, \code{T\_CHAT}, \code{T\_REPLY} (first shortened to empty, then omitted), and \code{T\_DUPCTL} if needed to fit mandatory state TLVs.
+Bytes $4 \dots n_{\text{ctl}} P_{\text{ctl}} - 1$ of the control stream carry TLVs sorted by ascending \code{type} according to Section~\ref{sec:tlv-rules}. Table~\ref{tab:arq-tlvs} specifies every TLV defined in Data2G~1.1. When building a burst on a constrained control codeword (such as CPM's single 20-byte control), optional hint/request TLVs are shed in order \code{T\_BUFFER}, \code{T\_CHAT}, \code{T\_REPLY} (first shortened to empty, then omitted), and \code{T\_DUPCTL} if needed to fit mandatory state TLVs.
 
 \begin{table}[htbp]
 \centering
@@ -143,10 +198,10 @@ Bytes $4 \dots n_{\text{ctl}} P_{\text{ctl}} - 1$ of the control stream carry TL
 \code{2}  & \code{T\_ABANDON} & $2$          & \code{[base\_seq mod 128 (1 B) | epoch (1 B)]}: notifies peer that sender re-sliced all unacknowledged data from \code{base\_seq} under new 8-bit \code{epoch}. Repeated on every burst until peer acts on a burst that carried it (\S\ref{sec:arq-abandon}). Length $< 2$ is malformed. \\
 \code{3}  & \code{T\_RV}      & $\lceil K/4\rceil$ & 2-bit Redundancy Version ($0..3$) for each of the $K$ resend slots, packed MSB first (4 RVs/byte, trailing bits zero). Mandatory whenever $K > 0$; length $< \lceil 2K/8\rceil$ is malformed. \\
 \code{4}  & \code{T\_BITMAP}  & $1\dots 8$   & Out-of-order selective-ACK bitmap up to 64 bits (trailing \hex{00} bytes stripped; omitted when empty). Bit $i \in 0..63$ (MSB of byte~$0$ is $i=0$) is $1$ iff sequence $(\code{cum} + 1 + i) \bmod 128$ is buffered at the sender. \\
-\code{6..8} & \code{T\_REPORT/SURVEY/SOUND} & var & Reserved ignorable telemetry TLVs (unused on air in HF~1.0). \\
+\code{6..8} & \code{T\_REPORT/SURVEY/SOUND} & var & Reserved ignorable telemetry TLVs (unused on air on HF). \\
 \code{9}  & \code{T\_BUFFER}  & $2$          & Big-endian unsigned integer $\min(\text{unsent\_bytes}, 65535)$; sent when either station has \code{CHAT ON} and $\text{unsent} > 200\text{ B}$. \\
 \code{10} & \code{T\_SESS}    & $1\dots 8$   & Session control payload for \code{Core.ftype == SESSION} (\S\ref{sec:connect-frames}). \\
-\code{11} & \code{T\_REPLY}   & $0$ or $1$   & Recommended mode code ($1\text{ B}$, Table~\ref{tab:hf-recommend}) for peer's control-only replies, or empty ($0\text{ B}$) to clear recommendation. \textbf{Persistent:} when \code{T\_REPLY} is omitted, the receiver retains the previously received reply recommendation across turns; senders transmit \code{T\_REPLY} only when changed (until acted on). \\
+\code{11} & \code{T\_REPLY}   & $0$ or $1$   & Recommended mode's \emph{number} ($1\text{ B}$, \S\ref{sec:hf-recommend}; never a session code) for peer's control-only replies, or empty ($0\text{ B}$) to clear recommendation. \textbf{Persistent:} when \code{T\_REPLY} is omitted, the receiver retains the previously received reply recommendation across turns; senders transmit \code{T\_REPLY} only when changed (until acted on). \\
 \code{12} & \code{T\_CHAT}    & $0$          & Empty flag: sender host has \code{CHAT ON} (interactive latency priority). \\
 \code{13} & \code{T\_CQ}      & $9$          & Unconnected CQ frame body (\S\ref{sec:cq-id}). \\
 \code{14} & \code{T\_DUPCTL}  & $0$          & Empty flag: requests peer to duplicate its next data burst's control (\code{ARQ\_DUP}). \\
@@ -155,7 +210,7 @@ Bytes $4 \dots n_{\text{ctl}} P_{\text{ctl}} - 1$ of the control stream carry TL
 \code{17} & \code{T\_DRAINED} & $0$          & Empty advisory flag (added only if $2\text{ B}$ fit spare control padding): this burst's new/inline codewords finish the sender's queued stream data (\S\ref{sec:arq-timers}). \\
 \code{18} & \code{T\_INLINE}  & $3\dots 3\!+\!P$ & Carries the burst's final new data codeword inside spare control padding when doing so saves a data slot (max TLV value $255\text{ B}$): \code{[(comp {<}{<} 7) | (seq mod 128) (1 B) | payload.rstrip(0x00) | inline\_check (2 B)]}. Malformed if length $\notin [3,\ 3+P_{\text{data}}]$. \\
 \code{21} & \code{T\_PING}    & var          & Reserved on HF (VHF/UHF FM ping only). \\
-\code{22} & \code{T\_REC\_EXT}& $1$ or $2$   & Big-endian extended mode code when $\code{Core.recommend} == 63$. Malformed if length $\notin \{1, 2\}$. \\
+\code{22} & \code{T\_REC\_EXT}& $1$ or $2$   & Big-endian mode \emph{number} (\S\ref{sec:hf-recommend}) when $\code{Core.recommend} == 63$. An unknown number is ignored. Malformed if length $\notin \{1, 2\}$. \\
 \code{23} & \code{T\_CAPS}    & var          & Reserved extended capability/constraint TLV when \code{CAP\_EXT} (bit~15 of \code{caps}) is set. \\
 \bottomrule
 \end{tabularx}
@@ -189,10 +244,12 @@ Across \emph{all} modes (OFDM and CPM alike), a \code{CONNECT} burst is a 1-code
 \bottomrule
 \end{tabular}
 \end{center}
-\emph{Test vector:} $\code{Connect}(1, \code{"W1AW"}, \code{"K2XYZ-7"}, \hex{42AF}, \text{cap}=2, t_{\text{turn10}}=10, \text{caps}=\hex{0003}, \text{req}=\hex{00})$ packs to:
+\emph{Test vector:} $\code{Connect}(1, \code{"W1AW"}, \code{"K2XYZ-7"}, \hex{42AF}, \text{cap}=2, t_{\text{turn10}}=10, \text{caps}=\hex{0003}, \text{req}=\hex{00})$ packs to the first line, and with $\text{caps} = \hex{0007}$, a 1.1 station's default, to the second:
 \begin{quote}\ttfamily\small
-1584b05237 00000aef21 3822940042 af8a000300
+1584b05237 00000aef21 3822940042 af8a000300\\
+1584b05237 00000aef21 3822940042 af8a000700
 \end{quote}
+A receiver \MUST{} discard a \code{CONNECT} whose caller is empty or has a space in it, whose callsign code is past the alphabet, or whose \code{cap} is~\code{3}.
 
 \begin{figure}[htbp]
 \centering
@@ -217,15 +274,16 @@ Across \emph{all} modes (OFDM and CPM alike), a \code{CONNECT} burst is a 1-code
 
 \begin{table}[htbp]
 \centering
-\caption{Data2G 1.0 Negotiated Capability (\code{caps}) and Peer-Constraint (\code{req}) Bits}
+\caption{Data2G 1.1 Negotiated Capability (\code{caps}) and Peer-Constraint (\code{req}) Bits}
 \label{tab:caps-req}
 \small
 \begin{tabularx}{\textwidth}{@{}llrlX@{}}
 \toprule
-\textbf{Field} & \textbf{Constant} & \textbf{Mask} & \textbf{1.0 Default} & \textbf{Normative Meaning} \\
+\textbf{Field} & \textbf{Constant} & \textbf{Mask} & \textbf{Default} & \textbf{Normative Meaning} \\
 \midrule
 \code{caps} & \code{CAP\_NODS}    & \hex{0001} & Set ($1$) & Receiver listens for codewordless ARQ Nods (\S\ref{sec:nods}); peer \MAY{} transmit Nods to this station. \\
-\code{caps} & \code{CAP\_NOFRONT} & \hex{0002} & Set ($1$) & Receiver runs full-band OFDM searches during the session; peer \MUST{} omit Universal Fronts on in-session OFDM bursts (\S\ref{sec:cap-nofront}). \\
+\code{caps} & \code{CAP\_NOFRONT} & \hex{0002} & Set ($1$) & Receiver runs full-band OFDM searches during the session; peer \MUST{} omit Universal Fronts on in-session OFDM bursts and \MAY{} on single-carrier ones (\S\ref{sec:cap-nofront}). \\
+\code{caps} & \code{CAP\_SINGLE} & \hex{0004} & Set ($1$) & New in 1.1. Station sends and receives the single-carrier modes (Ch.~\ref{ch:single}). If both ends set it, they may be used and \code{Core.recommend} follows Table~\ref{tab:rec-single}. If either does not, the session is as in 1.0. A station clears it when its operator turns the modes off. \\
 \code{caps} & \code{CAP\_EXT}     & \hex{8000} & Clear ($0$) & Reserved escape: extended \code{T\_CAPS (23)} TLV follows. \\
 \midrule
 \code{req}  & \code{REQ\_TX\_CONST\_ENV} & \hex{01} & Clear ($0$) & Sender's transmitter is non-linear (constant-envelope CPM/FSK only); peer \MUST{} recommend only CPM modes to this station and expect cross-mode CPM replies. \\
@@ -248,6 +306,7 @@ All other session frames are control-only bursts carrying \code{Core(ftype=SESSI
   where $\code{reason} \in \{1=\code{NAK\_VERSION}\ (\code{detail} = (\text{min\_ver}\ll 4)\mid\text{max\_ver} = \hex{11}),\ 2=\code{NAK\_NOT\_LISTENING},\ 3=\code{NAK\_BUSY},\ 4=\code{NAK\_REFUSED},\ 5=\code{NAK\_CAPS}\ (\code{detail} = \text{unsupported \code{req} bits})\}$.
   \item \textbf{\code{DISC} (subtype \code{4}, $1\text{ B}$ value) and \code{DISC\_ACK} (subtype \code{5}, $1\text{ B}$ value):} Both are masked under the active session's key $\code{ctl\_mask}(d, 0, K_s)$ ($d = 0$ from caller, $d = 1$ from callee) and carry the single subtype byte \code{[4]} or \code{[5]}.
 \end{itemize}
+Only these four subtypes ride in \code{T\_SESS}. A receiver \MUST{} treat any other, \code{CONNECT} (subtype~\code{1}) included, or a value shorter than its subtype needs, as if the burst had not decoded. No session frame is sent in a single-carrier mode.
 
 \section{Stream Record Framing and Transparent DEFLATE Compression}
 \label{sec:arq-deflate}
@@ -305,7 +364,7 @@ A control-only burst on sender turn $\text{bn}$ acting on peer burst $A$ qualifi
   \item \textbf{Turn Continuity:} Peer burst $A$ itself acted on the sender's immediately preceding burst $R = \text{bn} - 1$ (so both stations agree on anchor $R$ and expect $\text{bn} = R + 1$);
   \item \textbf{Clean Control-Only Shape:} $\code{reply\_lost} = 0$, $K = 0$, $N_{\text{new}} = 0$, $\code{recommend} < 63$, no TLVs outside $\{\code{T\_REPLY}, \code{T\_CHAT}, \code{T\_DUPCTL}\}$ are present, and the sender's persistent fields $(\code{size\_hint},\ \text{held }\code{T\_REPLY},\ \code{T\_CHAT})$ equal those left by $R$;
   \item \textbf{Canonical ACK Transition:} Either $A$ carried new data and $\code{rx.cum}$ equals $1 + \max\text{new\_seq}(A)$ ($\text{ack} = \code{"all"}$), or $\code{rx.cum}$ equals $R$'s cumulative ACK ($\text{ack} = \code{"unchanged"}$); and
-  \item \textbf{Bounded Mode Step:} $\text{step} = \code{recommend} - R.\code{recommend} \in \{0, +1, -1, +2, -2\}$, with $\text{dup} = \mathbb{I}[\code{T\_DUPCTL} \in \text{ext}]$.
+  \item \textbf{Bounded Mode Step:} $\text{step} = \code{recommend} - R.\code{recommend} \in \{0, +1, -1, +2, -2\}$ in the session's own recommendation codes, with both of them naming a mode, and $\text{dup} = \mathbb{I}[\code{T\_DUPCTL} \in \text{ext}]$.
 \end{enumerate}
 
 \paragraph{Expected Nod Reply Window (\code{ReplySlot.nod\_window}):}

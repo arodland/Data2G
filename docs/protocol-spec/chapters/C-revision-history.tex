@@ -1,0 +1,86 @@
+% Appendix C: Revision History
+\chapter{Revision History}
+\label{app:revisions}
+
+\section{Version Summary}
+
+\begin{table}[htbp]
+\centering
+\caption{Versions of This Specification}
+\label{tab:revisions}
+\small
+\begin{tabularx}{\textwidth}{@{}lllX@{}}
+\toprule
+\textbf{Version} & \textbf{Date} & \textbf{Release} & \textbf{Summary} \\
+\midrule
+1.1 & December 2026 & \code{1.1.0} & Single-carrier modes at $500$ and $2400\text{ Hz}$. New transmit shaping on eight \code{w48} modes. Compatible with 1.0. \\
+1.0 & December 2026 & \code{1.0.0} & First version, frozen at \code{v1.0.0-beta4}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Changes in 1.1}
+
+\subsection{Compatibility}
+No version identifier changed (Table~\ref{tab:version-baseline}). Every 1.0 burst is a valid 1.1 burst, and every 1.0 test vector in \datafile{test\_vectors.json} still holds.
+\begin{itemize}
+  \item A 1.0 station ignores \code{CAP\_SINGLE}, so its sessions with a 1.1 station are 1.0 sessions: no single-carrier bursts, and 1.0's recommendation codes.
+  \item A 1.0 station that overhears a single-carrier burst reports an unknown waveform (\code{F5} or \code{F6}).
+  \item A 1.1 station's single-carrier Broadcast bursts do not reach 1.0 stations.
+\end{itemize}
+
+\subsection{On-Air Additions}
+\begin{enumerate}
+  \item \textbf{Single-carrier physical layer} (Chapter~\ref{ch:single}): $12$ modes \code{sc24-*} in $2400\text{ Hz}$ and $10$ modes \code{sc5-*} in $500\text{ Hz}$, with their own header, five new constellations, and QC-LDPC code sizes $(k, n)$ that were not used before.
+  \item \textbf{Front allocations} (Table~\ref{tab:front-sequences}): \code{F5} is the \code{s24} band and \code{F6} the \code{s5} band. Both were reserved. \code{F4} and \code{F7} stay reserved. The tone sequences did not change.
+  \item \textbf{Capability bit} \code{CAP\_SINGLE} (\hex{0004}, Table~\ref{tab:caps-req}), set by default.
+  \item \textbf{Mode numbers and recommendation tables} (Section~\ref{sec:hf-recommend}): single-carrier modes have numbers \code{64..85}. In a session where both ends set \code{CAP\_SINGLE}, \code{Core.recommend} is an index into a table chosen by the agreed cap (Table~\ref{tab:rec-single}), and Nod steps count in that table. \code{T\_REPLY}, \code{T\_REC\_EXT}, and Broadcast reports always use mode numbers.
+  \item \textbf{Fronts within a session} (Section~\ref{sec:sc-frontless}): \code{CAP\_NOFRONT} also lets a peer leave the front off single-carrier bursts, except in the two slowest modes of each band.
+\end{enumerate}
+
+\subsection{Transmitter Changes}
+Active Constellation Extension now covers eight \code{w48} submodes, where 1.0 had three. It is done per OFDM symbol in baseband, on true two-dimensional cones, where 1.0 projected the filtered passband burst along single directions (Section~\ref{sec:ofdm-tx-rx}). Table~\ref{tab:ace-changes} gives the new settings. Bits, cells, and pilots are the same, so this is not a format change.
+
+\begin{table}[htbp]
+\centering
+\caption{Clip Headroom and Bussgang Gain of the Reshaped \code{w48} Submodes}
+\label{tab:ace-changes}
+\small
+\begin{tabular}{@{}lllrr@{}}
+\toprule
+\textbf{Submode} & \textbf{1.0 Clip} & \textbf{1.1 Clip} & \textbf{1.0 Gain $g$} & \textbf{1.1 Gain $g$} \\
+\midrule
+\code{w48-16qam-r1/2} & 1\,dB + ACE & 0\,dB + ACE & 0.7330 & 0.6995 \\
+\code{w48-16qam-r2/3} & 1\,dB + ACE & 0\,dB + ACE & 0.7330 & 0.6995 \\
+\code{w48-16qam-r3/4} & 3\,dB + ACE & 1\,dB + ACE & 0.8692 & 0.7230 \\
+\code{w48-16qam-r5/6} & 5\,dB & 4\,dB + ACE & 0.9627 & 0.9205 \\
+\code{w48-64l-r1/2}   & 4\,dB & 3\,dB + ACE & 0.9305 & 0.8158 \\
+\code{w48-64l-r7/12}  & 5\,dB & 3\,dB + ACE & 0.9627 & 0.8146 \\
+\code{w48-64l-r2/3}   & 6\,dB & 5\,dB + ACE & 0.9830 & 0.9355 \\
+\code{w48-64l-r3/4}   & 5\,dB & 4\,dB + ACE & 0.9627 & 0.8869 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The gain is a constant in a receiver's demapper, so the two versions were tried against each other: $20$ bursts of $8$ codewords a point, on AWGN and MPG, at each submode's $10\%$ failure point and $1.5$, $3$, and $99\text{ dB}$ over it.
+\begin{itemize}
+  \item 1.1 to 1.0: a 1.0 receiver read within $4$ percentage points of the codewords a 1.1 receiver did, everywhere.
+  \item 1.0 to 1.1: a 1.1 receiver read within $5$ percentage points of what a 1.0 receiver did, everywhere.
+  \item From $3\text{ dB}$ over the failure point the difference was at most $1$ percentage point.
+\end{itemize}
+
+\subsection{Rules Made Explicit}
+These bind receivers and were not written down in 1.0's specification. No compliant sender is affected.
+\begin{itemize}
+  \item A \code{CONNECT} with an empty caller, or a space in it, is discarded (Section~\ref{sec:connect-frames}).
+  \item A \code{T\_SESS} with an unknown subtype is treated as undecoded. So is \code{CONNECT} in a \code{T\_SESS}, since it is sent only in its 20-byte form.
+  \item A \code{CQ} with an empty callsign, or a space in it, is discarded (Section~\ref{sec:cq-id}).
+\end{itemize}
+
+\subsection{Changes to This Document and Its Data}
+\begin{itemize}
+  \item Chapter~\ref{ch:single} is new, so the later chapters moved up by one.
+  \item \datafile{single\_carrier.json} is new.
+  \item Single-carrier entries were added to \datafile{constellations.json}, \datafile{ldpc\_shifts.json}, \linebreak\datafile{submode\_formats.json}, \datafile{clip\_and\_levels.json}, and \datafile{test\_vectors.json}.
+  \item In \datafile{clip\_and\_levels.json}, \code{ace\_pass\_gains} (one number a pass) replaces \code{ace\_pass\_carrier\_gains}. In \datafile{constellations.json}, \code{ace\_unit\_dirs} now holds the rays that span each point's cone, in counterclockwise order. In \datafile{ldpc\_shifts.json}, \code{used\_by\_hf\_modes} replaces \code{used\_by\_hf\_1\_0\_submodes}.
+\end{itemize}

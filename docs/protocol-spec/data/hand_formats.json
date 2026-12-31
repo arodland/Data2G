@@ -1,5 +1,5 @@
 {
-  "format": "Data2G 1.0 Show of Hands and Hand Call Formats",
+  "format": "Data2G 1.1 Show of Hands and Hand Call Formats",
   "note": "Hand and Hand Call Polar encoders do NOT use PN9 scrambling or codes.polar_order: the 79-bit vector [payload_63_msb_first, crc16_msb_first] is placed directly at info_pos in ascending order, Polar-transformed, sliced at sent_pos, and permuted by coded[perm].",
   "hand_forms": {
     "narrow_40ch": {

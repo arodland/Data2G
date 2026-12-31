@@ -1,5 +1,5 @@
 {
-  "format": "Data2G 1.0 Universal Front, Floor/Narrow Header Codes, and c32r62 CPM Header Table",
+  "format": "Data2G 1.1 Universal Front, Floor/Narrow Header Codes, and c32r62 CPM Header Table",
   "f8r50_family": {
     "grid": {
       "tones": 8,
