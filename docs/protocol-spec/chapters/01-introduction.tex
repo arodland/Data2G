@@ -50,7 +50,7 @@ Data2G's Python implementation (\code{data2g/}) is the normative reference for t
 \toprule
 \textbf{Subsystem} & \textbf{Normative (Binding on Air)} & \textbf{Informative (Implementation Choice)} \\
 \midrule
-Waveforms \& Grids & Sample rate reference, carrier/tone frequencies, symbol durations, cyclic prefix, pilot phases, single-carrier symbol rates, pulse, and known words, front tone sequences, spectral occupancy within bandwidth caps. & Internal resampling rate, FFT block sizes, iterative crest-factor clipper \& ACE implementation details (subject to spectral mask and reasonable distortion). \\
+Waveforms \& Grids & Sample rate reference, carrier/tone frequencies, symbol durations, cyclic prefix, pilot phases, single-carrier symbol rates, pulse, and unique words, front tone sequences, spectral occupancy within bandwidth caps. & Internal resampling rate, FFT block sizes, iterative crest-factor clipper \& ACE implementation details (subject to spectral mask and reasonable distortion). \\
 \addlinespace
 Headers \& Sync & Exact 16-bit OFDM/CPM header bit layout \& CRC-6, 12-bit Floor/Narrow header bit layout \& CRC-8, 13-bit single-carrier header, generator matrices, header-copy placement, \code{HOLD\_S} channel-hold durations. & Coarse/fine acquisition thresholds, Wiener header channel interpolation, candidate hypothesis pruning, streaming buffer management. \\
 \addlinespace
@@ -223,7 +223,7 @@ Fronted OFDM Burst & \code{F0} (\code{w}), \code{F1} (\code{n10}/\code{n4}), or 
 \addlinespace[2.5pt]
 In-Session Frontless OFDM & 8-repeat OFDM preamble (no FSK front) & Identical to Fronted OFDM without the leading $0.32\text{ s}$ FSK front; permitted \emph{only} for in-session ARQ bursts to a peer advertising \code{CAP\_NOFRONT}. & \S\ref{sec:cap-nofront}, Ch.~\ref{ch:ofdm} \\
 \addlinespace[2.5pt]
-Single-Carrier Burst & \code{F5} (\code{s24}) or \code{F6} (\code{s5}) ($0.32\text{ s}$), which most modes \MAY{} omit in a session & Known word, 13-bit header in $96$ QPSK symbols, known word, then data blocks separated by known words, with a second header copy in longer bursts. Only between stations that both set \code{CAP\_SINGLE}, or in Broadcast. & Ch.~\ref{ch:single} \\
+Single-Carrier Burst & \code{F5} (\code{s24}) or \code{F6} (\code{s5}) ($0.32\text{ s}$), which most modes \MAY{} omit in a session & Unique word (UW), 13-bit header in $96$ QPSK symbols, UW, then data blocks separated by UWs, with a second header copy in longer bursts. Only between stations that both set \code{CAP\_SINGLE}, or in Broadcast. & Ch.~\ref{ch:single} \\
 \addlinespace[2.5pt]
 Floor-Headed CPM Burst & \code{C} ($0.64\text{ s}$) + 12-bit Floor Header ($0.96\text{ s}$) & Continuous-phase M-FSK on \code{c16r25}, \code{c8r50}, or \code{c8w50}: 1 Polar control codeword ($\times 2$ if \code{dup}) + $0\text{--}8$ GF($M$) LDPC data codewords (+ mid \code{C'}+Header at $2.48\text{ s}$ if \code{dup}). & Ch.~\ref{ch:front}, \ref{ch:cpm} \\
 \addlinespace[2.5pt]

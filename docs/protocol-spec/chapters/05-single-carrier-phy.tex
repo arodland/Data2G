@@ -40,7 +40,7 @@ Symbol rate & $R = F_s D / U$ & $2133\tfrac{1}{3}\text{ Bd}$ & $444\tfrac{4}{9}\
 Pulse roll-off & $\alpha$ & $0.125$ & $0.125$ \\
 Occupied band & $f_c \pm R(1+\alpha)/2$ & $300\text{--}2700\text{ Hz}$ & $1250\text{--}1750\text{ Hz}$ \\
 Pulse half span & $S$ & $24$ symbols & $16$ symbols \\
-Known word & $N_U$ & $32$ symbols ($15.0\text{ ms}$) & $8$ symbols ($18.0\text{ ms}$) \\
+Unique word (UW) & $N_U$ & $32$ symbols ($15.0\text{ ms}$) & $8$ symbols ($18.0\text{ ms}$) \\
 Data block & $N_D$ & $224$ symbols ($105.0\text{ ms}$) & $40$ symbols ($90.0\text{ ms}$) \\
 Header & $N_H$ & $96$ symbols ($45.0\text{ ms}$) & $96$ symbols ($216.0\text{ ms}$) \\
 Second header copy after & $N_C$ & $8$ data blocks & $11$ data blocks \\
@@ -55,7 +55,7 @@ All constants in this chapter are also in \datafile{single\_carrier.json}.
 \section{Burst Layout}
 \label{sec:sc-layout}
 
-A burst is a run of symbols: the known word $\mathbf{u}$, the header $\mathbf{h}$, the word again, and then data blocks, each followed by the word (Figure~\ref{fig:sc-timeline}).
+A burst is a run of symbols: the \textbf{unique word} (UW) $\mathbf{u}$, the header $\mathbf{h}$, the UW again, and then data blocks, each followed by the UW (Figure~\ref{fig:sc-timeline}). The UW is a fixed symbol sequence known to the receiver. It stands in for a cyclic prefix, since a UW on both sides makes each data block cyclic, and it serves for channel estimation and for finding a burst that has no front.
 
 \begin{figure}[htbp]
 \centering
@@ -101,9 +101,9 @@ so its length in symbols is
 
 A single-carrier burst has no preamble, no closing pilot, and no lead-in silence. The front, when there is one, joins the body directly.
 
-\subsection{Known Word}
+\subsection{Unique Word}
 \label{sec:sc-word}
-Every word is the same $N_U$ unit-magnitude symbols $u_k = \exp(j 2\pi \theta_k)$, with phases $\theta_k$ in turns:
+Every UW is the same $N_U$ unit-magnitude symbols $u_k = \exp(j 2\pi \theta_k)$, with phases $\theta_k$ in turns:
 \begin{itemize}
   \item \textbf{\code{s24} ($32$ symbols):}
   \begin{quote}\ttfamily\small
@@ -236,7 +236,7 @@ $i$ & \code{c8-psk} & \code{c16-sc-r23} & \code{c16-sc-r34} & \code{c32-sc-r34} 
 \midrule
 \endhead
 \bottomrule
-\multicolumn{15}{@{}p{0.90\textwidth}@{}}{\textbf{No.}: mode number (Section~\ref{sec:hf-recommend}). \textbf{Clip}: headroom in dB. \textbf{bit/s}: payload rate of one more codeword in a long burst, words included. \textbf{Front}: \emph{always} means the mode keeps its front even toward a \code{CAP\_NOFRONT} peer.}
+\multicolumn{15}{@{}p{0.90\textwidth}@{}}{\textbf{No.}: mode number (Section~\ref{sec:hf-recommend}). \textbf{Clip}: headroom in dB. \textbf{bit/s}: payload rate of one more codeword in a long burst, UWs included. \textbf{Front}: \emph{always} means the mode keeps its front even toward a \code{CAP\_NOFRONT} peer.}
 \endlastfoot
 \code{s24} & 0 & 64 & \code{sc24-4-r1/12} & \code{gray-qam4} & BG2/60 & 480 & 16 & 58 & 2880 & 2 & 2880 & $-3.0$ & 301 & always \\
 \code{s24} & 1 & 65 & \code{sc24-4-r1/6} & \code{gray-qam4} & BG2/60 & 480 & 16 & 58 & 2880 & 1 & 1440 & $-3.0$ & 601 & always \\
@@ -296,7 +296,7 @@ The reference transmitter limits the envelope to $T = 10^{\text{headroom}_{\text
 \begin{equation}
   x \leftarrow \bigl(x \cdot \min(1,\ T / |x|)\bigr) * g_{\text{clip}},
 \end{equation}
-where $g_{\text{clip}}$ is the Hamming-window linear-phase low-pass of Table~\ref{tab:sc-bands} (\code{scipy.signal.firwin}), its delay removed. Some headrooms are negative: the threshold is then under the unclipped RMS level. As with OFDM (Section~\ref{sec:ofdm-tx-rx}), an independent transmitter is free to do this another way. Its output \SHOULD{} stay in the occupied band of Table~\ref{tab:sc-bands} and keep the known words at the data's level.
+where $g_{\text{clip}}$ is the Hamming-window linear-phase low-pass of Table~\ref{tab:sc-bands} (\code{scipy.signal.firwin}), its delay removed. Some headrooms are negative: the threshold is then under the unclipped RMS level. As with OFDM (Section~\ref{sec:ofdm-tx-rx}), an independent transmitter is free to do this another way. Its output \SHOULD{} stay in the occupied band of Table~\ref{tab:sc-bands} and keep the UWs at the data's level.
 
 \subsection{Audio, Level, and Complete Burst}
 The real passband audio is
@@ -316,8 +316,8 @@ Its duration is $(2560\,\mathbb{I}_{\text{front}} + N_{\text{body}} + 160) / F_s
 
 Toward a peer that advertised \code{CAP\_NOFRONT}, a sender \MAY{} leave the front off an in-session single-carrier burst, with these limits:
 \begin{itemize}
-  \item The two slowest modes of each band (\code{mode\_index} \code{0} and \code{1}, marked in Table~\ref{tab:sc-modes}) \MUST{} always have their front. The words alone miss too many bursts at their signal levels.
-  \item A burst repeated after a timeout (Section~\ref{sec:arq-timers}) \SHOULD{} have its front, whatever the first try had. The words may be what went unheard.
+  \item The two slowest modes of each band (\code{mode\_index} \code{0} and \code{1}, marked in Table~\ref{tab:sc-modes}) \MUST{} always have their front. The UWs alone miss too many bursts at their signal levels.
+  \item A burst repeated after a timeout (Section~\ref{sec:arq-timers}) \SHOULD{} have its front, whatever the first try had. The UWs may be what went unheard.
   \item Bursts outside a session \MUST{} always have their front.
 \end{itemize}
 The choice is the sender's, burst by burst, and needs no signal. A receiver that advertises both \code{CAP\_NOFRONT} and \code{CAP\_SINGLE} \MUST{} look for such bursts in its session's band as well as for fronts.
@@ -330,9 +330,9 @@ The choice is the sender's, burst by burst, and needs no signal. A receiver that
 \begin{infonote}{Informative Receiver Guidance: Turbo Equalization}
 Data2G's reference receiver (\code{data2g/singlecarrier.py}, \code{native/core/singlecarrier/}) works on complex baseband at two samples a symbol:
 \begin{enumerate}
-  \item \textbf{Finding the burst.} After a front, it reads the header at delays of $-8$ to $+18\text{ ms}$ about the place the front gives. Without one, it looks for the opening word and its repeat $N_U + N_H$ symbols later, near the peer's last CFO, and then requires a good header score. The word's other repeats are $N_U + N_D$ symbols apart, so they do not pass for the opening pair. A second header copy, found by its sign, dates a burst whose opening was missed.
-  \item \textbf{Channel.} Each tap, half a symbol apart, is a Gaussian process in time. Its power and the Doppler spread come from expectation maximization, from the known words first and from all symbols once some are believed.
-  \item \textbf{Symbols.} Each data block is equalized by a linear MMSE filter through the time-varying channel, with interference cancelled softly from what the decoder last believed. The words either side make the block a cyclic frame, so this runs on FFTs.
+  \item \textbf{Finding the burst.} After a front, it reads the header at delays of $-8$ to $+18\text{ ms}$ about the place the front gives. Without one, it looks for the opening UW and its repeat $N_U + N_H$ symbols later, near the peer's last CFO, and then requires a good header score. The UW's other repeats are $N_U + N_D$ symbols apart, so they do not pass for the opening pair. A second header copy, found by its sign, dates a burst whose opening was missed.
+  \item \textbf{Channel.} Each tap, half a symbol apart, is a Gaussian process in time. Its power and the Doppler spread come from expectation maximization, from the UWs first and from all symbols once some are believed.
+  \item \textbf{Symbols.} Each data block is equalized by a linear MMSE filter through the time-varying channel, with interference cancelled softly from what the decoder last believed. The UWs either side make the block a cyclic frame, so this runs on FFTs.
   \item \textbf{Bits.} The demapper takes the decoder's extrinsic soft bits as priors. The loop repeats until every codeword converges or the turnaround budget runs out.
 \end{enumerate}
 The first pass is made while the burst is arriving. A receiver without the loop still interoperates, at a cost in sensitivity on multipath.

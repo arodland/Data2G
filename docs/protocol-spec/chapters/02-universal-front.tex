@@ -107,7 +107,7 @@ Figure~\ref{fig:universal-fronts} displays all Universal Front time--frequency t
 
 \subsection{Omitting Fronts Within Sessions (\code{CAP\_NOFRONT})}
 \label{sec:cap-nofront}
-During the ARQ connection handshake (Section~\ref{sec:connect-frames}), a station \MAY{} set capability bit \code{CAP\_NOFRONT} (\hex{0002}) in its \code{CONNECT} or \code{CONNECT\_ACK} frame to declare that, while the session remains \code{CONNECTED} or \code{DISCONNECTING}, its receiver runs full-cadence OFDM preamble searches across all bands in addition to front scanning, and, if it also set \code{CAP\_SINGLE}, a search for single-carrier opening words in the session's band.
+During the ARQ connection handshake (Section~\ref{sec:connect-frames}), a station \MAY{} set capability bit \code{CAP\_NOFRONT} (\hex{0002}) in its \code{CONNECT} or \code{CONNECT\_ACK} frame to declare that, while the session remains \code{CONNECTED} or \code{DISCONNECTING}, its receiver runs full-cadence OFDM preamble searches across all bands in addition to front scanning, and, if it also set \code{CAP\_SINGLE}, a search for single-carrier opening unique words in the session's band.
 \begin{itemize}
   \item When station~$B$ advertises \code{CAP\_NOFRONT}, station~$A$ \MUST{} omit the $0.32\text{ s}$ \code{F0}/\code{F1}/\code{F2} front from in-session ARQ OFDM bursts (\code{Core.ftype} $\in \{\code{ARQ}, \code{ARQ\_DUP}, \code{PROBE}\}$) sent to~$B$. Because \code{CAP\_NOFRONT} is an asymmetric receiver capability, the two directions of a session are independent.
   \item A CPU-constrained station (e.g., on low-power embedded hardware) \MAY{} clear \code{CAP\_NOFRONT}, requiring its peer to retain the $0.32\text{ s}$ front on all OFDM and single-carrier bursts.
