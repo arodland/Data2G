@@ -524,6 +524,7 @@ The table at the bottom lists every burst Data2G detects, newest first, whether 
 | Column | Meaning |
 |---|---|
 | Time | When the burst was heard, local time. |
+| From | The station that sent it. In a session, Data2G knows this if it heard the session's start. If it heard only an ID, it shows that station's session, for example `W1AW's session`: the burst is from one of the two. A dash means it can't tell, as with a broadcast that doesn't name its sender. |
 | Mode | The submode and the number of codewords, for example `w48-16qam-r1/2 x8`. |
 | SNR (dB) | The measured signal-to-noise ratio: peak envelope power over the noise in a 2500 Hz bandwidth. Negative numbers are normal for the slow modes. |
 | Result | What became of it (below). |
@@ -532,8 +533,8 @@ The table at the bottom lists every burst Data2G detects, newest first, whether 
 |---|---|
 | OK | Every codeword decoded. |
 | Incomplete data (5/8) | Some codewords decoded, here 5 of 8. In a session the missing ones are resent and combined with what was received. |
-| Another session | The burst belongs to a session between other stations. The monitor read it, so this shows only while **Monitor packets** is on. |
-| Undecoded | The burst was received, but nothing in it could be read. Either it was too damaged, or it belongs to a session whose start Data2G didn't hear. With **Monitor packets** off, all of other stations' sessions show this way. |
+| Another session | The burst belongs to a session between other stations. Turn on **Monitor packets** to read it. |
+| Undecoded | The burst was received, but nothing in it could be read. Either it was too damaged, or it belongs to a session whose start Data2G didn't hear. |
 | Lost | The start of a burst was detected, but the rest couldn't be received. |
 
 A scattering of "Incomplete data" results in a session is normal and healthy. It means the gear shifter is running close to the limit of what the channel can carry, which is where the best throughput is. Rows of "Another session" or "Undecoded" while you are just listening are usually other people's contacts.
@@ -546,7 +547,7 @@ With monitoring on, Data2G decodes every burst it hears and prints what is insid
 
 Each burst gets an entry: the time, mode, size and SNR, then one or more lines saying what the burst was, then any data it carried. Your own transmissions are shown in orange and marked `TX`. Section 9 explains how to read the entries.
 
-**Follow other stations' sessions** shows the rest of what other stations send each other. Stations in a session leave out the start signal of most bursts to save time, and finding those takes a much wider search. Without this setting you see other sessions only in part. With it, BUSY also lights for those bursts, and the burst log lists them, as "Another session" once the monitor knows the session. It works while **Monitor packets** is on. During a session of your own, or a call, it pauses, and **Drop fronts in sessions** (section 8) decides what Data2G searches for. It uses much more CPU: about two thirds of one core on a Raspberry Pi CM4. It is off by default.
+**Follow other stations' sessions** shows the rest of what other stations send each other. Stations in a session leave out the start signal of most bursts to save time, and finding those takes a much wider search. Without this setting you see other sessions only in part. With it, BUSY also lights for those bursts, and the burst log lists them, as "Another session" once Data2G knows the session. It works while **Monitor packets** is on. During a session of your own, or a call, it pauses, and **Drop fronts in sessions** (section 8) decides what Data2G searches for. It uses much more CPU: about two thirds of one core on a Raspberry Pi CM4. It is off by default.
 
 **Payloads** switches between showing data as text or as a hex dump. **Clear** empties the display.
 

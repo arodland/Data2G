@@ -43,10 +43,11 @@ std::string burst_text(const app::BurstLogEntry& b) {
     char snr[24] = "";
     if (b.snr_db) std::snprintf(snr, sizeof snr, ", SNR %.1f dB", *b.snr_db);
     const std::string result = b.lost ? "Lost"
+                               : b.another ? "Another session"
                                : b.decoded == 0 ? "Undecoded"
                                : b.failed ? "Incomplete data (" + std::to_string(b.n_cw - b.failed) + "/" + std::to_string(b.n_cw) + ")"
                                           : "OK";
-    return "heard " + b.mode + " x" + std::to_string(b.n_cw) + snr + ": " + result;
+    return "heard " + b.mode + " x" + std::to_string(b.n_cw) + (b.from.empty() ? "" : " from " + b.from) + snr + ": " + result;
 }
 
 std::string link_text(const app::LinkStatus& l) {

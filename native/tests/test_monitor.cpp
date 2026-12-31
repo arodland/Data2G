@@ -117,6 +117,30 @@ void recommendations() {
     }
 }
 
+// Who sent a burst (Dump::from): not known, then one of two once an ID names the session, then known from its CONNECT.
+void senders() {
+    check::current_step = "senders";
+    const auto send = [](monitor::Monitor& m, const MaskId& mask, int type, const Ext& ext) {
+        Core core;
+        core.ftype = type;
+        TxBurst b;
+        b.submode = "fsk16r25-r1/2";
+        b.slots.push_back({mask, 0, Control{core, ext}.pack(20)[0]});
+        return m.sent(b, "").from;
+    };
+    monitor::Monitor m;
+    const int key = session_key("W1AW", "K2XYZ", 0x4242);
+    check::equal(send(m, ctl_mask(0, 0, key), ARQ, {}), std::string(), "nothing heard of the session");
+    check::equal(send(m, ctl_mask(0, 0, 0), SESSION, {{T_ID, pack_id("W1AW", key)}}), std::string("W1AW"), "an ID's");
+    for (const int dir : {0, 1}) check::equal(send(m, ctl_mask(dir, 0, key), ARQ, {}), std::string("W1AW's session"), "an ID alone: which of the two isn't known");
+    TxBurst c;
+    c.submode = "fsk16r25-r1/2";
+    c.slots.push_back({COMPACT_CONNECT, 0, Connect{VERSION, "W1AW", "K2XYZ", 0x4242, 2, 10, CAP_NODS, 0}.pack()});
+    check::equal(m.sent(c, "").from, std::string("W1AW"), "a CONNECT's");
+    check::equal(send(m, ctl_mask(0, 0, key), ARQ, {}), std::string("W1AW"), "then the caller");
+    check::equal(send(m, ctl_mask(1, 0, key), ARQ, {}), std::string("K2XYZ"), "and the station called");
+}
+
 // T_SESS carries only CONNECT_ACK, CONNECT_NAK, DISC and DISC_ACK: CONNECT or an unknown subtype in T_SESS
 // is reported malformed and never teaches the monitor a session key or nonce.
 void malformed_session_frames() {
@@ -204,6 +228,18 @@ void session() {
     Engine a("W1AW", ca), b("K2XYZ", cb);
     monitor::Monitor m;
     std::vector<Dump> dumps;
+    // the same, only named: heard through a's and b's own receivers, as a station's bursts reach its monitor
+    monitor::Monitor names, full;
+    names.brief = true;
+    std::string brief, whole;
+    int others = 0;
+    a.set_on_read([&](const BurstHeard& h, std::shared_ptr<ModemRx> rx) {
+        const Dump f = full.burst(h, rx.get(), ""), n = names.burst(h, rx.get(), "");
+        whole += f.from + " ", brief += n.from + " ";
+        check::is_true(n.payloads.empty(), "nothing of what it carries");
+        others += n.another;
+    });
+    a.set_on_send([&](const TxBurstPtr& t) { full.sent(*t, ""), names.sent(*t, ""); });
     b.listen();
     a.connect("K2XYZ", 2);
     auto both = [&](SessionState s) { return a.session().state == s && b.session().state == s; };
@@ -223,6 +259,12 @@ void session() {
     check::is_true(run(a, b, m, dumps, 60, [&] { return both(SessionState::CLOSED); }, 3), "closed");
     run(a, b, m, dumps, 8, [] { return false; }, 4);  // the IDs after it
 
+    check::equal(brief, whole, "names alone: the same as the whole monitor's");
+    check::is_true(brief.find("K2XYZ") != std::string::npos && brief.find("W1AW") == std::string::npos, "a hears only b: " + brief);
+    check::equal(others, 0, "and it is a's own session");
+    check::is_true(std::any_of(dumps.begin(), dumps.end(), [](const Dump& d) { return d.from == "W1AW"; }) &&
+                       std::any_of(dumps.begin(), dumps.end(), [](const Dump& d) { return d.from == "K2XYZ"; }),
+                   "a third station names both");
     const std::string out = all(dumps);
     check::is_true(out.find("CONNECT W1AW>K2XYZ") != std::string::npos, "CONNECT named");
     check::is_true(out.find("CONNECT_ACK K2XYZ>W1AW") != std::string::npos, "CONNECT_ACK named by its nonce");
@@ -693,6 +735,7 @@ int main() {
     units();
     nods();
     if (config::PROFILE == "hf") recommendations();
+    senders();
     malformed_session_frames();
     if (config::PROFILE == "hf") {  // FM has no Hand calls, nor fronts to leave off
         frontless();

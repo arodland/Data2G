@@ -107,7 +107,8 @@ constexpr std::size_t TAP_SAMPLES = 4096;
 }  // namespace
 
 // The monitor's decoder: bursts heard and sent, from the session stage, in
-// order, dumped on a thread of its own so its decodes never delay the session's.
+// order, on a thread of its own so its decodes never delay the session's. It
+// names each burst's sender for the burst log, and with monitoring on dumps it.
 struct Station::MonitorThread {
     struct Heard {  // as the session read it
         arq::BurstHeard b;
@@ -122,7 +123,12 @@ struct Station::MonitorThread {
     monitor::Monitor m;
     std::mutex mu;
     std::condition_variable cv;
-    std::deque<std::pair<Burst, std::string>> in;
+    struct Item {
+        Burst b;
+        std::string when;
+        bool dump;  // else only who sent it (monitor::Monitor::brief)
+    };
+    std::deque<Item> in;
     std::deque<monitor::Dump> out;
     bool stop = false;
     std::thread thread{[this] { run(); }};  // last: everything above is ready
@@ -136,7 +142,7 @@ struct Station::MonitorThread {
         cv.notify_one();
         thread.join();
     }
-    bool push(Burst b) {  // false: too far behind, not taken
+    bool push(Burst b, bool dump) {  // false: too far behind, not taken
         const auto now = std::chrono::system_clock::now();
         const std::time_t t = std::chrono::system_clock::to_time_t(now);
         const std::tm tm = local_tm(t);
@@ -144,7 +150,7 @@ struct Station::MonitorThread {
         std::strftime(when, sizeof when, "%H:%M:%S", &tm);
         std::lock_guard lock(mu);
         if (in.size() >= MAX_BURSTS) return false;  // ponytail: a decoder this far behind loses bursts (shown as gaps)
-        in.emplace_back(std::move(b), when);
+        in.push_back({std::move(b), when, dump});
         cv.notify_one();
         return true;
     }
@@ -153,10 +159,11 @@ struct Station::MonitorThread {
         while (true) {
             cv.wait(lock, [this] { return stop || !in.empty(); });
             if (stop) return;
-            auto [b, when] = std::move(in.front());
+            auto [b, when, dump] = std::move(in.front());
             in.pop_front();
             lock.unlock();
             monitor::Dump d;
+            m.brief = !dump;
             if (auto* t = std::get_if<arq::TxBurstPtr>(&b)) d = m.sent(**t, when);
             else if (auto* nh = std::get_if<NodHeard>(&b)) d = m.nod_heard(*nh->standing, when);
             else if (auto* c = std::get_if<arq::CallHeard>(&b)) d = m.call_heard(*c, when);
@@ -167,6 +174,7 @@ struct Station::MonitorThread {
                 if (h.held) done(h.held, d);
             }
             lock.lock();
+            if (!dump) continue;
             out.push_back(std::move(d));
             if (out.size() > MAX_BURSTS) out.pop_front();
         }
@@ -476,7 +484,7 @@ void Station::log_burst(bool held) {
 void Station::finish_burst(std::uint64_t id, const monitor::Dump& d) {
     std::lock_guard lock(status_mu_);
     for (auto& [b, held] : bursts_)
-        if (held == id) b.another = d.another, held = 0;
+        if (held == id) b.another = d.another && !b.decoded, b.from = d.from, held = 0;
 }
 
 std::optional<RxConstellation> Station::take_constellation() {
@@ -703,7 +711,7 @@ void Station::start() {
             reading_ = {std::chrono::system_clock::now(), b.submode, b.n_cw, b.lost, b.snr_db};
             if (b.lost) log_burst();  // else once read (on_decoded)
         });
-        // the monitor reads what the session read, on its own thread: monitoring off, the decoder is dropped
+        // the monitor reads what the session read, on its own thread
         engine_->set_on_read([this](const arq::BurstHeard& b, std::shared_ptr<arq::ModemRx> rx) {
             if (rx)
                 if (auto plot = rx_constellation(*rx); plot && plot_visible(*plot)) {
@@ -711,25 +719,26 @@ void Station::start() {
                     constellation_ = std::move(plot);
                 }
             const auto held = std::exchange(held_, 0);
-            if (!(monitor_on_ && monitor_->push(MonitorThread::Heard{b, std::move(rx), held})) && held) finish_burst(held, {});
+            if ((rx || monitor_on_) && monitor_->push(MonitorThread::Heard{b, std::move(rx), held}, monitor_on_)) return;
+            if (held) finish_burst(held, {});
         });
         engine_->set_on_send([this](const arq::TxBurstPtr& b) {
-            if (monitor_on_) monitor_->push(b);
+            monitor_->push(b, monitor_on_);  // always: whose sessions are ours, and with whom
         });
         engine_->set_on_nod([this](const arq::TxBurstPtr& b) {
-            if (monitor_on_) monitor_->push(MonitorThread::NodHeard{b});
+            if (monitor_on_) monitor_->push(MonitorThread::NodHeard{b}, true);
         });
         engine_->set_on_call([this](const arq::CallHeard& c) {
-            if (monitor_on_) monitor_->push(c);
+            if (monitor_on_) monitor_->push(c, true);
         });
         engine_->set_on_hands([this](arq::HandRound r) {
-            if (monitor_on_) monitor_->push(std::move(r));
+            if (monitor_on_) monitor_->push(std::move(r), true);
         });
         engine_->set_on_decoded([this](int decoded, int failed) {
             reading_.decoded = decoded;
             reading_.failed = failed;
             std::lock_guard lock(status_mu_);
-            log_burst(decoded == 0 && monitor_on_);  // (on_read comes next, for the same burst)
+            log_burst(true);  // (on_read comes next, for the same burst)
         });
         auto post = [this](std::function<void()> f) {
             engine_->post([this, f = std::move(f)] {
