@@ -18,15 +18,15 @@ Table~\ref{tab:data-manifest} records the exact byte size and SHA-256 digest of 
 \toprule
 \textbf{Filename} & \textbf{Size (Bytes)} & \textbf{SHA-256 Digest} \\
 \midrule
-\code{clip\_and\_levels.json} & $33{,}851$ & \code{bf8babd5a78a29716c1c5c540e6df25fc692286315b298cab421da6170266441} \\
-\code{constellations.json} & $161{,}099$ & \code{b04490dcbf1feb819d5b7d0c6e65a714f4108e85e3dbc20ea1b38036c2279fed} \\
+\code{clip\_and\_levels.json} & $34{,}543$ & \code{071e2d7dec05ab0288d829e8234be666ff17f695c62ede04fdd03810d3e1f7ba} \\
+\code{constellations.json} & $268{,}048$ & \code{aec28bc347c117506bc287a23a7b0dd3859282f34070f9e1b92b198c0587a4d6} \\
 \code{floor\_and\_cpm\_headers.json} & $59{,}220$ & \code{c25cbeadbd215687fbdc4ef5b26102875ac54e81ca7a63af015795d5c9b07716} \\
 \code{gf\_codes.json} & $840{,}630$ & \code{73e3142d83578e780257fca5d7ea922ed62e455b88b80349d986e40adad16f2d} \\
 \code{hand\_formats.json} & $63{,}560$ & \code{14c1b10cf4579c10f0d7bece23b845cd64d5be847be66d0c686cf671d36c2a1d} \\
-\code{ldpc\_shifts.json} & $1{,}015{,}656$ & \code{e738d19a9a3a3f00b56077aa77e8fa142975f1efe9c0c4522d2a341723f21854} \\
+\code{ldpc\_shifts.json} & $1{,}016{,}845$ & \code{636b46a98959b7dbde75db52c3e162f6896b349e6d51f183fa812f311d5a8923} \\
 \code{ofdm\_header\_codes.json} & $198{,}888$ & \code{d43e6b5fc84022ca558c9394247f2f3dc4767be0707b6da7f76efa847a3f5493} \\
-\code{single\_carrier.json} & $34{,}593$ & \code{91d555a693efb39bd41838e60ec493bb63ca2332f920d24fbc72339bfacc6133} \\
-\code{submode\_formats.json} & $2{,}320{,}209$ & \code{031ce82b0dda98d3e097053f3e6f81180bb82cdd57683dd9220073881e5539e1} \\
+\code{single\_carrier.json} & $36{,}172$ & \code{2e0de430f284492eb1e3cda38f8f823fb1053e8f34307f5d267c7060ee97592a} \\
+\code{submode\_formats.json} & $2{,}508{,}761$ & \code{ebe90d41fce1f0b0e019a0c9859e50f24bd1e03d5054d3bd8ca8b1378dd9cfcf} \\
 \code{test\_vectors.json} & $64{,}745$ & \code{ee1741de4fe2c7718ac800a2d0b0e10423b7db2a886ecda4caa08cfcf3c5b8b2} \\
 \code{zdict.bin} & $4{,}096$ & \code{f1bfcd2b987b9fc77de3b8230862213fe2e1f5aa47bc1d009ba6efecafb7ee64} \\
 \bottomrule
@@ -50,13 +50,13 @@ Table~\ref{tab:data-manifest} records the exact byte size and SHA-256 digest of 
   Per OFDM submode and CPM mode: \code{bussgang\_gain}, \code{bussgang\_gain\_1frame}, \code{clip\_noise\_ratio}, \code{clip\_sdr\_db}, \code{tx\_regrowth\_db\_by\_cap}, \code{tx\_front\_db\_by\_cap}, \code{measured\_burst\_peak\_db}, and \code{ace\_pass\_gains} (three numbers, or null without ACE). Key \code{single\_carrier\_modes} gives the headroom, regrowth, and measured peak of those modes.
 
   \item[\datafile{ldpc\_shifts.json} (Chapter~\ref{ch:fec}, \S\ref{sec:qc-ldpc})]
-  Key \code{submode\_parameters.<submode>} maps each of the 36 OFDM and 22 single-carrier binary LDPC modes to its exact parameters $(\text{BG}, Z, k_b, k, n, m_b, \text{mother\_n})$ and \code{shift\_table\_key}. Key \code{shift\_tables.<bg\_z>.shifts} provides the $(46 \times 68)$ or $(42 \times 52)$ integer circulant shift matrix ($-1$ for zero block, $0 \dots Z-1$ for right-cyclic shift).
+  Key \code{submode\_parameters.<submode>} maps each of the 36 OFDM and 26 single-carrier binary LDPC modes to its exact parameters $(\text{BG}, Z, k_b, k, n, m_b, \text{mother\_n})$ and \code{shift\_table\_key}. Key \code{shift\_tables.<bg\_z>.shifts} provides the $(46 \times 68)$ or $(42 \times 52)$ integer circulant shift matrix ($-1$ for zero block, $0 \dots Z-1$ for right-cyclic shift).
 
   \item[\datafile{gf\_codes.json} (Chapter~\ref{ch:fec}, \S\ref{sec:gf-ldpc})]
   Key \code{modes.<cpm\_mode>} maps each of the 9 CPM data modes to its code table (\code{fsk8w50-*} shares \code{fsk8r50-*}). Key \code{code\_tables.<table>} provides field parameters (\code{p}, \code{q}, \code{primitive\_poly\_int}), \code{mother\_n\_syms}, \code{core\_n0\_syms}, precomputed RREF \code{info\_symbol\_positions} and \code{core\_parity\_pivot\_positions}, and check-node adjacency tables \code{chk\_var} ($-1$ padded) and \code{chk\_h} ($0$ padded).
 
   \item[\datafile{submode\_formats.json} (Chapter~\ref{ch:fec}, \S\ref{sec:polar}--\ref{sec:interleave-spread})]
-  Key \code{specs.<name>} covers all $44$ OFDM submodes, $9$ CPM data modes, $4$ CPM control specs, and $22$ single-carrier modes: provides \code{perm} (length $N_{\text{coded}}$ for binary codes or $N_{\text{sym}}$ for $\text{GF}(M)$ codes) and, for Polar specs, \code{polar.info\_pos}, \code{polar.punctured\_pos}, \code{polar.sent\_pos}, and \code{polar.polar\_order}.
+  Key \code{specs.<name>} covers all $44$ OFDM submodes, $9$ CPM data modes, $4$ CPM control specs, and $26$ single-carrier modes: provides \code{perm} (length $N_{\text{coded}}$ for binary codes or $N_{\text{sym}}$ for $\text{GF}(M)$ codes) and, for Polar specs, \code{polar.info\_pos}, \code{polar.punctured\_pos}, \code{polar.sent\_pos}, and \code{polar.polar\_order}.
 
   \item[\datafile{single\_carrier.json} (Chapter~\ref{ch:single})]
   Key \code{bands} (\code{s24}, \code{s5}) gives the constants of Table~\ref{tab:sc-bands} and the unique words' phases (\code{word\_phases\_turns}), \code{header\_generator\_matrix\_13x192} the header code (row~$0$ is the \emph{lowest} bit of the header value), \code{modes.<mode>} the catalog of Table~\ref{tab:sc-modes} with \code{tx\_regrowth\_db}, and \code{recommend\_tables\_by\_cap} the mode numbers of Table~\ref{tab:rec-single}, in code order.

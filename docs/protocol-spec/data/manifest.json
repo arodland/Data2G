@@ -9,13 +9,13 @@
   "files": [
     {
       "filename": "clip_and_levels.json",
-      "bytes": 33851,
-      "sha256": "bf8babd5a78a29716c1c5c540e6df25fc692286315b298cab421da6170266441"
+      "bytes": 34543,
+      "sha256": "071e2d7dec05ab0288d829e8234be666ff17f695c62ede04fdd03810d3e1f7ba"
     },
     {
       "filename": "constellations.json",
-      "bytes": 161099,
-      "sha256": "b04490dcbf1feb819d5b7d0c6e65a714f4108e85e3dbc20ea1b38036c2279fed"
+      "bytes": 268048,
+      "sha256": "aec28bc347c117506bc287a23a7b0dd3859282f34070f9e1b92b198c0587a4d6"
     },
     {
       "filename": "floor_and_cpm_headers.json",
@@ -34,8 +34,8 @@
     },
     {
       "filename": "ldpc_shifts.json",
-      "bytes": 1015656,
-      "sha256": "e738d19a9a3a3f00b56077aa77e8fa142975f1efe9c0c4522d2a341723f21854"
+      "bytes": 1016845,
+      "sha256": "636b46a98959b7dbde75db52c3e162f6896b349e6d51f183fa812f311d5a8923"
     },
     {
       "filename": "ofdm_header_codes.json",
@@ -44,13 +44,13 @@
     },
     {
       "filename": "single_carrier.json",
-      "bytes": 34593,
-      "sha256": "91d555a693efb39bd41838e60ec493bb63ca2332f920d24fbc72339bfacc6133"
+      "bytes": 36172,
+      "sha256": "2e0de430f284492eb1e3cda38f8f823fb1053e8f34307f5d267c7060ee97592a"
     },
     {
       "filename": "submode_formats.json",
-      "bytes": 2320209,
-      "sha256": "031ce82b0dda98d3e097053f3e6f81180bb82cdd57683dd9220073881e5539e1"
+      "bytes": 2508761,
+      "sha256": "ebe90d41fce1f0b0e019a0c9859e50f24bd1e03d5054d3bd8ca8b1378dd9cfcf"
     },
     {
       "filename": "test_vectors.json",

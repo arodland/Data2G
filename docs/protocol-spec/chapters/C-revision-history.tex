@@ -31,10 +31,10 @@ No version identifier changed (Table~\ref{tab:version-baseline}). Every 1.0 burs
 
 \subsection{On-Air Additions}
 \begin{enumerate}
-  \item \textbf{Single-carrier physical layer} (Chapter~\ref{ch:single}): $12$ modes \code{sc24-*} in $2400\text{ Hz}$ and $10$ modes \code{sc5-*} in $500\text{ Hz}$, with their own header, five new constellations, and QC-LDPC code sizes $(k, n)$ that were not used before.
+  \item \textbf{Single-carrier physical layer} (Chapter~\ref{ch:single}): $14$ modes \code{sc24-*} in $2400\text{ Hz}$ and $12$ modes \code{sc5-*} in $500\text{ Hz}$, with their own header, seven new constellations, and QC-LDPC code sizes $(k, n)$ that were not used before.
   \item \textbf{Front allocations} (Table~\ref{tab:front-sequences}): \code{F5} is the \code{s24} band and \code{F6} the \code{s5} band. Both were reserved. \code{F4} and \code{F7} stay reserved. The tone sequences did not change.
   \item \textbf{Capability bit} \code{CAP\_SINGLE} (\hex{0004}, Table~\ref{tab:caps-req}), set by default.
-  \item \textbf{Mode numbers and recommendation tables} (Section~\ref{sec:hf-recommend}): single-carrier modes have numbers \code{64..85}. In a session where both ends set \code{CAP\_SINGLE}, \code{Core.recommend} is an index into a table chosen by the agreed cap (Table~\ref{tab:rec-single}), and Nod steps count in that table. \code{T\_REPLY}, \code{T\_REC\_EXT}, and Broadcast reports always use mode numbers.
+  \item \textbf{Mode numbers and recommendation tables} (Section~\ref{sec:hf-recommend}): single-carrier modes have numbers \code{64..89}. In a session where both ends set \code{CAP\_SINGLE}, \code{Core.recommend} is an index into a table chosen by the agreed cap (Table~\ref{tab:rec-single}), and Nod steps count in that table. \code{T\_REPLY}, \code{T\_REC\_EXT}, and Broadcast reports always use mode numbers.
   \item \textbf{Fronts within a session} (Section~\ref{sec:sc-frontless}): \code{CAP\_NOFRONT} also lets a peer leave the front off single-carrier bursts, except in the two slowest modes of each band.
 \end{enumerate}
 
