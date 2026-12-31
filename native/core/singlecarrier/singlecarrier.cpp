@@ -939,9 +939,9 @@ std::vector<double> modulate_coded(const Mat<std::uint8_t>& coded, const Mode& m
 
 // --- a section of a burst ---------------------------------------------------------------
 
-// singlecarrier.py LINE_RATIO, LINE_NEAR_HZ, LINE_S, LINES
+// singlecarrier.py LINE_RATIO, LINE_NEAR_HZ, LINE_S, LINES, LINE_EDGE
 constexpr double LINE_RATIO = 16.0, LINE_NEAR_HZ = 60.0, LINE_S = 0.4;
-constexpr int LINES = 4;
+constexpr int LINES = 4, LINE_EDGE = 7;
 
 DATA2G_SIMD_CLONES void window(cf* __restrict o, const cf* __restrict z, const float* __restrict w, std::size_t n) {
     for (std::size_t i = 0; i < n; ++i) o[i] = {z[i].real() * w[i], z[i].imag() * w[i]};
@@ -951,16 +951,17 @@ DATA2G_SIMD_CLONES void powers(float* __restrict p, const cf* __restrict f, std:
     for (std::size_t i = 0; i < n; ++i) p[i] = f[i].real() * f[i].real() + f[i].imag() * f[i].imag();
 }
 
-// z less the steady carriers in it (singlecarrier.py without_lines)
-void without_lines(std::vector<cf>& z, double rate) {
+double hann(std::size_t i, std::size_t m) {  // np.hanning(m + 2)[1:-1][i]
+    return 0.5 - 0.5 * std::cos(2 * PI * static_cast<double>(i + 1) / static_cast<double>(m + 1));
+}
+
+// z less the steady carriers in it, looked for where `look` is 1 (singlecarrier.py without_lines)
+void without_lines(std::vector<cf>& z, double rate, const std::vector<double>& look) {
     const auto n = z.size(), N = dsp::next_fast_len(n);
     const auto near = std::max<std::size_t>(4, static_cast<std::size_t>(std::nearbyint(LINE_NEAR_HZ * static_cast<double>(N) / rate)));
     if (n < 2 * near + 1) return;
-    const auto hann = [](std::size_t i, std::size_t m) {  // np.hanning(m + 2)[1:-1][i]
-        return 0.5 - 0.5 * std::cos(2 * PI * static_cast<double>(i + 1) / static_cast<double>(m + 1));
-    };
     std::vector<float> win(n), p(N);
-    for (std::size_t i = 0; i < n; ++i) win[i] = static_cast<float>(hann(i, n));
+    for (std::size_t i = 0; i < n; ++i) win[i] = static_cast<float>(hann(i, n) * look[i]);
     std::vector<double> up(N + 1);
     std::vector<cf> f(N);
     for (int line = 0; line < LINES; ++line) {
@@ -1039,7 +1040,7 @@ public:
         if (!(e > 0)) {  // digital silence (a sound card's dropout): noise in its place, for the fits' sake
             for (int j = 0; j < n_; ++j) z[static_cast<std::size_t>(j)] = cf(std::polar(1.0, 2 * PI * std::fmod(0.6180339887 * j * j, 1.0)));
         }
-        without_lines(z, OS * rate(band_));
+        without_lines(z, OS * rate(band_), off_words());
         e = 0.0;
         for (const cf& c : z) e += std::norm(c);
         scale_ = std::sqrt(2 * e / n_ * OS);  // (baseband leaves sqrt(2) out)
@@ -1123,6 +1124,7 @@ public:
 
 private:
     double time(double j) const { return (j - band_.pad) / (OS * rate(band_)); }
+    std::vector<double> off_words() const;
     double skirts() const;
     void find_words(const Seen* like);
     void take(std::span<const Seen> after);
@@ -1137,6 +1139,19 @@ private:
         return {i, static_cast<float>(x - static_cast<double>(i))};
     }
 };
+
+std::vector<double> Rx::off_words() const {  // _off_words
+    const int half = LINE_EDGE / 2;
+    double sum = 0.0;
+    for (int e = 0; e < LINE_EDGE; ++e) sum += hann(static_cast<std::size_t>(e), LINE_EDGE);
+    std::vector<double> look(static_cast<std::size_t>(n_), 1.0);
+    for (const int k : word_at_)
+        for (int j = band_.pad + OS * k - OS / 2; j < band_.pad + OS * (k + band_.nu) - OS / 2; ++j)
+            for (int e = 0; e < LINE_EDGE; ++e)
+                if (const int at = j + e - half; at >= 0 && at < n_)
+                    look[static_cast<std::size_t>(at)] -= hann(static_cast<std::size_t>(e), LINE_EDGE) / sum;
+    return look;
+}
 
 double Rx::skirts() const {  // _skirts
     const auto n = static_cast<std::size_t>(n_);

@@ -492,18 +492,21 @@ LINE_RATIO = 16.0  # a line: a bin this far over the mean round it. The burst's 
 LINE_NEAR_HZ = 60.0  # what is round it, either side: the channel is flat over that at 5 ms of delay
 LINE_S = 0.4  # the carrier is followed over this long, so about 5 Hz go with it: 0.2% of the burst's
 LINES = 4  # at most
+LINE_EDGE = 7  # receiver samples (OS a symbol) over which the search for them fades out at a known word
 
 
-def without_lines(z: np.ndarray, rate: float) -> np.ndarray:
+def without_lines(z: np.ndarray, rate: float, look: np.ndarray) -> np.ndarray:
     """z (complex, `rate` samples/s) less the steady carriers in it (LINES). Under a single carrier they are noise on every
-    symbol; an OFDM burst loses the cells they hit."""
+    symbol; an OFDM burst loses the cells they hit. look: (len(z),) 1 where they are looked for, 0 at the known words. Those
+    are the same every time, so a comb of steady lines themselves. Taken for carriers in 8 to 26% of strong sc5 bursts, one cost
+    1% of the band, and 2 to 3% of sc5-64-r5/6 bursts lost every codeword."""
     n = len(z)
     N = fft.next_fast_len(n)
     i, near = np.arange(n), max(4, round(LINE_NEAR_HZ * N / rate))
     win = np.hanning(n + 2)[1:-1]
     hann = np.hanning(2 * round(LINE_S * rate / 2) + 3)[1:-1]
     for _ in range(LINES):
-        p = np.abs(np.fft.fft(z * win, N)) ** 2
+        p = np.abs(np.fft.fft(z * look * win, N)) ** 2
         around = lambda m: signal.oaconvolve(np.pad(p, m, "wrap"), np.ones(2 * m + 1), "valid")  # noqa: E731
         mean = (around(near) - around(3)) / (2 * near - 6)  # (3 bins either side: a Hann line's, and a slow fade's)
         k = int(np.argmax(p / np.maximum(mean, 1e-30)))
@@ -553,7 +556,7 @@ class Rx:
         z = _resample(seg * np.exp(-2j * np.pi * (self.band.fc + cfo) * t) * np.sqrt(2), self.band)[:n]
         if not z.any():  # digital silence (a sound card's dropout): noise in its place, for the fits' sake
             z = np.exp(2j * np.pi * (0.6180339887 * np.arange(n) ** 2 % 1))
-        z = without_lines(z, OS * self.band.rate)
+        z = without_lines(z, OS * self.band.rate, self._off_words(n))
         self.scale = np.sqrt(np.mean(np.abs(z) ** 2) * OS)
         self.r = (z / self.scale).astype(np.complex64)
         self.n = n
@@ -577,6 +580,14 @@ class Rx:
         rx.n0 = float(np.mean([s.n0 * (s.scale / rx.scale) ** 2 for s in seen]))
         rx.spread = float(np.sort([s.spread for s in seen])[len(seen) // 2])
         return rx
+
+    def _off_words(self, n: int) -> np.ndarray:
+        """Per receiver sample of n: 1, and 0 at the known words, with soft edges (hard ones put lines beside the band)."""
+        on = np.zeros(n)
+        for k in self.word_at:
+            on[self.pad + OS * k - OS // 2 : self.pad + OS * (k + self.band.nu) - OS // 2] = 1
+        edge = np.hanning(LINE_EDGE + 2)[1:-1]
+        return 1 - np.convolve(on, edge / edge.sum(), "same")
 
     def _skirts(self) -> float:
         """The noise beside the band, a receiver sample's variance (n0's units): the quieter side's, for a neighbour may be on
