@@ -10,7 +10,7 @@ at the time, with names that may since have moved.
 | [ui-guidelines.md](ui-guidelines.md) | Guidelines (draft) | For the GUI, web UI and Android app: platform conventions, accessibility, one vocabulary for Data2G's terms, plain language, and where the code differs today. |
 | [releasing.md](releasing.md) | Recipe | Release chores: speed sweep, the user's guide (survey, version, screenshots, text), then the Release workflow. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Map | Pipelines, layers, Python and native, the parity contract, where to start. |
-| [protocol-spec/](protocol-spec/README.md) | Spec | Standalone Data2G 1.0 HF wire protocol specification: per-chapter LaTeX sources (`build.sh` compiles the PDF), vector illustrations, and machine-readable JSON/binary reference tables (`data/`). |
+| [protocol-spec/](protocol-spec/README.md) | Spec | Standalone Data2G 1.1 HF wire protocol specification: per-chapter LaTeX sources (`build.sh` compiles the PDF), vector illustrations, and machine-readable JSON/binary reference tables (`data/`). |
 | [arq.md](arq.md) | Spec | The connected ARQ protocol: burst layout, control word, sessions, the gear shifter, state agreement. |
 | [bulk.md](bulk.md) | Experiment | data2g-bulk: one-way text transfer with RV 1 copies and timed bursts, and its studies. Not finished, no native port; may be reworked or dropped. |
 | [broadcast.md](broadcast.md) | Spec | Broadcast over KISS: named groups, group keys, rate-shifting reports. |

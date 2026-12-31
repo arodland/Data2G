@@ -5,14 +5,14 @@
 \section{Overview and Waveform Definition}
 \label{ch:cpm-overview}
 
-At the bottom of the SNR ladder---and on severely disturbed high-latitude or NVIS paths with large delay and Doppler spreads---Data2G~1.0 transitions to single-carrier, constant-envelope \textbf{Continuous-Phase M-ary Frequency-Shift Keying (CPM / CP-MFSK)} with modulation index $h = 1$ (orthogonal tone spacing equal to the sub-window rate). Because a constant-envelope waveform has near-$0\text{ dB}$ crest factor ($0.14\text{--}0.6\text{ dB}$ after SSB bandpass filtering), an amateur PEP-limited transmitter radiates $3\text{--}4.5\text{ dB}$ more average energy than clipped OFDM, yielding a $4\text{--}7\text{ dB}$ PEP-fair sensitivity advantage at the link floor.
+At the bottom of the SNR ladder---and on severely disturbed high-latitude or NVIS paths with large delay and Doppler spreads---Data2G transitions to single-tone, constant-envelope \textbf{Continuous-Phase M-ary Frequency-Shift Keying (CPM / CP-MFSK)} with modulation index $h = 1$ (orthogonal tone spacing equal to the sub-window rate). Because a constant-envelope waveform has near-$0\text{ dB}$ crest factor ($0.14\text{--}0.6\text{ dB}$ after SSB bandpass filtering), an amateur PEP-limited transmitter radiates $3\text{--}4.5\text{ dB}$ more average energy than clipped OFDM, yielding a $4\text{--}7\text{ dB}$ PEP-fair sensitivity advantage at the link floor.
 
 \subsection{Grids and Wide-Bin Sub-Windows}
-Data2G~1.0 defines four CPM tone grids centered around $1500\text{ Hz}$ (Table~\ref{tab:cpm-grids}). In a standard grid ($L = 1$), the tone spacing $R$ equals the symbol baud rate, and each symbol lasts $T = \operatorname{round}(F_s / R)$ samples. In the wide-bin grid \code{c8w50} ($L = 2$), tones remain spaced by $R = 50\text{ Hz}$ (providing $50\text{ Hz}$ frequency bins tolerant of $30\text{ Hz}$ auroral Doppler spread), while each symbol lasts $L = 2$ sub-windows ($T = 2 \times 160 = 320\text{ samples} = 40\text{ ms}$, $25\text{ Bd}$), allowing a receiver to sum the energies of both $160$-sample sub-windows noncoherently.
+Data2G defines four CPM tone grids centered around $1500\text{ Hz}$ (Table~\ref{tab:cpm-grids}). In a standard grid ($L = 1$), the tone spacing $R$ equals the symbol baud rate, and each symbol lasts $T = \operatorname{round}(F_s / R)$ samples. In the wide-bin grid \code{c8w50} ($L = 2$), tones remain spaced by $R = 50\text{ Hz}$ (providing $50\text{ Hz}$ frequency bins tolerant of $30\text{ Hz}$ auroral Doppler spread), while each symbol lasts $L = 2$ sub-windows ($T = 2 \times 160 = 320\text{ samples} = 40\text{ ms}$, $25\text{ Bd}$), allowing a receiver to sum the energies of both $160$-sample sub-windows noncoherently.
 
 \begin{table}[htbp]
 \centering
-\caption{Normative HF 1.0 CPM Tone Grids ($F_s = 8000\text{ Hz}$)}
+\caption{Normative HF CPM Tone Grids ($F_s = 8000\text{ Hz}$)}
 \label{tab:cpm-grids}
 \begin{tabular}{@{}lrrrrrrrrl@{}}
 \toprule
@@ -75,7 +75,7 @@ Unlike OFDM bursts (where control and data codewords use the same submode FEC), 
 
 \begin{table}[htbp]
 \centering
-\caption{Normative HF 1.0 CPM Data Modes ($9$ Modes) and Per-Grid Control Codewords ($4$ Specs)}
+\caption{Normative HF CPM Data Modes ($9$ Modes) and Per-Grid Control Codewords ($4$ Specs)}
 \label{tab:cpm-modes}
 \footnotesize
 \setlength{\tabcolsep}{3.6pt}
@@ -110,7 +110,7 @@ Let a CPM burst contain $1 + \mathbb{I}_{\text{dup}}$ control slots followed by 
 \begin{equation}
   N_{\text{stream}} = (1 + \mathbb{I}_{\text{dup}})\,N_{\text{sym,ctl}} + n_{\text{data}}\,N_{\text{sym,data}}
 \end{equation}
-coded symbols. Two physical framing layouts exist in HF~1.0 depending on the grid, illustrated in Figure~\ref{fig:cpm-timelines}.
+coded symbols. Two physical framing layouts exist on HF depending on the grid, illustrated in Figure~\ref{fig:cpm-timelines}.
 
 \begin{figure}[htbp]
 \centering

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Deterministically export machine-readable reference data, golden test
-vectors, and vector PDF illustrations for the Data2G 1.0 Protocol
+vectors, and vector PDF illustrations for the Data2G 1.1 Protocol
 Specification from the normative Python reference implementation (`data2g/`).
 
 Run from anywhere using `.venv/bin/python`:
@@ -16,7 +16,7 @@ import shutil
 import sys
 from pathlib import Path
 
-# Enforce the HF 1.0 profile and clear any study overrides before importing data2g.
+# Enforce the HF profile and clear any study overrides before importing data2g.
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/mpl-data2g-spec")
 os.environ["DATA2G_PROFILE"] = "hf"
 for _var in (
@@ -61,6 +61,7 @@ from data2g import (
     ldpc,
     modem,
     polar,
+    singlecarrier,
 )
 from data2g.arq import burst as arq_burst
 from data2g.arq import frames as arq_frames
@@ -76,6 +77,8 @@ assert config.PROFILE == "hf" and config.PROTOCOL_VERSION == 16
 
 DATA_DIR = SPEC_DIR / "data"
 FIG_DIR = SPEC_DIR / "figures"
+RELEASE = "1.1.0"  # the release specified, whose version number tools/bump_version.sh sets later
+SINGLE = arq_modes.SINGLE  # sc24-* and sc5-*; not the 2800 Hz study modes, which no session uses
 
 
 def _write_json(path: Path, obj: dict) -> None:
@@ -123,7 +126,7 @@ def export_ofdm_header_codes() -> None:
     _write_json(
         DATA_DIR / "ofdm_header_codes.json",
         {
-            "format": "Data2G 1.0 OFDM PHY Header Generator Matrices",
+            "format": "Data2G 1.1 OFDM PHY Header Generator Matrices",
             "protocol_version": config.PROTOCOL_VERSION,
             "profile": "hf",
             "word_bit_order": "MSB first: bit 15 down to bit 0; coded = (word_bits @ G) mod 2",
@@ -158,7 +161,7 @@ def export_floor_and_cpm_headers() -> None:
     _write_json(
         DATA_DIR / "floor_and_cpm_headers.json",
         {
-            "format": "Data2G 1.0 Universal Front, Floor/Narrow Header Codes, and c32r62 CPM Header Table",
+            "format": "Data2G 1.1 Universal Front, Floor/Narrow Header Codes, and c32r62 CPM Header Table",
             "f8r50_family": {
                 "grid": {"tones": 8, "rate_hz": 50.0, "f0_hz": float(front.OFDM_GRID.f0), "T_samples": front.OFDM_GRID.T},
                 "patterns": {
@@ -210,6 +213,11 @@ def export_constellations() -> None:
         "c64-w48-r23",
         "c64-w48-r34",
         "c256-w48-r58",
+        "c8-psk",
+        "c16-sc-r23",
+        "c16-sc-r34",
+        "c32-sc-r34",
+        "c64-sc-r34",
     ]
     out = {}
     for name in names:
@@ -223,7 +231,7 @@ def export_constellations() -> None:
             ace_vecs = []
             if abs(d0) > 0:
                 ace_vecs.append([float(d0.real), float(d0.imag)])
-            if abs(d1) > 0:
+            if abs(d1) > 0 and d1 != d0:  # (an edge point's one ray is there twice)
                 ace_vecs.append([float(d1.real), float(d1.imag)])
             points_list.append(
                 {
@@ -243,7 +251,7 @@ def export_constellations() -> None:
     _write_json(
         DATA_DIR / "constellations.json",
         {
-            "format": "Data2G 1.0 Signal Constellations and ACE Directions",
+            "format": "Data2G 1.1 Signal Constellations and ACE Directions",
             "bit_mapping_rule": "Point i carries the m-bit binary representation of i, MSB first.",
             "constellations": out,
         },
@@ -254,7 +262,7 @@ def export_clip_and_levels() -> None:
     ofdm_modes = {}
     for name, s in config.SUBMODES.items():
         cc = s.clip
-        ace_g = config.ace_gain(name, s.headroom, config.BANDS[s.band].clip_overshoot, s.ace)
+        ace_g = config.ace_bb_gain(constellation.bits_per_symbol(constellation.load(s.constellation)), s.headroom) if s.ace else None
         ofdm_modes[name] = {
             "band": s.band,
             "sync_band": s.sync_band,
@@ -269,7 +277,7 @@ def export_clip_and_levels() -> None:
             "tx_regrowth_db_by_cap": [float(config.tx_regrowth_db(name, c)) for c in (0, 1, 2)],
             "tx_front_db_by_cap": [float(config.tx_front_db(name, c)) for c in (0, 1, 2)],
             "measured_burst_peak_db": float(arq_phy.peak_db(name, 2)),
-            "ace_pass_carrier_gains": None if ace_g is None else ace_g.tolist(),
+            "ace_pass_gains": None if ace_g is None else list(ace_g),
         }
     cpm_modes = {}
     for name, s in cpm.SPECS.items():
@@ -282,9 +290,19 @@ def export_clip_and_levels() -> None:
     _write_json(
         DATA_DIR / "clip_and_levels.json",
         {
-            "format": "Data2G 1.0 Transmitter Conditioning, Regrowth, Front Levels, and Demapper Bussgang Constants",
+            "format": "Data2G 1.1 Transmitter Conditioning, Regrowth, Front Levels, and Demapper Bussgang Constants",
             "ofdm_submodes": ofdm_modes,
             "cpm_modes": cpm_modes,
+            "single_carrier_modes": {
+                name: {
+                    "band": s.band,
+                    "headroom_db": float(s.headroom),
+                    "tx_regrowth_db": float(s.regrowth),
+                    "clip_passes_max": singlecarrier.PASSES,
+                    "measured_burst_peak_db": float(arq_phy.peak_db(name, 2)),
+                }
+                for name, s in SINGLE.items()
+            },
         },
     )
 
@@ -293,7 +311,7 @@ def export_ldpc_shifts() -> None:
     tabs = ldpc.tables()
     used_pairs = {}
     submode_map = {}
-    for name, s in config.SUBMODES.items():
+    for name, s in {**config.SUBMODES, **SINGLE}.items():
         if s.code != "ldpc":
             continue
         c = codes.ldpc_code(s)
@@ -325,14 +343,14 @@ def export_ldpc_shifts() -> None:
             "rows": int(mat.shape[0]),
             "cols": int(mat.shape[1]),
             "kb": ldpc.KB[bg],
-            "used_by_hf_1_0_submodes": used_pairs.get(key, []),
+            "used_by_hf_modes": used_pairs.get(key, []),
             "shifts": mat.astype(int).tolist(),
         }
 
     _write_json(
         DATA_DIR / "ldpc_shifts.json",
         {
-            "format": "Data2G 1.0 Binary Quasi-Cyclic LDPC Base Graphs and Shift Tables",
+            "format": "Data2G 1.1 Binary Quasi-Cyclic LDPC Base Graphs and Shift Tables",
             "circulant_convention": (
                 "Entry s >= 0 at base (r, c) connects check (r*Z + i) to variable (c*Z + ((i + s) mod Z)) "
                 "for i in 0..Z-1; s == -1 is an all-zero ZxZ block."
@@ -383,7 +401,7 @@ def export_gf_codes() -> None:
     _write_json(
         DATA_DIR / "gf_codes.json",
         {
-            "format": "Data2G 1.0 Non-Binary GF(2^p) LDPC Mother Codes for CPM Data Modes",
+            "format": "Data2G 1.1 Non-Binary GF(2^p) LDPC Mother Codes for CPM Data Modes",
             "field_representation": (
                 "Elements 0..q-1 represent polynomials over GF(2) reduced modulo primitive_poly_int; "
                 "addition is bitwise XOR."
@@ -400,6 +418,7 @@ def export_submode_formats() -> None:
         [(name, s, "ofdm") for name, s in config.SUBMODES.items()]
         + [(name, s, "cpm_data") for name, s in cpm.SPECS.items()]
         + [(s.name, s, "cpm_ctl") for s in cpm.CTL.values()]
+        + [(name, s, "single_carrier") for name, s in SINGLE.items()]
     )
     for name, s, kind in all_specs:
         perm = codes.interleaver(s)
@@ -432,7 +451,7 @@ def export_submode_formats() -> None:
     _write_json(
         DATA_DIR / "submode_formats.json",
         {
-            "format": "Data2G 1.0 Frozen Interleaver Permutations and Polar Code Information Sets",
+            "format": "Data2G 1.1 Frozen Interleaver Permutations and Polar Code Information Sets",
             "interleaver_rule": (
                 "out_mapped[i] = coded[perm[i]], where coded has length coded_bits (binary LDPC/Polar) "
                 "or n_sym (GF(M) LDPC)."
@@ -443,6 +462,72 @@ def export_submode_formats() -> None:
                 "and transmitted bits are x[sent_pos] prior to perm interleaving."
             ),
             "specs": entries,
+        },
+    )
+
+
+def _sc_generator(hdr: int) -> np.ndarray:
+    """(HDR_BITS, 2 hdr) the header's code, read back from its words: row i is what bit i (0: the lowest) adds."""
+    words = singlecarrier.header_words(hdr)
+    bits = np.stack([words.real < 0, words.imag < 0], axis=-1).reshape(len(words), -1).astype(int)
+    G = bits[1 << np.arange(singlecarrier.HDR_BITS)] ^ bits[0]
+    v = np.arange(len(words))
+    assert not bits[0].any() and np.array_equal(((v[:, None] >> np.arange(singlecarrier.HDR_BITS)) & 1) @ G % 2, bits)
+    return G
+
+
+def export_single_carrier() -> None:
+    bands = {}
+    for name in ("s24", "s5"):
+        b = singlecarrier.BANDS[name]
+        bands[name] = {
+            "front": f"F{b.front}",
+            "center_hz": b.fc,
+            "symbol_rate_hz": b.rate,
+            "samples_per_symbol_num_den": [b.up, b.down],
+            "rolloff": b.rolloff,
+            "pulse_half_span_symbols": b.span,
+            "word_symbols": b.nu,
+            "data_block_symbols": b.nd,
+            "header_symbols": b.hdr,
+            "header_copy_after_blocks": b.copy_at,
+            "word_phases_turns": list(b.word or singlecarrier.WORD_PHASES),
+            "clip_filter_taps": b.clip_taps,
+            "clip_filter_cutoff_hz": b.width / 2,
+        }
+    hdrs = {b["header_symbols"] for b in bands.values()}
+    assert hdrs == {singlecarrier.HDR}  # one code serves both bands
+    modes = {}
+    for name, s in SINGLE.items():
+        modes[name] = {
+            "band": s.band,
+            "header_index": s.index,
+            "mode_number": arq_modes.encode(name),
+            "constellation": s.constellation,
+            "k_bits": s.k,
+            "crc_bits": int(codes.crc_bits(s)),
+            "payload_bytes": int(codes.payload_bytes(s)),
+            "coded_bits": s.coded_bits,
+            "copies": s.copies,
+            "data_symbols_per_codeword": singlecarrier.n_data(s, 1),
+            "headroom_db": s.headroom,
+            "tx_regrowth_db": s.regrowth,
+            "always_fronted": name not in singlecarrier.FRONTLESS,
+        }
+    _write_json(
+        DATA_DIR / "single_carrier.json",
+        {
+            "format": "Data2G 1.1 Single-Carrier Bands, Header Code, Modes and Recommendation Tables",
+            "header_bits": singlecarrier.HDR_BITS,
+            "header_value": "v = (version << 11) | (mode_index << 6) | (n_cw - 1), version 0",
+            "header_rule": (
+                "coded[j] = XOR over i of ((v >> i) & 1) * generator[i][j] (row 0 is the LOWEST bit of v); symbol t is "
+                "((1 - 2 coded[2t]) + 1j (1 - 2 coded[2t+1])) / sqrt(2). The second copy is the first times -1."
+            ),
+            "header_generator_matrix_13x192": _sc_generator(singlecarrier.HDR).tolist(),
+            "bands": bands,
+            "modes": modes,
+            "recommend_tables_by_cap": {str(c): list(t) for c, t in arq_modes.SINGLE_TABLES.items()},
         },
     )
 
@@ -522,7 +607,7 @@ def export_hand_formats() -> None:
     _write_json(
         DATA_DIR / "hand_formats.json",
         {
-            "format": "Data2G 1.0 Show of Hands and Hand Call Formats",
+            "format": "Data2G 1.1 Show of Hands and Hand Call Formats",
             "note": (
                 "Hand and Hand Call Polar encoders do NOT use PN9 scrambling or codes.polar_order: "
                 "the 79-bit vector [payload_63_msb_first, crc16_msb_first] is placed directly at info_pos "
@@ -573,7 +658,7 @@ def export_test_vectors() -> None:
 
     # 6. Representative Codewords (Polar, Binary QC-LDPC, GF(M) LDPC)
     cw_vectors = {}
-    for sname in ("ack-4f", "qpsk-r1/5", "fsk16r25-ctl", "fsk16r25-r1/3"):
+    for sname in ("ack-4f", "qpsk-r1/5", "fsk16r25-ctl", "fsk16r25-r1/3", "sc24-4-r1/12", "sc5-16-r3/4"):
         spec = cpm.CTL["c16r25"] if sname == "fsk16r25-ctl" else arq_modes.MODES[sname]
         pb = codes.payload_bytes(spec)
         pay = bytes((i * 37 + 13) & 0xFF for i in range(pb))
@@ -588,6 +673,25 @@ def export_test_vectors() -> None:
             "rv1_slot1_coded_hex": np.packbits(enc_rv1).tobytes().hex(),
         }
 
+    # A single-carrier burst of each band: two codewords of the payload above, so its symbols and audio can be checked
+    sc_vectors = {}
+    for sname in ("sc24-4-r1/12", "sc5-16-r3/4"):
+        spec = SINGLE[sname]
+        pay = bytes.fromhex(cw_vectors[sname]["payload_hex"])
+        coded = np.stack([codes.encode(spec, pay, rv=0, crc_mask=m_data_raw, index=i) for i in range(2)])
+        sym = singlecarrier.symbols(singlecarrier.spread(singlecarrier.repeat(coded, spec.copies), spec), spec)
+        body = singlecarrier.modulate_coded(coded, spec, with_front=False)
+        sc_vectors[sname] = {
+            "payload_hex_both_codewords": pay.hex(),
+            "crc_mask_hex": f"0x{m_data_raw:08x}",
+            "header_value": singlecarrier.header_value(spec, 2),
+            "n_symbols": len(sym),
+            "first_symbols_re_im": [[round(float(z.real), 9), round(float(z.imag), 9)] for z in sym[:200]],
+            "body_samples_with_leadout": len(body),
+            "audio_first_600_samples": [round(float(v), 7) for v in body[:600]],
+            "audio_full_scale_level": round(float(singlecarrier.full_level(spec)), 9),
+        }
+
     # 7. ARQ Frames, Broadcast COBS, Deflate, Nods, Hands
     conn_bytes = arq_frames.Connect(
         version=1,
@@ -599,6 +703,8 @@ def export_test_vectors() -> None:
         caps=arq_frames.CAP_NODS | arq_frames.CAP_NOFRONT,
         req=0,
     ).pack()
+    conn_single = arq_frames.Connect(1, "W1AW", "K2XYZ-7", 0x42AF, 2, 10, arq_frames.CAP_NODS | arq_frames.CAP_NOFRONT
+                                     | arq_frames.CAP_SINGLE, 0).pack()
     core_bytes = arq_frames.Core(
         ftype=arq_frames.ARQ,
         n_ctl=1,
@@ -619,7 +725,7 @@ def export_test_vectors() -> None:
     _write_json(
         DATA_DIR / "test_vectors.json",
         {
-            "format": "Data2G 1.0 Golden Reference Test Vectors",
+            "format": "Data2G 1.1 Golden Reference Test Vectors",
             "crc": {
                 "ascii_input": "Data2G 1.0",
                 "input_hex": sample.hex(),
@@ -664,9 +770,11 @@ def export_test_vectors() -> None:
                 "narrow_header_mode2_ndata3_dup1_tones32": nh_tones,
             },
             "encoded_codewords": cw_vectors,
+            "single_carrier_bursts_2cw": sc_vectors,
             "arq_and_broadcast": {
                 "connect_20B_hex": conn_bytes.hex(),
                 "core_4B_hex": core_bytes.hex(),
+                "connect_with_cap_single_20B_hex": conn_single.hex(),
                 "deflate_with_zdict_hex": deflated.hex(),
                 "bcast_pack_frames_16B_codewords_hex": [cw.hex() for cw in bcast_packed],
                 "nod_family_skey_dir1_bn3_act2_seq0_tones64": nod_fam[0].tolist(),
@@ -707,19 +815,21 @@ def _setup_plot_style() -> None:
 
 
 def plot_band_spectrum() -> None:
-    fig, ax = plt.subplots(figsize=(7.2, 4.1))
+    fig, ax = plt.subplots(figsize=(7.2, 4.8))
 
     # Shaded bandwidth caps around 1500 Hz
     for bw, alpha, lbl in ((2400, 0.06, "2400 Hz cap (300–2700 Hz)"), (1200, 0.09, "1200 Hz cap (900–2100 Hz)"), (500, 0.12, "500 Hz cap (1250–1750 Hz)")):
         ax.axvspan(1500 - bw / 2, 1500 + bw / 2, color="#4a6fa5", alpha=alpha, label=lbl)
     ax.axvline(1500, color="#333333", linestyle="--", linewidth=0.9, alpha=0.8)
-    ax.text(1512, 10.65, "1500 Hz center / CW ID", fontsize=7.5, color="#333333", va="center")
+    ax.text(1512, 13.0, "1500 Hz center / CW ID", fontsize=7.5, color="#333333", va="center")
 
     rows = [
         ("OFDM w48 (48 carriers, 50 Hz)", config.BANDS["w48"].freqs, "#1f77b4", "o", 2.8),
         ("OFDM w (24 carriers, 50 Hz)", config.BANDS["w"].freqs, "#2b5c8f", "o", 3.4),
         ("OFDM n10 (10 carriers, 50 Hz)", config.BANDS["n10"].freqs, "#008080", "o", 4.0),
         ("OFDM n4 (4 carriers, syncs on n10)", config.BANDS["n4"].freqs, "#2ca02c", "o", 4.5),
+        ("Single carrier s24 (2133.3 Bd)", np.array([300.0, 2700.0]), "#8b2c6f", "|", 7.0),
+        ("Single carrier s5 (444.4 Bd)", np.array([1250.0, 1750.0]), "#8b2c6f", "|", 7.0),
         ("CPM c32r62 (32 tones, 62.5 Hz)", cpm.GRIDS["c32r62"].f0 + np.arange(32) * 62.5, "#d95f02", "s", 3.0),
         ("CPM c16r25 / Floor Front C (16 tones, 25 Hz)", cpm.GRIDS["c16r25"].f0 + np.arange(16) * 25.0, "#e67e22", "s", 3.4),
         ("CPM c8r50 & c8w50 / Front F0..F7 (8 tones, 50 Hz)", cpm.GRIDS["c8r50"].f0 + np.arange(8) * 50.0, "#b22222", "D", 3.8),
@@ -746,9 +856,9 @@ def plot_band_spectrum() -> None:
     ax.set_yticks(yticks)
     ax.set_yticklabels(ylabels, fontsize=7.8)
     ax.set_xlim(220, 3220)
-    ax.set_ylim(0.4, 11.2)
+    ax.set_ylim(0.4, 13.5)
     ax.set_xlabel("Audio Passband Frequency (Hz)")
-    ax.set_title("Data2G 1.0 HF Audio Passband Allocation (FS = 8000 Hz)")
+    ax.set_title("Data2G 1.1 HF Audio Passband Allocation (FS = 8000 Hz)")
     ax.grid(axis="x", linestyle=":", alpha=0.5)
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=3, framealpha=0.95, fontsize=7.4)
     fig.savefig(FIG_DIR / "fig_band_spectrum.pdf", bbox_inches="tight")
@@ -765,21 +875,21 @@ def plot_universal_fronts() -> None:
         "F2: OFDM w48",
         "F3: CPM c32r62",
         "F4: Reserved",
-        "F5: Reserved",
-        "F6: Reserved",
+        "F5: SC s24",
+        "F6: SC s5",
         "F7: Reserved",
     ]
+    USED = (0, 1, 2, 3, 5, 6)
     for i in range(8):
         ax = fig.add_subplot(gs[i // 4, i % 4])
         pat = front.FAMILY[i]
-        color = "#1f77b4" if i < 4 else "#7f7f7f"
         mat = np.zeros((8, 16))
         for sym, t in enumerate(pat):
             mat[t, sym] = 1.0
-        ax.imshow(mat, origin="lower", aspect="auto", cmap="Blues" if i < 4 else "Greys", vmin=0, vmax=1.15)
+        ax.imshow(mat, origin="lower", aspect="auto", cmap="Blues" if i in USED else "Greys", vmin=0, vmax=1.15)
         for sym, t in enumerate(pat):
             ax.text(sym, t, str(t), ha="center", va="center", fontsize=5.8, color="white", fontweight="bold")
-        ax.set_title(titles[i], fontsize=8.0, pad=3, color="#111111" if i < 4 else "#555555")
+        ax.set_title(titles[i], fontsize=8.0, pad=3, color="#111111" if i in USED else "#555555")
         ax.set_xticks([0, 5, 10, 15])
         ax.set_yticks([0, 3, 7])
         if i % 4 == 0:
@@ -1059,6 +1169,30 @@ def plot_constellations_learned() -> None:
     plt.close(fig)
 
 
+def plot_constellations_single() -> None:
+    names = ("c8-psk", "c16-sc-r23", "c16-sc-r34", "c32-sc-r34", "c64-sc-r34")
+    fig, axes = plt.subplots(2, 3, figsize=(7.2, 4.9))
+    palette = ["#1f77b4", "#d95f02", "#2ca02c", "#7570b3"]
+    for ax, name in zip(axes.flat, names):
+        pts = constellation.load(name)
+        m = constellation.bits_per_symbol(pts)
+        for g in range(4):
+            sel = np.arange(len(pts)) >> (m - 2) == g
+            ax.scatter(pts[sel].real, pts[sel].imag, s=13, color=palette[g], label=f"b0b1={g:02b}", zorder=3)
+        for i, p in enumerate(pts):
+            ax.text(p.real, p.imag + 0.05, str(i), fontsize=5.6 if m < 6 else 4.4, ha="center", va="bottom", color="#222222")
+        ax.set_xlim(-1.7, 1.7)
+        ax.set_ylim(-1.7, 1.7)
+        ax.set_aspect("equal")
+        ax.set_title(name, fontsize=8.0)
+        ax.tick_params(labelsize=7.0)
+    axes.flat[5].axis("off")
+    axes.flat[5].legend(*axes.flat[0].get_legend_handles_labels(), loc="center", fontsize=8.0, title="Two first label bits")
+    fig.tight_layout()
+    fig.savefig(FIG_DIR / "fig_constellations_single.pdf", bbox_inches="tight")
+    plt.close(fig)
+
+
 def plot_cell_rotate() -> None:
     n_cw, nc, n_sym, m = 6, 10, 12, 2
     # Label each codeword j's symbols with j
@@ -1154,8 +1288,8 @@ def write_manifest() -> None:
     _write_json(
         DATA_DIR / "manifest.json",
         {
-            "specification": "Data2G 1.0 Wire Protocol Specification",
-            "reference_release": data2g.__version__,
+            "specification": "Data2G 1.1 Wire Protocol Specification",
+            "reference_release": RELEASE,
             "profile": config.PROFILE,
             "phy_protocol_version": config.PROTOCOL_VERSION,
             "arq_major_version": arq_session.VERSION,
@@ -1177,6 +1311,7 @@ def main() -> None:
     export_ldpc_shifts()
     export_gf_codes()
     export_submode_formats()
+    export_single_carrier()
     export_hand_formats()
     export_zdict()
     export_test_vectors()
@@ -1188,6 +1323,7 @@ def main() -> None:
     plot_scattered_pilots()
     plot_constellations_gray()
     plot_constellations_learned()
+    plot_constellations_single()
     plot_cell_rotate()
     plot_hand_channels()
 

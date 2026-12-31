@@ -1,0 +1,339 @@
+% Chapter 5: Single-Carrier Physical Layer (new in 1.1)
+\chapter{Single-Carrier Physical Layer}
+\label{ch:single}
+
+Data2G~1.1 adds $22$ \textbf{single-carrier} modes: one stream of PSK or QAM-like symbols that fills the whole bandwidth, in place of OFDM's many slow carriers. An OFDM burst spends part of its airtime on cyclic prefixes and pilots and $6\text{--}7\text{ dB}$ of the transmitter's peak power on its envelope. A single carrier spends less on both, so it carries more at the same peak power on most paths. The receiver pays for it, because it has to undo multipath by iterating.
+
+There are two bands. A session has only one of them, set by its agreed bandwidth cap:
+\begin{itemize}
+  \item \textbf{\code{s24}} ($2400\text{ Hz}$, modes \code{sc24-*}) at cap~\code{2};
+  \item \textbf{\code{s5}} ($500\text{ Hz}$, modes \code{sc5-*}) at caps~\code{0} and~\code{1}.
+\end{itemize}
+
+\section{When a Station May Send These Modes}
+\label{sec:sc-use}
+
+\begin{enumerate}
+  \item \textbf{In a session:} only if \emph{both} \code{CONNECT} and \code{CONNECT\_ACK} set \code{CAP\_SINGLE} (\hex{0004}, Table~\ref{tab:caps-req}), and only in the band of the agreed cap. A station \MUSTNOT{} send or recommend an \code{sc5} mode at cap~\code{2} or an \code{sc24} mode at cap~\code{0} or~\code{1}.
+  \item \textbf{In a Broadcast burst:} a station \MAY{} use them within its bandwidth cap when its operator or host selects one. Nothing is negotiated, so stations without the feature do not decode the burst.
+  \item \textbf{Never} for session frames (\code{CONNECT}, \code{CONNECT\_ACK}, \code{CONNECT\_NAK}, \code{DISC}, \code{DISC\_ACK}), \code{CQ}, or \code{ID}. These keep their connect and robust modes (Sections~\ref{sec:cq-id} and~\ref{sec:session-fsm}).
+  \item A station with \code{REQ\_TX\_CONST\_ENV} set \MUSTNOT{} send them. Their envelope is not constant.
+\end{enumerate}
+Everything above the symbol mapper (codeword slots, CRC masks, scrambling, LDPC, redundancy versions, control and data regions, and TLVs) is the same as for OFDM.
+
+\section{Bands and Constants}
+\label{sec:sc-bands}
+
+\begin{table}[htbp]
+\centering
+\caption{Normative Single-Carrier Band Constants}
+\label{tab:sc-bands}
+\small
+\begin{tabular}{@{}llrr@{}}
+\toprule
+\textbf{Constant} & \textbf{Symbol} & \textbf{\code{s24}} & \textbf{\code{s5}} \\
+\midrule
+Universal Front & --- & \code{F5} & \code{F6} \\
+Center frequency & $f_c$ & $1500\text{ Hz}$ & $1500\text{ Hz}$ \\
+Samples per symbol at $F_s = 8000\text{ Hz}$ & $U/D$ & $15/4 = 3.75$ & $18/1 = 18$ \\
+Symbol rate & $R = F_s D / U$ & $2133\tfrac{1}{3}\text{ Bd}$ & $444\tfrac{4}{9}\text{ Bd}$ \\
+Pulse roll-off & $\alpha$ & $0.125$ & $0.125$ \\
+Occupied band & $f_c \pm R(1+\alpha)/2$ & $300\text{--}2700\text{ Hz}$ & $1250\text{--}1750\text{ Hz}$ \\
+Pulse half span & $S$ & $24$ symbols & $16$ symbols \\
+Unique word (UW) & $N_U$ & $32$ symbols ($15.0\text{ ms}$) & $8$ symbols ($18.0\text{ ms}$) \\
+Data block & $N_D$ & $224$ symbols ($105.0\text{ ms}$) & $40$ symbols ($90.0\text{ ms}$) \\
+Header & $N_H$ & $96$ symbols ($45.0\text{ ms}$) & $96$ symbols ($216.0\text{ ms}$) \\
+Second header copy after & $N_C$ & $8$ data blocks & $11$ data blocks \\
+Clip filter length & --- & $201$ taps & $961$ taps \\
+Clip filter cutoff & $R(1+\alpha)/2$ & $1200\text{ Hz}$ & $250\text{ Hz}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+All constants in this chapter are also in \datafile{single\_carrier.json}.
+
+\section{Burst Layout}
+\label{sec:sc-layout}
+
+A burst is a run of symbols: the \textbf{unique word} (UW) $\mathbf{u}$, the header $\mathbf{h}$, the UW again, and then data blocks, each followed by the UW (Figure~\ref{fig:sc-timeline}). The UW is a fixed symbol sequence known to the receiver. It stands in for a cyclic prefix, since a UW on both sides makes each data block cyclic, and it serves for channel estimation and for finding a burst that has no front.
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    font=\scriptsize,
+    node distance=0pt,
+    blk/.style={draw=navy!80, thick, minimum height=0.86cm, align=center, inner xsep=3pt},
+    wrd/.style={blk, fill=blue!15, minimum width=0.62cm},
+]
+  \node[blk, fill=teal!12, minimum width=1.7cm] (fr) {\textbf{Front \code{F5/F6}}\\$2560$ samples};
+  \node[wrd, right=of fr] (w0) {$\mathbf{u}$};
+  \node[blk, fill=orange!18, minimum width=1.2cm, right=of w0] (h1) {$\mathbf{h}$\\$96$};
+  \node[wrd, right=of h1] (w1) {$\mathbf{u}$};
+  \node[blk, fill=navy!6, minimum width=1.6cm, right=of w1] (d0) {\textbf{Data 0}\\$N_D$};
+  \node[wrd, right=of d0] (w2) {$\mathbf{u}$};
+  \node[blk, fill=navy!3, minimum width=0.7cm, right=of w2] (dd) {$\cdots$};
+  \node[blk, fill=navy!6, minimum width=1.6cm, right=of dd] (d7) {\textbf{Data} $N_C\!-\!1$\\$N_D$};
+  \node[wrd, right=of d7] (w3) {$\mathbf{u}$};
+  \node[blk, fill=orange!28, minimum width=1.2cm, right=of w3] (h2) {$-\mathbf{h}^\dagger$\\$96$};
+  \node[wrd, right=of h2] (w4) {$\mathbf{u}$};
+  \node[blk, fill=navy!6, minimum width=1.6cm, right=of w4] (d8) {\textbf{Data} $N_C$\\$N_D$};
+  \node[wrd, right=of d8] (w5) {$\mathbf{u}$};
+  \node[blk, fill=navy!3, minimum width=0.7cm, right=of w5] (de) {$\cdots$};
+  \node[blk, fill=navy!6, minimum width=1.3cm, right=of de] (dl) {\textbf{Last}\\$\le N_D$};
+  \node[wrd, right=of dl] (w6) {$\mathbf{u}$};
+  \node[blk, fill=gray!15, minimum width=1.0cm, right=of w6] (lo) {Lead-out\\$160$};
+\end{tikzpicture}%
+}
+\caption{Single-Carrier Burst Layout, in Symbols ($^\dagger$The second header copy is there only when the burst has more than $N_C$ data blocks. Its sign is turned.)}
+\label{fig:sc-timeline}
+\end{figure}
+
+Let a burst of $n_{\text{cw}}$ codewords have $N_{\text{data}} = n_{\text{cw}} \cdot S_{\text{cw}}$ data symbols, with $S_{\text{cw}}$ from Table~\ref{tab:sc-modes}. They fill $B = \lceil N_{\text{data}} / N_D \rceil$ blocks in order. Every block has $N_D$ symbols except the last, which has what is left and is not padded. The symbol sequence is
+\begin{equation}
+  [\,\mathbf{u},\ \mathbf{h},\ \mathbf{u},\ \mathbf{d}_0,\ \mathbf{u},\ \mathbf{d}_1,\ \mathbf{u},\ \dots,\ \mathbf{d}_{N_C - 1},\ \mathbf{u},\ \underbrace{-\mathbf{h},\ \mathbf{u}}_{\text{if } B > N_C},\ \mathbf{d}_{N_C},\ \mathbf{u},\ \dots,\ \mathbf{d}_{B-1},\ \mathbf{u}\,],
+\end{equation}
+so its length in symbols is
+\begin{equation}
+  N_{\text{sym}} = 2 N_U + N_H + N_{\text{data}} + B\,N_U + (N_H + N_U)\,\mathbb{I}[B > N_C].
+  \label{eq:sc-nsym}
+\end{equation}
+
+A single-carrier burst has no preamble, no closing pilot, and no lead-in silence. The front, when there is one, joins the body directly.
+
+\subsection{Unique Word}
+\label{sec:sc-word}
+Every UW is the same $N_U$ unit-magnitude symbols $u_k = \exp(j 2\pi \theta_k)$, with phases $\theta_k$ in turns:
+\begin{itemize}
+  \item \textbf{\code{s24} ($32$ symbols):}
+  \begin{quote}\ttfamily\small
+  0.8466, 0.1270, 0.6377, 0.9723, 0.3830, 0.7873, 0.0739, 0.1830,\\
+  0.2886, 0.7238, 0.9928, 0.0961, 0.2367, 0.3681, 0.2670, 0.4264,\\
+  0.2086, 0.8607, 0.9583, 0.9172, 0.9586, 0.6840, 0.2326, 0.8209,\\
+  0.4169, 0.0415, 0.7181, 0.5362, 0.4180, 0.1988, 0.9362, 0.6876
+  \end{quote}
+  \item \textbf{\code{s5} ($8$ symbols):}
+  \begin{quote}\ttfamily\small
+  0.2816, 0.0332, 0.9220, 0.1393, 0.2749, 0.1243, 0.4856, 0.8929
+  \end{quote}
+\end{itemize}
+
+\subsection{Header}
+\label{sec:sc-header}
+The header is a $13$-bit value
+\begin{equation}
+  v = (\code{version} \ll 11) \;\mid\; (\code{mode\_index} \ll 6) \;\mid\; (n_{\text{cw}} - 1),
+  \qquad \code{version} = 0,\quad 1 \le n_{\text{cw}} \le 64,
+\end{equation}
+with a $2$-bit \code{version}, a $5$-bit \code{mode\_index} (Table~\ref{tab:sc-modes}, separate for each band), and a $6$-bit codeword count. It has no CRC and is not seeded with \code{PROTOCOL\_VERSION}. Its low code rate is what protects it.
+
+The value is coded with the $13 \times 192$ binary matrix $\mathbf{G}_{\text{sc}}$ from \datafile{single\_carrier.json}, the same for both bands. Row $i$ belongs to bit $i$ of $v$, where bit~$0$ is the \emph{least} significant:
+\begin{equation}
+  c_j = \bigoplus_{i=0}^{12} \bigl((v \gg i) \mathbin{\&} 1\bigr)\,G_{\text{sc}}[i, j], \qquad
+  h_t = \frac{(1 - 2 c_{2t}) + j\,(1 - 2 c_{2t+1})}{\sqrt{2}}, \qquad t \in \{0, \dots, 95\}.
+  \label{eq:sc-header}
+\end{equation}
+
+\begin{important}
+\textbf{The header's QPSK has the opposite sign to \code{gray-qam4}.} In Equation~\ref{eq:sc-header} bit~$0$ gives a \emph{positive} coordinate. In \code{gray-qam4}, which the QPSK data symbols of this chapter use, bit~$0$ gives a negative one (Table~\ref{tab:gray-constellations}).
+\end{important}
+
+$\mathbf{G}_{\text{sc}}$ is the first $312$ bytes of SHAKE-256 over the ASCII string \code{data2g single-carrier header}, unpacked MSB first and filled in row by row.
+
+\paragraph{Second copy.} When $B > N_C$, the header is sent again after the first $N_C$ data blocks, multiplied by $-1$. A receiver that missed the opening therefore knows the second copy for what it is, and knows when the burst started.
+
+\paragraph{Unknown headers.} A receiver \MUST{} discard a header with a nonzero \code{version} or an unassigned \code{mode\_index}, without effect on an active session. Versions \code{1..3} and mode indices \code{12..31} (\code{s24}) and \code{10..31} (\code{s5}) are reserved.
+
+\section{Codewords to Symbols}
+\label{sec:sc-mapping}
+
+Codewords are built as in Chapter~\ref{ch:fec}: CRC and mask, scrambler seeded by the slot index, binary QC-LDPC at $(k, N_{\text{coded}})$, redundancy version, and the mode's interleaver \code{perm} from \datafile{submode\_formats.json}. Three steps then place the bits:
+\begin{enumerate}
+  \item \textbf{Copies.} A mode with $C$ copies sends each codeword's $N_{\text{coded}}$ mapped bits $C$ times, copy $q$ rotated right by $q$ bits:
+  \begin{equation}
+    b[q N_{\text{coded}} + i] = c_{\text{mapped}}\bigl[(i - q) \bmod N_{\text{coded}}\bigr], \qquad q \in \{0, \dots, C - 1\}.
+  \end{equation}
+  Only \code{sc24-4-r1/12} has $C = 2$. All other modes have $C = 1$.
+  \item \textbf{Symbols.} Each group of $m$ bits, MSB first, selects a point of the mode's constellation (Section~\ref{sec:constellations} for the rule), so a codeword has $S_{\text{cw}} = C\,N_{\text{coded}} / m$ symbols.
+  \item \textbf{Dealing.} Symbols go round-robin over the burst: data symbol $q \cdot n_{\text{cw}} + i$ is symbol $q$ of codeword $i$. There is no \code{CELL\_ROTATE}.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{fig_constellations_single.pdf}
+\caption{The five constellations used only by single-carrier modes. Numbers are the point index $i$, whose $m$-bit form is the label, MSB first.}
+\label{fig:constellations-single}
+\end{figure}
+
+QPSK modes use \code{gray-qam4}. The other five constellations (Figure~\ref{fig:constellations-single}) are \code{c8-psk}, \code{c16-sc-r23}, \code{c16-sc-r34}, \code{c32-sc-r34}, and \code{c64-sc-r34}. All but \code{c8-psk} were learned through this chapter's clipper. Table~\ref{tab:sc-constellations} prints the smaller ones. Full-precision coordinates of all are in \datafile{constellations.json}.
+
+{\scriptsize
+\setlength{\tabcolsep}{5pt}
+\begin{longtable}{@{}rllll@{}}
+\caption{Coordinates $(I_i, Q_i)$ of the 8-, 16-, and 32-Point Single-Carrier Constellations}
+\label{tab:sc-constellations} \\
+\toprule
+$i$ & \code{c8-psk} & \code{c16-sc-r23} & \code{c16-sc-r34} & \code{c32-sc-r34} \\
+\midrule
+\endfirsthead
+\multicolumn{5}{c}{\tablename\ \thetable\ -- \textit{Continued from previous page}} \\
+\toprule
+$i$ & \code{c8-psk} & \code{c16-sc-r23} & \code{c16-sc-r34} & \code{c32-sc-r34} \\
+\midrule
+\endhead
+\bottomrule
+\endlastfoot
+0 & (+0.9239, +0.3827) & (-0.8332, -0.8444) & (-0.8371, -0.8456) & (+0.6808, +0.1582) \\
+1 & (+0.3827, +0.9239) & (-1.0637, -0.3146) & (-1.0628, -0.3011) & (+0.2355, +0.1848) \\
+2 & (-0.9239, +0.3827) & (-0.8458, +0.8319) & (-0.8458, +0.8364) & (+0.1742, +0.7611) \\
+3 & (-0.3827, +0.9239) & (-1.0700, +0.3007) & (-1.0667, +0.2895) & (+0.3537, +0.5545) \\
+4 & (+0.9239, -0.3827) & (-0.3012, -1.0705) & (-0.2897, -1.0664) & (-0.6808, +0.1601) \\
+5 & (+0.3827, -0.9239) & (-0.2439, -0.2480) & (-0.2629, -0.2651) & (-0.2349, +0.1840) \\
+6 & (-0.9239, -0.3827) & (-0.3170, +1.0678) & (-0.3012, +1.0660) & (-0.1722, +0.7617) \\
+7 & (-0.3827, -0.9239) & (-0.2475, +0.2435) & (-0.2653, +0.2628) & (-0.3542, +0.5542) \\
+8 &  & (+0.8447, -0.8325) & (+0.8456, -0.8359) & (+0.6810, -0.1600) \\
+9 &  & (+1.0740, -0.3011) & (+1.0703, -0.2905) & (+0.2353, -0.1865) \\
+10 &  & (+0.8295, +0.8454) & (+0.8357, +0.8459) & (+0.1717, -0.7645) \\
+11 &  & (+1.0666, +0.3167) & (+1.0618, +0.3006) & (+0.3533, -0.5550) \\
+12 &  & (+0.3160, -1.0655) & (+0.2999, -1.0645) & (-0.6825, -0.1580) \\
+13 &  & (+0.2479, -0.2449) & (+0.2660, -0.2638) & (-0.2355, -0.1847) \\
+14 &  & (+0.2985, +1.0691) & (+0.2882, +1.0670) & (-0.1726, -0.7629) \\
+15 &  & (+0.2451, +0.2464) & (+0.2641, +0.2647) & (-0.3526, -0.5523) \\
+16 &  &  &  & (+1.2283, +0.2517) \\
+17 &  &  &  & (+1.0607, +0.6929) \\
+18 &  &  &  & (+0.2824, +1.2521) \\
+19 &  &  &  & (+0.7374, +1.0050) \\
+20 &  &  &  & (-1.2285, +0.2527) \\
+21 &  &  &  & (-1.0607, +0.6929) \\
+22 &  &  &  & (-0.2786, +1.2521) \\
+23 &  &  &  & (-0.7348, +1.0066) \\
+24 &  &  &  & (+1.2275, -0.2523) \\
+25 &  &  &  & (+1.0625, -0.6932) \\
+26 &  &  &  & (+0.2793, -1.2524) \\
+27 &  &  &  & (+0.7358, -1.0054) \\
+28 &  &  &  & (-1.2258, -0.2487) \\
+29 &  &  &  & (-1.0634, -0.6911) \\
+30 &  &  &  & (-0.2846, -1.2531) \\
+31 &  &  &  & (-0.7375, -1.0044) \\
+\end{longtable}
+}
+
+\section{Mode Catalog}
+\label{sec:sc-modes}
+
+{\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\begin{longtable}{@{}lrrllrrrrrrrrrc@{}}
+\caption{Normative Single-Carrier Modes ($12$ in \code{s24}, $10$ in \code{s5})}
+\label{tab:sc-modes} \\
+\toprule
+\textbf{Band} & \textbf{Idx} & \textbf{No.} & \textbf{Mode Name} & \textbf{Constell.} & \textbf{BG/$Z$} & $k$ & \textbf{CRC} & \textbf{Pay B} & $N_{\text{coded}}$ & $C$ & $S_{\text{cw}}$ & \textbf{Clip} & \textbf{bit/s} & \textbf{Front} \\
+\midrule
+\endfirsthead
+\multicolumn{15}{c}{\tablename\ \thetable\ -- \textit{Continued from previous page}} \\
+\toprule
+\textbf{Band} & \textbf{Idx} & \textbf{No.} & \textbf{Mode Name} & \textbf{Constell.} & \textbf{BG/$Z$} & $k$ & \textbf{CRC} & \textbf{Pay B} & $N_{\text{coded}}$ & $C$ & $S_{\text{cw}}$ & \textbf{Clip} & \textbf{bit/s} & \textbf{Front} \\
+\midrule
+\endhead
+\bottomrule
+\multicolumn{15}{@{}p{0.90\textwidth}@{}}{\textbf{No.}: mode number (Section~\ref{sec:hf-recommend}). \textbf{Clip}: headroom in dB. \textbf{bit/s}: payload rate of one more codeword in a long burst, UWs included. \textbf{Front}: \emph{always} means the mode keeps its front even toward a \code{CAP\_NOFRONT} peer.}
+\endlastfoot
+\code{s24} & 0 & 64 & \code{sc24-4-r1/12} & \code{gray-qam4} & BG2/60 & 480 & 16 & 58 & 2880 & 2 & 2880 & $-3.0$ & 301 & always \\
+\code{s24} & 1 & 65 & \code{sc24-4-r1/6} & \code{gray-qam4} & BG2/60 & 480 & 16 & 58 & 2880 & 1 & 1440 & $-3.0$ & 601 & always \\
+\code{s24} & 2 & 66 & \code{sc24-4-r1/4} & \code{gray-qam4} & BG2/96 & 960 & 32 & 116 & 3840 & 1 & 1920 & $-3.0$ & 902 &  \\
+\code{s24} & 3 & 67 & \code{sc24-4-r1/3} & \code{gray-qam4} & BG2/128 & 1280 & 32 & 156 & 3840 & 1 & 1920 & $-3.0$ & 1{,}213 &  \\
+\code{s24} & 4 & 68 & \code{sc24-4-r1/2} & \code{gray-qam4} & BG2/192 & 1920 & 32 & 236 & 3840 & 1 & 1920 & $-3.0$ & 1{,}836 &  \\
+\code{s24} & 5 & 69 & \code{sc24-8-r1/2} & \code{c8-psk} & BG2/192 & 1920 & 32 & 236 & 3840 & 1 & 1280 & $-1.5$ & 2{,}753 &  \\
+\code{s24} & 6 & 70 & \code{sc24-8-r2/3} & \code{c8-psk} & BG2/256 & 2560 & 32 & 316 & 3840 & 1 & 1280 & $+0.0$ & 3{,}687 &  \\
+\code{s24} & 7 & 71 & \code{sc24-16-r2/3} & \code{c16-sc-r23} & BG2/256 & 2560 & 32 & 316 & 3840 & 1 & 960 & $+1.0$ & 4{,}916 &  \\
+\code{s24} & 8 & 72 & \code{sc24-16-r3/4} & \code{c16-sc-r34} & BG1/144 & 2880 & 32 & 356 & 3840 & 1 & 960 & $+1.5$ & 5{,}538 &  \\
+\code{s24} & 9 & 73 & \code{sc24-32-r3/4} & \code{c32-sc-r34} & BG1/144 & 2880 & 32 & 356 & 3840 & 1 & 768 & $+2.6$ & 6{,}922 &  \\
+\code{s24} & 10 & 74 & \code{sc24-64-r3/4} & \code{c64-sc-r34} & BG1/144 & 2880 & 32 & 356 & 3840 & 1 & 640 & $+3.3$ & 8{,}307 &  \\
+\code{s24} & 11 & 75 & \code{sc24-64-r5/6} & \code{c64-sc-r34} & BG1/160 & 3200 & 32 & 396 & 3840 & 1 & 640 & $+3.3$ & 9{,}240 &  \\
+\midrule
+\code{s5} & 0 & 76 & \code{sc5-4-r1/5} & \code{gray-qam4} & BG2/26 & 200 & 16 & 23 & 1000 & 1 & 500 & $-3.0$ & 136 & always \\
+\code{s5} & 1 & 77 & \code{sc5-4-r1/3} & \code{gray-qam4} & BG2/44 & 336 & 16 & 40 & 1000 & 1 & 500 & $-3.0$ & 237 & always \\
+\code{s5} & 2 & 78 & \code{sc5-4-r1/2} & \code{gray-qam4} & BG2/64 & 496 & 16 & 60 & 1000 & 1 & 500 & $-3.0$ & 356 &  \\
+\code{s5} & 3 & 79 & \code{sc5-8-r1/2} & \code{c8-psk} & BG2/72 & 720 & 32 & 86 & 1440 & 1 & 480 & $-1.5$ & 531 &  \\
+\code{s5} & 4 & 80 & \code{sc5-8-r2/3} & \code{c8-psk} & BG2/104 & 1000 & 32 & 121 & 1500 & 1 & 500 & $+0.0$ & 717 &  \\
+\code{s5} & 5 & 81 & \code{sc5-16-r2/3} & \code{c16-sc-r23} & BG2/144 & 1336 & 32 & 163 & 2000 & 1 & 500 & $+1.0$ & 966 &  \\
+\code{s5} & 6 & 82 & \code{sc5-16-r3/4} & \code{c16-sc-r34} & BG1/72 & 1504 & 32 & 184 & 2000 & 1 & 500 & $+1.5$ & 1{,}090 &  \\
+\code{s5} & 7 & 83 & \code{sc5-32-r3/4} & \code{c32-sc-r34} & BG1/88 & 1880 & 32 & 231 & 2500 & 1 & 500 & $+2.6$ & 1{,}369 &  \\
+\code{s5} & 8 & 84 & \code{sc5-64-r3/4} & \code{c64-sc-r34} & BG1/104 & 2256 & 32 & 278 & 3000 & 1 & 500 & $+3.3$ & 1{,}647 &  \\
+\code{s5} & 9 & 85 & \code{sc5-64-r5/6} & \code{c64-sc-r34} & BG1/120 & 2504 & 32 & 309 & 3000 & 1 & 500 & $+3.3$ & 1{,}831 &  \\
+\end{longtable}
+}
+
+A receiver \MAY{} ignore a burst longer than $16\text{ s}$, so a sender \SHOULD{} keep its bursts under that whatever the header can count. A session's largest burst class is $12.05\text{ s}$ (Table~\ref{tab:arq-core-fields}).
+
+\section{Waveform Synthesis}
+\label{sec:sc-synthesis}
+
+\subsection{Pulse Shaping}
+With symbols $a_0, \dots, a_{N_{\text{sym}}-1}$, the unclipped complex envelope at $F_s$ is
+\begin{equation}
+  x_0[n] = \sum_{k} a_k\, p\!\left(\frac{n D}{U} - S - k\right), \qquad n \ge 0,
+\end{equation}
+where $p(t)$ is the unit-energy root-raised-cosine pulse, $t$ in symbols, tapered to its ends:
+\begin{equation}
+  p(t) = \frac{\sin\bigl(\pi t (1 - \alpha)\bigr) + 4\alpha t \cos\bigl(\pi t (1 + \alpha)\bigr)}{\pi t \bigl(1 - (4 \alpha t)^2\bigr)}
+  \cdot \cos\!\left(\frac{\pi t}{2(S + 1)}\right), \quad |t| \le S; \qquad p(t) = 0,\ |t| > S,
+\end{equation}
+with the first factor's limits
+\begin{equation}
+  1 - \alpha + \frac{4\alpha}{\pi}\ \ (t = 0), \qquad
+  \frac{\alpha}{\sqrt{2}}\left[\left(1 + \frac{2}{\pi}\right)\sin\frac{\pi}{4\alpha} + \left(1 - \frac{2}{\pi}\right)\cos\frac{\pi}{4\alpha}\right]\ \ \left(|t| = \frac{1}{4\alpha}\right).
+\end{equation}
+Sample~$0$ is $S$ symbols before the center of the first symbol, and $x_0$ has unit average power. The body is
+\begin{equation}
+  N_{\text{body}} = \left\lceil \frac{(N_{\text{sym}} + 2S)\,U}{D} \right\rceil
+\end{equation}
+samples, zero-filled at the end where the pulse's tail is shorter.
+
+\subsection{Clipping}
+\label{sec:sc-clip}
+The reference transmitter limits the envelope to $T = 10^{\text{headroom}_{\text{dB}}/20}$ by repeating, at most $12$ times and stopping as soon as $\max_n |x[n]| \le T$:
+\begin{equation}
+  x \leftarrow \bigl(x \cdot \min(1,\ T / |x|)\bigr) * g_{\text{clip}},
+\end{equation}
+where $g_{\text{clip}}$ is the Hamming-window linear-phase low-pass of Table~\ref{tab:sc-bands} (\code{scipy.signal.firwin}), its delay removed. Some headrooms are negative: the threshold is then under the unclipped RMS level. As with OFDM (Section~\ref{sec:ofdm-tx-rx}), an independent transmitter is free to do this another way. Its output \SHOULD{} stay in the occupied band of Table~\ref{tab:sc-bands} and keep the UWs at the data's level.
+
+\subsection{Audio, Level, and Complete Burst}
+The real passband audio is
+\begin{equation}
+  s[n] = \sqrt{2}\,\operatorname{Re}\bigl\{x[n]\,e^{j 2\pi f_c n / F_s}\bigr\}.
+\end{equation}
+A complete burst is, in order:
+\begin{enumerate}
+  \item the front \code{F5} (\code{s24}) or \code{F6} (\code{s5}), $2560$ samples, synthesized as in Section~\ref{sec:light-front} with envelope peak $A_{\text{full}} = \sqrt{2}\,10^{(\text{headroom}_{\text{dB}} + \text{tx\_regrowth\_db})/20}$;
+  \item the body $s[n]$, $N_{\text{body}}$ samples; and
+  \item $160$ samples ($20\text{ ms}$) of silence.
+\end{enumerate}
+Its duration is $(2560\,\mathbb{I}_{\text{front}} + N_{\text{body}} + 160) / F_s$. For sound-card output it is divided by $A_{\text{full}}$ and limited as an OFDM burst is. The regrowth constants are in \datafile{single\_carrier.json}.
+
+\section{Bursts Without a Front}
+\label{sec:sc-frontless}
+
+Toward a peer that advertised \code{CAP\_NOFRONT}, a sender \MAY{} leave the front off an in-session single-carrier burst, with these limits:
+\begin{itemize}
+  \item The two slowest modes of each band (\code{mode\_index} \code{0} and \code{1}, marked in Table~\ref{tab:sc-modes}) \MUST{} always have their front. The UWs alone miss too many bursts at their signal levels.
+  \item A burst repeated after a timeout (Section~\ref{sec:arq-timers}) \SHOULD{} have its front, whatever the first try had. The UWs may be what went unheard.
+  \item Bursts outside a session \MUST{} always have their front.
+\end{itemize}
+The choice is the sender's, burst by burst, and needs no signal. A receiver that advertises both \code{CAP\_NOFRONT} and \code{CAP\_SINGLE} \MUST{} look for such bursts in its session's band as well as for fronts.
+
+\section{Coexistence with Data2G 1.0}
+\label{sec:sc-coexistence}
+
+\code{F5} and \code{F6} were reserved in 1.0. A 1.0 station, or a 1.1 station with these modes switched off, reports an unknown waveform when it hears one. These fronts state no duration, so it cannot hold the channel for the burst's length, as it would for a Floor Header's \code{HOLD\_S}. A 1.0 station ignores \code{CAP\_SINGLE} in \code{CONNECT} and does not set it in its answer, so it is never sent a single-carrier burst.
+
+\begin{infonote}{Informative Receiver Guidance: Turbo Equalization}
+Data2G's reference receiver (\code{data2g/singlecarrier.py}, \code{native/core/singlecarrier/}) works on complex baseband at two samples a symbol:
+\begin{enumerate}
+  \item \textbf{Finding the burst.} After a front, it reads the header at delays of $-8$ to $+18\text{ ms}$ about the place the front gives. Without one, it looks for the opening UW and its repeat $N_U + N_H$ symbols later, near the peer's last CFO, and then requires a good header score. The UW's other repeats are $N_U + N_D$ symbols apart, so they do not pass for the opening pair. A second header copy, found by its sign, dates a burst whose opening was missed.
+  \item \textbf{Channel.} Each tap, half a symbol apart, is a Gaussian process in time. Its power and the Doppler spread come from expectation maximization, from the UWs first and from all symbols once some are believed.
+  \item \textbf{Symbols.} Each data block is equalized by a linear MMSE filter through the time-varying channel, with interference cancelled softly from what the decoder last believed. The UWs either side make the block a cyclic frame, so this runs on FFTs.
+  \item \textbf{Bits.} The demapper takes the decoder's extrinsic soft bits as priors. The loop repeats until every codeword converges or the turnaround budget runs out.
+\end{enumerate}
+The first pass is made while the burst is arriving. A receiver without the loop still interoperates, at a cost in sensitivity on multipath.
+\end{infonote}

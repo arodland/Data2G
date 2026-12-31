@@ -1,14 +1,14 @@
-% Chapter 5: Forward Error Correction, CRC Masking, Scrambling, Interleaving, and Burst Spreading
+% Chapter 6: Forward Error Correction, CRC Masking, Scrambling, Interleaving, and Burst Spreading
 \chapter{FEC, CRC Masking, Scrambling, Interleaving, and Spreading}
 \label{ch:fec}
 
-Every OFDM and CPM burst transports an ordered list of $n_{\text{cw}}$ \textbf{codeword slots} ($i = 0, 1, \dots, n_{\text{cw}} - 1$). Both waveform families share a single unified codec pipeline above the symbol mapper (\code{data2g/codes.py}):
+Every OFDM, single-carrier, and CPM burst transports an ordered list of $n_{\text{cw}}$ \textbf{codeword slots} ($i = 0, 1, \dots, n_{\text{cw}} - 1$). All three waveform families share a single unified codec pipeline above the symbol mapper (\code{data2g/codes.py}):
 \begin{enumerate}
   \item Append a $16$-, $24$-, or $32$-bit CRC over the payload bytes and XOR it with the slot's codeword-identity mask (\code{crc\_mask});
   \item Unpack to $k$ information bits (MSB first) and XOR with the slot-seeded PN9 scrambler;
   \item Encode with the mode's Binary QC-LDPC, Non-Binary $\text{GF}(2^p)$ LDPC, or Polar code and extract the bits/symbols of Redundancy Version $\text{RV} \in \{0, 1, 2, 3\}$;
   \item Apply the mode's frozen BICM bit (or $\text{GF}(M)$ symbol) interleaver \code{perm}; and
-  \item On OFDM bursts, spread constellation symbols round-robin across all $n_{\text{cw}}$ slots with \code{CELL\_ROTATE} per-symbol carrier rotation.
+  \item On OFDM bursts, spread constellation symbols round-robin across all $n_{\text{cw}}$ slots with \code{CELL\_ROTATE} per-symbol carrier rotation. (Single-carrier bursts deal their symbols round-robin too, without the rotation; Section~\ref{sec:sc-mapping}.)
 \end{enumerate}
 
 \section{Codeword Payload Framing and CRCs}
@@ -33,7 +33,7 @@ Table~\ref{tab:crc-specs} gives the exact polynomial, shift direction, initial r
 \begin{equation}
   C_{\text{masked}} = \bigl(\operatorname{CRC}_{n_{\text{crc}}}(\mathbf{p}) \oplus \code{crc\_mask}\bigr) \mathbin{\&} \bigl(2^{n_{\text{crc}}} - 1\bigr),
 \end{equation}
-which is serialized as $n_{\text{crc}} / 8$ bytes in \textbf{big-endian} order and appended to $\mathbf{p}$ to form $(P + n_{\text{crc}}/8)$ bytes. Unpacking those bytes MSB first (and appending $k - 8P - n_{\text{crc}}$ zero bits if needed; equal to $0$ for every HF~1.0 mode) produces the unscrambled information vector $\mathbf{u} \in \{0,1\}^k$.
+which is serialized as $n_{\text{crc}} / 8$ bytes in \textbf{big-endian} order and appended to $\mathbf{p}$ to form $(P + n_{\text{crc}}/8)$ bytes. Unpacking those bytes MSB first (and appending $k - 8P - n_{\text{crc}}$ zero bits if needed; equal to $0$ for every HF mode) produces the unscrambled information vector $\mathbf{u} \in \{0,1\}^k$.
 
 \begin{table}[htbp]
 \centering
@@ -115,14 +115,14 @@ The combined HARQ buffer is then decoded unscrambled ($\mathbf{s} = \mathbf{0}$)
 \section{Binary Quasi-Cyclic LDPC Codes (\code{code == "ldpc"})}
 \label{sec:qc-ldpc}
 
-All $36$ non-Polar OFDM submodes use systematic Quasi-Cyclic LDPC codes lifted from two project-specific protograph base matrices stored in \datafile{ldpc\_shifts.json}:
+All $36$ non-Polar OFDM submodes and all $22$ single-carrier modes use systematic Quasi-Cyclic LDPC codes lifted from two project-specific protograph base matrices stored in \datafile{ldpc\_shifts.json}:
 \begin{itemize}
   \item \textbf{Base Graph 1 (BG1):} $46 \times 68$ base blocks with $k_b = 22$ systematic information columns and up to $46$ parity columns.
   \item \textbf{Base Graph 2 (BG2):} $42 \times 52$ base blocks with $k_b = 10$ systematic information columns and up to $42$ parity columns.
 \end{itemize}
 
 \subsection{Base Graph and Lifting Size Selection}
-For $(k, n)$ bits ($n = N_{\text{coded}}$, rate $R = k/n$), the base graph and lifting factor $Z \in \{a \cdot 2^j \le 384 : a \in \{2,3,5,7,9,11,13,15\},\ j \in 0..7\}$ are selected deterministically (and tabulated per submode in Table~\ref{tab:ofdm-submodes} and \datafile{ldpc\_shifts.json}):
+For $(k, n)$ bits ($n = N_{\text{coded}}$, rate $R = k/n$), the base graph and lifting factor $Z \in \{a \cdot 2^j \le 384 : a \in \{2,3,5,7,9,11,13,15\},\ j \in 0..7\}$ are selected deterministically (and tabulated per mode in Tables~\ref{tab:ofdm-submodes} and~\ref{tab:sc-modes} and in \datafile{ldpc\_shifts.json}):
 \begin{align}
   \text{BG} &= \begin{cases} 2, & \text{if } k \le 292 \text{ or } (k \le 3824 \text{ and } R \le 0.67) \text{ or } R \le 0.25, \\ 1, & \text{otherwise}, \end{cases} \\
   k_{b,\text{eff}} &= \begin{cases} 22, & \text{BG} = 1, \\ 10, & \text{BG} = 2 \text{ and } k > 640, \\ 9, & \text{BG} = 2 \text{ and } 560 < k \le 640, \\ 8, & \text{BG} = 2 \text{ and } 192 < k \le 560, \\ 6, & \text{BG} = 2 \text{ and } k \le 192, \end{cases} \qquad
@@ -215,7 +215,7 @@ For binary codes (\code{"ldpc"} and \code{"polar"}), the frozen permutation $\co
 
 \subsection{OFDM Symbol Spreading and \code{CELL\_ROTATE}}
 \label{sec:cell-rotate}
-On CPM bursts, each slot's mapped bits are converted directly to tones one slot after another (Section~\ref{sec:cpm-layouts}). On OFDM bursts with $n_{\text{cw}}$ slots, let $\mathbf{C}$ have shape $(n_{\text{cw}}, S_{\text{cw}}, m)$, where $m$ is bits per constellation symbol and $S_{\text{cw}} = N_{\text{coded}} / m$ is constellation symbols per codeword:
+On CPM bursts, each slot's mapped bits are converted directly to tones one slot after another (Section~\ref{sec:cpm-layouts}). Single-carrier bursts follow Section~\ref{sec:sc-mapping}. On OFDM bursts with $n_{\text{cw}}$ slots, let $\mathbf{C}$ have shape $(n_{\text{cw}}, S_{\text{cw}}, m)$, where $m$ is bits per constellation symbol and $S_{\text{cw}} = N_{\text{coded}} / m$ is constellation symbols per codeword:
 \begin{enumerate}
   \item \textbf{Round-Robin Symbol Dealing:} Swap the codeword and symbol axes to shape $(S_{\text{cw}}, n_{\text{cw}}, m)$ and flatten to $N_{\text{cells}} = n_{\text{cw}} S_{\text{cw}} = 5\,n_f\,n_c$ cells $\mathbf{D}_{\text{dealt}}[0 \dots N_{\text{cells}}-1]$, so cell $q \cdot n_{\text{cw}} + j$ holds symbol $q$ of codeword $j$.
   \item \textbf{Per-Symbol Carrier Rotation (\code{CELL\_ROTATE}):} Let $g = \gcd(n_{\text{cw}}, n_c)$ and $N_{\text{data\_sym}} = N_{\text{cells}} / n_c = 5\,n_f$.

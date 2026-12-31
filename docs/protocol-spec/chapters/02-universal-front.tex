@@ -5,13 +5,13 @@
 \section{Overview and Design Purpose}
 \label{sec:front-overview}
 
-Every Data2G~1.0 HF burst---except in-session OFDM bursts sent to an ARQ peer that explicitly advertised \code{CAP\_NOFRONT} (Section~\ref{sec:cap-nofront}), codewordless ARQ Nods (Section~\ref{sec:nods}), Show-of-Hands responses (Chapter~\ref{ch:hands}), and Morse CW IDs (Section~\ref{sec:cwid})---begins with a short constant-envelope continuous-phase FSK \textbf{Universal Front} transmitted within the central $500\text{ Hz}$ of the audio passband around $1500\text{ Hz}$.
+Every Data2G HF burst---except in-session OFDM and single-carrier bursts sent to an ARQ peer that explicitly advertised \code{CAP\_NOFRONT} (Section~\ref{sec:cap-nofront}), codewordless ARQ Nods (Section~\ref{sec:nods}), Show-of-Hands responses (Chapter~\ref{ch:hands}), and Morse CW IDs (Section~\ref{sec:cwid})---begins with a short constant-envelope continuous-phase FSK \textbf{Universal Front} transmitted within the central $500\text{ Hz}$ of the audio passband around $1500\text{ Hz}$.
 
 The Universal Front serves three protocol functions:
 \begin{enumerate}
   \item \textbf{Unified Low-CPU Idle Acquisition:} An idle receiver need only monitor two compact FSK tone spectrograms inside $1300\text{--}1675\text{ Hz}$ across $\pm 150\text{ Hz}$ of carrier frequency offset (CFO), rather than continuously running full-band OFDM preamble correlators on \code{w}, \code{n10}, and \code{w48} plus every CPM grid tracker in parallel.
-  \item \textbf{Sync-Band and Waveform Identification:} Which front template matches tells the receiver whether an OFDM burst (and on which sync band), a wide-band \code{c32r62} CPM burst, a narrowband floor CPM / Hand Call burst, or an unrecognized future waveform is arriving, along with initial timing and coarse CFO.
-  \item \textbf{Forward-Compatible Channel Occupancy:} Reserved front patterns (\code{F4}--\code{F7}), the reserved $200\text{ Hz}$ Narrow Head (\code{N}), and the 6-bit \code{HOLD\_S} duration field in unrecognized Floor/Narrow headers allow a Data2G~1.0 station to recognize future Data2G~1.x waveforms and defer channel access politely for the burst's stated airtime.
+  \item \textbf{Sync-Band and Waveform Identification:} Which front template matches tells the receiver whether an OFDM burst (and on which sync band), a single-carrier burst (and on which band), a wide-band \code{c32r62} CPM burst, a narrowband floor CPM / Hand Call burst, or an unrecognized future waveform is arriving, along with initial timing and coarse CFO.
+  \item \textbf{Forward-Compatible Channel Occupancy:} Reserved front patterns (\code{F4} and \code{F7}; \code{F4}--\code{F7} in 1.0), the reserved $200\text{ Hz}$ Narrow Head (\code{N}), and the 6-bit \code{HOLD\_S} duration field in unrecognized Floor/Narrow headers allow a station to recognize the waveforms of later Data2G~1.x releases and defer channel access politely for the burst's stated airtime.
 \end{enumerate}
 
 \section{Front Tone Grids and Waveform Synthesis}
@@ -40,7 +40,7 @@ For tone index sequence $a_0, a_1, \dots, a_{L-1}$ with $a_k \in \{0, \dots, M-1
 
 \subsection{Standalone Front Synthesis (\code{F0}--\code{F7})}
 \label{sec:light-front}
-When a standalone front from \code{F0}--\code{F7} precedes an OFDM burst or a light-fronted \code{c32r62} CPM burst, its $L = 16$ symbols on \code{f8r50} ($16 \times 160 = 2560\text{ samples} = 0.32\text{ s}$) are generated with continuous phase and $10\text{ ms}$ ($N_{\text{ramp}} = 80\text{ samples}$) raised-cosine amplitude ramps at both ends, without frequency glide or post-filtering:
+When a standalone front from \code{F0}--\code{F7} precedes an OFDM burst, a single-carrier burst, or a light-fronted \code{c32r62} CPM burst, its $L = 16$ symbols on \code{f8r50} ($16 \times 160 = 2560\text{ samples} = 0.32\text{ s}$) are generated with continuous phase and $10\text{ ms}$ ($N_{\text{ramp}} = 80\text{ samples}$) raised-cosine amplitude ramps at both ends, without frequency glide or post-filtering:
 \begin{equation}
   s_{\text{raw}}[n] = w_{\text{ramp}}[n]\,\sqrt{2}\cos\!\left(\frac{2\pi}{F_s}\sum_{i=0}^{n} f[i]\right), \qquad n \in \{0, \dots, 2559\},
   \label{eq:standalone-front}
@@ -60,7 +60,7 @@ The standalone front is scaled so that its analytic envelope peak $\max_n \mathc
   s_{\text{front}}[n] = s_{\text{raw}}[n]\,\frac{A_{\text{front}}}{\max_m \mathcal{E}\{s_{\text{raw}}\}[m]}, \qquad
   A_{\text{front}} = \sqrt{2}\,10^{(\text{headroom}_{\text{dB}} + \text{tx\_front\_db}) / 20},
 \end{equation}
-using the per-mode \code{tx\_front\_db} constants in \datafile{clip\_and\_levels.json}, and concatenated immediately ahead of sample~$0$ of the burst body (ahead of the $20\text{ ms}$ lead-in silence on OFDM, or ahead of sample~$0$ of the ramped \code{c32r62} body).
+using the per-mode \code{tx\_front\_db} constants in \datafile{clip\_and\_levels.json}, and concatenated immediately ahead of sample~$0$ of the burst body (ahead of the $20\text{ ms}$ lead-in silence on OFDM, or ahead of sample~$0$ of a single-carrier or ramped \code{c32r62} body). Single-carrier bursts use the level in Section~\ref{sec:sc-synthesis}.
 
 \subsection{Phase-Continuous Floor Head Synthesis (\code{C} and \code{C'})}
 For floor-headed CPM bursts (\code{c16r25}, \code{c8r50}, \code{c8w50}) and Hand Calls, the Floor Head is \emph{not} ramped separately; instead, the instantaneous frequency samples $f[n]$ of the opening Floor Head (on \code{c16r25}), the burst's coded symbols (on the mode's grid), and---when \code{dup = 1}---the spliced mid-burst duplicate Floor Head (on \code{c16r25}) are concatenated into a single uninterrupted frequency trajectory, smoothed, phase-integrated, ramped once at the outer burst boundaries, and bandpass-conditioned as specified in Section~\ref{sec:cpm-floor-layout}.
@@ -84,15 +84,15 @@ Figure~\ref{fig:universal-fronts} displays all Universal Front time--frequency t
 \small
 \begin{tabular}{@{}llll@{}}
 \toprule
-\textbf{Name} & \textbf{Grid} & \textbf{Assignment in Data2G 1.0} & \textbf{Tone Sequence $a_0, a_1, \dots, a_{L-1}$} \\
+\textbf{Name} & \textbf{Grid} & \textbf{Assignment in Data2G 1.1} & \textbf{Tone Sequence $a_0, a_1, \dots, a_{L-1}$} \\
 \midrule
 \code{F0} & \code{f8r50} & OFDM sync band \code{w} & \code{4, 5, 2, 7, 0, 3, 3, 4, 1, 1, 6, 0, 7, 5, 6, 2} \\
 \code{F1} & \code{f8r50} & OFDM sync band \code{n10} (\& \code{n4}) & \code{3, 2, 0, 1, 7, 0, 1, 4, 3, 5, 7, 5, 2, 6, 6, 4} \\
 \code{F2} & \code{f8r50} & OFDM sync band \code{w48} & \code{2, 0, 6, 4, 7, 2, 0, 6, 1, 3, 4, 5, 5, 7, 1, 3} \\
 \code{F3} & \code{f8r50} & Light CPM grid \code{c32r62} & \code{6, 4, 5, 0, 5, 7, 4, 1, 7, 1, 6, 2, 2, 3, 0, 3} \\
-\code{F4} & \code{f8r50} & Reserved (unknown waveform) & \code{5, 2, 7, 4, 6, 6, 5, 4, 1, 0, 2, 0, 1, 3, 7, 3} \\
-\code{F5} & \code{f8r50} & Reserved (unknown waveform) & \code{3, 1, 5, 6, 0, 7, 6, 2, 7, 2, 1, 5, 0, 4, 3, 4} \\
-\code{F6} & \code{f8r50} & Reserved (unknown waveform) & \code{2, 6, 5, 3, 0, 3, 5, 6, 2, 1, 0, 7, 1, 4, 7, 4} \\
+\code{F4} & \code{f8r50} & Reserved (unknown waveform)$^\ddagger$ & \code{5, 2, 7, 4, 6, 6, 5, 4, 1, 0, 2, 0, 1, 3, 7, 3} \\
+\code{F5} & \code{f8r50} & Single carrier \code{s24} (new in 1.1) & \code{3, 1, 5, 6, 0, 7, 6, 2, 7, 2, 1, 5, 0, 4, 3, 4} \\
+\code{F6} & \code{f8r50} & Single carrier \code{s5} (new in 1.1) & \code{2, 6, 5, 3, 0, 3, 5, 6, 2, 1, 0, 7, 1, 4, 7, 4} \\
 \code{F7} & \code{f8r50} & Reserved (unknown waveform) & \code{4, 6, 0, 1, 2, 6, 1, 5, 7, 3, 4, 7, 0, 5, 2, 3} \\
 \midrule
 \code{C} & \code{c16r25} & Floor opening front ($16\text{ syms}$) & \code{0, 2, 8, 9, 12, 4, 14, 10, 15, 13, 7, 6, 3, 11, 1, 5} \\
@@ -101,15 +101,17 @@ Figure~\ref{fig:universal-fronts} displays all Universal Front time--frequency t
 \code{N} & \code{c16r25}$^{+12.5}$ & Reserved $200\text{ Hz}$ head ($24\text{ syms}$) & \code{8, 7, 10, 8, 6, 4, 5, 10, 4, 10, 9, 5,}\\[-1pt]
  & & (tones $4\dots 10$, $+12.5\text{ Hz}$) & \code{7, 5, 6, 8, 4, 5, 4, 9, 6, 7, 9, 6} \\
 \bottomrule
+\multicolumn{4}{@{}p{0.95\textwidth}@{}}{\footnotesize $^\ddagger$The reference code has experimental $2800\text{ Hz}$ single-carrier modes behind \code{F4}. No session or Broadcast sends them, and they are not part of this specification.}
 \end{tabular}
 \end{table}
 
-\subsection{Omitting OFDM Fronts Within Sessions (\code{CAP\_NOFRONT})}
+\subsection{Omitting Fronts Within Sessions (\code{CAP\_NOFRONT})}
 \label{sec:cap-nofront}
-During the ARQ connection handshake (Section~\ref{sec:connect-frames}), a station \MAY{} set capability bit \code{CAP\_NOFRONT} (\hex{0002}) in its \code{CONNECT} or \code{CONNECT\_ACK} frame to declare that, while the session remains \code{CONNECTED} or \code{DISCONNECTING}, its receiver runs full-cadence OFDM preamble searches across all bands in addition to front scanning.
+During the ARQ connection handshake (Section~\ref{sec:connect-frames}), a station \MAY{} set capability bit \code{CAP\_NOFRONT} (\hex{0002}) in its \code{CONNECT} or \code{CONNECT\_ACK} frame to declare that, while the session remains \code{CONNECTED} or \code{DISCONNECTING}, its receiver runs full-cadence OFDM preamble searches across all bands in addition to front scanning, and, if it also set \code{CAP\_SINGLE}, a search for single-carrier opening unique words in the session's band.
 \begin{itemize}
   \item When station~$B$ advertises \code{CAP\_NOFRONT}, station~$A$ \MUST{} omit the $0.32\text{ s}$ \code{F0}/\code{F1}/\code{F2} front from in-session ARQ OFDM bursts (\code{Core.ftype} $\in \{\code{ARQ}, \code{ARQ\_DUP}, \code{PROBE}\}$) sent to~$B$. Because \code{CAP\_NOFRONT} is an asymmetric receiver capability, the two directions of a session are independent.
-  \item A CPU-constrained station (e.g., on low-power embedded hardware) \MAY{} clear \code{CAP\_NOFRONT}, requiring its peer to retain the $0.32\text{ s}$ front on all OFDM bursts.
+  \item A CPU-constrained station (e.g., on low-power embedded hardware) \MAY{} clear \code{CAP\_NOFRONT}, requiring its peer to retain the $0.32\text{ s}$ front on all OFDM and single-carrier bursts.
+  \item When station~$B$ advertises both \code{CAP\_NOFRONT} and \code{CAP\_SINGLE}, station~$A$ \MAY{} also omit the \code{F5}/\code{F6} front from in-session single-carrier bursts, except in the two slowest modes of each band, which always keep it (Section~\ref{sec:sc-frontless}).
   \item Session management frames (\code{CONNECT}, \code{CONNECT\_ACK}, \code{CONNECT\_NAK}, \code{DISC}, \code{DISC\_ACK}), unconnected \code{CQ} and \code{ID} frames, all Broadcast bursts, and all CPM bursts (\code{F3} and Floor Head) \MUST{} always carry their Universal Front regardless of \code{CAP\_NOFRONT}.
 \end{itemize}
 
@@ -159,11 +161,11 @@ The $12$ information bits of a Floor Header are packed into an integer $v \in \{
 
 The fields in Figure~\ref{fig:floor-header-bits} are defined as follows:
 \begin{itemize}
-  \item \textbf{\code{version} (2 bits):} Must be \code{0} for all Data2G~1.0 transmissions. Values \code{1} and \code{2} are reserved for future formats that participate in \code{HOLD\_S} channel hold; value \code{3} is reserved as an escape that states no hold (Section~\ref{sec:hold-s}).
+  \item \textbf{\code{version} (2 bits):} Must be \code{0} for all Data2G~1.x transmissions so far. Values \code{1} and \code{2} are reserved for future formats that participate in \code{HOLD\_S} channel hold; value \code{3} is reserved as an escape that states no hold (Section~\ref{sec:hold-s}).
   \item \textbf{\code{mode} (4 bits):} Selects the payload waveform or special burst type according to Table~\ref{tab:floor-modes}.
   \item \textbf{\code{n\_data} (4 bits):}
     \begin{itemize}
-      \item For CPM data modes (\code{mode} $\in \{0,1,2,3,6,7\}$): number of $960$-bit GF($M$) LDPC data codewords in the burst, $0 \le \code{n\_data} \le 8$ (\code{n\_data} $> 8$ is reserved/unknown in 1.0).
+      \item For CPM data modes (\code{mode} $\in \{0,1,2,3,6,7\}$): number of $960$-bit GF($M$) LDPC data codewords in the burst, $0 \le \code{n\_data} \le 8$ (\code{n\_data} $> 8$ is reserved).
       \item For \code{mode = 14} (\code{MODE\_CALL}, Hand Call; Section~\ref{sec:hand-call}): selects the payload symbol format: \code{0} for $81$ payload symbols (\code{NORMAL} / \code{DUP}, $E = 324$ coded bits) or \code{1} for $41$ payload symbols (\code{FAST}, $E = 162$ coded bits). Values $2\dots 15$ are reserved.
       \item For \code{mode = 15} (\code{MODE\_CONNECT}, CPM \code{CONNECT} burst): packs the connect grid in bit~3 and a 3-bit folded FNV-1a hash of the destination callsign (\code{connect\_hash(callee, 3)}, Section~\ref{sec:hashes}) in bits~$2\dots 0$:
       \begin{equation}
@@ -172,7 +174,7 @@ The fields in Figure~\ref{fig:floor-header-bits} are defined as follows:
       where $\code{grid\_idx} = 0$ indicates \code{c16r25} (\code{fsk16r25-r1/2}) and $\code{grid\_idx} = 1$ indicates \code{c8w50} (\code{fsk8w50-r1/2}). A \code{MODE\_CONNECT} burst always carries $0$ data codewords and \code{dup = 0}.
     \end{itemize}
   \item \textbf{\code{dup} (1 bit):} When \code{1} on a CPM burst, the burst carries two control slots (RV~0 followed by RV~1) \emph{and} carries the mid-burst duplicate head (\code{C'} + Floor Header) at sample offset \code{FLOOR\_MID\_AT} (Section~\ref{sec:floor-mid-dup}). On a Hand Call (\code{mode = 14}), \code{dup = 1} inserts the mid-burst duplicate head without changing the Polar payload length.
-  \item \textbf{\code{reserved} (1 bit):} Senders \MUST{} set this bit to \code{0} in Data2G~1.0. A header with \code{reserved = 1} is treated by 1.0 receivers as an unrecognized future format.
+  \item \textbf{\code{reserved} (1 bit):} Senders \MUST{} set this bit to \code{0}. A header with \code{reserved = 1} is treated by receivers as an unrecognized future format.
 \end{itemize}
 
 \begin{table}[htbp]
@@ -181,7 +183,7 @@ The fields in Figure~\ref{fig:floor-header-bits} are defined as follows:
 \label{tab:floor-modes}
 \begin{tabular}{@{}rlll@{}}
 \toprule
-\textbf{\code{mode}} & \textbf{Mode / Meaning} & \textbf{Body Grid} & \textbf{1.0 Transmission Status} \\
+\textbf{\code{mode}} & \textbf{Mode / Meaning} & \textbf{Body Grid} & \textbf{Transmission Status} \\
 \midrule
 \code{0} & \code{fsk16r25-r1/3} & \code{c16r25} & Active Floor-headed CPM \\
 \code{1} & \code{fsk16r25-r1/2} & \code{c16r25} & Active Floor-headed CPM \\
@@ -230,7 +232,7 @@ Because $19840 - 12800 = 7040\text{ samples}$ ($0.88\text{ s}$) and $12800\text{
 \section{The Reserved 200 Hz Narrow Head (\code{N})}
 \label{sec:narrow-head}
 
-To enable future Data2G~1.x releases to introduce ultra-narrowband waveforms fitting inside $200\text{ Hz}$ band-plan segments while remaining visible to Data2G~1.0 carrier-sense and channel-hold logic, Data2G~1.0 specifies the \textbf{$200\text{ Hz}$ Narrow Head}:
+To let later Data2G~1.x releases introduce ultra-narrowband waveforms fitting inside $200\text{ Hz}$ band-plan segments while remaining visible to every 1.x station's carrier-sense and channel-hold logic, Data2G specifies the \textbf{$200\text{ Hz}$ Narrow Head}:
 \begin{enumerate}
   \item $24$ symbols ($0.96\text{ s}$) of template \code{N} (Table~\ref{tab:front-sequences}); followed immediately by
   \item $32$ symbols ($1.28\text{ s}$) encoding the same 20-bit vector $\mathbf{w} = [b_0\dots b_{11}, \text{CRC-8}]$ over $\mathbb{Z}_7$ using the frozen matrix $\mathbf{A}_{\text{narrow}} \in \{0,\dots,6\}^{20 \times 32}$ from \datafile{floor\_and\_cpm\_headers.json} (\code{narrow\_200hz\_head.\allowbreak generator\_matrix\_20x32\_mod7}):
@@ -240,7 +242,7 @@ To enable future Data2G~1.x releases to introduce ultra-narrowband waveforms fit
 \end{enumerate}
 All $56$ symbols ($17920\text{ samples} = 2.24\text{ s}$) are transmitted on \code{c16r25} shifted upward by $\Delta f = +12.5\text{ Hz}$ (so tones $4\dots 10$ lie at $1412.5, 1437.5, \dots, 1562.5\text{ Hz}$, centered at $1487.5\text{ Hz}$ and containing $99\%$ of signal power within $181\text{ Hz}$).
 
-A Data2G~1.0 station \MUSTNOT{} transmit the $200\text{ Hz}$ Narrow Head, and \SHOULD{} scan for and decode it in order to apply the \code{HOLD\_S} channel-occupancy hold below.
+A station \MUSTNOT{} transmit the $200\text{ Hz}$ Narrow Head, and \SHOULD{} scan for and decode it in order to apply the \code{HOLD\_S} channel-occupancy hold below.
 
 \section{Channel-Occupancy Hold for Unrecognized Headers (\code{HOLD\_S})}
 \label{sec:hold-s}
@@ -261,16 +263,16 @@ spanning $0.500\text{ s}$ ($h = 0$) to $120.000\text{ s}$ ($h = 63$) in $\approx
 \section{Channel Sensing (\code{BUSY}) and Listen-Before-Transmit Rules}
 \label{sec:lbt-busy}
 
-Shared HF channels lack a central coordinator and suffer from hidden terminals, mid-burst tune-ins, and faded burst preambles. Data2G~1.0 combines four complementary channel-occupancy detectors with traffic-class-specific listen-before-transmit (LBT) rules so stations share a frequency politely without letting false locks or third-party headers stall an active ARQ link.
+Shared HF channels lack a central coordinator and suffer from hidden terminals, mid-burst tune-ins, and faded burst preambles. Data2G combines four complementary channel-occupancy detectors with traffic-class-specific listen-before-transmit (LBT) rules so stations share a frequency politely without letting false locks or third-party headers stall an active ARQ link.
 
 \subsection{Channel-Occupancy Signals}
 \label{sec:busy-sources}
 A station tracks four distinct occupancy mechanisms while not transmitting:
 \begin{enumerate}
   \item \textbf{Locked Burst Reception (\code{Receiver.busy}, \code{pilots\_ok}, and False-Lock Release):}
-  Once a known OFDM, CPM, or Hand Call header decodes, its exact final sample is known and \code{Receiver.busy} holds until the burst finishes arriving. For host \code{BUSY ON/OFF} reporting (\code{channel\_busy}):
+  Once a known OFDM, single-carrier, CPM, or Hand Call header decodes, its exact final sample is known and \code{Receiver.busy} holds until the burst finishes arriving. For host \code{BUSY ON/OFF} reporting (\code{channel\_busy}):
   \begin{itemize}
-    \item Every CPM lock, OFDM header-copy lock, and confident OFDM header lock ($\text{score} \ge \code{SUSPECT\_SCORE} = 0.36$) asserts \code{BUSY} immediately.
+    \item Every CPM or single-carrier lock, OFDM header-copy lock, and confident OFDM header lock ($\text{score} \ge \code{SUSPECT\_SCORE} = 0.36$) asserts \code{BUSY} immediately.
     \item A low-margin OFDM header ($\text{score} < 0.36$) asserts host \code{BUSY} only once its incoming frame pilots pass coherence and pilot-pattern verification (\code{pilots\_ok}) or while recent $0.3\text{ s}$ in-band power exceeds the 2-minute 5th-percentile noise floor by at least $\code{ON\_AIR\_DB} = 3.0\text{ dB}$ (\code{on\_air}). If a suspect OFDM lock sees no coherent frame pilots for $\code{RELEASE\_S} = 3.0\text{ s}$ consecutively, the receiver drops the lock early so a noise false trigger cannot block the station for a spurious multi-second burst span.
   \end{itemize}
 

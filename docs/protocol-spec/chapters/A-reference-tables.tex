@@ -39,7 +39,7 @@ $h$ & $\code{HOLD\_S}[h]$ (s) & $h$ & $\code{HOLD\_S}[h]$ (s) & $h$ & $\code{HOL
 \section{Learned 64-Point Constellation Coordinates}
 \label{app:const64}
 
-Table~\ref{tab:const64-coords} lists the $(I_i, Q_i)$ coordinates (rounded to $4$ decimal places for print; full IEEE-754 double-precision values for all 7 constellations including \code{c256-w48-r58} are provided in \datafile{constellations.json}) for the four learned 64-point constellations.
+Table~\ref{tab:const64-coords} lists the $(I_i, Q_i)$ coordinates (rounded to $4$ decimal places for print; full IEEE-754 double-precision values for all $12$ constellations including \code{c256-w48-r58} and the single-carrier ones are provided in \datafile{constellations.json}) for the four learned 64-point constellations.
 
 {\scriptsize
 \setlength{\tabcolsep}{4.5pt}
@@ -155,6 +155,9 @@ CRC-16 / 24C / 32 & ASCII \code{"Data2G 1.0"} (\code{44617461324720312e30}) & \h
 \code{mask\_value} (data) & \code{data\_mask(1, 5, 0x9369, comp=1, ep=3)} & \hex{3E4589B9} \\
 \code{scramble\_seed} & Slot $0$ / Slot $3$ & \code{1} / \code{303} \\
 20-Byte \code{CONNECT} & \code{(1, "W1AW", "K2XYZ-7", 0x42AF, 2, 10, 0x0003, 0)} & \code{1584b0523700000aef21 3822940042af8a000300} \\
+20-Byte \code{CONNECT} (1.1) & The same with $\code{caps} = \hex{0007}$ (\code{CAP\_SINGLE}) & \code{1584b0523700000aef21 3822940042af8a000700} \\
+Single-carrier header value & \code{sc24-4-r1/12} / \code{sc5-16-r3/4}, $n_{\text{cw}} = 2$ & \code{1} / \code{385} \\
+Single-carrier burst length & The same, body and lead-out at $8\text{ kHz}$ & \code{26140} / \code{26224} samples \\
 4-Byte \code{Core} & \code{(ARQ, n\_ctl=1, b=3, act=2, cum=17, k=1, rec=21, sh=2)} & \code{06888156} \\
 \bottomrule
 \end{tabularx}
