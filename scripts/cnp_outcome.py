@@ -287,6 +287,8 @@ def extend(src: str, out: str, modes: bool):
     if more:
         d["desc"] = np.concatenate([d["desc"], [descriptor(m, [str(b) for b in d["bands"]]) for m in more]])
         d["modes"] = np.array([*map(str, d["modes"]), *more])
+        order = [list(d["modes"]).index(m) for m in T.MODES]  # (training wants them in this order)
+        d["desc"], d["modes"] = d["desc"][order], d["modes"][order]
     np.savez(out, **d)
 
 

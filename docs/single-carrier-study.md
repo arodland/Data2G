@@ -365,3 +365,32 @@ steady and Rayleigh.
 - The receiver had 3.3 dB's clip constants for these, so an older one gains as much. 1.0 dB more was level with 0.7, 1.4 worse.
 - Sessions on strong paths gain nothing measurable (24 cells, 12 paired seeds 41000+ x 600 s: +0.2% at 500 Hz, 0.0% at 2400): they are cells where
   the mode had signal to spare.
+
+## 256 points
+
+2026-12-31. `256-r3/4` and `256-r5/6` go past `64-r5/6`, for `sc24` and `sc5`. Within the data `sc24` carries 11.1 and 12.3 kbps for 9.2,
+`sc5` 2.2 and 2.4 for 1.8.
+
+10% codeword loss, dB PEP (standard error), 4 codewords a burst, native, 60 bursts a point on AWGN and 160 shared fades elsewhere. "-": not reached
+by 38 dB (`sc24`) or 34 (`sc5`). "<": under the range tried.
+
+| Mode | AWGN | MPG | MPA | MPP | MPD | NVIS-D |
+|---|---:|---:|---:|---:|---:|---:|
+| sc24-64-r5/6 | 20.8 (0.1) | 30.8 (0.7) | 29.2 (0.4) | 28.6 (0.3) | 28.5 (0.3) | 28.8 (0.4) |
+| sc24-256-r5/8, not kept | 20.7 (0.1) | 30.6 (0.6) | 29.8 (0.4) | 28.8 (0.4) | 30.4 (0.6) | 29.8 (0.8) |
+| sc24-256-r3/4 | 24.5 (0.1) | 35.1 (0.8) | 33.5 (0.5) | 32.8 (0.3) | - | - |
+| sc24-256-r5/6 | 26.7 (0.1) | 37.8 (0.5) | 36.6 (0.6) | 36.8 (0.6) | - | - |
+| w48-256l-r5/8 | 24.4 (0.1) | 31.5 (0.5) | 31.4 (0.6) | 31.1 (0.4) | - | - |
+| sc5-64-r5/6 | 14.4 (0.1) | 24.9 (0.6) | < | < | 24.3 (0.8) | < |
+| sc5-256-r3/4 | 18.0 (0.1) | 28.2 (0.7) | 26.6 (0.3) | 24.8 (0.2) | - | - |
+| sc5-256-r5/6 | 20.3 (0.1) | 31.2 (0.8) | 29.5 (0.4) | 29.0 (0.5) | - | - |
+| n10-256l-r3/4 | 21.5 (0.1) | 31.1 (0.8) | - | 31.7 (1.0) | - | - |
+
+- `256-r5/8` carries what `64-r5/6` does at the same SNR, and loses 1 to 2 dB on fast fading. Left out as a near-clone.
+- `sc5-256-r3/4` is 6% faster than `n10-256l-r3/4` and needs 3 to 7 dB less.
+- Constellations: learned through the clipper (`scripts/single_carrier_constellation.py 8 25.5` and `8 28.5`), 6.24 to 6.48 and 6.85 to 7.23 bits a
+  symbol. Starting from `c256-w48-r58` ends in the same place (within 0.01).
+- The headroom learned with them, 4.5 and 4.9 dB, is the best of three on AWGN: 0.7 less costs 0.2 to 1.0 dB and 0.7 more up to 0.4. Fading does not tell
+  it from 0.7 more.
+- Trained for 24 to 30.5 dB instead, the sets come out within 0.2 dB on AWGN and within the error on MPP (300 fades).
+- A 10 s burst on MPP: 79 ms for the first look and 120 ms a pass, for `64-r5/6`'s 57 and 77 (one desktop core).
