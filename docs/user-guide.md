@@ -407,7 +407,7 @@ Things worth knowing:
 
 ### Reading a mode name
 
-Data2G has 75 submodes. You never choose one yourself in a connected session, but their names appear in the burst log and the monitor, and they are easier to follow once you can read them. A name has up to three parts:
+Data2G has 79 submodes. You never choose one yourself in a connected session, but their names appear in the burst log and the monitor, and they are easier to follow once you can read them. A name has up to three parts:
 
 ```
    w48 - 16qam - r3/4
@@ -457,14 +457,15 @@ To give a feel for the range, here are a few modes from slowest to fastest. Spee
 | `n10-qpsk-r1/2` | 500 Hz | 333 | Poor conditions, or a fair 500 Hz channel. |
 | `qpsk-r1/2` | 1200 Hz | 806 | Fair conditions. |
 | `sc5-16-r3/4` | 500 Hz | 1084 | A good 500 Hz channel, single carrier. |
-| `n10-256l-r3/4` | 500 Hz | 2067 | An excellent 500 Hz channel. |
+| `sc5-256-r3/4` | 500 Hz | 2185 | An excellent 500 Hz channel. |
 | `w48-qpsk-r3/4` | 2400 Hz | 2444 | Moderate conditions. |
 | `w48-16qam-r3/4` | 2400 Hz | 4944 | Good conditions. |
 | `sc24-16-r3/4` | 2400 Hz | 5517 | Good conditions, single carrier. |
 | `w48-256l-r5/8` | 2400 Hz | 8222 | Strong, stable signals. |
-| `sc24-64-r5/6` | 2400 Hz | 9201 | The ceiling. The strongest, steadiest signals. |
+| `sc24-64-r5/6` | 2400 Hz | 9201 | Strong signals, single carrier. |
+| `sc24-256-r5/6` | 2400 Hz | 12267 | The ceiling. The strongest, steadiest signals. |
 
-Why so many? Most modems have a ladder of a dozen or so modes ordered from slow to fast. Real HF paths don't line up that neatly. A steady weak signal, a strong signal with deep fast fading, and a signal with a noisy neighbour 400 Hz away each call for something different. Every one of the 75 is the best choice for some combination of signal strength, fading and available bandwidth. Any that weren't were removed. The gear shifter's job is to know which is which, so that you don't have to.
+Why so many? Most modems have a ladder of a dozen or so modes ordered from slow to fast. Real HF paths don't line up that neatly. A steady weak signal, a strong signal with deep fast fading, and a signal with a noisy neighbour 400 Hz away each call for something different. Every one of the 79 is the best choice for some combination of signal strength, fading and available bandwidth. Any that weren't were removed. The gear shifter's job is to know which is which, so that you don't have to.
 
 `data2g-host --list-modes` prints all of them.
 

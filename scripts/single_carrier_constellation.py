@@ -53,6 +53,7 @@ def main() -> None:
     p.add_argument("pep_db", type=float)
     p.add_argument("out")
     p.add_argument("--steps", type=int, default=1500)
+    p.add_argument("--start", help="start from this set's points and labels (constellation.load), not the classical one")
     a = p.parse_args()
     dev, m = "cuda" if torch.cuda.is_available() else "cpu", a.bits
     if dev == "cuda":
@@ -81,7 +82,7 @@ def main() -> None:
         return m - torch.nn.functional.softplus(-(1 - 2 * labels[idx]) * llr).sum(-1).mean() / math.log(2)
 
     torch.manual_seed(1)
-    p0 = classical(m) / 10 ** (LIMIT_DB[m] / 20)
+    p0 = (constellation.load(a.start) if a.start else classical(m)) / 10 ** (LIMIT_DB[m] / 20)
     q = torch.tensor(np.stack([p0.real, p0.imag], -1), device=dev, dtype=torch.float32, requires_grad=True)
     with torch.no_grad():
         print(f"start {float(rate(torch.view_as_complex(q))):.3f} bits a symbol")

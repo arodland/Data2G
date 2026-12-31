@@ -373,7 +373,8 @@ everywhere (Python too) for A/B runs.
 | 2 | size hint | peer burst length: shrink / hold / grow / max |
 
 **Mode numbers and the session's table.** A mode has one number everywhere else (`T_REPLY`, `T_REC_EXT`, a broadcast's
-reports): its index in `RECOMMEND_TABLE`, or, by rate, `64..75` for the `sc24` modes and `76..85` for `sc5`
+reports): its index in `RECOMMEND_TABLE`, or, by rate, `64..75` for the `sc24` modes and `76..85` for `sc5`, then `86..89` for the 256-point
+modes of both
 (`modes.SINGLE_IDS`). The 6 bits of
 `recommend` are that number too, except where both ends advertised `CAP_SINGLE` and the session's cap has a table in
 `modes.SINGLE_TABLES` (`rec_code`, `rec_number`). The table is settled by `CONNECT` and `CONNECT_ACK` and never changes
@@ -385,18 +386,22 @@ in a session, so there is no state to disagree about.
 | 9..13 | 64..68 | `sc24-4-r1/12` to `sc24-4-r1/2` |
 | 14..34 | 9..29 | `w` and `w48` |
 | 35..41 | 69..75 | `sc24-8-r1/2` to `sc24-64-r5/6` |
-| 42..60 | 30..48 | `n10`, `n4`, polar, `ack-4f` |
-| 61 | 50 | `n10-ack-4f` |
+| 42, 43 | 86, 87 | `sc24-256-r3/4`, `sc24-256-r5/6` |
+| 44..57 | 30..43 | `n10`, `n4` to `n4-qpsk-r2/3` |
+| 58..61 | 45..48 | polar, `ack-4f` |
+| 62 | 50 | `n10-ack-4f` |
 
 | Code (500 and 1200 Hz, `CAP_SINGLE`) | Mode numbers | |
 |---|---|---|
 | 0..5 | 0..5 | the 500 Hz CPM floor |
 | 6..15 | 76..85 | `sc5-4-r1/5` to `sc5-64-r5/6` |
-| 16..21 | 9, 10, 12, 14, 16, 18 | `w` (1200 Hz only) |
-| 22..44 | 30..52 | `n10`, `n4`, polar, ACK-only |
+| 16, 17 | 88, 89 | `sc5-256-r3/4`, `sc5-256-r5/6` |
+| 18..23 | 9, 10, 12, 14, 16, 18 | `w` (1200 Hz only) |
+| 24..46 | 30..52 | `n10`, `n4`, polar, ACK-only |
 
 - A session has one band of single-carrier modes, by its cap: `sc24` at 2300 Hz, `sc5` at 500 and 1200 (`modes.single_band`).
-- Left out at 2300 Hz, so sent by `T_REC_EXT` if ever recommended for data: `ack-1f`, `n4-ack-8f`, `n4-ack-2f`. Data went in an
+- Left out at 2300 Hz, so sent by `T_REC_EXT` if ever recommended for data: `n4-16qam-r1/3`, 200 Hz wide and never the best there,
+  and `ack-1f`, `n4-ack-8f`, `n4-ack-2f`. Data went in an
   ACK-only mode in 3 of 255,028 simulated data bursts.
 - The slow `sc24` modes sit beside CPM for the nods' steps of ±2 (§3b). Of 2219 consecutive recommendations made with a
   CPM reply mode (19 weak cells x 6 seeds x 600 s, `loss_study`, seeds 40000+), 97.7% are within a step; the best order

@@ -89,11 +89,11 @@ def test_single_codes():
     assert MD.encode("sc24-4-r1/12") > MD.REC_EXT and MD.decode(MD.REC_EXT) is None
     for cap in MD.CAP_HZ:  # without CAP_SINGLE on both sides: 1.0's codes
         assert all(MD.rec_code(i, cap, False) == i == MD.rec_number(i, cap, False) for i in range(len(MD.RECOMMEND_TABLE)))
-    # with it, every mode data is sent in has a code of its own; the CPM floor's are 1.0's
+    # with it, every mode data is sent in has a code of its own, but a 200 Hz one at 2400 Hz; the CPM floor's are 1.0's
     for cap in MD.CAP_HZ:
         names = [s.name for s in MD.allowed(cap)]
         no_code = {n for n in names if MD.rec_code(MD.encode(n), cap, True) == MD.REC_EXT}
-        assert no_code == ({"ack-1f", "n4-ack-2f", "n4-ack-8f"} if cap == 2 else set())
+        assert no_code == ({"ack-1f", "n4-ack-2f", "n4-ack-8f", "n4-16qam-r1/3"} if cap == 2 else set())
         assert all(MD.rec_code(i, cap, True) == i for i in range(9 if cap == 2 else 6))
         assert all(MD.rec_number(MD.rec_code(MD.encode(n), cap, True), cap, True) == MD.encode(n) for n in names if n not in no_code)
         assert {n[:4].rstrip("-") for n in names if MD.is_single(MD.MODES[n])} == {"sc24" if cap == 2 else "sc5"}

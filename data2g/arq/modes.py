@@ -159,12 +159,13 @@ FM_RECOMMEND = (
 )
 
 # Mode numbers: what the program, T_REPLY, T_REC_EXT and a broadcast's reports name a mode by, in every session.
-# RECOMMEND_TABLE's index, then single carrier from 64, sc24 and then sc5, each by rate (53..63 stay free: a broadcast report holds 6 bits).
+# RECOMMEND_TABLE's index, then single carrier from 64, sc24 and then sc5, each by rate, and the 256-point ones after (53..63 stay free: a broadcast report holds 6 bits).
 SINGLE_IDS = {64 + i: n for i, n in enumerate((
     "sc24-4-r1/12", "sc24-4-r1/6", "sc24-4-r1/4", "sc24-4-r1/3", "sc24-4-r1/2", "sc24-8-r1/2",
     "sc24-8-r2/3", "sc24-16-r2/3", "sc24-16-r3/4", "sc24-32-r3/4", "sc24-64-r3/4", "sc24-64-r5/6",
     "sc5-4-r1/5", "sc5-4-r1/3", "sc5-4-r1/2", "sc5-8-r1/2", "sc5-8-r2/3",
-    "sc5-16-r2/3", "sc5-16-r3/4", "sc5-32-r3/4", "sc5-64-r3/4", "sc5-64-r5/6"))}
+    "sc5-16-r2/3", "sc5-16-r3/4", "sc5-32-r3/4", "sc5-64-r3/4", "sc5-64-r5/6",
+    "sc24-256-r3/4", "sc24-256-r5/6", "sc5-256-r3/4", "sc5-256-r5/6"))}
 
 RECOMMEND_TABLE = FM_RECOMMEND if FM else HF_RECOMMEND
 _REC = dict(enumerate(RECOMMEND_TABLE)) | (SINGLE_IDS if SINGLE else {})  # number -> mode
@@ -176,10 +177,10 @@ assert set(_REC_BY_NAME) == SELECTABLE, set(_REC_BY_NAME) ^ SELECTABLE
 # table here (docs/arq.md §4). Fixed when the session starts: no state to disagree about. The order keeps nods' +-2 steps
 # where replies are nods: 1.0's CPM floor, then the slow single-carrier modes (runs/rec_order/order.py: 97.7% of nod
 # turns within a step, 97.9% at best). The rest as in 1.0, the fast single-carrier modes above w48. Left out, so in
-# T_REC_EXT: ack-1f, n4-ack-8f, n4-ack-2f (replies: T_REPLY's; data went in an ACK-only mode in 3 of 255,000 bursts).
+# T_REC_EXT: ack-1f, n4-ack-8f, n4-ack-2f (replies: T_REPLY's; data went in an ACK-only mode in 3 of 255,000 bursts), and at 2400 Hz n4-16qam-r1/3 (200 Hz wide, never the best there).
 # The narrower caps share one, with a code for every mode either has.
-_NARROW = (*range(6), *range(76, 86), 9, 10, 12, 14, 16, 18, *range(30, 53))
-SINGLE_TABLES = {0: _NARROW, 1: _NARROW, 2: (*range(9), *range(64, 69), *range(9, 30), *range(69, 76), *range(30, 49), 50)} if SINGLE else {}
+_NARROW = (*range(6), *range(76, 86), 88, 89, 9, 10, 12, 14, 16, 18, *range(30, 53))
+SINGLE_TABLES = {0: _NARROW, 1: _NARROW, 2: (*range(9), *range(64, 69), *range(9, 30), *range(69, 76), 86, 87, *range(30, 44), *range(45, 49), 50)} if SINGLE else {}
 assert all(len(t) <= REC_EXT and set(t) < set(_REC) and len(set(t)) == len(t) for t in SINGLE_TABLES.values())
 
 

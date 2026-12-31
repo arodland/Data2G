@@ -74,13 +74,14 @@ constexpr std::array<std::string_view, 48> FM_RECOMMEND = {
     "ack-4f", "ack-1f", "n10-ack-4f",
 };
 
-// modes.py SINGLE_IDS: single carrier's mode numbers, from 64, sc24 and then sc5, each by rate
+// modes.py SINGLE_IDS: single carrier's mode numbers, from 64, sc24 and then sc5, each by rate, and the 256-point ones after
 constexpr int SINGLE_ID0 = 64;
-constexpr std::array<std::string_view, 22> SINGLE_IDS = {
+constexpr std::array<std::string_view, 26> SINGLE_IDS = {
     "sc24-4-r1/12", "sc24-4-r1/6", "sc24-4-r1/4", "sc24-4-r1/3", "sc24-4-r1/2", "sc24-8-r1/2",
     "sc24-8-r2/3", "sc24-16-r2/3", "sc24-16-r3/4", "sc24-32-r3/4", "sc24-64-r3/4", "sc24-64-r5/6",
     "sc5-4-r1/5", "sc5-4-r1/3", "sc5-4-r1/2", "sc5-8-r1/2", "sc5-8-r2/3",
-    "sc5-16-r2/3", "sc5-16-r3/4", "sc5-32-r3/4", "sc5-64-r3/4", "sc5-64-r5/6"};
+    "sc5-16-r2/3", "sc5-16-r3/4", "sc5-32-r3/4", "sc5-64-r3/4", "sc5-64-r5/6",
+    "sc24-256-r3/4", "sc24-256-r5/6", "sc5-256-r3/4", "sc5-256-r5/6"};
 
 // modes.py SINGLE_TABLES: Core.recommend's codes in a session with CAP_SINGLE on both sides, as mode numbers
 template <std::size_t N>
@@ -92,8 +93,8 @@ constexpr std::array<std::uint8_t, N> numbers(std::initializer_list<std::pair<in
     if (n != N) throw std::logic_error("SINGLE_TABLES");
     return t;
 }
-constexpr auto SINGLE_WIDE = numbers<62>({{0, 9}, {64, 69}, {9, 30}, {69, 76}, {30, 49}, {50, 51}});
-constexpr auto SINGLE_NARROW = numbers<45>({{0, 6}, {76, 86}, {9, 11}, {12, 13}, {14, 15}, {16, 17}, {18, 19}, {30, 53}});
+constexpr auto SINGLE_WIDE = numbers<63>({{0, 9}, {64, 69}, {9, 30}, {69, 76}, {86, 88}, {30, 44}, {45, 49}, {50, 51}});
+constexpr auto SINGLE_NARROW = numbers<47>({{0, 6}, {76, 86}, {88, 90}, {9, 11}, {12, 13}, {14, 15}, {16, 17}, {18, 19}, {30, 53}});
 std::span<const std::uint8_t> single_table(int cap) {
     if (cap == 2) return SINGLE_WIDE;
     return SINGLE_NARROW;
