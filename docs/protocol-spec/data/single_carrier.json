@@ -2784,8 +2784,8 @@
       "coded_bits": 3840,
       "copies": 1,
       "data_symbols_per_codeword": 640,
-      "headroom_db": 3.3,
-      "tx_regrowth_db": 0.1,
+      "headroom_db": 4.0,
+      "tx_regrowth_db": 0.09,
       "always_fronted": false
     },
     "sc5-4-r1/5": {
@@ -2934,7 +2934,7 @@
       "coded_bits": 3000,
       "copies": 1,
       "data_symbols_per_codeword": 500,
-      "headroom_db": 3.3,
+      "headroom_db": 4.0,
       "tx_regrowth_db": 0.19,
       "always_fronted": false
     }

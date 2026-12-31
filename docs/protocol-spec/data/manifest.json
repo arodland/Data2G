@@ -9,8 +9,8 @@
   "files": [
     {
       "filename": "clip_and_levels.json",
-      "bytes": 33851,
-      "sha256": "bf8babd5a78a29716c1c5c540e6df25fc692286315b298cab421da6170266441"
+      "bytes": 33852,
+      "sha256": "be9ab8ccad52a4dcd339f4cf39b65a9ebaab477e6c28fced24fb60a53c400d53"
     },
     {
       "filename": "constellations.json",
@@ -44,8 +44,8 @@
     },
     {
       "filename": "single_carrier.json",
-      "bytes": 34593,
-      "sha256": "91d555a693efb39bd41838e60ec493bb63ca2332f920d24fbc72339bfacc6133"
+      "bytes": 34594,
+      "sha256": "f8b9f552a8c383c32328234dbd0a3cae588614c6eff4bf80018b6ebe61c7de5b"
     },
     {
       "filename": "submode_formats.json",

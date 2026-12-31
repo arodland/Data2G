@@ -1534,10 +1534,10 @@
     },
     "sc24-64-r5/6": {
       "band": "s24",
-      "headroom_db": 3.3,
-      "tx_regrowth_db": 0.1,
+      "headroom_db": 4.0,
+      "tx_regrowth_db": 0.09,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 3.642
+      "measured_burst_peak_db": 4.176
     },
     "sc5-4-r1/5": {
       "band": "s5",
@@ -1604,10 +1604,10 @@
     },
     "sc5-64-r5/6": {
       "band": "s5",
-      "headroom_db": 3.3,
+      "headroom_db": 4.0,
       "tx_regrowth_db": 0.19,
       "clip_passes_max": 12,
-      "measured_burst_peak_db": 3.719
+      "measured_burst_peak_db": 4.241
     }
   }
 }
