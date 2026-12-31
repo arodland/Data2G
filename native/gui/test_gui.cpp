@@ -891,8 +891,6 @@ void test_window(const QTemporaryDir& dir) {
     monitoring->setChecked(false);
     check::is_true(!follow->isEnabled(), "not offered without monitoring");
     monitoring->setChecked(true);
-    follow->setChecked(true);
-    check::is_true(store.value(QStringLiteral("gui/follow_sessions")).toBool(), "following saved");
 
     check::current_step = "window: VARA client";
     QTcpSocket client;
@@ -969,6 +967,10 @@ void test_window(const QTemporaryDir& dir) {
                        return said.contains(QByteArray::fromStdString("CQFRAME N0CQ " + arq::bw_name(2)));
                    }, 5000),
                    "the client heard CQFRAME");
+    // on for the bursts that need it alone: the search is heavy, and on a slow machine (CI's emulated ARM) the audio falls
+    // behind under it, too late for what the checks before and after this look for while a burst is on the air
+    follow->setChecked(true);
+    check::is_true(store.value(QStringLiteral("gui/follow_sessions")).toBool(), "following saved");
     if (config::PROFILE == "hf")
         check::is_true(wait_for([&] { return monitor->toPlainText().contains(QStringLiteral("sc24-8-r2/3")); }, 15000),
                        "following: a burst without its front is in the monitor");
@@ -983,6 +985,8 @@ void test_window(const QTemporaryDir& dir) {
         check::is_true(wait_for([&] { return named(QStringLiteral("W1AW")) && named(QStringLiteral("K2XYZ")); }, 60000), "each side of it by its callsign");
         wait_for([&] { return !busy->property("lit").toBool(); }, 20000);
     }
+    follow->setChecked(false);
+    wait_for([&] { return w.station().counters().backlog_s < 0.2; }, 20000);  // caught up: what is sent next shows as it goes
     const app::AudioCounters c = w.station().counters();
     check::is_true(c.overflows == 0 && c.dropped == 0 && c.underruns == 0 && c.decode_dropped == 0, "no audio faults");
 
