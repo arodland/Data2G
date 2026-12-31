@@ -1,0 +1,300 @@
+diff --git a/native/crates/ohf-bench/src/bin/ohf-scorecard.rs b/native/crates/ohf-bench/src/bin/ohf-scorecard.rs
+index e0db343..d8f49f4 100644
+--- a/native/crates/ohf-bench/src/bin/ohf-scorecard.rs
++++ b/native/crates/ohf-bench/src/bin/ohf-scorecard.rs
+@@ -8,7 +8,7 @@ use std::path::PathBuf;
+ use clap::{Parser, Subcommand};
+ use ohf_bench::channel::EmpiricalChannelTrace;
+ use ohf_bench::harness::{
+-    canonical_scenarios, extended_scenarios, fast_smoke_scenarios, run_qso_scenario,
++    canonical_scenarios, data2g_2300_scenarios, extended_scenarios, fast_smoke_scenarios, run_qso_scenario,
+     scenario_by_name, stress_scenarios,
+ };
+ use ohf_bench::prop::load_space_weather_json;
+@@ -34,12 +34,15 @@ struct Cli {
+ enum Cmd {
+     /// Run closed-loop two-station virtual-time HF QSO simulations and print 4-rung scorecards.
+     Sim {
+-        /// Suite preset: "fast" (4 smoke), "core"/"full" (12 canonical), "stress" (6 hardware/QRM), or "extended" (all 27).
++        /// Suite preset: "fast" (4 smoke), "core"/"full" (12 canonical), "stress" (6 hardware/QRM), "extended" (all 27), or "data2g-2300" (30 speed-sweep points).
+         #[arg(long, default_value = "core")]
+         suite: String,
+         /// Optional single scenario name to run (overrides --suite).
+         #[arg(long)]
+         scenario: Option<String>,
++        /// Override the scenario seed(s): channel, noise, payload and engine draws.
++        #[arg(long)]
++        seed: Option<u64>,
+         /// Optional empirical channel trace JSON (from `sound`) to replay through the harness.
+         #[arg(long)]
+         empirical: Option<PathBuf>,
+@@ -137,6 +140,7 @@ fn main() {
+         Cmd::Sim {
+             suite,
+             scenario,
++            seed,
+             empirical,
+             verbose,
+             acm_mode,
+@@ -169,6 +173,8 @@ fn main() {
+                 stress_scenarios()
+             } else if suite.eq_ignore_ascii_case("extended") {
+                 extended_scenarios()
++            } else if suite.eq_ignore_ascii_case("data2g-2300") {
++                data2g_2300_scenarios()
+             } else {
+                 canonical_scenarios()
+             };
+@@ -192,6 +198,9 @@ fn main() {
+             for sc in &mut scenarios {
+                 sc.acm_mode_a = mode_a;
+                 sc.acm_mode_b = mode_b;
++                if let Some(seed) = seed {
++                    sc.seed = seed;
++                }
+             }
+             let mut cards = Vec::with_capacity(scenarios.len());
+             for sc in &scenarios {
+diff --git a/native/crates/ohf-bench/src/channel/duplex.rs b/native/crates/ohf-bench/src/channel/duplex.rs
+index d6d5ce0..394d140 100644
+--- a/native/crates/ohf-bench/src/channel/duplex.rs
++++ b/native/crates/ohf-bench/src/channel/duplex.rs
+@@ -262,6 +262,53 @@ fn post_blanker_gain_db(rx_burst: &[Complex64], clean_sig: &[Complex64], raw_noi
+     (10.0 * (raw_noise_var / err_var).log10()).clamp(0.0, 15.0)
+ }
+ 
++/// `OHF_REAL_RX=1` (Data2G's speed sweep): what a sound-card station hears and does. The burst's own USB audio
++/// at full scale by its absolute peak, real noise, and the rig's streaming detector to find it, in place of a
++/// burst at its 99.9% peak handed over already cut out of the noise.
++fn real_rx() -> bool {
++    std::env::var("OHF_REAL_RX").is_ok_and(|v| v == "1")
++}
++
++/// PEP (a sine at the audio's peak) over the audio's mean power, dB.
++fn audio_papr_db(audio: &[f64]) -> f64 {
++    let peak = audio.iter().fold(0.0f64, |m, v| m.max(v.abs()));
++    let mean = audio.iter().map(|v| v * v).sum::<f64>() / audio.len().max(1) as f64;
++    10.0 * (0.5 * peak * peak / mean.max(1e-30)).log10()
++}
++
++/// The burst (complex baseband at its received level, peak 1 = full scale as sent) as 48 kHz audio in white noise through
++/// the rig's detector in 50 ms blocks: the packets it cuts out, and the seconds it took past the burst's end.
++fn detect(sig: &[Complex64], snr_pep_db: f64, rng: &mut Rng64) -> (Vec<RxBurstPacket>, f64) {
++    const BLOCK: usize = 2400;
++    let fs = ohf_proto::AUDIO_FS_HZ as f64;
++    let sigma = (0.5 / 10.0f64.powf(snr_pep_db / 10.0) / (REF_NOISE_BW_HZ / (0.5 * fs))).sqrt();
++    let lead = (0.6 * fs) as usize;
++    let up = ohf_phy::filters::resample_exact_rational(sig, 5, 2);
++    let end = lead + up.len();
++    let w = std::f64::consts::TAU * USB_CARRIER_HZ as f64 / fs;
++    let mut det = ohf_rig::detector::MultiSlotBurstDetector::new(fs, USB_CARRIER_HZ as f64, &[], true, 0.25, None);
++    let (mut got, mut at) = (Vec::new(), 0usize);
++    // until the burst has been cut out, or for 0.5 s after it (3 s with the detector still on something)
++    while at < end || (got.is_empty() && at < end + if det.is_burst_active() { 3 * fs as usize } else { fs as usize / 2 }) {
++        let block: Vec<f64> = (at..at + BLOCK)
++            .map(|i| {
++                let v = if i >= lead && i < end {
++                    let (z, a) = (up[i - lead], w * i as f64);
++                    z.re * a.cos() - z.im * a.sin()
++                } else {
++                    0.0
++                };
++                v + sigma * rng.complex_normal(2.0).re
++            })
++            .collect();
++        got.extend(det.push(&block, false));
++        at += BLOCK;
++    }
++    let late = at.saturating_sub(end) as f64 / fs;
++    let late = if got.is_empty() { 0.0 } else { late };
++    (got, late)
++}
++
+ struct DirectionalState {
+     profile: PathProfile,
+     watterson: WattersonPath,
+@@ -377,7 +424,7 @@ impl DuplexHfLink {
+         windows.iter().any(|&(lo, hi)| t >= lo && t <= hi)
+     }
+ 
+-    fn transmit_burst(&self, dir: LinkDirection, sender: &str, baseband_iq: &[Complex64]) {
++    fn transmit_burst(&self, dir: LinkDirection, sender: &str, baseband_iq: &[Complex64], usb_audio: &[f64]) {
+         if baseband_iq.is_empty() {
+             return;
+         }
+@@ -412,7 +459,11 @@ impl DuplexHfLink {
+ 
+         // 1. Rapp SSPA PA model scaled by burst 99.9% PAPR
+         let pa_cfg = ds.profile.pa.config();
+-        let papr_db = measure_burst_papr_999_db(baseband_iq);
++        let real = real_rx() && !usb_audio.is_empty();
++        let papr_db = if real { audio_papr_db(usb_audio) } else { measure_burst_papr_999_db(baseband_iq) };
++        if std::env::var("OHF_PAPR").is_ok() {
++            eprintln!("PAPR {:.1} s: 99.9% {:.2} dB, audio peak {:.2} dB", dur_sec, measure_burst_papr_999_db(baseband_iq), audio_papr_db(usb_audio));
++        }
+         let ibo_db = ibo_from_papr(ds.profile.pa, papr_db);
+         let pa_out = apply_rapp_pa(baseband_iq, &pa_cfg, ibo_db);
+ 
+@@ -476,6 +527,10 @@ impl DuplexHfLink {
+             generate_noise(total_len, sigma2_nom, &ds.profile.qrn, &mut ds.rng).0
+         };
+ 
++        let (heard, late) = if real { detect(&impaired, ds.profile.snr_pep_db, &mut ds.rng) } else { (Vec::new(), 0.0) };
++        if real && std::env::var("OHF_PAPR").is_ok() {
++            eprintln!("DETECT {} of a {:.1} s burst at {:.1} dB, {:.2} s late", heard.len(), dur_sec, ds.profile.snr_pep_db + 10.0 * mean_ch_gain.max(1e-9).log10(), late);
++        }
+         let mut rx_bb = noise;
+         for (i, &s) in impaired.iter().enumerate() {
+             rx_bb[pad_samp + i] += s;
+@@ -539,15 +594,19 @@ impl DuplexHfLink {
+         g.burst_truths.push(truth);
+         g.last_tx_dir = Some(dir);
+ 
+-        let pkt = RxBurstPacket::from_baseband(rx_bb, USB_CARRIER_HZ as f64, mode_hint);
++        let pkts = if real {
++            heard
++        } else {
++            vec![RxBurstPacket::from_baseband(rx_bb, USB_CARRIER_HZ as f64, mode_hint)]
++        };
+         match dir {
+-            LinkDirection::AToB => g.b_rx.push_back(pkt),
+-            LinkDirection::BToA => g.a_rx.push_back(pkt),
++            LinkDirection::AToB => g.b_rx.extend(pkts),
++            LinkDirection::BToA => g.a_rx.extend(pkts),
+         }
+         drop(g);
+ 
+         // Advance virtual RF clock by exact burst air time + one-way propagation delay
+-        self.clock.advance_secs_f64(dur_sec + prop_delay);
++        self.clock.advance_secs_f64(dur_sec + prop_delay + late);
+     }
+ 
+     fn receive_burst(&self, dir: LinkDirection) -> Option<RxBurstPacket> {
+@@ -603,7 +662,7 @@ impl DuplexStationBackend {
+ }
+ 
+ impl L2RigBackend for DuplexStationBackend {
+-    fn transmit(&self, baseband_iq: &[Complex64], _usb_audio: &[f64]) {
++    fn transmit(&self, baseband_iq: &[Complex64], usb_audio: &[f64]) {
+         if self.tx_stopped.load(Ordering::SeqCst) || self.tx_inhibit.load(Ordering::SeqCst) {
+             self.was_aborted.store(true, Ordering::SeqCst);
+             self.was_keyed.store(false, Ordering::SeqCst);
+@@ -612,7 +671,7 @@ impl L2RigBackend for DuplexStationBackend {
+         self.abort_flag.store(false, Ordering::SeqCst);
+         self.was_aborted.store(false, Ordering::SeqCst);
+         self.was_keyed.store(true, Ordering::SeqCst);
+-        self.link.transmit_burst(self.dir, &self.name, baseband_iq);
++        self.link.transmit_burst(self.dir, &self.name, baseband_iq, usb_audio);
+     }
+ 
+     fn transmit_cw(&self, cw_audio: &[f64]) -> bool {
+diff --git a/native/crates/ohf-bench/src/harness/mod.rs b/native/crates/ohf-bench/src/harness/mod.rs
+index 2e1f762..0154e1c 100644
+--- a/native/crates/ohf-bench/src/harness/mod.rs
++++ b/native/crates/ohf-bench/src/harness/mod.rs
+@@ -3,6 +3,6 @@ pub mod scenarios;
+ 
+ pub use runner::{run_qso_scenario, QsoRunResult, QsoScenario};
+ pub use scenarios::{
+-    backlog_scenarios, canonical_scenarios, extended_scenarios, fast_smoke_scenarios,
++    backlog_scenarios, canonical_scenarios, data2g_2300_scenarios, extended_scenarios, fast_smoke_scenarios,
+     scenario_by_name, stress_scenarios,
+ };
+diff --git a/native/crates/ohf-bench/src/harness/runner.rs b/native/crates/ohf-bench/src/harness/runner.rs
+index 01cde50..618e2a8 100644
+--- a/native/crates/ohf-bench/src/harness/runner.rs
++++ b/native/crates/ohf-bench/src/harness/runner.rs
+@@ -263,7 +263,8 @@ pub fn run_qso_scenario(scenario: &QsoScenario) -> QsoRunResult {
+     let mut timeout_count = 0usize;
+     let mut busy_hold_sec = 0.0f64;
+ 
+-    let max_ticks = 4000usize;
++    // At least 4000; more for long scenarios, so that max_sim_sec is what ends them.
++    let max_ticks = ((scenario.max_sim_sec * 100.0) as usize).max(4000);
+     for _ in 0..max_ticks {
+         if clock.elapsed_sec() > scenario.max_sim_sec {
+             break;
+diff --git a/native/crates/ohf-bench/src/harness/scenarios.rs b/native/crates/ohf-bench/src/harness/scenarios.rs
+index a9abbcb..29c49d6 100644
+--- a/native/crates/ohf-bench/src/harness/scenarios.rs
++++ b/native/crates/ohf-bench/src/harness/scenarios.rs
+@@ -583,10 +583,78 @@ pub fn fast_smoke_scenarios() -> Vec<QsoScenario> {
+         .collect()
+ }
+ 
+-/// Look up any scenario across all 27 suites (`core`, `stress`, `backlog`) by exact name.
++/// Data2G's 2300 Hz speed sweep (scripts/cpu_profile/paper_points.txt, after the IONOS SIM paper):
++/// `(channel, snr_db, message_bytes)`, SNR as PEP over the noise in 3000 Hz.
++const DATA2G_2300_POINTS: [(&str, i32, usize); 30] = [
++    ("awgn", 40, 205_451), ("mpg", 40, 205_451), ("mpp", 40, 205_451),
++    ("awgn", 35, 205_451), ("mpg", 35, 205_451), ("mpp", 35, 205_451),
++    ("awgn", 30, 205_451), ("mpg", 30, 205_451), ("mpp", 30, 205_451),
++    ("awgn", 25, 205_451), ("mpg", 25, 205_451), ("mpp", 25, 205_451),
++    ("awgn", 20, 205_451), ("mpg", 20, 205_451), ("mpp", 20, 205_451),
++    ("awgn", 15, 205_451), ("mpg", 15, 137_017), ("mpp", 15, 137_017),
++    ("awgn", 10, 205_451), ("mpg", 10, 68_731), ("mpp", 10, 137_017),
++    ("awgn", 5, 68_925), ("mpg", 5, 19_392), ("mpp", 5, 19_392),
++    ("awgn", 0, 19_392), ("mpg", 0, 19_392), ("mpp", 0, 19_392),
++    ("awgn", -5, 19_392), ("mpg", -5, 9_732), ("mpp", -5, 19_392),
++];
++
++/// Its 500 Hz points, for this modem's 500 Hz sessions: `data2g_500_<channel>_<snr>db`.
++#[rustfmt::skip]
++const DATA2G_500_POINTS: [(&str, i32, usize); 30] = [("awgn", 40, 137_007), ("mpg", 40, 137_007), ("mpp", 40, 137_007), ("awgn", 35, 137_007), ("mpg", 35, 137_007), ("mpp", 35, 69_311), ("awgn", 30, 137_007), ("mpg", 30, 137_007), ("mpp", 30, 69_311), ("awgn", 25, 137_007), ("mpg", 25, 137_007), ("mpp", 25, 69_311), ("awgn", 20, 137_007), ("mpg", 20, 69_311), ("mpp", 20, 69_311), ("awgn", 15, 69_311), ("mpg", 15, 69_311), ("mpp", 15, 69_311), ("awgn", 10, 69_311), ("mpg", 10, 19_380), ("mpp", 10, 69_311), ("awgn", 5, 19_451), ("mpg", 5, 19_380), ("mpp", 5, 19_380), ("awgn", 0, 19_451), ("mpg", 0, 8_640), ("mpp", 0, 8_640), ("awgn", -5, 8_654), ("mpg", -5, 8_640), ("mpp", -5, 8_640)];
++
++/// Data2G's 2300 Hz speed-sweep points (`--suite data2g-2300`), named `data2g_2300_<channel>_<snr>db`.
++///
++/// Matched to its speedtest.py: noise against the full-scale peak with no PA model (`LinearBypass`),
++/// 0.1 s PTT delay + 0.43 s one-way audio latency, 3600 s limit. MPG (0.5 ms, 0.1 Hz) is `Quiet`,
++/// MPP (2 ms, 1 Hz) is `Disturbed`. One seed for all points, so SNRs share a fading draw.
++pub fn data2g_2300_scenarios() -> Vec<QsoScenario> {
++    // 3000 Hz -> 2500 Hz (REF_NOISE_BW_HZ) noise bandwidth: +0.79 dB
++    let bw_shift_db = 10.0 * (3000.0_f64 / crate::capacity::REF_NOISE_BW_HZ).log10();
++    let narrow = std::env::var("OHF_NARROW").is_ok_and(|v| v == "1");
++    DATA2G_2300_POINTS
++        .iter()
++        .map(|p| (2300, narrow, p))
++        .chain(DATA2G_500_POINTS.iter().map(|p| (500, true, p)))
++        .map(|(bw, narrow, &(chan, snr, bytes))| {
++            let preset = match chan {
++                "mpg" => ChannelPreset::Quiet,
++                "mpp" => ChannelPreset::Disturbed,
++                _ => ChannelPreset::Awgn,
++            };
++            let mut path =
++                PathProfile::new(f64::from(snr) + bw_shift_db, preset, PaPreset::LinearBypass);
++            path.ptt_turnaround_sec = 0.1;
++            path.prop_delay_sec = 0.43;
++            // OHF_TURN="ab,ba": a real-time run's turnarounds, one station's audio ending to the other's starting (s)
++            let mut back = path.clone();
++            if let Ok(v) = std::env::var("OHF_TURN") {
++                let t: Vec<f64> = v.split(',').map(|x| x.parse().expect("OHF_TURN")).collect();
++                path.prop_delay_sec = t[0] - path.ptt_turnaround_sec;
++                back.prop_delay_sec = t[1] - back.ptt_turnaround_sec;
++            }
++            make_scenario(
++                &format!("data2g_{bw}_{chan}_{snr}db"),
++                &format!("Data2G speed sweep: {chan} at {snr} dB PEP / 3 kHz, {bytes} B"),
++                path,
++                back,
++                narrow, // their 500 Hz sessions (OHF500)
++                bytes,
++                14_105_000.0,
++                6.0,
++                5,
++                3, // ohf-modemd's default, as its ack timeout and HARQ attempts above
++                3600.0,
++                0,
++            )
++        })
++        .collect()
++}
++
++/// Look up any scenario across all suites (`core`, `stress`, `backlog`, `data2g-2300`) by exact name.
+ pub fn scenario_by_name(name: &str) -> Option<QsoScenario> {
+     let target = name.trim().to_ascii_lowercase();
+     extended_scenarios()
+         .into_iter()
++        .chain(data2g_2300_scenarios())
+         .find(|s| s.name.eq_ignore_ascii_case(&target))
+ }
