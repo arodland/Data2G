@@ -293,15 +293,19 @@ def ctl_slots(spec) -> int:
 
 def slots_for(spec, seconds: float, data: bool = True, dup: bool = False, front: bool = True) -> int:
     """Slots (control included) a burst of `spec` gets within `seconds`:
-    at least min_cw; a CPM burst's duplicated control is on top; at most what
-    its header can announce. CPM size classes are CPM_SIZE_SCALE times
+    at least min_cw, and with `data` room for one data codeword after the
+    control, duplicated (`dup`) or not; a CPM burst's duplicated control is on
+    top; at most what its header can announce. CPM size classes are CPM_SIZE_SCALE times
     longer (a CPM data codeword is 3-10 s). `front`: as burst_seconds'."""
     if is_cpm(spec):
         seconds = min(seconds * CPM_SIZE_SCALE, CPM_MAX_S)
     n, lim = 1, MD.max_slots(spec)
     while n < lim and burst_seconds(spec, n + 1, front=front) <= seconds:
         n += 1
-    n = max(n, min_cw(spec, data), ctl_slots(spec) + data)
+    # both copies of a duplicated control, or they fill a short burst: 1 s of sc24-8-r1/2 is
+    # two slots, and it went without its data until the peer asked for something else
+    copies = 2 if dup and data and not is_cpm(spec) else 1
+    n = max(n, min_cw(spec, data), copies * ctl_slots(spec) + data)
     if is_cpm(spec):
         n = min(n + (dup and data), 1 + dup + cpm.MAX_DATA)
     return n
