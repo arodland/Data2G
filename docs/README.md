@@ -26,6 +26,8 @@ at the time, with names that may since have moved.
 | [single-carrier-study.md](single-carrier-study.md) | Study (prototype) | #555: single-carrier modes in 2400 and 2800 Hz with a turbo receiver, against the OFDM and FSK modes at equal PEP. The 2400 Hz ones are on by default. |
 | [single-carrier-500hz-proposal.md](single-carrier-500hz-proposal.md) | Plan (proposal) | Single-carrier modes for the 500 Hz cap: a rough screen against `n10`, the waveform, compatibility, and a staged plan with a go/no-go first. |
 | [single-carrier-500hz-study.md](single-carrier-500hz-study.md) | Study | The 500 Hz single-carrier modes' go/no-go against `n10`: passed. The frozen design, the final measurement, dropped fronts, false locks. Python behind `DATA2G_SC500`. |
+| [fm-single-carrier-study.md](fm-single-carrier-study.md) | Study (screen) | Single carrier on FM against `f55` and `f108` at the same rate and width: 0.8 to 3.7 dB better from 64 points up on static paths, no use below. Also better mic settings for OFDM. |
+| [fm-adaptive.md](fm-adaptive.md) | Plan (proposal) | An FM modem that finds its radio's path (mic or flat), width and transmit level from what the far end hears. Simulated, not tried on a radio. |
 | [long-ofdm-study.md](long-ofdm-study.md) | Study (not adopted) | OFDM with twice the carriers and half the symbol rate and pilots, against single carrier: better than today's grid, level with single carrier only at the top. |
 
 Elsewhere: [native/README.md](../native/README.md) (the port's layout),
