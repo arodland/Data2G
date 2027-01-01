@@ -52,6 +52,8 @@ struct Dump {
     std::string head;  // lines, each ending in '\n'
     std::vector<Payload> payloads;
     bool tx = false;  // ours, sent (Monitor::sent), not heard
+    int key = 0;      // the session whose key it was read under; 0: none
+    bool another = false;  // ... heard, and one this station has sent nothing in
 };
 
 // Non-printables as <AB>, unknown bytes as <??>; a line break follows each <0A>.
@@ -99,6 +101,7 @@ private:
         // which decide what a recommendation code means (modes.hpp rec_number); nullopt: not heard
         int cap = 0, caps = 0;
         std::optional<bool> single;
+        bool ours = false;  // this station sent in it (Monitor::sent)
     };
     // Where a direction's stream stands between two codewords. An abandon
     // goes back to it (Side::before).

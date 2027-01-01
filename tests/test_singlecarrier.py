@@ -122,6 +122,23 @@ def test_a_missed_opening_is_found_by_its_second_copy(heard_from):
     assert sum(a == b for a, b in zip(decoded, payloads)) == 12
 
 
+@pytest.mark.parametrize("name, cfo", [("sc24-8-r2/3", -141.0), ("sc24-4-r1/2", 61.0), ("sc5-8-r2/3", 133.0), ("sc5-4-r1/2", -35.0)])
+def test_a_monitor_finds_a_burst_of_either_band_at_any_cfo(name, cfo):
+    """Outside a session of its own (Receiver.words_wide): no front, and nothing known of who sends."""
+    spec = sc.MODES[name]
+    payloads, x = _burst(name, 2)
+    x = hfchannel.apply_channel(np.pad(x[front.ofdm_samples():], (FS, FS)), snr_db=18.0, freq_offset_hz=cfo, seed=5)
+    heard = {}
+    for wide in (False, True):
+        rx = Receiver(dataclasses.replace(modem.Accept.of(), single_s=16.0, single_bands=("s24", "s5")))
+        rx.words_wide = wide
+        heard[wide] = [e for i in range(0, len(x), 800) for k, e in rx.feed(x[i:i + 800]) if k == "burst"]
+    assert not heard[False] and len(heard[True]) == 1
+    head = heard[True][0]["header"]
+    assert head["spec"] is spec and head["n_cw"] == 2 and abs(head["cfo"] - cfo) < 4
+    assert sc.decode(heard[True][0]["rx"]) == [(p, True) for p in payloads]
+
+
 def test_a_second_copy_is_not_a_first():
     """Told apart by its sign, wherever it is looked for."""
     spec, n_cw = sc.MODES["sc24-16-r3/4"], 14

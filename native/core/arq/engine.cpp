@@ -435,7 +435,7 @@ void Engine::set_nofront(bool on) {
 void Engine::set_single(bool on) {
     single_ = on;
     accept_.single_s = config::PROFILE == "hf" && on ? MAX_BURST_S : 0.0;
-    receiver_.set_single(accept_.single_s);
+    single_s_.store(accept_.single_s, std::memory_order_relaxed);  // the receiver is the receiving thread's: step sets it
     if (!session_->station) session_->single = on;  // no station yet: this session's too
     if (cfg_.kiss) cfg_.kiss->set_single(on);
 }
@@ -847,6 +847,8 @@ Engine::Out Engine::step(std::span<const double> x) {
     receiver_.band_search = band_search_.load(std::memory_order_relaxed);  // (CAP_NOFRONT: the peer may drop fronts)
     const double words = words_cfo_.load(std::memory_order_relaxed);
     receiver_.words_cfo = std::isnan(words) ? std::nullopt : std::optional(words);
+    receiver_.words_wide = words_wide_.load(std::memory_order_relaxed);
+    receiver_.set_single(receiver_.words_wide ? MAX_BURST_S : single_s_.load(std::memory_order_relaxed));
     receiver_.words_band = single_band(words_cap_.load(std::memory_order_relaxed));
     Block b;
     b.arrived = std::chrono::steady_clock::now();
@@ -1238,9 +1240,14 @@ void Engine::preview() {
     if (added) on_preview_(out);
 }
 
-void Engine::store_searches() {  // what the receiver looks for besides fronts (engine.py _hear)
+void Engine::store_searches() {  // what the receiver looks for besides fronts (engine.py _hear; set_follow is the port's alone)
     const bool bare = front::enabled() && session_->band_search();
-    band_search_.store(bare, std::memory_order_relaxed);
+    // From a call on, the session alone decides (its CAP_NOFRONT, set_nofront): following has no say
+    const auto state = session_->state;
+    const bool free = state == SessionState::IDLE || state == SessionState::LISTEN || state == SessionState::CLOSED;
+    const bool wide = front::enabled() && free && follow_.load(std::memory_order_relaxed);
+    band_search_.store(bare || wide, std::memory_order_relaxed);
+    words_wide_.store(wide, std::memory_order_relaxed);
     words_cap_.store(session_->cap, std::memory_order_relaxed);
     words_cfo_.store(bare && session_->single_agreed() && peer_cfo_ ? *peer_cfo_ : std::numeric_limits<double>::quiet_NaN(),
                      std::memory_order_relaxed);

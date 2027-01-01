@@ -1956,7 +1956,27 @@ DATA2G_SIMD_CLONES void header_powers(const float* x, float cr, float ci, float 
     }
 }
 
-Copy look_at(std::span<const double> y, std::int64_t at, double cfo, const Band& b, int k, Near near, bool first, bool second) {  // read_header's look
+// Audio mixed down by fc + cfo and filtered, before the matched filter: one serves every CFO within BASE_REACH_HZ of its own
+struct Base {
+    double cfo;
+    std::vector<cf> z;
+};
+// The bands' filters are flat to their own edge and this much more (s5's: 60 Hz of margin less half its 22 Hz of transition)
+constexpr double BASE_REACH_HZ = 48.0;
+
+// `base` as mixed down by fc + cfo instead (the phase is about its first sample, as baseband's)
+std::vector<cf> turned_to(const Base& base, double cfo, const Band& b) {
+    std::vector<cf> z = base.z;
+    if (cfo == base.cfo) return z;
+    const cd step = std::polar(1.0, -2 * PI * (cfo - base.cfo) / (OS * rate(b)));
+    cd w = 1.0;
+    for (cf& q : z) q *= cf(w), w *= step;
+    return z;
+}
+
+// share: the last look's baseband at this place, used again if `cfo` is in its reach and left for the next (at one place and near only)
+Copy look_at(std::span<const double> y, std::int64_t at, double cfo, const Band& b, int k, Near near, bool first, bool second,
+             std::optional<Base>* share = nullptr) {  // read_header's look
     const int NU = b.nu, SPAN = b.span, n = 2 * NU + HDR;
     const int delays = near.first + near.second, lead = near.first / OS + SPAN + 8, m = n + delays / OS + 2 * SPAN + 16;
     const Air& a = air(b);
@@ -1967,7 +1987,11 @@ Copy look_at(std::span<const double> y, std::int64_t at, double cfo, const Band&
     const auto n_fs = static_cast<int>(samples(b, m));
     if (std::min<std::int64_t>(a0 + n_fs, static_cast<std::int64_t>(y.size())) <= std::max<std::int64_t>(a0, 0)) return out;
     const int nz = (n_fs * b.rs_up + b.rs_down - 1) / b.rs_down;
-    const auto z = baseband(y, a0, n_fs, b.fc + cfo, 0, b, a, nz);
+    std::optional<Base> own;
+    auto& base = share ? *share : own;
+    if (!base || std::abs(cfo - base->cfo) > BASE_REACH_HZ) base = Base{cfo, baseband(y, a0, n_fs, b.fc + cfo, 0, b, a, nz)};
+    if (!first && !second) return out;
+    const auto z = turned_to(*base, cfo, b);
     std::vector<cf> f(z.size(), cf(0));  // matched
     for (int j = 0; j < nz; ++j)
         for (int i = std::max(0, OS * SPAN - j); i < std::min(static_cast<int>(a.gf.size()), nz + OS * SPAN - j); ++i)
@@ -2019,6 +2043,14 @@ DATA2G_SIMD_CLONES void path_energy(const Mat<float>& c, float* out) {
     for (std::size_t v = 0; v < VALUES; ++v) out[v] = top[v] + rest[v];
 }
 
+DATA2G_SIMD_CLONES float most(const float* x) {  // of VALUES
+    float top[16];
+    for (int i = 0; i < 16; ++i) top[i] = x[i];
+    for (int v = 16; v < VALUES; v += 16)
+        for (int i = 0; i < 16; ++i) top[i] = x[v + i] > top[i] ? x[v + i] : top[i];
+    return *std::max_element(top, top + 16);
+}
+
 const Mode* header_mode(int v, const Band& b) {  // header_of's; the version is 0
     for (const auto& m : tables::SC_MODES)
         if (&band(m) == &b && m.index == v >> COUNT_BITS) return &m;
@@ -2032,8 +2064,9 @@ bool twice(int v, const Band& b) {  // _twice
 }  // namespace
 
 namespace {
-std::optional<Header> read_near(std::span<const double> y, std::int64_t at, double cfo, const Band& b, Near near, int copies, double least = HDR_MIN) {
-    auto c1 = look_at(y, at, cfo, b, 0, near, true, copies == 1);
+std::optional<Header> read_near(std::span<const double> y, std::int64_t at, double cfo, const Band& b, Near near, int copies, double least = HDR_MIN,
+                                std::optional<Base>* share = nullptr) {
+    auto c1 = look_at(y, at, cfo, b, 0, near, true, copies == 1, share);
     std::vector<float> p1(VALUES), p2(VALUES, 0.0f);
     path_energy(c1.c, p1.data());
     Copy c2;
@@ -2043,7 +2076,12 @@ std::optional<Header> read_near(std::span<const double> y, std::int64_t at, doub
     }
     int best = 0;
     double score = -1.0;
-    for (int v = 0; v < VALUES; ++v) {
+    if (copies == 1) {
+        const float top = most(p1.data());
+        best = static_cast<int>(std::find(p1.begin(), p1.end(), top) - p1.begin()) % VALUES;  // (NaN, no energy: none)
+        score = top / c1.energy;
+    }
+    for (int v = 0; copies > 1 && v < VALUES; ++v) {
         const auto V = static_cast<std::size_t>(v);
         const double s = copies > 1 && twice(v, b) ? (p1[V] + p2[V]) / (c1.energy + c2.energy) : p1[V] / c1.energy;
         if (s > score) score = s, best = v;
@@ -2051,7 +2089,8 @@ std::optional<Header> read_near(std::span<const double> y, std::int64_t at, doub
     if (copies == 1) {  // the one looked at may be a second copy: its burst began COPY symbols before
         path_energy(c1.turned, p2.data());
         bool second = false;
-        for (int v = 0; v < VALUES; ++v)
+        const bool any = most(p2.data()) / c1.energy > score;
+        for (int v = 0; any && v < VALUES; ++v)
             if (const double s = p2[static_cast<std::size_t>(v)] / c1.energy; s > score && twice(v, b)) score = s, best = v, second = true;
         if (second) std::swap(c1.c, c1.turned), at -= samples(b, copy_of(b));
     }
@@ -2118,6 +2157,8 @@ std::optional<Lock> lock(std::span<const double> y, const front::Hit& found, dou
 
 namespace {
 constexpr double PAIR_GLANCE = 0.12;
+constexpr double WIDE_STEP_HZ = 24.0;  // WIDE_CFO_HZ: this far apart, WIDE_SIDE either side of 0
+constexpr int WIDE_SIDE = 6;
 
 // o += (wr + i wi) (re + i im)
 DATA2G_SIMD_CLONES void add_word(float* __restrict o_re, float* __restrict o_im, const float* __restrict re, const float* __restrict im, float wr, float wi, std::size_t n) {
@@ -2131,7 +2172,8 @@ struct Pairs {
     std::vector<double> s, cfo;
 };
 
-Pairs pair_scores(std::span<const double> y, std::int64_t a0, std::int64_t a1, double cfo, const Band& b) {  // of y[a0:a1]
+// of y[a0:a1]; share: as look_at's, for one a0 and a1; from: the CFO its baseband is made at if it has to be
+Pairs pair_scores(std::span<const double> y, std::int64_t a0, std::int64_t a1, double cfo, const Band& b, std::optional<Base>& share, double from) {
     const Air& a = air(b);
     const int NU = b.nu, SPAN = b.span, PAIR = pair_of(b);
     const auto& word = a.word;
@@ -2139,7 +2181,8 @@ Pairs pair_scores(std::span<const double> y, std::int64_t a0, std::int64_t a1, d
     const int gap = PAIR * OS, n_w = NU * OS;
     const int n = nz - gap - n_w;
     if (n <= 0) return {};
-    const auto z = baseband(y, a0, n_fs, b.fc + cfo, 0, b, a, nz);
+    if (!share || std::abs(cfo - share->cfo) > BASE_REACH_HZ) share = Base{from, baseband(y, a0, n_fs, b.fc + from, 0, b, a, nz)};
+    const auto z = turned_to(*share, cfo, b);
     std::vector<cf> f(z.size(), cf(0));  // matched
     for (int j = 0; j < nz; ++j)
         for (int i = std::max(0, OS * SPAN - j); i < std::min(static_cast<int>(a.gf.size()), nz + OS * SPAN - j); ++i)
@@ -2177,10 +2220,28 @@ Pairs pair_scores(std::span<const double> y, std::int64_t a0, std::int64_t a1, d
 
 std::int64_t words_end(const Band& b) { return samples(b, pair_of(b) + b.nu + b.pair_near1 / OS + 3 * b.span + 16); }
 
-std::optional<Lock> find_words(std::span<const double> y, std::int64_t lo, std::int64_t hi, double cfo, const Band& b, double max_s) {
+std::optional<Lock> find_words(std::span<const double> y, std::int64_t lo, std::int64_t hi, std::optional<double> cfo, const Band& b,
+                               double max_s) {
     const Near NEAR{b.pair_near0, b.pair_near1};
     const std::int64_t first = samples(b, b.span), a0 = std::max<std::int64_t>(0, lo + first - samples(b, 2 * b.span));
-    auto [s, f] = pair_scores(y, a0, std::min<std::int64_t>(hi + words_end(b), static_cast<std::int64_t>(y.size())), cfo, b);
+    // each place at the CFO where it scores best; of many, a neighbour may be that one: in reach too, the header tells
+    std::vector<double> s, f, about;
+    std::optional<Base> all;
+    constexpr int FIVE = 2 * static_cast<int>(BASE_REACH_HZ / WIDE_STEP_HZ) + 1;  // CFOs to a baseband, the middle one's
+    for (int c = cfo ? 0 : -WIDE_SIDE; c <= (cfo ? 0 : WIDE_SIDE); ++c) {
+        const double hz = cfo ? *cfo : c * WIDE_STEP_HZ;
+        auto q = pair_scores(y, a0, std::min<std::int64_t>(hi + words_end(b), static_cast<std::int64_t>(y.size())), hz, b, all,
+                             cfo ? hz : std::nearbyint(static_cast<double>(c) / FIVE) * FIVE * WIDE_STEP_HZ);
+        if (about.empty()) {
+            about.assign(q.s.size(), hz);
+            s = std::move(q.s), f = std::move(q.cfo);
+            continue;
+        }
+        for (std::size_t k = 0; k < s.size(); ++k)
+            if (q.s[k] > s[k]) s[k] = q.s[k], f[k] = q.cfo[k], about[k] = hz;
+    }
+    const double round = rate(b) / pair_of(b), reach = (cfo ? *std::max_element(b.pair_cfo.begin(), b.pair_cfo.end()) : b.pair_wide) + 1e-6;
+    const int turns = static_cast<int>(std::ceil(2 * reach / round));
     const auto at = [&](std::size_t i) { return a0 + static_cast<std::int64_t>(std::nearbyint(static_cast<double>(i) / OS * b.up / b.down)); };
     for (std::size_t k = 0; k < s.size(); ++k)
         if (at(k) < lo + first || at(k) >= hi + first) s[k] = 0;
@@ -2194,14 +2255,15 @@ std::optional<Lock> find_words(std::span<const double> y, std::int64_t lo, std::
         const double pair = s[i] + other;
         if (pair < b.pair_min) return std::nullopt;
         // (the pair looks the same a turn of its gap's away: a long gap has more than one CFO in reach)
-        const double round = rate(b) / pair_of(b), reach = *std::max_element(b.pair_cfo.begin(), b.pair_cfo.end()) + 1e-6;
         std::vector<double> cfos;
-        for (int k = -3; k <= 3; ++k)
-            if (const double g = f[i] + round * k; std::abs(g - cfo) <= reach) cfos.push_back(g);
+        for (int k = -turns; k <= turns; ++k)
+            if (const double g = f[i] + round * k; std::abs(g - about[i]) <= reach) cfos.push_back(g);
         if (cfos.size() > 1 || b.pair_whole) {
             std::vector<double> glance;
+            std::optional<Base> base = std::nullopt;
+            if (cfos.size() > 1) look_at(y, at(i), about[i], b, 0, {0, 1}, false, false, &base);  // made in the middle of them
             for (const double g : cfos) {
-                const auto h = read_near(y, at(i), g, b, {0, 1}, 1, 0.0);
+                const auto h = read_near(y, at(i), g, b, {0, 1}, 1, 0.0, &base);
                 glance.push_back(h ? h->score : 0.0);
             }
             const double least = std::max(PAIR_GLANCE, glance.empty() ? 0.0 : *std::max_element(glance.begin(), glance.end()) / 2);

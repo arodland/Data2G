@@ -202,6 +202,7 @@ Dump Monitor::burst(const BurstHeard& b, ModemRx* rx, const std::string& when) {
         return d;
     }
     read(*rx, d);
+    d.another = d.key && !keys_[d.key].ours;
     return d;
 }
 
@@ -282,6 +283,7 @@ Dump Monitor::sent(const TxBurst& b, const std::string& when) {
     if (!b.slots.empty() && b.slots[0].mask_id.key) learn(b.slots[0].mask_id.key);
     SentRx rx(b);
     read(rx, d);
+    if (d.key) keys_[d.key].ours = true;
     return d;
 }
 
@@ -358,7 +360,7 @@ bool Monitor::keyed(PlainRx& rx, Dump& d) {
             const Core c0 = Core::unpack(*first);
             const int dup = c0.ftype == ARQ_DUP ? 2 : 1;
             if (paired && dup == 1) continue;  // combined as a pair, but not sent as one
-            if (key) learn(key);
+            if (key) learn(key), d.key = key;
             const std::string kind = key ? "key " + hex4(key) + " " + who(key, dir) : "mask 0";
             if (dup * c0.n_ctl > rx.n_cw())
                 throw std::invalid_argument(kind + ": " + std::to_string(c0.n_ctl) + " control codewords x" +
@@ -752,6 +754,10 @@ std::vector<Dump> Monitor::feed(std::span<const double> x, const std::function<s
         receiver_ = std::make_unique<receiver::Receiver>(receive_accept(), all_grids());
         // the sessions it reads may drop their OFDM fronts (CAP_NOFRONT): their peers band-search, and so does it
         receiver_->band_search = true;
+        if (front::enabled()) {  // ... and their single-carrier ones, in either band and at whatever CFO
+            receiver_->set_single(MAX_BURST_S);
+            receiver_->words_wide = true;
+        }
         receiver_->calls = front::enabled();  // Hand calls (FM has none)
     }
     fed_ += static_cast<std::int64_t>(x.size());

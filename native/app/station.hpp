@@ -113,6 +113,7 @@ struct BurstLogEntry {
     bool lost = false;
     std::optional<double> snr_db;
     int decoded = 0, failed = 0;  // slots (Engine::set_on_decoded)
+    bool another = false;  // decoded 0, but the monitor read it: of a session this station isn't in
 };
 
 // The live sounding (Station::start_sounding), for its dialog or tab.
@@ -185,7 +186,9 @@ public:
     // also decoded as a packet dump (core/monitor), whoever it is for, on a
     // thread of its own. Its sessions are followed from one turning on to
     // the next stop().
-    void set_monitor(bool on) { monitor_on_ = on; }
+    // follow: the bursts other stations' sessions send without fronts are looked for too
+    // (arq::Engine::set_follow), at a cost in CPU; without it, only what the station hears anyway.
+    void set_monitor(bool on, bool follow);
     // The operator's Abort: any session under way is dropped at once and the
     // command clients told DISCONNECTED (host::Host::abort_session).
     void abort_session();
@@ -213,7 +216,8 @@ private:
     // session stage
     void flush(std::uint64_t asker = 0);
     void note_link();
-    void log_burst();  // reading_ into bursts_; status_mu_ held
+    void log_burst(bool held = false);  // reading_ into bursts_; status_mu_ held
+    void finish_burst(std::uint64_t id, const monitor::Dump& d);  // a held one, with what the monitor made of it
     // owner's thread
     void deliver(const Outbox& o);
     void dial(const std::string& host, int port, unsigned gen, std::shared_ptr<Dial> d);  // ACCEPT's connection
@@ -245,6 +249,7 @@ private:
     std::unique_ptr<rig::RigController> rig_;
     std::unique_ptr<MonitorThread> monitor_;  // made in start(), before the engine runs
     std::atomic<bool> monitor_on_{false};
+    bool follow_ = false;  // set_monitor: on and follow
     std::unique_ptr<Transmitter> tx_;  // made last in start(), its thread with it; the engine thread submits to it
     std::thread engine_thread_;
     std::atomic<bool> stop_{false}, failed_{false};
@@ -257,7 +262,9 @@ private:
     mutable std::mutex status_mu_;
     LinkStatus link_status_;
     SoundingStatus sounding_;
-    std::deque<BurstLogEntry> bursts_;
+    // (held: an id, not 0, while the monitor reads what the session could not; it and all after it wait, to stay in order)
+    std::deque<std::pair<BurstLogEntry, std::uint64_t>> bursts_;
+    std::uint64_t held_ = 0, last_held_ = 0;  // on_decoded's for the on_read that follows; the last id given. The engine's thread
     BurstLogEntry reading_;  // heard, awaiting on_decoded; engine's thread
     std::optional<RxConstellation> constellation_;
     std::optional<RxConstellation> live_;  // the burst arriving's, kept for when it is lost
