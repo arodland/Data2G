@@ -775,6 +775,10 @@ def export_test_vectors() -> None:
             "single_carrier_bursts_2cw": sc_vectors,
             "arq_and_broadcast": {
                 "connect_20B_hex": conn_bytes.hex(),
+                # an ID frame's control stream before padding: core, T_ID, T_ID_SIDE (W1AW was called by K2XYZ-7)
+                "id_frame_control_hex": arq_frames.Control(arq_frames.Core(ftype=arq_frames.SESSION), {
+                    arq_frames.T_ID: arq_frames.pack_id(c1, 0x17E1),
+                    arq_frames.T_ID_SIDE: arq_frames.pack_id_side(1, c2)}).pack(27)[0].hex(),
                 "core_4B_hex": core_bytes.hex(),
                 "connect_with_cap_single_20B_hex": conn_single.hex(),
                 "deflate_with_zdict_hex": deflated.hex(),

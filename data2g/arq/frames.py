@@ -59,6 +59,9 @@ T_PING = 21
 T_REC_EXT = 22
 # Extended capability/constraint TLV reserved for CAP_EXT (bit 15 of caps)
 T_CAPS = 23
+# With T_ID: which side of the session sends it (0 its caller, 1 the station called, as in the masks), then the other
+# station's packed callsign where the codeword has room (docs/arq.md §7a). For whoever listens; no station acts on it
+T_ID_SIDE = 24
 
 TLV_CRITICAL = 128  # 1..127 ignorable if unknown; 128..255 must-understand (Control.unpack rejects unknown)
 KNOWN_CRITICAL_TLVS: frozenset[int] = frozenset()
@@ -438,6 +441,18 @@ def unpack_id(body: bytes) -> tuple[str, int]:
     if len(body) < 10:
         raise ValueError(f"ID of {len(body)} B")
     return unpack_call(body[:8]), int.from_bytes(body[8:10], "big")
+
+
+def pack_id_side(direction: int, peer: str = "") -> bytes:
+    """A T_ID_SIDE body: the sender's side, and the other station's call if given."""
+    return bytes([direction]) + (pack_call(peer) if peer else b"")
+
+
+def unpack_id_side(body: bytes) -> tuple[int, str]:
+    """-> (the sender's side, the other station's call or "")."""
+    if len(body) not in (1, 9) or body[0] > 1:
+        raise ValueError(f"ID side of {len(body)} B")
+    return body[0], unpack_call(body[1:]) if len(body) > 1 else ""
 
 
 # --- stream records -------------------------------------------------------------

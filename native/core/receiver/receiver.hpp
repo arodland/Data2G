@@ -181,6 +181,8 @@ public:
     bool band_search = false;
     // The CFO near which single-carrier bursts are looked for without their fronts (as band_search; nullopt: they aren't).
     std::optional<double> words_cfo;
+    // ... or, that being nullopt, at any CFO and in every band accepted: a monitor's, whose sessions are others'
+    bool words_wide = false;
     std::string_view words_band = "s24";  // ... in this one of singlecarrier's bands (a literal)
 
     explicit Receiver(modem::Accept accept, std::vector<std::string_view> cpm_grids = {}, bool blank = true);
@@ -284,7 +286,7 @@ private:
     void find_narrow();
     std::optional<Pending> find_front(std::optional<std::int64_t> before = std::nullopt);
     std::optional<Pending> find_light_mid();  // receiver.Receiver._find_light_mid (#598)
-    std::optional<Pending> find_words();  // a single-carrier burst that a session's peer sent without its front
+    std::optional<Pending> find_words();  // a single-carrier burst sent without its front
     std::optional<cpm::Lock> primed();  // expect()'s lock in its next grid, buffer indices, once its window is complete
     std::int64_t decided(std::string_view key) const;
     std::int64_t decided_mid(const cpm::Grid& g) const;
@@ -343,7 +345,7 @@ private:
     // the universal front: starts before this stream index have been scanned, and the hits waiting for their
     // header (stream indices)
     std::int64_t front_lo_ = 0;
-    std::int64_t words_lo_ = 0;  // ... and by find_words
+    std::map<std::string_view, std::int64_t> words_lo_;  // ... and by find_words, per band
     std::vector<front::Hit> front_wait_;
     // ... and the 200 Hz head's (front::NARROW), its own scan
     std::int64_t narrow_lo_ = 0;

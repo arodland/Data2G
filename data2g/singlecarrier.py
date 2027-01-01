@@ -31,6 +31,7 @@ the believed symbols and cancelling it gained nothing).
 """
 
 import hashlib
+import math
 import os
 import time
 from dataclasses import dataclass
@@ -68,6 +69,10 @@ CHUNK, AHEAD = 8, 1
 # A burst without its front (find_words): the CFOs looked at about the one given (s24's pair repeats every 16.7 Hz), Hz; receiver
 # samples either side of the pair's best place that its other paths may be at, 5 ms; the least of pair_scores, two strongest paths together
 PAIR_CFO_HZ, PAIR_NEAR, PAIR_MIN = (-8.0, -4.0, 0.0, 4.0, 8.0), (22, 23), 0.25
+# ... where no CFO is given (a monitor, outside any session of its own): the CFOs it is looked for about, Hz, over front.REACH_HZ. A band's
+# pair_cfo cover a whole turn of its pair, so only the word's own length limits the step: 12 Hz off costs it 0.7 dB (s5's, 18 ms)
+WIDE_STEP_HZ = 24.0
+WIDE_CFO_HZ = tuple(WIDE_STEP_HZ * k for k in range(-6, 7))
 
 
 @dataclass(frozen=True)
@@ -108,6 +113,7 @@ class Band:
     pair_hdr: float = 0.25  # the least of the header's score, the opening words' found
     pair_like: float = 0.5  # the least of the header's score against the words'
     pair_tries: int = 3  # places tried
+    pair_wide: float = 2 * WIDE_STEP_HZ  # Hz from the best of WIDE_CFO_HZ that the CFO may be: s24's word scores alike over +-1 step
 
     @property
     def copy(self) -> int:
@@ -158,7 +164,7 @@ BANDS = {b.name: b for b in (
 BANDS["s5"] = Band("s5", 6, 0.125, 1500.0, 18, 1, (1, 9),  # 444.4 Bd, 1250..1750 Hz
                    nu=8, nd=40, hdr=96, copy_at=11, span=16, clip_taps=961, margin=60.0, seg=16, early=12, late=16, look=(12, 20),
                    pad=48, chunk=11, guard=32, around=3, skirts=True, hdr_cfo=(-4.5, -3.0, -1.5, 0.0, 1.5, 3.0, 4.5),
-                   pair_cfo=tuple(range(-6, 7)), pair_near=(5, 6), pair_min=0.4, pair_whole=True, pair_like=0.3, pair_tries=10, pair_hdr=0.3,
+                   pair_cfo=tuple(range(-6, 7)), pair_near=(5, 6), pair_min=0.4, pair_whole=True, pair_like=0.3, pair_tries=10, pair_hdr=0.3, pair_wide=WIDE_STEP_HZ,
                    word=(0.2816, 0.0332, 0.922, 0.1393, 0.2749, 0.1243, 0.4856, 0.8929))
 BY_FRONT = {b.front: b for b in BANDS.values()}
 assert all(b.up * b.resample[0] == OS * b.down * b.resample[1] for b in BANDS.values())
@@ -1230,13 +1236,18 @@ def words_end(band: Band) -> int:
     return band.samples(band.pair + band.nu + band.pair_near[1] // OS + 3 * band.span + 16)
 
 
-def find_words(y: np.ndarray, lo: int, hi: int, cfo: float, band: Band, max_s: float) -> dict | None:
+def find_words(y: np.ndarray, lo: int, hi: int, cfo: float | None, band: Band, max_s: float) -> dict | None:
     """lock()'s dict of the burst whose audio starts in y[lo:hi], if there is one: found by its opening words, its CFO within
-    band.pair_cfo of `cfo` (the peer's last). Or, its opening missed, whose second copy of them is there: it started band.copy
+    band.pair_cfo of `cfo` (the peer's last; None: anywhere in WIDE_CFO_HZ). Or, its opening missed, whose second copy of them is there: it started band.copy
     symbols earlier, before y if that was not heard."""
     first = band.samples(band.span)  # the first symbol, past its audio's start
     a0 = max(0, lo + first - band.samples(2 * band.span))
-    s, f = pair_scores(y[a0:hi + words_end(band)], cfo, band)
+    # each place at the CFO where it scores best. Of many, a neighbour may be that one: the header tells, so they are in reach too
+    about = WIDE_CFO_HZ if cfo is None else (cfo,)
+    reach = (band.pair_wide if cfo is None else max(band.pair_cfo)) + 1e-6
+    each = [pair_scores(y[a0:hi + words_end(band)], c, band) for c in about]
+    best = np.argmax([q[0] for q in each], 0)
+    s, f = (np.choose(best, [q[k] for q in each]) for k in (0, 1))
     at = a0 + np.rint(np.arange(len(s)) / OS * band.up / band.down).astype(int)
     s = np.where((at >= lo + first) & (at < hi + first), s, 0)
     if not s.any():
@@ -1251,7 +1262,8 @@ def find_words(y: np.ndarray, lo: int, hi: int, cfo: float, band: Band, max_s: f
             return None
         # (the pair looks the same a turn of its gap's away: a long gap has more than one CFO in reach)
         turn = band.rate / band.pair
-        cfos = [g for g in float(f[i]) + turn * np.arange(-3, 4) if abs(g - cfo) <= max(band.pair_cfo) + 1e-6]
+        k = math.ceil(2 * reach / turn)
+        cfos = [g for g in float(f[i]) + turn * np.arange(-k, k + 1) if abs(g - about[best[i]]) <= reach]
         if len(cfos) > 1 or band.pair_whole:
             look = [q[3] if q else 0.0 for q in (read_header(y, int(at[i]), g, band, (0, 1), copies=1, least=0.0) for g in cfos)]
             cfos = [g for g, q in zip(cfos, look) if q >= max(PAIR_GLANCE, max(look) / 2)]

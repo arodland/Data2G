@@ -369,7 +369,8 @@ public:
     void cancel_sounding();  // off the air at once; nothing else is touched
     bool sounding() const;
     // A control-only burst anyone can read (frame type SESSION, mask 0), in the cap's connect mode.
-    TxBurstPtr open_frame(int cap, int ext, const Bytes& body) const;
+    // more: the first of these extensions that leaves it one codeword goes too
+    TxBurstPtr open_frame(int cap, int ext, const Bytes& body, const std::vector<std::pair<int, Bytes>>& more = {}) const;
     double id_interval_s = ID_INTERVAL_S;
     std::string cw_id = "off";  // "off", "add", "only" (CW_PLAN_S)
     double cw_wpm = cwid::WPM;
@@ -385,6 +386,9 @@ public:
     // The single-carrier modes (Session::single: CAP_SINGLE, docs/arq.md §8) from the next session, as set_nods; heard
     // from now on. Off by default. No effect on FM.
     void set_single(bool on);
+    // Follow other stations' sessions (app::Station's monitor): but in a session or a call of ours, where set_nofront alone
+    // says what is looked for, the receiver also looks for the bursts they send without fronts, OFDM and single carrier (the latter even with set_single off). From any thread.
+    void set_follow(bool on) { follow_ = on; }
     bool single() const { return single_; }
     // REQ_TX_CONST_ENV (Session::tx_const_env, issue #211) from the next session, as set_nods.
     void set_tx_const_env(bool on);
@@ -635,6 +639,9 @@ private:
     // block late, as the session's state is
     std::atomic<bool> band_search_{false};
     std::atomic<double> words_cfo_{std::numeric_limits<double>::quiet_NaN()};  // NaN: none (Receiver::words_cfo)
+    std::atomic<bool> follow_{false};      // set_follow
+    std::atomic<double> single_s_{singlecarrier::default_on() ? MAX_BURST_S : 0.0};  // set_single: Accept::single_s for the receiver
+    std::atomic<bool> words_wide_{false};  // Receiver::words_wide
     std::atomic<int> words_cap_{2};  // the session's, for its band (Receiver::words_band)
     // the receiving thread's: the burst being previewed, keyed by its lock's start
     struct Preview {

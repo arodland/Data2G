@@ -118,6 +118,17 @@ def substitutions(native):
                 self._n.words_cfo = v
 
         @property
+        def words_wide(self):
+            return self.__dict__.get("_words_wide", False) if self._n is None else self._n.words_wide
+
+        @words_wide.setter
+        def words_wide(self, v):
+            if self._n is None:
+                self.__dict__["_words_wide"] = bool(v)
+            else:
+                self._n.words_wide = bool(v)
+
+        @property
         def words_band(self):
             return self.__dict__.get("_words_band", "s24") if self._n is None else self._n.words_band
 

@@ -346,6 +346,14 @@ def test_unknown_phy_header_index_treated_as_foreign_air():
         assert not [e for e in evs if e[0] == "header"]
 
 
+def test_id_side_bodies():
+    for side, peer in ((0, ""), (1, ""), (0, "K2XYZ"), (1, "WA1WWW-15")):
+        assert F.unpack_id_side(F.pack_id_side(side, peer)) == (side, peer)
+    for bad in (b"", b"\x02", b"\x00\x01", b"\x00" + b"\xff" * 8, bytes(10)):
+        with pytest.raises(ValueError):
+            F.unpack_id_side(bad)
+
+
 def test_retired_pre_1_0_tlvs_absent():
     for name in ("T_RESYNC", "T_NODS", "T_KEEP"):
         assert not hasattr(F, name)

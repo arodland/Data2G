@@ -81,6 +81,7 @@ QJsonArray points(const std::vector<std::complex<float>>& zs) {
 
 WebUi::WebUi(app::Args args, QSettings& store) : store_(store) {
     monitoring_ = store_.value(QStringLiteral("web/monitoring"), false).toBool();
+    follow_ = store_.value(QStringLiteral("web/follow_sessions"), false).toBool();
     connect(&server_, &QTcpServer::newConnection, this, [this] {
         while (QTcpSocket* s = server_.nextPendingConnection()) {
             connect(s, &QTcpSocket::readyRead, this, [this, s] { read(s); });
@@ -165,7 +166,7 @@ void WebUi::poll() {
         s.stop();
         error_ = QStringLiteral("the engine stopped (see the log)");
     }
-    s.set_monitor(monitoring_);
+    s.set_monitor(monitoring_, follow_);
     for (auto& d : s.take_dumps()) dumps_.push(std::move(d));
     if (auto c = s.take_constellation()) {
         QJsonArray weights;
@@ -178,10 +179,12 @@ void WebUi::poll() {
     }
     for (const auto& b : s.take_bursts()) {
         const QString result = b.lost           ? QStringLiteral("Lost")
+                               : b.another    ? QStringLiteral("Another session")  // named by the monitor
                                : b.decoded == 0 ? QStringLiteral("Undecoded")  // none of it ours, or none of it decoded
                                : b.failed       ? QStringLiteral("Incomplete data (%1/%2)").arg(b.n_cw - b.failed).arg(b.n_cw)
                                                 : QStringLiteral("OK");
         bursts_.push({{"t", double(std::chrono::duration_cast<std::chrono::milliseconds>(b.when.time_since_epoch()).count())},
+                      {"from", qs(b.from)},
                       {"mode", QStringLiteral("%1 x%2").arg(qs(b.mode)).arg(b.n_cw)},
                       {"snr", b.snr_db ? QJsonValue(std::round(*b.snr_db * 10.0) / 10.0) : QJsonValue()},
                       {"result", result}});
@@ -262,7 +265,11 @@ void WebUi::command(Client& c, const QString& message) {
     } else if (cmd == QLatin1String("monitor")) {
         monitoring_ = in.value(QStringLiteral("on")).toBool();
         store_.setValue(QStringLiteral("web/monitoring"), monitoring_);
-        station_->set_monitor(monitoring_);
+        station_->set_monitor(monitoring_, follow_);
+    } else if (cmd == QLatin1String("follow")) {
+        follow_ = in.value(QStringLiteral("on")).toBool();
+        store_.setValue(QStringLiteral("web/follow_sessions"), follow_);
+        station_->set_monitor(monitoring_, follow_);
     }
 }
 
@@ -321,7 +328,8 @@ QJsonObject WebUi::status(Seqs& seq, bool hex) const {
                                 {"late", double(c.late)},           {"underruns", double(c.underruns)},
                                 {"decode_dropped", double(c.decode_dropped)}};
     o["monitoring"] = monitoring_;
-    if constexpr (config::PROFILE == "hf") {  // absent: the page has no Sounding tab
+    if constexpr (config::PROFILE == "hf") {  // absent: the page has no Sounding tab, nor sessions to follow
+        o["follow"] = follow_;
         const auto so = s.sounding();
         o["sounding"] = QJsonObject{{"sending", so.sending && s.running()}, {"elapsed_s", so.elapsed_s}, {"total_s", so.total_s}, {"refused", qs(so.refused)}};
     }

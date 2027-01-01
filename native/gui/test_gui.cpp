@@ -60,6 +60,7 @@
 #include "constellation.hpp"
 #include "waterfall.hpp"
 #include "settings_dialog.hpp"
+#include "singlecarrier/singlecarrier.hpp"
 #include "app/settings.hpp"
 #include "app/station.hpp"
 #include "rig/controller.hpp"
@@ -110,6 +111,37 @@ std::vector<float> cq_burst(std::string* mode) {
         keyed = o.ptt;
     }
     out.insert(out.end(), config::FS, 0.0f);
+    return out;
+}
+
+// Two stations' session, as a third hears it: from the CONNECT to 300 bytes across
+std::vector<float> session_audio() {
+    arq::EngineConfig ca, cb;
+    ca.seed = 5, cb.seed = 6;
+    arq::Engine x("W1AW", ca), y("K2XYZ", cb);
+    y.listen();
+    x.connect("K2XYZ", 2);
+    std::mt19937 rng(4);
+    std::normal_distribution<double> noise(0.0, 0.02);
+    const std::size_t n = config::FS / 10;
+    std::vector<double> xo(n, 0.0), yo(n, 0.0), in(n);
+    std::vector<float> out;
+    bool sent = false;
+    std::size_t got = 0;
+    for (int i = 0; i < 600 && got < 300; ++i) {
+        for (std::size_t k = 0; k < n; ++k) out.push_back(static_cast<float>(0.5 * (xo[k] + yo[k]) + noise(rng)));
+        for (std::size_t k = 0; k < n; ++k) in[k] = yo[k] + noise(rng);
+        auto next = x.step(in).audio;
+        for (std::size_t k = 0; k < n; ++k) in[k] = xo[k] + noise(rng);
+        yo = y.step(in).audio;
+        xo = std::move(next);
+        if (!sent && x.session().state == arq::SessionState::CONNECTED) {
+            x.session().write(arq::Bytes(300, 'e'));
+            sent = true;
+        }
+        got += y.session().read().size();
+    }
+    check::is_true(got >= 300, "a session between two others synthesized");
     return out;
 }
 
@@ -763,7 +795,20 @@ void test_config_file(const QTemporaryDir& dir) {
 void test_window(const QTemporaryDir& dir) {
     check::current_step = "window: synthesize a CQ";
     std::string cq_mode;
-    const auto burst = cq_burst(&cq_mode);
+    auto burst = cq_burst(&cq_mode);
+    if (config::PROFILE == "hf") {  // 4 s on, a burst of someone's session, without its front
+        std::mt19937 rng(3);
+        std::normal_distribution<float> noise(0.0f, 0.005f);
+        Mat<std::uint8_t> coded(2, static_cast<std::size_t>(singlecarrier::mode("sc24-8-r2/3")->coded_bits));
+        for (auto& bit : coded.data) bit = rng() & 1;
+        const auto x = singlecarrier::modulate_coded(coded, *singlecarrier::mode("sc24-8-r2/3"), false);
+        for (int i = 0; i < 4 * config::FS; ++i) burst.push_back(noise(rng));
+        for (const double v : x) burst.push_back(static_cast<float>(0.1 * v) + noise(rng));
+        for (int i = 0; i < 2 * config::FS; ++i) burst.push_back(noise(rng));
+        const auto others = session_audio();
+        burst.insert(burst.end(), others.begin(), others.end());
+        for (int i = 0; i < 2 * config::FS; ++i) burst.push_back(noise(rng));
+    }
     check::is_true(!cq_mode.empty() && burst.size() > 2u * config::FS, "a CQ burst synthesized");
     const std::string in = dir.filePath(QStringLiteral("in.f32")).toStdString();
     const std::string out = dir.filePath(QStringLiteral("out.f32")).toStdString();
@@ -840,6 +885,12 @@ void test_window(const QTemporaryDir& dir) {
     if (!(monitoring && monitor && monitor_format)) return;
     monitoring->setChecked(true);
     check::is_true(store.value(QStringLiteral("gui/monitoring")).toBool(), "monitoring saved");
+    auto* follow = w.findChild<QCheckBox*>(QStringLiteral("follow"));
+    check::is_true(follow && !follow->isChecked() && follow->isEnabled(), "following off at first, and offered while monitoring");
+    if (!follow) return;
+    monitoring->setChecked(false);
+    check::is_true(!follow->isEnabled(), "not offered without monitoring");
+    monitoring->setChecked(true);
 
     check::current_step = "window: VARA client";
     QTcpSocket client;
@@ -882,9 +933,10 @@ void test_window(const QTemporaryDir& dir) {
     check::is_true(heard, "a burst in the log");
     check::is_true(busy_seen, "BUSY lit while it arrived");
     if (heard) {
-        check::is_true(log->item(0, 1)->text().startsWith(QString::fromStdString(cq_mode)), "logged in the CQ's mode");
-        check::equal(log->item(0, 3)->text().toStdString(), std::string("OK"), "logged ok");
-        check::is_true(log->item(0, 2)->text() != QStringLiteral("-"), "an SNR logged");
+        check::is_true(log->item(0, 2)->text().startsWith(QString::fromStdString(cq_mode)), "logged in the CQ's mode");
+        check::equal(log->item(0, 4)->text().toStdString(), std::string("OK"), "logged ok");
+        check::equal(log->item(0, 1)->text().toStdString(), std::string("N0CQ"), "logged with who sent it");
+        check::is_true(log->item(0, 3)->text() != QStringLiteral("-"), "an SNR logged");
         // The row can be a poll ahead of the label and the plot: the station gives out the mode only once the
         // engine's block is done, and poll() reads both before it takes the bursts.
         check::is_true(wait_for([&] { return mode->text().startsWith(QString::fromStdString(cq_mode)); }, 5000), "mode label shows it");
@@ -915,6 +967,26 @@ void test_window(const QTemporaryDir& dir) {
                        return said.contains(QByteArray::fromStdString("CQFRAME N0CQ " + arq::bw_name(2)));
                    }, 5000),
                    "the client heard CQFRAME");
+    // on for the bursts that need it alone: the search is heavy, and on a slow machine (CI's emulated ARM) the audio falls
+    // behind under it, too late for what the checks before and after this look for while a burst is on the air
+    follow->setChecked(true);
+    check::is_true(store.value(QStringLiteral("gui/follow_sessions")).toBool(), "following saved");
+    if (config::PROFILE == "hf")
+        check::is_true(wait_for([&] { return monitor->toPlainText().contains(QStringLiteral("sc24-8-r2/3")); }, 15000),
+                       "following: a burst without its front is in the monitor");
+    if (config::PROFILE == "hf") {
+        const auto result = [&](const QString& r) { return !log->findItems(r, Qt::MatchExactly).isEmpty(); };
+        check::is_true(wait_for([&] { return result(QStringLiteral("Undecoded")); }, 5000), "nobody's: undecoded");
+        check::is_true(wait_for([&] { return result(QStringLiteral("Another session")); }, 60000), "a session of others', named by the monitor");
+        const auto named = [&](const QString& call) {
+            const auto rows = log->findItems(QStringLiteral("Another session"), Qt::MatchExactly);
+            return std::any_of(rows.begin(), rows.end(), [&](const QTableWidgetItem* x) { return log->item(x->row(), 1)->text() == call; });
+        };
+        check::is_true(wait_for([&] { return named(QStringLiteral("W1AW")) && named(QStringLiteral("K2XYZ")); }, 60000), "each side of it by its callsign");
+        wait_for([&] { return !busy->property("lit").toBool(); }, 20000);
+    }
+    follow->setChecked(false);
+    wait_for([&] { return w.station().counters().backlog_s < 0.2; }, 20000);  // caught up: what is sent next shows as it goes
     const app::AudioCounters c = w.station().counters();
     check::is_true(c.overflows == 0 && c.dropped == 0 && c.underruns == 0 && c.decode_dropped == 0, "no audio faults");
 
@@ -957,8 +1029,12 @@ void test_window(const QTemporaryDir& dir) {
     // a restart on new settings listens again on the same ports
     check::current_step = "window: restart";
     a.mycall = "N1GUI";
+    const auto cqs = [&] { return log->findItems(QStringLiteral("N0CQ"), Qt::MatchExactly).size(); };
+    const auto cqs_before = cqs();
+    monitoring->setChecked(false);
     w.restart(a);
     check::is_true(w.station().running(), "station restarted");
+    check::is_true(wait_for([&] { return cqs() > cqs_before; }, 30000), "the CQ again: named without monitoring");
     QTcpSocket again;
     again.connectToHost(QHostAddress::LocalHost, static_cast<quint16>(a.command_port));
     check::is_true(again.waitForConnected(5000), "command port open after the restart");
@@ -1226,7 +1302,7 @@ void test_burst_log_scroll(const QTemporaryDir& dir) {
         };
         const auto top_text = [&] {
             const int r = log->rowAt(0);
-            return r >= 0 && log->item(r, 1) ? log->item(r, 1)->text().toStdString() : std::string();
+            return r >= 0 && log->item(r, 2) ? log->item(r, 2)->text().toStdString() : std::string();
         };
 
         // 1. Growing (< MAX_LOG_ROWS): default stays pinned at the top (newest).

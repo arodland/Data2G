@@ -164,13 +164,22 @@ std::string Monitor::who(int key, int direction) const {
     const Pair p = it == keys_.end() ? Pair{} : it->second;
     auto name = [](const std::string& s) { return s.empty() ? std::string("?") : s; };
     std::string s = direction == 0 ? name(p.caller) + ">" + name(p.callee) : name(p.callee) + ">" + name(p.caller);
-    if (p.caller.empty() && !p.id.empty()) s += " (" + p.id + "'s session)";
+    if (p.caller.empty() && p.callee.empty() && !p.id.empty()) s += " (" + p.id + "'s session)";
     return s;
+}
+
+std::string Monitor::sender(int key, int direction) const {
+    const auto it = keys_.find(key);
+    if (it == keys_.end()) return {};
+    const Pair& p = it->second;
+    if (p.caller.empty() && p.callee.empty() && !p.id.empty()) return p.id + "'s session";
+    return direction == 0 ? p.caller : p.callee;
 }
 
 void Monitor::learn(int key, const std::string& caller, const std::string& callee, const std::string& id) {
     Pair& p = keys_[key];
-    if (!caller.empty()) p.caller = caller, p.callee = callee;
+    if (!caller.empty()) p.caller = caller;
+    if (!callee.empty()) p.callee = callee;
     if (!id.empty()) p.id = id;
     p.seen = ++seen_;
     if (keys_.size() <= MAX_KEYS) return;
@@ -201,7 +210,9 @@ Dump Monitor::burst(const BurstHeard& b, ModemRx* rx, const std::string& when) {
         d.head += "  header only: burst lost\n";
         return d;
     }
+    if (brief) rx->stop_dd();  // a name isn't worth another pass over a burst that the session could not read
     read(*rx, d);
+    d.another = d.key && !keys_[d.key].ours;
     return d;
 }
 
@@ -282,6 +293,7 @@ Dump Monitor::sent(const TxBurst& b, const std::string& when) {
     if (!b.slots.empty() && b.slots[0].mask_id.key) learn(b.slots[0].mask_id.key);
     SentRx rx(b);
     read(rx, d);
+    if (d.key) keys_[d.key].ours = true;
     return d;
 }
 
@@ -300,6 +312,7 @@ void Monitor::read(PlainRx& rx, Dump& d) {
         d.head += std::string("  malformed: ") + e.what() + "\n";
         return;
     }
+    if (brief) return;
     d.head += "  unidentified (no CRC passes under a mask known here); raw codewords, unverified\n";
     std::string none;
     for (int i = 0; i < rx.n_cw(); ++i) {
@@ -314,6 +327,8 @@ bool Monitor::broadcast(PlainRx& rx, Dump& d) {
     const auto ctl = kisslink::KissLink::read_burst_control(rx, rx.n_cw());
     if (!ctl) return false;
     const auto& [c, start] = *ctl;
+    d.from = c.call.value_or("");
+    if (brief) return true;
     if (start == kisslink::UNREAD) {  // a later broadcast format: who it is for is all every version promises
         d.head += "  BCAST \"" + c.group + "\"" + (c.call ? " from " + *c.call : "") + ": a newer format, not read\n";
         return true;
@@ -353,12 +368,14 @@ bool Monitor::keyed(PlainRx& rx, Dump& d) {
     for (const bool paired : {false, true}) {
         if (paired && rx.n_cw() < 2) break;
         for (const auto& [key, dir] : masks) {
+            // a decode for each, of a burst that nothing read: brief spends that on our own sessions' alone
+            if (const auto k = keys_.find(key); brief && paired && (k == keys_.end() || !k->second.ours)) continue;
             const auto first = paired ? pair(rx, 0, ctl_mask(dir, 0, key)) : rx.decode_plain(0, ctl_mask(dir, 0, key));
             if (!first) continue;
             const Core c0 = Core::unpack(*first);
             const int dup = c0.ftype == ARQ_DUP ? 2 : 1;
             if (paired && dup == 1) continue;  // combined as a pair, but not sent as one
-            if (key) learn(key);
+            if (key) learn(key), d.key = key, d.from = sender(key, dir);
             const std::string kind = key ? "key " + hex4(key) + " " + who(key, dir) : "mask 0";
             if (dup * c0.n_ctl > rx.n_cw())
                 throw std::invalid_argument(kind + ": " + std::to_string(c0.n_ctl) + " control codewords x" +
@@ -379,16 +396,25 @@ bool Monitor::keyed(PlainRx& rx, Dump& d) {
                 if (const auto it = ctl.ext.find(T_SESS); it != ctl.ext.end()) session_frame(it->second, key, dir, d);
                 else if (const auto id = ctl.ext.find(T_ID); id != ctl.ext.end() && id->second.size() >= 10) {
                     const auto [call, k] = unpack_id(id->second);
+                    std::string side;
+                    if (const auto e = ctl.ext.find(T_ID_SIDE); e != ctl.ext.end()) try {
+                        const auto [dir, peer] = unpack_id_side(e->second);
+                        learn(k, dir == 0 ? call : peer, dir == 0 ? peer : call);
+                        side = std::string(dir == 0 ? ", caller" : ", called") + (peer.empty() ? "" : (dir == 0 ? " to " : " by ") + peer);
+                    } catch (const std::invalid_argument&) {  // the ID stands without it
+                    }
                     learn(k, {}, {}, call);
-                    d.head += "  ID " + call + " (session key " + hex4(k) + ")\n";
+                    d.from = call;
+                    d.head += "  ID " + call + " (session key " + hex4(k) + side + ")\n";
                 } else if (const auto cq = ctl.ext.find(T_CQ); cq != ctl.ext.end() && cq->second.size() >= 9) {
                     const auto [call, cap] = unpack_cq(cq->second);
+                    d.from = call;
                     d.head += "  CQ " + call + " bw " + std::to_string(cap) + "\n";
                 } else {
                     d.head += "  session frame (" + kind + "), no body: " + ext_desc(ctl.ext) + "\n";
                 }
             } else if (key) {
-                arq_burst(rx, ctl, key, dir, dup, d);
+                if (!brief) arq_burst(rx, ctl, key, dir, dup, d);
             } else {
                 d.head += "  frame type " + std::to_string(c0.ftype) + " under mask 0: " + ext_desc(ctl.ext) + "\n";
             }
@@ -420,6 +446,7 @@ void Monitor::connect_frame(ByteView body, Dump& d) {
     char t[128];
     std::snprintf(t, sizeof t, " v%d nonce %04x cap %d t_turn %.1f s caps %04x req %02x -> key %04x\n", c.version, nonce,
                   c.cap, c.t_turn10 / 10.0, c.caps, c.req, k);
+    d.from = caller;
     d.head += "  CONNECT " + caller + ">" + callee + t;
 }
 
@@ -431,6 +458,7 @@ void Monitor::session_frame(const Bytes& body, int key, int dir, Dump& d) {
     if (sub == CONNECT_ACK || sub == CONNECT_NAK) {
         const int nonce = be16(body, 1);
         const auto it = connects_.find(nonce);
+        if (it != connects_.end()) d.from = it->second.second;
         s = std::string(sub == CONNECT_ACK ? "CONNECT_ACK " : "CONNECT_NAK ") +
             (it == connects_.end() ? "?>?" : it->second.second + ">" + it->second.first) + " nonce " + hex4(nonce) +
             (sub == CONNECT_ACK ? " cap " : " reason ") + std::to_string(body[3]);
@@ -752,6 +780,10 @@ std::vector<Dump> Monitor::feed(std::span<const double> x, const std::function<s
         receiver_ = std::make_unique<receiver::Receiver>(receive_accept(), all_grids());
         // the sessions it reads may drop their OFDM fronts (CAP_NOFRONT): their peers band-search, and so does it
         receiver_->band_search = true;
+        if (front::enabled()) {  // ... and their single-carrier ones, in either band and at whatever CFO
+            receiver_->set_single(MAX_BURST_S);
+            receiver_->words_wide = true;
+        }
         receiver_->calls = front::enabled();  // Hand calls (FM has none)
     }
     fed_ += static_cast<std::int64_t>(x.size());

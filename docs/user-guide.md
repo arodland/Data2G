@@ -525,6 +525,7 @@ The table at the bottom lists every burst Data2G detects, newest first, whether 
 | Column | Meaning |
 |---|---|
 | Time | When the burst was heard, local time. |
+| From | The station that sent it. In a session, Data2G knows this if it heard the session's start, or an ID from either station since. An ID from an older version (1.0) doesn't say which of the two sent it, so the bursts then show as that station's session, for example `W1AW's session`. A dash means it can't tell, as with a broadcast that doesn't name its sender. |
 | Mode | The submode and the number of codewords, for example `w48-16qam-r1/2 x8`. |
 | SNR (dB) | The measured signal-to-noise ratio: peak envelope power over the noise in a 2500 Hz bandwidth. Negative numbers are normal for the slow modes. |
 | Result | What became of it (below). |
@@ -533,18 +534,21 @@ The table at the bottom lists every burst Data2G detects, newest first, whether 
 |---|---|
 | OK | Every codeword decoded. |
 | Incomplete data (5/8) | Some codewords decoded, here 5 of 8. In a session the missing ones are resent and combined with what was received. |
-| Undecoded | The burst was received, but nothing in it could be read. Either it was too damaged, or it belongs to someone else's session. |
+| Another session | The burst belongs to a session between other stations. Turn on **Monitor packets** to read it. |
+| Undecoded | The burst was received, but nothing in it could be read. Either it was too damaged, or it belongs to a session whose start Data2G didn't hear. |
 | Lost | The start of a burst was detected, but the rest couldn't be received. |
 
-A scattering of "Incomplete data" results in a session is normal and healthy. It means the gear shifter is running close to the limit of what the channel can carry, which is where the best throughput is. Rows of "Undecoded" while you are just listening are usually other people's contacts.
+A scattering of "Incomplete data" results in a session is normal and healthy. It means the gear shifter is running close to the limit of what the channel can carry, which is where the best throughput is. Rows of "Another session" or "Undecoded" while you are just listening are usually other people's contacts.
 
 ### Monitor
 
-With monitoring on, Data2G decodes every burst it can hear and prints what is inside, for any station, not only bursts addressed to you. It works like the monitor window of a packet TNC. Monitoring keeps running whether or not the monitor window is open, so the scrollback is complete when you do open it.
+With monitoring on, Data2G decodes every burst it hears and prints what is inside: your own transmissions and sessions, and other stations' calls, CQs, IDs and broadcasts. It works like the monitor window of a packet TNC. Monitoring keeps running whether or not the monitor window is open, so the scrollback is complete when you do open it.
 
 ![The monitor window at the start of a session](user-guide-img/gui-monitor.png)
 
 Each burst gets an entry: the time, mode, size and SNR, then one or more lines saying what the burst was, then any data it carried. Your own transmissions are shown in orange and marked `TX`. Section 9 explains how to read the entries.
+
+**Follow other stations' sessions** shows the rest of what other stations send each other. Stations in a session leave out the start signal of most bursts to save time, and finding those takes a much wider search. Without this setting you see other sessions only in part. With it, BUSY also lights for those bursts, and the burst log lists them, as "Another session" once Data2G knows the session. It works while **Monitor packets** is on. During a session of your own, or a call, it pauses, and **Drop fronts in sessions** (section 8) decides what Data2G searches for. It uses much more CPU: about two thirds of one core on a Raspberry Pi CM4. It is off by default.
 
 **Payloads** switches between showing data as text or as a hex dump. **Clear** empties the display.
 
@@ -649,8 +653,8 @@ Data2G's protocol is open, and any station can follow the traffic it hears. This
 
 There are two ways to monitor.
 
-- **On a working station**, tick **Monitor packets** (section 7). Your station carries on as normal, and the monitor shows both sides of your own sessions as well as everyone else's.
-- **On a receive-only setup**, run `data2g-monitor`. It has no transmitter, no rig control and no network ports. It listens to a sound card and prints what it decodes. It is the safe choice for a spare receiver or an SDR.
+- **On a working station**, tick **Monitor packets** (section 7). Your station carries on as normal, and the monitor shows both sides of your own sessions. To read everyone else's too, tick **Follow other stations' sessions** in the monitor.
+- **On a receive-only setup**, run `data2g-monitor`. It has no transmitter, no rig control and no network ports. It listens to a sound card and prints what it decodes. It is the safe choice for a spare receiver or an SDR. It always follows every session it can hear, so it uses the CPU that goes with that.
 
 You can also make the full GUI receive-only by setting both **Radio** and **Keyed by** to None. It then can't key a radio, and you keep the waterfall and burst log.
 
@@ -732,7 +736,7 @@ A station that changes mode before its last data was acknowledged sends that dat
 
 After a `HAND CALL`, the monitor reads the replies too, about 11 seconds of them, and shows them as one `hand` entry. A station that sends its own reply can't hear the others, so it shows only its own. If a net's application opens the round with an ordinary data burst instead of a `HAND CALL`, only stations whose application is listening for the replies show them.
 
-The monitor learns who is in a session by hearing its CONNECT or an ID. If you tune in halfway through, callsigns show as `?` until one of the stations identifies, and data you didn't hear the start of may not be readable.
+The monitor learns who is in a session by hearing its CONNECT or an ID. If you tune in halfway through, callsigns show as `?` until one of the stations identifies, at least every 10 minutes and at the end of the session, and data you didn't hear the start of may not be readable.
 
 ### Checking the sound path
 

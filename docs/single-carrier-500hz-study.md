@@ -343,7 +343,42 @@ word searches on, no fronts unless said, a 1 s budget for passes. MPP. Best of 4
 - So the word search costs 13% of a core on noise, for `sc24`'s 0.5%. The longest feed goes from 165 to 208 ms on noise, and is 340 ms with or without it on
   `n10` data.
 - A burst whose opening is missed is still read. The search then took 1.9 s over the 11.8 s of audio for 0.7 s, and its longest feed 286 ms.
-- The search runs only in a session with single carrier on and fronts dropped.
+- The search runs in a session with single carrier on and fronts dropped, and in a monitor: "With no CFO known" below. Its cost here is from before that.
+
+## With no CFO known
+
+2026-12-31. A monitor follows sessions it is not in, so it looks for `sc24` and `sc5` bursts without fronts over +-150 Hz (`Receiver.words_wide`), not near a peer's
+CFO. The words are scored about 13 CFOs, 24 Hz apart. Each place keeps its best, and only the best places have their headers read, as in the search near one CFO.
+
+`scripts/single_carrier_wide.py miss --n 400`, seeds 1010000 on, one codeword at the mode's 10% point. Bursts missed, %, CFO known to 2 Hz / not known:
+
+| Mode | awgn | mpg | mpp | mpd |
+|---|---:|---:|---:|---:|
+| sc24-4-r1/4 | 0.0 / 0.0 | 2.0 / 2.0 | 1.0 / 1.2 | 1.2 / 1.0 |
+| sc24-4-r1/2 | 0.0 / 0.0 | 0.5 / 1.0 | 0.0 / 0.0 | 0.0 / 0.0 |
+| sc24-8-r2/3 | 0.0 / 0.5 | 0.0 / 0.0 | 0.2 / 0.2 | 0.2 / 0.0 |
+| sc24-32-r3/4 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 |
+| sc5-4-r1/2 | 0.2 / 0.0 | 3.0 / 3.5 | 0.8 / 2.2 | 1.0 / 7.5 |
+| sc5-8-r2/3 | 0.0 / 0.0 | 0.5 / 0.2 | 0.0 / 0.0 | 0.2 / 0.2 |
+| sc5-16-r3/4 | 0.2 / 0.0 | 0.2 / 0.0 | 0.2 / 0.0 | 0.0 / 0.0 |
+| sc5-64-r3/4 | 0.2 / 0.0 | 0.2 / 0.0 | 0.2 / 0.0 | 0.0 / 0.0 |
+
+False locks (`false --hours 5`, seeds 1020000 on, through the C++ receiver): none in 5 h of noise, none in 5 h of OFDM bursts it also looks for. 5 h of the same
+bursts not looked for, as another modem's signals are, gave four by the words (header scores 0.25 to 0.31, just over their gates) and one by a front.
+
+Listening on the same CM4, build and harness as above, % of one core of four:
+
+| | Noise | `n10` data it is not locked on |
+|---|---:|---:|
+| Fronts only | 3 | 8 |
+| and OFDM bands without fronts | 28 | 47 |
+| and `sc5` words near one CFO (a session) | 36 | 52 |
+| and both bands' words at any CFO (a monitor that follows others' sessions) | 66 | 68 |
+
+- The longest feed of 100 ms of audio is 262 ms on noise and 512 ms on `n10` data.
+- The search near one CFO took 42% and 56% before: the C++ now filters a place's audio once for all the CFOs it is read at.
+
+- The tables are from before the header moved to gray-qam4 (#648). Run again after it (`miss --n 200`, `false --hours 2`), nothing changed beyond chance.
 
 ## The receiver took its own known words for a carrier
 

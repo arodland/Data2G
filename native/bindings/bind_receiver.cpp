@@ -221,6 +221,7 @@ void bind_receiver(py::module_& m) {
         .def_readwrite("calls", &receiver::Receiver::calls)
         .def_readwrite("band_search", &receiver::Receiver::band_search)
         .def_readwrite("words_cfo", &receiver::Receiver::words_cfo)
+        .def_readwrite("words_wide", &receiver::Receiver::words_wide)
         .def_property("words_band", [](const receiver::Receiver& r) { return std::string(r.words_band); },
                       [](receiver::Receiver& r, const std::string& name) { r.words_band = singlecarrier::band_named(name).name; })
         .def_property_readonly("busy", &receiver::Receiver::busy)

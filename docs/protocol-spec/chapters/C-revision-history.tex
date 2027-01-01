@@ -36,6 +36,7 @@ No version identifier changed (Table~\ref{tab:version-baseline}). Every 1.0 burs
   \item \textbf{Capability bit} \code{CAP\_SINGLE} (\hex{0004}, Table~\ref{tab:caps-req}), set by default.
   \item \textbf{Mode numbers and recommendation tables} (Section~\ref{sec:hf-recommend}): single-carrier modes have numbers \code{64..89}. In a session where both ends set \code{CAP\_SINGLE}, \code{Core.recommend} is an index into a table chosen by the agreed cap (Table~\ref{tab:rec-single}), and Nod steps count in that table. \code{T\_REPLY}, \code{T\_REC\_EXT}, and Broadcast reports always use mode numbers.
   \item \textbf{Fronts within a session} (Section~\ref{sec:sc-frontless}): \code{CAP\_NOFRONT} also lets a peer leave the front off single-carrier bursts, except in the two slowest modes of each band.
+  \item \textbf{Sender's side in \code{ID} frames} (Section~\ref{sec:cq-id}): the ignorable TLV \code{T\_ID\_SIDE = 24} says whether the caller or the called station sent the frame, and names the other. 1.0 stations skip it.
 \end{enumerate}
 
 \subsection{Transmitter Changes}

@@ -54,8 +54,8 @@
     },
     {
       "filename": "test_vectors.json",
-      "bytes": 64745,
-      "sha256": "ee1741de4fe2c7718ac800a2d0b0e10423b7db2a886ecda4caa08cfcf3c5b8b2"
+      "bytes": 64831,
+      "sha256": "53c31f4e01d574022664e0f6d061673dfc04db7b4489d9ba85d9a5d5912c3173"
     },
     {
       "filename": "zdict.bin",

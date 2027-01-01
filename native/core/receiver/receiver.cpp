@@ -369,7 +369,7 @@ void Receiver::reset() {
     cpm_wait_.clear();
     expected_.reset();
     front_lo_ = 0;
-    words_lo_ = 0;
+    words_lo_.clear();
     front_wait_.clear();
     narrow_lo_ = 0;
     narrow_wait_.clear();
@@ -943,13 +943,17 @@ void Receiver::hear_unknown(const front::NarrowHead& r, bool narrow) {
 }
 
 std::optional<Pending> Receiver::find_words() {
-    const auto& band = singlecarrier::band_named(words_band);
-    // from before the buffer: right behind another burst, that one's end may have taken this one's pulse edge with it
-    const int64_t lo = std::max(words_lo_, off_ - singlecarrier::samples(band, band.span)), hi = off_ + len() - singlecarrier::words_end(band);
-    if (hi <= lo || !(accept_.single_s > 0)) return std::nullopt;
-    words_lo_ = hi;
-    const auto l = singlecarrier::find_words(buf_, lo - off_, hi - off_, *words_cfo, band, accept_.single_s);
-    return l ? std::optional(Pending{*l}) : std::nullopt;
+    if (!(accept_.single_s > 0)) return std::nullopt;
+    for (const auto& band : tables::SC_BANDS) {
+        if (words_cfo ? band.name != words_band : !accept_.takes_single(band.name)) continue;
+        // from before the buffer: right behind another burst, that one's end may have taken this one's pulse edge with it
+        const int64_t lo = std::max(words_lo_[band.name], off_ - singlecarrier::samples(band, band.span));
+        const int64_t hi = off_ + len() - singlecarrier::words_end(band);
+        if (hi <= lo) continue;
+        words_lo_[band.name] = hi;
+        if (const auto l = singlecarrier::find_words(buf_, lo - off_, hi - off_, words_cfo, band, accept_.single_s)) return Pending{*l};
+    }
+    return std::nullopt;
 }
 
 std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
@@ -1006,7 +1010,7 @@ std::optional<Pending> Receiver::find_front(std::optional<int64_t> before) {
         }
         if (h.kind == front::Kind::ofdm) {
             if (const auto* sb = singlecarrier::band_of_front(h.index);
-                sb && accept_.single_s > 0 && (accept_.single_bands.empty() || in(accept_.single_bands, sb->name))) {
+                sb && accept_.takes_single(sb->name)) {
                 if (end < singlecarrier::header_end(h, 1)) { ++i; continue; }
                 const auto lock = singlecarrier::lock(buf_, loc, accept_.single_s);
                 if ((!lock || lock->score < singlecarrier::HDR_SURE) && end < singlecarrier::header_end(h, 2)) {
@@ -1278,7 +1282,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             if (front::enabled()) {
                 p = find_front();
                 if (!p) p = find_light_mid();
-                if (!p && words_cfo) p = find_words();
+                if (!p && (words_cfo || words_wide)) p = find_words();
                 if (!p && band_search) {  // a session peer's OFDM bursts without their fronts
                     try {
                         const auto st = stats();

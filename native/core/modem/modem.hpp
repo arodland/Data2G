@@ -59,6 +59,9 @@ struct Accept {
     static Accept of(std::span<const std::string_view> names = {}, std::optional<double> max_secs = {},
                      double min_score = 0.0);
     std::vector<std::string_view> bands() const;  // sorted
+    bool takes_single(std::string_view band) const {
+        return single_s > 0 && (single_bands.empty() || std::find(single_bands.begin(), single_bands.end(), band) != single_bands.end());
+    }
 };
 
 // --- header ---------------------------------------------------------------

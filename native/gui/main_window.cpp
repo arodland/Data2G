@@ -99,8 +99,13 @@ public:
         auto* clear = new QPushButton(tr("&Clear"));
         auto* payloads = new QLabel(tr("&Payloads:"));
         payloads->setBuddy(format_);
+        follow = new QCheckBox(tr("&Follow other stations' sessions"));
+        follow->setObjectName(QStringLiteral("follow"));
+        follow->setToolTip(tr("Also look for the bursts that other stations' sessions send without a start signal. Uses much more CPU. Paused during your own session."));
+        follow->setVisible(config::PROFILE == "hf");  // FM bursts have no start signal to leave out
         bar->addWidget(payloads);
         bar->addWidget(format_);
+        bar->addWidget(follow);
         bar->addStretch();
         bar->addWidget(clear);
         top->addLayout(bar);
@@ -123,6 +128,8 @@ public:
         });
         resize(780, 560);
     }
+
+    QCheckBox* follow;  // MainWindow's to wire: it has the station
 
     void add(std::vector<monitor::Dump> dumps) {
         for (auto& d : dumps) {
@@ -305,7 +312,8 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent)
     monitoring_->setChecked(store_.value(QStringLiteral("gui/monitoring"), false).toBool());
     connect(monitoring_, &QCheckBox::toggled, this, [this](bool on) {
         store_.setValue(QStringLiteral("gui/monitoring"), on);
-        station_->set_monitor(on);
+        monitor_->follow->setEnabled(on);
+        station_->set_monitor(on, monitor_->follow->isChecked());
     });
     lamps->addWidget(monitoring_);
     auto* monitor = new QPushButton(tr("&Monitor\xE2\x80\xA6"));  // U+2026, as in build_menu
@@ -313,6 +321,12 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent)
     connect(monitor, &QPushButton::clicked, this, &MainWindow::open_monitor);
     lamps->addWidget(monitor);
     monitor_ = new MonitorWindow(this);
+    monitor_->follow->setChecked(store_.value(QStringLiteral("gui/follow_sessions"), false).toBool());
+    monitor_->follow->setEnabled(monitoring_->isChecked());
+    connect(monitor_->follow, &QCheckBox::toggled, this, [this](bool on) {
+        store_.setValue(QStringLiteral("gui/follow_sessions"), on);
+        station_->set_monitor(monitoring_->isChecked(), on);
+    });
     sounding_ = new SoundingDialog([this]() -> app::Station& { return *station_; }, this);
     auto* settings = new QPushButton(tr("&Settings\xE2\x80\xA6"));
     connect(settings, &QPushButton::clicked, this, &MainWindow::open_settings);
@@ -322,9 +336,9 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent)
     top->addLayout(grid);
     top->addLayout(lamps);
 
-    log_ = new QTableWidget(0, 4);
+    log_ = new QTableWidget(0, 5);
     log_->setObjectName(QStringLiteral("burst_log"));
-    log_->setHorizontalHeaderLabels({tr("Time"), tr("Mode"), tr("SNR (dB)"), tr("Result")});
+    log_->setHorizontalHeaderLabels({tr("Time"), tr("From"), tr("Mode"), tr("SNR (dB)"), tr("Result")});
     log_->horizontalHeader()->setStretchLastSection(true);
     {
         // Each column as wide as its widest cell (the longest mode name), Result taking what is left.
@@ -337,8 +351,9 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent)
             log_->setColumnWidth(col, std::max(text_w, header_w) + pad);
         };
         fit(0, fm.horizontalAdvance(QStringLiteral("00:00:00")));
-        fit(1, mode_w);
-        fit(2, fm.horizontalAdvance(QStringLiteral("-00.0")));
+        fit(1, fm.horizontalAdvance(QStringLiteral("WA1WWW-15")));
+        fit(2, mode_w);
+        fit(3, fm.horizontalAdvance(QStringLiteral("-00.0")));
     }
     log_->verticalHeader()->setVisible(false);
     log_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -575,7 +590,7 @@ void MainWindow::poll() {
     append_bursts(s.take_bursts());
 
     if (sounding_->isVisible()) sounding_->refresh();
-    s.set_monitor(monitoring_->isChecked());  // a restarted station's too
+    s.set_monitor(monitoring_->isChecked(), monitor_->follow->isChecked());  // a restarted station's too
     monitor_->add(s.take_dumps());
 }
 
@@ -589,9 +604,10 @@ void MainWindow::append_bursts(const std::vector<app::BurstLogEntry>& bursts) {
         log_->insertRow(0);  // newest first
         const auto when = QDateTime::fromMSecsSinceEpoch(
             std::chrono::duration_cast<std::chrono::milliseconds>(b.when.time_since_epoch()).count());
-        const QStringList cells = {when.toString(QStringLiteral("HH:mm:ss")), tr("%1 x%2").arg(qs(b.mode)).arg(b.n_cw),
+        const QStringList cells = {when.toString(QStringLiteral("HH:mm:ss")), b.from.empty() ? QStringLiteral("-") : qs(b.from), tr("%1 x%2").arg(qs(b.mode)).arg(b.n_cw),
                                    b.snr_db ? QString::number(*b.snr_db, 'f', 1) : QStringLiteral("-"),
                                    b.lost             ? tr("Lost")
+                                   : b.another        ? tr("Another session")  // named by the monitor
                                    : b.decoded == 0   ? tr("Undecoded")  // none of it ours, or none of it decoded
                                    : b.failed         ? tr("Incomplete data (%1/%2)").arg(b.n_cw - b.failed).arg(b.n_cw)
                                                       : tr("OK")};

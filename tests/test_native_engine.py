@@ -10,6 +10,7 @@ import pytest
 
 from data2g import config, kisslink
 from data2g.arq import engine as E
+from data2g.arq import frames as F
 from data2g.arq import phy as PHY
 from data2g.arq import session as S
 from test_engine import link
@@ -97,6 +98,14 @@ def test_id_frames_between_cpp_and_python_engines(native, reference, cpp_calls, 
     assert link(a, b, 12, 30, lambda: poll() or (ev_a.count(f"ID {b.call} {key}") > n_a
                                                  and ev_b.count(f"ID {a.call} {key}") > n_b), seed=5)
     _same_records(tmp_path)
+    # each says which side it is and who the other is, the same from both implementations
+    said = set()
+    for e in (json.loads(line) for f in tmp_path.rglob("events.jsonl") for line in open(f)):
+        if e["kind"] == "tx" and e["slots"] and bytes.fromhex(e["slots"][0]["payload"])[4:5] == bytes([F.T_ID]):
+            assert len(e["slots"]) == 1
+            ext = F.Control.unpack([bytes.fromhex(e["slots"][0]["payload"])]).ext
+            said.add((F.unpack_id(ext[F.T_ID])[0], *F.unpack_id_side(ext[F.T_ID_SIDE])))
+    assert said == {(a.call, 0, b.call), (b.call, 1, a.call)}
 
 
 def test_kiss_between_cpp_and_python_engines(native, reference):

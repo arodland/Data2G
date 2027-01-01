@@ -174,6 +174,11 @@ each. HF stations set it by default.
   slowest modes of each width (`sc24`, `sc5`). Such a burst is found by its opening word and the word's
   repeat 60 ms on, near the CFO of the peer's last burst
   (`singlecarrier.find_words`, `Receiver.words_cfo`).
+- A station told to follow other stations' sessions (a choice in the monitor),
+  out of a session or call of its own, and `data2g-monitor` always, look for all of these too: they follow sessions they are not in. No CFO is
+  known then, so both widths' words are looked for over the front's +-150 Hz
+  (`Receiver.words_wide`, `Engine::set_follow`), whatever the station's own
+  single-carrier setting. In a session of its own a station listens as above.
 - With or without is the sender's choice, burst by burst: the receiver looks
   for fronts all the time, session or not. A repeat of a single-carrier burst
   that got no answer has its front, in case the words are what went unheard.

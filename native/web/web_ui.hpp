@@ -19,7 +19,7 @@
 //                       {"cmd": "fmt", "fmt"} (every dump kept, again, in that format),
 //                       {"cmd": "fps", "fps": 1|2|5|10} (the waterfall's speed, as the GUI's
 //                       right-click menu: below 10, the newest row once a period, the rest skipped),
-//                       {"cmd": "abort"}, {"cmd": "monitor", "on": bool},
+//                       {"cmd": "abort"}, {"cmd": "monitor", "on": bool}, {"cmd": "follow", "on": bool},
 //                       {"cmd": "sounding", "set": "narrow"|"wide"|"all", "repeats": n, "unkey": bool}, {"cmd": "cancel_sounding"} (HF).
 //
 // One password (app/web_password.hpp), no user name. With none set, every
@@ -123,7 +123,7 @@ private:
     int ticks_ = 0;
     std::unique_ptr<app::Station> station_;
     QString error_;
-    bool monitoring_;
+    bool monitoring_, follow_;
     Log<QJsonObject> bursts_{{}, 0, 500};
     Log<monitor::Dump> dumps_{{}, 0, 1000};
     Log<QJsonObject> rows_{{}, 0, 300};  // waterfall rows

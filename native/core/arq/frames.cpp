@@ -371,6 +371,7 @@ std::string ext_name(int t) {
         case T_PING: return "ping";
         case T_REC_EXT: return "rec_ext";
         case T_CAPS: return "caps";
+        case T_ID_SIDE: return "id_side";
         default: return "ext " + std::to_string(t);
     }
 }
@@ -457,6 +458,20 @@ Bytes pack_id(const std::string& call, int key) {
 std::pair<std::string, int> unpack_id(ByteView body) {
     if (body.size() < 10) throw std::invalid_argument("ID of " + std::to_string(body.size()) + " B");
     return {unpack_call(body.first(8)), body[8] << 8 | body[9]};
+}
+
+Bytes pack_id_side(int direction, const std::string& peer) {
+    Bytes out{static_cast<std::uint8_t>(direction)};
+    if (!peer.empty()) {
+        const Bytes call = pack_call(peer);
+        out.insert(out.end(), call.begin(), call.end());
+    }
+    return out;
+}
+
+std::pair<int, std::string> unpack_id_side(ByteView body) {
+    if ((body.size() != 1 && body.size() != 9) || body[0] > 1) throw std::invalid_argument("ID side of " + std::to_string(body.size()) + " B");
+    return {body[0], body.size() > 1 ? unpack_call(body.subspan(1)) : std::string()};
 }
 
 // --- stream records -----------------------------------------------------------------

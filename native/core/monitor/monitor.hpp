@@ -52,6 +52,9 @@ struct Dump {
     std::string head;  // lines, each ending in '\n'
     std::vector<Payload> payloads;
     bool tx = false;  // ours, sent (Monitor::sent), not heard
+    int key = 0;      // the session whose key it was read under; 0: none
+    bool another = false;  // ... heard, and one this station has sent nothing in
+    std::string from;      // the station that sent it; "W1AW's session": one of the two; empty: not known
 };
 
 // Non-printables as <AB>, unknown bytes as <??>; a line break follows each <0A>.
@@ -70,6 +73,9 @@ std::vector<Part> render_parts(const Dump& d, Format f);
 
 class Monitor {
 public:
+    // Only who sent each burst, and in which session (Dump::from, key, another): what it carries isn't read, and no stream is followed.
+    bool brief = false;
+
     // A burst the engine heard (BurstHeard::heard set unless lost), decoded
     // here. `when` starts the first line: the caller's clock.
     Dump burst(const arq::BurstHeard& b, const std::string& when);
@@ -93,12 +99,13 @@ public:
 private:
     struct Pair {
         std::string caller, callee;  // direction 0's and 1's station; empty: not known
-        std::string id;              // heard in an ID frame for this key, side unknown
+        std::string id;              // heard in an ID frame for this key; its side unknown if both of these are
         std::uint64_t seen = 0;      // when last heard (seen_)
         // from its CONNECT, then its CONNECT_ACK: the bandwidth cap, and whether both take the single-carrier modes,
         // which decide what a recommendation code means (modes.hpp rec_number); nullopt: not heard
         int cap = 0, caps = 0;
         std::optional<bool> single;
+        bool ours = false;  // this station sent in it (Monitor::sent)
     };
     // Where a direction's stream stands between two codewords. An abandon
     // goes back to it (Side::before).
@@ -137,6 +144,7 @@ private:
     };
 
     std::string who(int key, int direction) const;
+    std::string sender(int key, int direction) const;  // Dump::from
     void learn(int key, const std::string& caller = {}, const std::string& callee = {}, const std::string& id = {});
     void read(arq::PlainRx& rx, Dump& d);
     bool broadcast(arq::PlainRx& rx, Dump& d);

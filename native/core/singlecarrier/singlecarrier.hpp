@@ -84,9 +84,11 @@ struct Lock {
 std::int64_t header_end(const front::Hit& hit, int copies);
 // The burst behind `hit` in y; nullopt: no header there, or more than max_s of it.
 std::optional<Lock> lock(std::span<const double> y, const front::Hit& hit, double max_s);
-// The burst that starts in y[lo, hi) without its front, found by its opening words, its CFO within pair_cfo of `cfo`; it takes
+// The burst that starts in y[lo, hi) without its front, found by its opening words, its CFO within pair_cfo of `cfo`
+// (nullopt: anywhere within singlecarrier.py's WIDE_CFO_HZ); it takes
 // words_end of audio past a start (singlecarrier.py find_words).
-std::optional<Lock> find_words(std::span<const double> y, std::int64_t lo, std::int64_t hi, double cfo, const Band& b, double max_s);
+std::optional<Lock> find_words(std::span<const double> y, std::int64_t lo, std::int64_t hi, std::optional<double> cfo, const Band& b,
+                               double max_s);
 std::int64_t words_end(const Band& b);
 
 // What a burst's first look says of the channel (singlecarrier.measure).

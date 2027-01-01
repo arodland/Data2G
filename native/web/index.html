@@ -55,16 +55,18 @@ button.act, .act { background: var(--panel); color: var(--text); border: 1px sol
 button.act:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .spacer { flex: 1; }
-.cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } .scope { height: 180px; } }
 .log { max-height: 420px; overflow: auto; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 2px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th { position: sticky; top: 0; background: var(--panel); color: var(--dim); font-weight: 500; }
-td.res-lost, td.res-undecoded { color: var(--dim); }
+td.from { max-width: 7.5em; overflow: hidden; text-overflow: ellipsis; }
+td.res-lost, td.res-undecoded, td.res-another { color: var(--dim); }
 td.res-incomplete { color: var(--busy-text); }
 h2 { font-size: 0.8125rem; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 h2 .spacer { flex: 1; }
+h2 label { font-weight: 400; text-transform: none; letter-spacing: 0; }
 #dumps { background: #000; color: #d8d8d8; font: 0.75rem/1.35 ui-monospace, monospace; height: 420px; overflow: auto; margin: 0; padding: 6px 8px; border-radius: 4px; white-space: pre; }
 #dumps .tx { color: #f0a040; }
 #dumps .resent { color: #8c8c8c; }
@@ -152,11 +154,12 @@ input[type=range] { flex: 1; min-width: 120px; }
   <div class="cols">
     <div class="panel">
       <h2>Bursts</h2>
-      <div class="log"><table><thead><tr><th>Time</th><th>Mode</th><th>SNR (dB)</th><th>Result</th></tr></thead><tbody id="bursts"></tbody></table></div>
+      <div class="log"><table><thead><tr><th>Time</th><th>From</th><th>Mode</th><th>SNR (dB)</th><th>Result</th></tr></thead><tbody id="bursts"></tbody></table></div>
     </div>
     <div class="panel">
       <h2>Monitor <span class="spacer"></span>
         <label>Payloads <select id="fmt"><option value="text">Text</option><option value="hex">Hex dump</option></select></label>
+        <label id="follow-row" class="check" style="margin:0" title="Also look for the bursts that other stations' sessions send without a start signal. Uses much more CPU. Paused during your own session." hidden><input type="checkbox" id="follow"> Follow other stations' sessions</label>
         <button class="act" id="clear-dumps">Clear</button></h2>
       <pre id="dumps"></pre>
     </div>
@@ -549,7 +552,8 @@ let ws = null;
 const send = m => { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); };
 $("fmt").onchange = () => send({cmd: "fmt", fmt: $("fmt").value});
 $("clear-dumps").onclick = () => { $("dumps").textContent = ""; };
-$("monitoring").onchange = e => send({cmd: "monitor", on: e.target.checked});
+$("monitoring").onchange = e => { $("follow").disabled = !e.target.checked; send({cmd: "monitor", on: e.target.checked}); };
+$("follow").onchange = e => send({cmd: "follow", on: e.target.checked});
 $("abort").onclick = () => send({cmd: "abort"});
 
 // ---- sounding (gui/main_window.cpp's SoundingDialog)
@@ -585,8 +589,10 @@ function addBursts(list) {
   for (const b of list) {
     const tr = body.insertRow(0);  // newest first
     const time = new Date(b.t).toTimeString().slice(0, 8);
-    for (const v of [time, b.mode, b.snr === null ? "-" : b.snr.toFixed(1), b.result]) tr.insertCell().textContent = v;
-    tr.cells[3].className = "res-" + b.result.split(" ")[0].toLowerCase();
+    for (const v of [time, b.from || "-", b.mode, b.snr === null ? "-" : b.snr.toFixed(1), b.result]) tr.insertCell().textContent = v;
+    tr.cells[1].className = "from";
+    tr.cells[1].title = b.from;  // cut short in the column: a callsign fits, "W1AW's session" may not
+    tr.cells[4].className = "res-" + b.result.split(" ")[0].toLowerCase();
   }
   while (body.rows.length > 500) body.deleteRow(-1);
 }
@@ -627,6 +633,9 @@ function show(s) {
   tell({running: s.running, busy: s.busy, tx: s.ptt, link: $("link").textContent, station: s.station});
   $("abort").disabled = !s.abortable;
   if (document.activeElement !== $("monitoring")) $("monitoring").checked = s.monitoring;
+  $("follow-row").hidden = !("follow" in s);
+  $("follow").disabled = !s.monitoring;
+  if (document.activeElement !== $("follow")) $("follow").checked = s.follow;
   showSounding(s.sounding);
   addBursts(s.bursts);
   if (s.reset_dumps) $("dumps").textContent = "";
