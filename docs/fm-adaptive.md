@@ -103,6 +103,28 @@ Bursts not found / codewords lost of those found, %:
 - 300 to 6400 Hz in 40 ms symbols at 256 points r.75 reads every codeword from 20 dB on static, so the narrow opening times it well enough.
 - On a flat radio the slowest code over 300 to 5650 Hz is up to 1 dB behind `f108`'s. The receiver would ask for a narrower band there.
 
+### 512 and 1024 points (`scripts/fm_dense_study.py`)
+
+Static paths, 40 ms symbols, the best code of each size, kbit/s. The radios' own noise and distortion set the limit, so the
+audio chain's S/N is swept too. 5 trials a cell, the best code and level picked from the same trials; the receiver is given its timing.
+
+| Radio and band | Chain S/N | CNR | 256 points | 512 | 1024 |
+|---|---:|---:|---:|---:|---:|
+| flat, 300 to 5650 Hz | 30 dB | 38 dB | 33.0 | 34.3 | 31.6 |
+| | 35 | 28 | 33.0 | 34.3 | 34.1 |
+| | 35 | 38 | 33.0 | 37.5 | 37.7 |
+| | 40 | 28 | 33.0 | 37.1 | 35.4 |
+| | 40 | 38 | 33.0 | 37.5 | 41.2 |
+| mic, 300 to 3150 Hz | 30 | 38 | 17.6 | 18.3 | 16.9 |
+| | 35 | 38 | 17.6 | 20.0 | 20.2 |
+| | 40 | 38 | 17.6 | 20.0 | 22.0 |
+
+- Worth up to 14% at 512 points and 25% at 1024, from about 28 dB CNR and with a clean chain. Under about 24 dB CNR, 256 points are as good or better.
+- The four directions measured on real radios in 2026-11 read 30 to 34 dB (FT-8800R to the IC-9700's IF), about 30 (TH-D75 to the IC-9700), 22 to 24 and 17.5.
+  The first two may carry them. The last two could not.
+- The code field has two values to spare. 1024 points at r.80 and r.87 would fill them: where 512 points gain, 1024 at r.80 gains as much with 4 to 6 dB more CNR, and
+  a square Gray set splits into two cheap halves in the demapper, which a 512-point cross does not.
+
 # Background: the hiss method and the wider goal
 
 Set aside for this step.
