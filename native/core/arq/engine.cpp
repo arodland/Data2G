@@ -638,10 +638,15 @@ void Engine::probe_check(double t) {
     }
 }
 
-TxBurstPtr Engine::open_frame(int cap, int ext, const Bytes& body) const {
+TxBurstPtr Engine::open_frame(int cap, int ext, const Bytes& body, const std::vector<std::pair<int, Bytes>>& more) const {
     const std::string mode = session_->policy->connect_mode(cap, 0, false);
-    Control ctl{Core{.ftype = SESSION}, {{ext, body}}};
-    const auto payloads = ctl.pack(session_->policy->ctl_payload_bytes(mode));
+    const int room = session_->policy->ctl_payload_bytes(mode);
+    auto payloads = Control{Core{.ftype = SESSION}, {{ext, body}}}.pack(room);
+    for (const auto& [e, b] : more)
+        if (auto both = Control{Core{.ftype = SESSION}, {{ext, body}, {e, b}}}.pack(room); both.size() == 1) {
+            payloads = std::move(both);
+            break;
+        }
     auto b = std::make_shared<TxBurst>();
     b->submode = mode;
     b->cap = cap;
@@ -651,7 +656,8 @@ TxBurstPtr Engine::open_frame(int cap, int ext, const Bytes& body) const {
 
 TxBurstPtr Engine::id_frame(const Session& s) const {
     log_write(LOG, INFO, format("TX ID %s", s.call.c_str()));
-    return open_frame(s.cap, T_ID, pack_id(s.call, s.station->key));
+    const int side = s.station->direction;
+    return open_frame(s.cap, T_ID, pack_id(s.call, s.station->key), {{T_ID_SIDE, pack_id_side(side, s.peer)}, {T_ID_SIDE, pack_id_side(side)}});
 }
 
 // Track the session ID frames are owed for; once it closes, its last ID is pending.

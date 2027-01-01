@@ -19,6 +19,12 @@ Digital \code{CQ} and \code{ID} transmissions are control-only ARQ-format bursts
     \bigl[\,\code{type=16}\ (1\text{ B})\;\big|\;\code{len=10}\ (1\text{ B})\;\big|\;\code{pack\_call(call)}\ (8\text{ B})\;\big|\;\code{session\_key}\ (2\text{ B big-endian})\,\bigr].
   \end{equation*}
   Transmitted periodically during a session (default every $10\text{ minutes}$ when digital ID is selected) and once upon session close, allowing regulatory identification and enabling third-party passive monitors that missed the initial \code{CONNECT} to associate \code{session\_key} with the participating callsigns.
+
+  Since 1.1 the frame also carries \code{T\_ID\_SIDE = 24}, which says which side of the session sent it:
+  \begin{equation*}
+    \bigl[\,\code{type=24}\ (1\text{ B})\;\big|\;\code{len}\ (1\text{ B},\ 1\text{ or }9)\;\big|\;\code{direction}\ (1\text{ B})\;\big|\;\code{pack\_call(other)}\ (8\text{ B, optional})\,\bigr].
+  \end{equation*}
+  \code{direction} is the $d$ of the sender's in-session masks: $0$ from the station that sent the \code{CONNECT}, $1$ from the one it called. \code{other} is the callsign of the other station. An \code{ID} frame \MUST{} stay one codeword, so a sender leaves \code{other} out where it does not fit (\code{fsk16r25-r1/2}, $20\text{ B}$). Receivers \MUST{} ignore a \code{T\_ID\_SIDE} of another length, with $\code{direction} > 1$, or with a malformed callsign, and take the \code{T\_ID} as if it were alone. It informs monitors only: no protocol action depends on it.
 \end{itemize}
 
 \section{CW (Morse) Station Identification}

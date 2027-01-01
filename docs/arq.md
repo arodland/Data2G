@@ -596,6 +596,7 @@ TLV type `0` begins zero padding. Types `1..127` are **ignorable**: a receiver t
 | ping (21) | FM sounding ping / reply body | FM ping burst, mask 0 |
 | rec_ext (22) | the recommended mode's number (1 or 2 B, big-endian; §4) | when `Core.recommend == 63` (`modes.REC_EXT`); unknown numbers ignored |
 | caps (23) | reserved for extended capability bitmaps when `CAP_EXT` (bit 15 of `caps`) is set | future |
+| id_side (24) | with `id`: the sender's side (1 B: 0 caller, 1 called), then the other station's packed callsign (8 B) if it fits (§7a) | every ID frame since 1.1 |
 
 Types 5 (`T_RESYNC`), 19 (`T_NODS`), and 20 (`T_KEEP`) were retired before 1.0 and remain unallocated.
 
@@ -871,6 +872,12 @@ Station identification, readable by anyone listening (data2g/arq/engine.py).
 - **Frame:** a control-only burst, frame type SESSION, mask 0, in the cap's connect mode, as a
   CQ frame is. It carries a `T_ID` = 16 extension: the packed callsign (8 B), then the
   16-bit session key it identifies for (2 B). One codeword in every connect mode.
+- **Its side (1.1):** `T_ID_SIDE` = 24 goes with it: 0 from the session's caller, 1 from the
+  station it called (the direction in the session's masks), then the other station's packed
+  callsign. Where that would take a second codeword (`fsk16r25-r1/2`: constant-envelope transmit)
+  the callsign is left out. It is for whoever listens: a monitor that missed the CONNECT can name
+  both stations' bursts from one ID. No station acts on it, and 1.0 skips it (an ignorable type).
+  A body that isn't 1 or 9 B, or names another side, is passed over, and the ID stands.
 - **Mask 0, not the session key:** under the session key anyone could still read it
   (§2), but only a station with the key could check its CRC. At mask 0, anyone can.
 - **Outside the protocol:** no seq, no burst seq, never seen by the session. A receiver

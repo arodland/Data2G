@@ -810,17 +810,25 @@ class Engine:
                 self._ping_sent.discard(frm)
                 self._events += [f"PINGVERDICT {frm} {v}" for v in PR.verdict(far, modem.TX_PATH)]
 
-    def _open_frame(self, cap: int, ext: int, body: bytes) -> B.TxBurst:
+    def _open_frame(self, cap: int, ext: int, body: bytes, more: tuple = ()) -> B.TxBurst:
         """A control-only burst anyone can read (frame type SESSION, mask 0),
-        in the cap's connect mode."""
+        in the cap's connect mode. more: (extension, body)s, the first that leaves it one codeword goes too."""
         policy = self.session.policy
         mode = policy.connect_mode(cap)
-        payloads = F.Control(F.Core(ftype=F.SESSION), {ext: body}).pack(policy.ctl_payload_bytes(mode))
+        room = policy.ctl_payload_bytes(mode)
+        payloads = F.Control(F.Core(ftype=F.SESSION), {ext: body}).pack(room)
+        for e, b in more:
+            both = F.Control(F.Core(ftype=F.SESSION), {ext: body, e: b}).pack(room)
+            if len(both) == 1:
+                payloads = both
+                break
         return B.TxBurst(mode, [B.Slot(B.ctl_mask(0, i, 0), 0, p) for i, p in enumerate(payloads)], 0, cap)
 
     def _id_frame(self, s: S.Session) -> B.TxBurst:
         log.info("TX ID %s", s.call)
-        return self._open_frame(s.cap, F.T_ID, F.pack_id(s.call, s.station.key))
+        side = s.station.direction
+        return self._open_frame(s.cap, F.T_ID, F.pack_id(s.call, s.station.key),
+                                ((F.T_ID_SIDE, F.pack_id_side(side, s.peer)), (F.T_ID_SIDE, F.pack_id_side(side))))
 
     def _id_check(self, t: float):
         """Track the session ID frames are owed for; once it closes, its last ID is pending."""

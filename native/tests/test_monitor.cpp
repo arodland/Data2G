@@ -124,8 +124,8 @@ void senders() {
         Core core;
         core.ftype = type;
         TxBurst b;
-        b.submode = "fsk16r25-r1/2";
-        b.slots.push_back({mask, 0, Control{core, ext}.pack(20)[0]});
+        b.submode = "n10-qpsk-r1/3";  // (room for all of an ID in one codeword)
+        b.slots.push_back({mask, 0, Control{core, ext}.pack(ctl_payload_bytes(mode_at(b.submode)))[0]});
         return m.sent(b, "").from;
     };
     monitor::Monitor m;
@@ -139,6 +139,18 @@ void senders() {
     check::equal(m.sent(c, "").from, std::string("W1AW"), "a CONNECT's");
     check::equal(send(m, ctl_mask(0, 0, key), ARQ, {}), std::string("W1AW"), "then the caller");
     check::equal(send(m, ctl_mask(1, 0, key), ARQ, {}), std::string("K2XYZ"), "and the station called");
+
+    // an ID with its sender's side: that side is named, and the other too if it says who that is
+    const auto after = [&](const Bytes& side) {
+        monitor::Monitor late;
+        check::equal(send(late, ctl_mask(0, 0, 0), SESSION, {{T_ID, pack_id("K2XYZ", key)}, {T_ID_SIDE, side}}), std::string("K2XYZ"), "the ID's sender");
+        return send(late, ctl_mask(0, 0, key), ARQ, {}) + ">" + send(late, ctl_mask(1, 0, key), ARQ, {});
+    };
+    check::equal(after(pack_id_side(1, "W1AW")), std::string("W1AW>K2XYZ"), "both");
+    check::equal(after(pack_id_side(1)), std::string(">K2XYZ"), "its own");
+    check::equal(after(pack_id_side(0)), std::string("K2XYZ>"), "its own, the caller's");
+    for (const Bytes& bad : {Bytes{}, Bytes{2}, Bytes{0, 1, 2}, Bytes(9, 0xFF)})
+        check::equal(after(bad), std::string("K2XYZ's session>K2XYZ's session"), "a side that can't be read: the ID stands");
 }
 
 // T_SESS carries only CONNECT_ACK, CONNECT_NAK, DISC and DISC_ACK: CONNECT or an unknown subtype in T_SESS
@@ -275,6 +287,7 @@ void session() {
     check::is_true(std::all_of(dumps.begin(), dumps.end(), [](const Dump& d) { return d.another || d.head.find("  ARQ ") == std::string::npos; }),
                    "to a receiver, the session's bursts are of another");
     check::is_true(out.find("ID W1AW") != std::string::npos || out.find("ID K2XYZ") != std::string::npos, "ID frame");
+    check::is_true(out.find(", caller to K2XYZ)") != std::string::npos || out.find(", called by W1AW)") != std::string::npos, "with its side and the other station");
     check::is_true(stream(dumps, "W1AW>K2XYZ stream") == text(up), "A's stream as sent");
     check::is_true(stream(dumps, "K2XYZ>W1AW stream") == text(down), "B's stream as sent");
     if (check::failures || std::getenv("SHOW")) std::fputs(out.c_str(), stderr);

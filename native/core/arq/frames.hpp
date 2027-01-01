@@ -46,7 +46,10 @@ inline constexpr int T_PAD = 0, T_NEW = 1, T_ABANDON = 2, T_RV = 3, T_BITMAP = 4
                      T_INLINE = 18,
                      T_PING = 21,     // FM only (arq/ping): a ping or its reply, the TX path and level check
                      T_REC_EXT = 22,  // extended mode recommendation (1-2 B) when Core.recommend == REC_EXT (63)
-                     T_CAPS = 23;     // extended capability/constraint TLV reserved for CAP_EXT
+                     T_CAPS = 23,     // extended capability/constraint TLV reserved for CAP_EXT
+                     // with T_ID: the sender's side (0 the caller, 1 the called), then the other's packed callsign
+                     // where the codeword has room; for whoever listens, no station acts on it (docs/arq.md §7a)
+                     T_ID_SIDE = 24;
 inline constexpr int TLV_CRITICAL = 128;  // 1..127 ignorable if unknown; 128..255 must-understand
 
 // Capability / constraint bitmasks exchanged in CONNECT and CONNECT_ACK (wire 1.0).
@@ -184,6 +187,8 @@ struct ConnectNak {
 Bytes pack_cq(const std::string& call, int cap);  // a T_CQ body: the call and its bandwidth cap code
 // invalid_argument: "CQ of n B", "CQ: cap code n", "CQ: callsign 'x'" (empty, or with a space in it)
 std::pair<std::string, int> unpack_cq(ByteView body);
+Bytes pack_id_side(int direction, const std::string& peer = {});  // a T_ID_SIDE body
+std::pair<int, std::string> unpack_id_side(ByteView body);  // -> (the sender's side, the other station or ""); throws
 Bytes pack_id(const std::string& call, int key);  // a T_ID body: the call and the session key it identifies for
 std::pair<std::string, int> unpack_id(ByteView body);  // invalid_argument: "ID of n B"
 

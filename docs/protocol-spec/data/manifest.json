@@ -9,8 +9,8 @@
   "files": [
     {
       "filename": "clip_and_levels.json",
-      "bytes": 33851,
-      "sha256": "bf8babd5a78a29716c1c5c540e6df25fc692286315b298cab421da6170266441"
+      "bytes": 33852,
+      "sha256": "be9ab8ccad52a4dcd339f4cf39b65a9ebaab477e6c28fced24fb60a53c400d53"
     },
     {
       "filename": "constellations.json",
@@ -44,8 +44,8 @@
     },
     {
       "filename": "single_carrier.json",
-      "bytes": 34593,
-      "sha256": "91d555a693efb39bd41838e60ec493bb63ca2332f920d24fbc72339bfacc6133"
+      "bytes": 34594,
+      "sha256": "f8b9f552a8c383c32328234dbd0a3cae588614c6eff4bf80018b6ebe61c7de5b"
     },
     {
       "filename": "submode_formats.json",
@@ -54,8 +54,8 @@
     },
     {
       "filename": "test_vectors.json",
-      "bytes": 64745,
-      "sha256": "ee1741de4fe2c7718ac800a2d0b0e10423b7db2a886ecda4caa08cfcf3c5b8b2"
+      "bytes": 64831,
+      "sha256": "53c31f4e01d574022664e0f6d061673dfc04db7b4489d9ba85d9a5d5912c3173"
     },
     {
       "filename": "zdict.bin",

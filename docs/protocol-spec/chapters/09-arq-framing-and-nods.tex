@@ -211,6 +211,7 @@ Bytes $4 \dots n_{\text{ctl}} P_{\text{ctl}} - 1$ of the control stream carry TL
 \code{21} & \code{T\_PING}    & var          & Reserved on HF (VHF/UHF FM ping only). \\
 \code{22} & \code{T\_REC\_EXT}& $1$ or $2$   & Big-endian mode \emph{number} (\S\ref{sec:hf-recommend}) when $\code{Core.recommend} == 63$. An unknown number is ignored. Malformed if length $\notin \{1, 2\}$. \\
 \code{23} & \code{T\_CAPS}    & var          & Reserved extended capability/constraint TLV when \code{CAP\_EXT} (bit~15 of \code{caps}) is set. \\
+\code{24} & \code{T\_ID\_SIDE}& $1$ or $9$   & In an \code{ID} frame since 1.1: the sender's side of the session, and the other station's callsign (\S\ref{sec:cq-id}). \\
 \bottomrule
 \end{tabularx}
 \end{table}

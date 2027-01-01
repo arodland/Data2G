@@ -524,7 +524,7 @@ The table at the bottom lists every burst Data2G detects, newest first, whether 
 | Column | Meaning |
 |---|---|
 | Time | When the burst was heard, local time. |
-| From | The station that sent it. In a session, Data2G knows this if it heard the session's start. If it heard only an ID, it shows that station's session, for example `W1AW's session`: the burst is from one of the two. A dash means it can't tell, as with a broadcast that doesn't name its sender. |
+| From | The station that sent it. In a session, Data2G knows this if it heard the session's start, or an ID from either station since. An ID from an older version (1.0) doesn't say which of the two sent it, so the bursts then show as that station's session, for example `W1AW's session`. A dash means it can't tell, as with a broadcast that doesn't name its sender. |
 | Mode | The submode and the number of codewords, for example `w48-16qam-r1/2 x8`. |
 | SNR (dB) | The measured signal-to-noise ratio: peak envelope power over the noise in a 2500 Hz bandwidth. Negative numbers are normal for the slow modes. |
 | Result | What became of it (below). |
@@ -735,7 +735,7 @@ A station that changes mode before its last data was acknowledged sends that dat
 
 After a `HAND CALL`, the monitor reads the replies too, about 11 seconds of them, and shows them as one `hand` entry. A station that sends its own reply can't hear the others, so it shows only its own. If a net's application opens the round with an ordinary data burst instead of a `HAND CALL`, only stations whose application is listening for the replies show them.
 
-The monitor learns who is in a session by hearing its CONNECT or an ID. If you tune in halfway through, callsigns show as `?` until one of the stations identifies, and data you didn't hear the start of may not be readable.
+The monitor learns who is in a session by hearing its CONNECT or an ID. If you tune in halfway through, callsigns show as `?` until one of the stations identifies, at least every 10 minutes and at the end of the session, and data you didn't hear the start of may not be readable.
 
 ### Checking the sound path
 
