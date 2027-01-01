@@ -55,8 +55,8 @@ it doesn't, or where the platforms disagree and one answer serves all three.
 
 ### Desktop (data2g-gui)
 
-- A menu bar with **File** (Settings…, Sounding… on HF, Exit or Quit) and **Help** (About
-  Data2G). Keep the menus short. Commands in a menu also have a button only if
+- A menu bar with **File** (Settings…, Sounding… on HF, Exit or Quit) and **Help** (Open log
+  folder, About Data2G). Keep the menus short. Commands in a menu also have a button only if
   they are used during operation.
 - Standard shortcuts from `QKeySequence` (Preferences, Quit), never literal key
   combinations. Every menu item and button label has a mnemonic (`&`) that is
