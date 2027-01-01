@@ -76,6 +76,7 @@ public Q_SLOTS:
     void open_sounding();  // HF: sends an over-the-air sounding (docs/sounding.md)
     void open_monitor();  // the Monitor window: every burst heard and sent, as a packet dump
     void show_about();
+    void open_log_folder();
 
 protected:
     void moveEvent(QMoveEvent* e) override;
