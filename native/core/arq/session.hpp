@@ -109,6 +109,7 @@ public:
     SessionState state = SessionState::IDLE;
     std::string peer;
     int cap = 2;
+    int own_cap = 2;  // this station's bandwidth cap (Engine::set_cap): `cap` is the session's, at most this when called
     std::shared_ptr<Station> station;
     std::vector<std::string> events;  // host notifications, oldest first
     std::string close_reason;

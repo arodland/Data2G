@@ -286,6 +286,7 @@ class Host:
             e.hand_cancel()  # a waiting Hand and any window stop (docs/arq.md §9): always OK
         elif cmd in BW:
             self.cap = BW[cmd]
+            e.set_cap(self.cap)  # calls answered too, not only CONNECTs sent
         elif cmd == "CHAT" and args and args[0].upper() in ("ON", "OFF"):
             e.set_chat(args[0].upper() == "ON")
         elif cmd == "DATA2G" and args and args[0].upper() in ("ON", "OFF"):
