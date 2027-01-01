@@ -349,6 +349,9 @@ public:
     // throws std::runtime_error while a session is under way. `tries`: CONNECTs sent before giving up
     // (nullopt: the session's tune, CONNECT_TRIES)
     void connect(const std::string& peer, int cap, std::optional<int> tries = std::nullopt);
+    // This station's bandwidth cap code (the host's BW500...: cap_hz) for the calls it answers: a session gets the
+    // lower of it and the caller's. Not for the session under way; connect() takes its own.
+    void set_cap(int cap);
     void set_chat(bool on);
     // engine.py's: a connected session with no data this long disconnects; this session and the next.
     // nullopt: the session's own tuning (IDLE_CLOSE_S).
@@ -698,6 +701,7 @@ private:
         std::vector<double> buf;
     };
     std::optional<NodWatch> nod_watch_;
+    int cap_ = 2;  // set_cap
     bool nods_ = true;
     bool nofront_ = true;
     bool tx_const_env_ = false;

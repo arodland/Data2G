@@ -613,8 +613,10 @@ void Session::on_timeout(double now) {
 
 TxBurstPtr Session::session_burst(int direction, int key, const Bytes& body, std::optional<std::string> mode, int sub) {
     const bool is_connect = sub == CONNECT;
-    if (mode && !mode->empty() && (local_req() & REQ_TX_CONST_ENV)) {
-        if (const Mode* md = arq::mode(*mode); md && !md->is_cpm()) mode = policy->connect_mode(cap, 0, false);
+    if (mode && !mode->empty()) {  // an answer in a mode this station may not send: its own connect mode (session.py)
+        const Mode* md = arq::mode(*mode);
+        if (md && (width_hz(*md) > cap_hz(cap) || ((local_req() & REQ_TX_CONST_ENV) && !md->is_cpm())))
+            mode = policy->connect_mode(cap, 0, false);
     }
     const std::string m = (mode && !mode->empty()) ? *mode : policy->connect_mode(cap, tries, is_connect && tries == tune.connect_tries - 1);
     const int cpb = policy->ctl_payload_bytes(m);
@@ -810,6 +812,7 @@ void Session::on_session_frame(const Frame& f, double now) {
             state = SessionState::LISTEN;
             want_disc = sent_disc_ack = false;
             tries = 0;
+            cap = own_cap;  // not the old session's
         }
         if (state != SessionState::LISTEN) {
             const bool busy = state == SessionState::CONNECTING || live(state);

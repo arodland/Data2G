@@ -137,6 +137,7 @@ void bind_engine(py::module_& m) {
         .def("abort", &PyEngine::abort)
         .def("connect", &PyEngine::connect, py::arg("peer"), py::arg("cap"), py::arg("tries") = py::none())
         .def("set_chat", &PyEngine::set_chat)
+        .def("set_cap", &PyEngine::set_cap)
         .def("set_nofront", &PyEngine::set_nofront)
         .def_property_readonly("nofront", [](const PyEngine& e) { return e.nofront(); })
         .def("set_tx_const_env", &PyEngine::set_tx_const_env)

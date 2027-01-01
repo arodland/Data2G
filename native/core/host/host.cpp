@@ -333,6 +333,7 @@ void Host::command(std::string_view line, std::string_view peer) {
         }
     } else if (auto c = bw_cap(cmd)) {
         cap = *c;
+        e.set_cap(cap);  // calls answered too, not only CONNECTs sent
     } else if (cmd == "CHAT" && (a0 == "ON" || a0 == "OFF")) {
         e.set_chat(a0 == "ON");
     } else if (cmd == "DATA2G" && (a0 == "ON" || a0 == "OFF")) {

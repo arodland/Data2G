@@ -82,6 +82,7 @@ void commands() {
     check::is_true(e.aliases() == std::vector<std::string>{"K2XYZ-1"}, "MYCALL: aliases");
     check::is_true(h.listening && e.session().state == arq::SessionState::LISTEN, "listening");
     check::equal(h.cap, 1, "BW1200");
+    check::equal(e.session().cap, 1, "BW1200: the listening session's too");
     h.out_cmd.clear();
     h.command("ABORT");
     check::is_true(h.out_cmd == std::vector<std::string>{"DISCONNECTED", "OK"}, "ABORT");

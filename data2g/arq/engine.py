@@ -257,6 +257,7 @@ class Engine:
         self._idle_close_s = None  # set_idle_close
         self.nofront = True  # set_nofront: Session.nofront (CAP_NOFRONT) for the next session
         self.tx_const_env = False  # set_tx_const_env: Session.tx_const_env (REQ_TX_CONST_ENV) for the next session
+        self.cap = 2  # set_cap
         self.rate_margin = RATE_MARGIN_DEFAULT  # set_rate_margin: GearShifter.rate_margin (issue #668)
         self._extra: list = []  # bursts outside any session (CQ frames), sent when the channel is free
         self._ping_replied: dict = {}  # caller -> time of our last ping reply (PG.REPLY_HOLDOFF_S)
@@ -391,6 +392,7 @@ class Engine:
                                  aliases=self.aliases, stats_interval_s=self.stats_interval_s,
                                  accept_connect=self.accept_connect)
         self.session.set_chat(self.chat)
+        self.session.cap = self.session.own_cap = self.cap
         self.session.idle_close_s = self._idle_close_s
         self.session.nofront = self.nofront
         self.session.tx_const_env = self.tx_const_env
@@ -447,6 +449,14 @@ class Engine:
         self._new_session()
         self.session.connect_tries = tries
         self.session.connect(peer, cap, self.now)
+
+    def set_cap(self, cap: int):
+        """This station's bandwidth cap code (the host's BW500...: modes.CAP_HZ)
+        for the calls it answers: a session gets the lower of it and the
+        caller's. Not for the session under way; connect() takes its own."""
+        self.cap = self.session.own_cap = cap
+        if self.session.state in (S.IDLE, S.LISTEN, S.CLOSED):
+            self.session.cap = cap
 
     def set_chat(self, on: bool):
         self.chat = on
