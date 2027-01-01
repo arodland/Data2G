@@ -505,6 +505,7 @@ class Accept:
     min_score: float = 0.0
     single_s: float = 0.0  # the longest single-carrier burst taken, seconds (data2g.singlecarrier; 0: none)
     single_bands: tuple = ()  # ... of these of singlecarrier.BANDS; (): of any. A front of another is an unknown waveform's
+    movable_s: float = 0.0  # the longest burst on a movable band taken, seconds (data2g.movable, FM; 0: none)
 
     @classmethod
     def of(cls, names=None, max_secs: float | None = None, min_score: float = 0.0) -> "Accept":

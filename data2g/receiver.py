@@ -829,6 +829,17 @@ class Receiver:
                 p["turbo"] = singlecarrier.Turbo(p)
             p["turbo"].first(self.buf, p["at"] - self.off, over=False)
             return
+        if p.get("family") == "movable":
+            from . import movable
+
+            # ponytail: each look starts again from the burst's first symbol (a 4 s burst's groups: 2.5 times its work in all); keep
+            # the symbols' spectra between looks if a Pi cannot afford that
+            size = movable.SYMBOLS[p["layout"].symbol][0] + movable.CP
+            n = sum(p["at"] + q[1] * size + movable.CP <= self.off + len(self.buf) for q in movable.ready(p["layout"], p["n_cw"])[:-1])
+            if n > p.get("looked", 0):
+                p["looked"] = n
+                out.append(("partial", {"header": p, "rx": movable.soft(self.buf, _shift(p, -self.off), partial=True)}))
+            return
         if not (DECODE_EARLY and SPREAD_WINDOW) or p.get("family") == "cpm" or "copy" in p:
             return
         now = self.off + len(self.buf)
@@ -854,6 +865,15 @@ class Receiver:
         """pilots_ok from the newest PILOT_PAIRS frame pilot pairs: under the
         band's noise level, nothing is there (any more)."""
         p = self.pending
+        if p.get("family") == "movable":
+            from . import movable
+
+            n, like = movable.pilots_there(self.buf, _shift(p, -self.off))
+            if n > p.get("pilots", 0):  # a new one: there are 1 to 8 a second
+                p["pilots"], self.pilots_ok = n, like > movable.PILOTS_MIN
+                p["seen"] = self.off + len(self.buf) if self.pilots_ok else p.get("seen", p["at"])
+                self.confirmed = self.pilots_ok and p["score"] >= self.SUSPECT_SCORE
+            return
         if p.get("family") == "cpm" or "p0" not in p:
             return
         # only p0 (the pilots' grid) is read: the native port shifts just it too
@@ -933,6 +953,8 @@ class Receiver:
         p = self.pending
         single = p.get("family") == "single"
         dark = p["turbo"].dark_s if single and "turbo" in p else self._dark * self.HOP / FS
+        if p.get("family") == "movable" and not self.pilots_ok:
+            dark = (self.off + len(self.buf) - p.get("seen", p["at"])) / FS
         if (not self.RELEASE_S or p.get("family") == "cpm" or dark < self.RELEASE_S
                 or not single and p["score"] >= (modem.COPY_COMMIT_SCORE if "copy" in p else self.SUSPECT_SCORE)):
             return False
@@ -1011,15 +1033,19 @@ class Receiver:
                 q = _shift(q, self.off)
         if q is None:
             hdr_end = p["start"] + BANDS[p["band"]].preamble_samples + modem.header_samples(p["band"]) - self.off
+            if p.get("family") == "movable":
+                hdr_end = p["at"] - self.off
             w0 = hdr_end if whole else max(hdr_end, len(self.buf) - self.keep)
             if len(self.buf) - w0 < self.keep // 2:
                 return False
             try:
                 q = modem.find_burst(self.buf[w0:], self.bands, self.accept, stats=self._stats(w0))
-                q = _shift(q, w0 + self.off)
+                q = _shift(q, w0)
             except modem.SyncError:
                 pass
             finally:
+                q, _ = self._find_movable(q, w0)
+                q = q and _shift(q, self.off)
                 self._searched()
             if "copy" in p and (q is None or q["score"] < p["score"] + self.SUPERSEDE_MARGIN):
                 # a copy lock can be a copy read off the wrong frame, taken before
@@ -1037,7 +1063,7 @@ class Receiver:
                                   "audio": self.buf[max(0, p["start"] - self.off):max(0, q["start"] - self.off)]}))
         self.pending = q
         self._present = False  # (read again once nothing is locked)
-        self.pilots_ok = q.get("family") in ("cpm", "single") or "copy" in q or q["score"] >= self.SUSPECT_SCORE
+        self.pilots_ok = q.get("family") in ("cpm", "single", "movable") or "copy" in q or q["score"] >= self.SUSPECT_SCORE
         self.confirmed = False
         self._dark = 0
         self._looked = False
@@ -1262,6 +1288,26 @@ class Receiver:
                 return lock
         return None
 
+    def _find_movable(self, p: dict | None, w0: int = 0) -> tuple[dict | None, bool]:
+        """p, the ordinary lock this search of buf[w0:] made or None, or a movable burst's (data2g.movable) that reads better -> (the lock, whether a movable
+        burst's opening is still arriving: p, if it reads worse than that, is that opening misread)."""
+        if not self.accept.movable_s:
+            return p, False
+        from . import movable
+
+        try:
+            q = movable.find(self.buf[w0:], self._stats(w0).get(movable.OPENING))
+        except modem.SyncError:
+            return p, False
+        if q is None:
+            return None, True
+        if p is not None and p["score"] >= q["score"]:
+            return p, False
+        if q["layout"] is None or q["end"] - q["start"] > self.accept.movable_s * FS:
+            log.info("a movable burst that is not taken (score %.2f): %s", q["score"], q["layout"] or "a later version's code")
+            return None, True  # (nothing else is to be read from its opening)
+        return _shift(q, w0), False
+
     def _find_cpm(self) -> dict | None:
         """A lock on any listened-for CPM grid, as find_burst's dict: a
         waiting candidate's (both header copies) once its second copy is in,
@@ -1364,6 +1410,7 @@ class Receiver:
                     if p is None and self.expected is not None:
                         p = self._primed()
                 else:
+                    p = None
                     try:
                         try:
                             p = modem.find_burst(self.buf, self.bands, self.accept, stats=self._stats())
@@ -1372,8 +1419,9 @@ class Receiver:
                         except modem.SyncError:
                             p = self._find_cpm()
                     finally:
+                        p, coming = self._find_movable(p)
                         self._searched()
-                    if p is None:
+                    if p is None and not coming:
                         p = self._find_copy()  # the preamble faded: the frame pilots and header copy
                     if p is None and self.expected is not None:
                         p = self._primed()
@@ -1393,7 +1441,7 @@ class Receiver:
                 self._present = False  # (read again once nothing is locked)
                 # BUSY at once on a clear header (or a copy lock: its pilots
                 # passed already); a suspect one waits for its pilots
-                self.pilots_ok = p.get("family") in ("cpm", "single") or "copy" in p or p["score"] >= self.SUSPECT_SCORE
+                self.pilots_ok = p.get("family") in ("cpm", "single", "movable") or "copy" in p or p["score"] >= self.SUSPECT_SCORE
                 self.confirmed = False
                 self._dark = 0
                 self._looked = False
@@ -1443,7 +1491,11 @@ class Receiver:
                 continue
             head = p["start"] - self.off - s0 + modem.receive_head(p["band"])
             try:
-                if "copy" in p:
+                if p.get("family") == "movable":
+                    from . import movable
+
+                    r = movable.soft(seg, dict(_shift(p, -self.off - s0), preamble_start=p["start"] - self.off - s0))
+                elif "copy" in p:
                     at = self.off + s0  # seg's stream index
                     r = modem.receive(seg, accept=self.accept, copy=_shift(p, -at))
                 else:

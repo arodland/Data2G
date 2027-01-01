@@ -58,7 +58,8 @@ level -8 to +2 dB off. The receiver has one sounding (`arq.probe`, 1.9 s), then 
 
 ## Format (FM protocol 7, approved 2027-01-01, issue #677)
 
-Built so far: the burst itself, `data2g/movable.py`, in Python. The streaming receiver and the ARQ do not know it yet.
+Built so far, in Python: the burst (`data2g/movable.py`), its reception by `receiver.Receiver` (`Accept.movable_s`) while it arrives, and
+the ARQ's decoder for it (`arq.phy.MovableRx`). No station asks for such bursts or sends them yet.
 
 1. **Opening.** Today's `w` preamble and header, 950 to 2100 Hz. `f55` and `f108` openings go, so a receiver listens for one wide band.
 2. **Header.** An ordinary `w` burst's is as it was. Two spare `w` submode numbers, 13 and 14, say that the data are on a movable band, in 20 or
@@ -77,8 +78,8 @@ Codewords still go over about 1 s of air, so that decoding starts while a burst 
 
 ## Gates before the native port
 
-- The `w` opening finds bursts at least as far down as the slowest data mode, and times a 6400 Hz band well enough. Passed for whole bursts
-  (below); still to do through the streaming receiver.
+- The `w` opening finds bursts at least as far down as the slowest data mode, and times a 6400 Hz band well enough. Passed, whole bursts
+  and streamed (below).
 - Sessions on the 26 cells of `scripts/fm_compare.py` beat today's ladder, with no cell clearly worse, mobile ones above all.
 - A Pi CM4 keeps up with 6400 Hz at 40 ms.
 - Two real radios, one of them on a mic input.
@@ -103,6 +104,26 @@ Bursts not found / codewords lost of those found, %:
 - 300 to 6400 Hz in 40 ms symbols at 256 points r.75 reads every codeword from 20 dB on static, so the narrow opening times it well enough.
 - On a flat radio the slowest code over 300 to 5650 Hz is up to 1 dB behind `f108`'s. The receiver would ask for a narrower band there.
 
+### Streamed (`scripts/fm_opening_study.py --stream`)
+
+Through `receiver.Receiver`, 0.1 s at a time, listening for ordinary and movable bursts both. Today's bursts have their header copy here.
+24 bursts a cell, seeds 2000 on. Not found / codewords lost of all sent, %:
+
+| Radio, path, CNR | 20 ms | 40 ms | Today's |
+|---|---:|---:|---:|
+| mic static 0 dB | 0 / 8 | 0 / 32 | 46 / 100 |
+| mic rural mobile 4 dB | 25 / 29 | 33 / 38 | 38 / 46 |
+| mic rural mobile 8 dB | 12 / 17 | 12 / 18 | 12 / 25 |
+| flat static 2 dB | 0 / 31 | 0 / 85 | 0 / 21 |
+| flat rural mobile 4 dB | 12 / 39 | 12 / 50 | 12 / 50 |
+| flat rural mobile 8 dB | 12 / 19 | 12 / 24 | 4 / 25 |
+
+- No false lock on 140 minutes of hiss and idle carrier, mic and flat. Listening for both takes up to 10% more CPU than for today's alone.
+- **A start cut off.** With the carrier late (20 bursts a cell, CNR 20 dB) every burst is read up to 50 ms, 15 to 30% are lost at 100 ms and nearly all from
+  150. Today's survive 300 ms by their header copy. On mobile paths the copy gained today's bursts nothing that shows, so the movable ones have none: it would
+  be for a TX delay set too short. Ordinary bursts keep theirs, and a receiver that reads one by its copy alone knows that the start was cut. It can
+  ask for a longer TX delay, which is part of step 3.
+
 ### 512 and 1024 points (`scripts/fm_dense_study.py`)
 
 Static paths, 40 ms symbols, the best code of each size, kbit/s. The radios' own noise and distortion set the limit, so the
@@ -122,7 +143,7 @@ audio chain's S/N is swept too. 5 trials a cell, the best code and level picked 
 - Worth up to 14% at 512 points and 25% at 1024, from about 28 dB CNR and with a clean chain. Under about 24 dB CNR, 256 points are as good or better.
 - The four directions measured on real radios in 2026-11 read 30 to 34 dB (FT-8800R to the IC-9700's IF), about 30 (TH-D75 to the IC-9700), 22 to 24 and 17.5.
   The first two may carry them. The last two could not.
-- The code field has two values to spare. 1024 points at r.80 and r.87 would fill them: where 512 points gain, 1024 at r.80 gains as much with 4 to 6 dB more CNR, and
+- The code field's last two values are reserved for 1024 points at r.80 and r.87 (`movable.RESERVED`), to be sent once a real pair of radios reads them: where 512 points gain, 1024 at r.80 gains as much with 4 to 6 dB more CNR, and
   a square Gray set splits into two cheap halves in the demapper, which a 512-point cross does not.
 
 # Background: the hiss method and the wider goal

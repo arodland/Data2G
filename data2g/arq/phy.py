@@ -261,7 +261,23 @@ def measure(r: dict) -> dict:
         return out
     if r.get("family") == "single":
         return _measure_single(r)
+    if r.get("family") == "movable":
+        return _measure_movable(r)
     return _measure_ofdm(r)
+
+
+def _measure_movable(r: dict) -> dict:
+    """The same from a movable band's burst (movable.soft): its S/N is over noise and distortion both. Not fitted to any outcome model yet."""
+    from .. import movable
+
+    lay, snr = r["layout"], r["snr"]
+    apart = modem.FS / movable.SYMBOLS[lay.symbol][0]  # Hz between carriers
+    g = 10 * np.log10(r["symbol_noise"])
+    out = dict(snr_est=float(10 * np.log10(np.sum(snr) * apart / config.SNR_REF_BW_HZ)), spread_est=config.DEFAULT_SPREAD_HZ, delay_est_ms=0.0,
+               headroom=r["spec"].headroom, frames=movable.burst_seconds(lay, r["n_cw"]) * modem.FS / config.FRAME_SAMPLES, n0_spread_db=float(np.std(g)))
+    for c in P.CONSTS:
+        out[f"mi_{c}"] = P.effective_mi(np.sqrt(snr), np.ones_like(snr), c)
+    return out
 
 
 def _measure_single(r: dict) -> dict:
@@ -1186,6 +1202,30 @@ class NeuralRx(_ModemRx):
                 or ((o := self._without()) and o.decode_known(slot, mask_id, template, tmask, pair)))
 
 
+class MovableRx(_ModemRx):
+    """A burst on a movable band (data2g.movable). Its soft bits are all made by its receiver, which has refined its channel on the cells
+    already: no DD here. They are kept under its code's name, so a codeword resent on another band, or in the other symbol, combines."""
+
+    def _adopt(self, r: dict) -> None:
+        self.r, self.soft = r, r["llr"]
+
+    def advance(self, r: dict, budget_s: float | None = None) -> list[int]:
+        """ModemRx.advance: decode the codewords that r, more of the same burst, has read. What a group said stays; one that failed is tried again
+        when the whole burst is in."""
+        self._adopt(r)
+        self._memo, self._pin, self._pairs = {}, {}, {}
+        self._raw = {s: v for s, v in self._raw.items() if v[1].any()}
+        whole = r["ready"] == self.n_cw
+        new = [s for s in range(r["ready"]) if s not in self._raw and (whole or s not in self._early)]
+        for s in new:
+            self._decoded(s, self.spec)
+        self._early.update(new)
+        return new
+
+    def measure_data(self, measured: dict) -> dict | None:
+        return None  # (measure's S/N has the distortion in it)
+
+
 def burst_rx(r: dict, store: dict, dd_budget: float | None = None):
-    """The decoder for a received burst: NeuralRx after neural.refine, else ModemRx."""
-    return (NeuralRx if "lmmse" in r else ModemRx)(r, store, dd_budget)
+    """The decoder for a received burst: MovableRx for a movable band's, NeuralRx after neural.refine, else ModemRx."""
+    return (MovableRx if r.get("family") == "movable" else NeuralRx if "lmmse" in r else ModemRx)(r, store, dd_budget)
