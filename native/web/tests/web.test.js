@@ -124,7 +124,7 @@ test("settings come in the guidelines' four parts, with visible help", async () 
   assert.ok(!await page.isVisible("#tx_path") && !await page.isVisible("#tx_path-hint"), "the TX audio path is FM's");
   const modem = await page.locator("#part-modem ~ .groups legend").allTextContents();
   assert.deepEqual(modem, ["Session", "Decoding"]);
-  for (const id of ["decoder_effort", "channel_estimator", "noise_rule", "nods", "drop_fronts", "single_carrier", "tx_prebuffer_ms", "announce"]) {
+  for (const id of ["decoder_effort", "channel_estimator", "rate_margin", "noise_rule", "nods", "drop_fronts", "single_carrier", "tx_prebuffer_ms", "announce"]) {
     const hint = await page.getAttribute(`#${id}`, "aria-describedby");
     assert.ok(hint && (await text(page, hint)).length > 10, `${id} has visible help`);
     assert.ok(await page.isVisible(`#${hint}`), `${id}'s help shows`);
@@ -146,6 +146,23 @@ test("the channel estimator saves without a restart", async () => {
   const again = await open();
   await again.click("#tab-btn-settings");
   await again.waitForFunction(() => document.getElementById("channel_estimator").value === "off");
+  assert.deepEqual(again.errors, []);
+  await again.close();
+});
+
+test("rate margin saves without a restart", async () => {
+  const page = await open();
+  await page.click("#tab-btn-settings");
+  await page.waitForFunction(() => document.getElementById("mycall").value !== "");
+  assert.equal(await page.inputValue("#rate_margin"), "1");
+  await page.selectOption("#rate_margin", "2");
+  assert.equal(await page.textContent("#save"), "Save", "not Save and restart");
+  await page.click("#save");
+  await page.waitForFunction(() => document.getElementById("save").disabled);
+  await page.close();
+  const again = await open();
+  await again.click("#tab-btn-settings");
+  await again.waitForFunction(() => document.getElementById("rate_margin").value === "2");
   assert.deepEqual(again.errors, []);
   await again.close();
 });

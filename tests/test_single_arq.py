@@ -56,7 +56,8 @@ def _single(reading, heard="ack-4f", **view):
 
 
 def test_the_model_asks_for_single_carrier():
-    modes = [_single(_reading(snr), heard="sc24-4-r1/2")[1] for snr in range(5, 34, 4)]
+    # With rate_margin=1 (default), sc24-256-r5/6 kicks in at ~35 dB instead of 33 dB
+    modes = [_single(_reading(snr), heard="sc24-4-r1/2")[1] for snr in range(5, 38, 4)]
     assert all(MD.is_single(MD.MODES[m]) for m in modes)
     assert [MD.MODES[m].index for m in modes] == sorted(MD.MODES[m].index for m in modes) and modes[-1] == "sc24-256-r5/6"
 

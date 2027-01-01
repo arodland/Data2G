@@ -268,6 +268,32 @@ def test_native_shifter_state_roundtrips(A):
     assert g.log == [("ack-4f", 1, "ack-4f")]
 
 
+@pytest.mark.parametrize("margin", [0, 1, 2])
+def test_rate_margin_parity_and_monotonic(A, pure, margin):
+    """GearShifter.rate_margin: C++ matches Python for 0/1/2, and Engine.set_rate_margin validates."""
+    from data2g.arq import engine as E
+
+    rng = np.random.default_rng(77 + margin)
+    ref, nat = G.GearShifter(rate_margin=margin), A.GearShifter()
+    nat.rate_margin = margin
+    assert nat.rate_margin == margin
+    for step in range(40):
+        m = random_measured(rng)
+        m["snr_est"] = float(rng.uniform(12.0, 26.0))
+        ref.observe(m, "w48-64l-r1/2", step * 5.0)
+        nat.observe(m, "w48-64l-r1/2", step * 5.0)
+        st = station(rng, 2, None)
+        assert nat.recommend(st) == ref.recommend(st)
+    eng = E.Engine("K1TEST")
+    assert eng.rate_margin == 1
+    eng.set_rate_margin(margin)
+    assert eng.rate_margin == margin
+    with pytest.raises(ValueError):
+        eng.set_rate_margin(3)
+    with pytest.raises(ValueError):
+        eng.set_rate_margin(-1)
+
+
 def test_noise_rule_helpers_match(A, pure):
     """predictor.band_span_hz, noise_shift_db and shifted, C++ against Python."""
     from data2g import cpm
