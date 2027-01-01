@@ -774,13 +774,7 @@ class Rx:
             kern += g * np.roll(sv, l)
         W = (1 / (self.n0 + self.band.density * (kern + self.clip_var * self.gam.sum())))[idx].mean(1, keepdims=True)
         t = self.t[idx].mean(1)
-        i = SPREADS.index(self.spread)
-        cands = SPREADS[max(0, i - 1):i + 2]
-        best = None
-        for sp in cands:
-            f = self._fit(Y, S, W, t, sp, self.gam, EM, self._grid())
-            if best is None or f["ev"] > best["ev"] + 2:
-                best, self.spread = f, sp
+        best = self._fit(Y, S, W, t, self.spread, self.gam, EM, self._grid())
         self.h, self.mse, self.gam = best["h"], best["mse"], best["gam"]
         # thermal noise: what is left where the symbols are surest
         e = np.abs(self.r - self._through(s)) ** 2

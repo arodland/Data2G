@@ -358,6 +358,7 @@ private:
         DecodePass pass;
     };
     std::map<int, Prepared> prepared_;  // by slot
+    std::vector<DecodeRequest> last_reqs_;
     // dd_estimate()'s per-symbol results, keyed on the symbol's input LLRs: a DD iteration changes
     // one codeword's posterior, and the rest of the burst's symbols come out the same again.
     struct SymCache {
