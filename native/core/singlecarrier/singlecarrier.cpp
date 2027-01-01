@@ -719,31 +719,6 @@ DATA2G_SIMD_CLONES void demap(const Points& p, const cf* x, const float* v, cons
     }
 }
 
-// trust's evidence of symbols [i0, i1) (in burst order, codewords round-robin): added to ev (n_cw, TRUST)
-DATA2G_SIMD_CLONES void trust_evidence(const Points& p, const cf* x, const float* v, const float* L, int i0, int i1, int n_cw,
-                                       double* ev) {
-    float d[MAX_POINTS][LANES], l[MAX_BITS][LANES], tl[MAX_BITS][LANES], xr[LANES], xi[LANES], iv[LANES], best[LANES], sum[LANES], norm[LANES];
-    for (int i = i0; i < i1; i += LANES) {
-        for (int k = 0; k < LANES; ++k) {
-            const int q = std::min(i + k, i1 - 1);
-            for (int b = 0; b < p.m; ++b) l[b][k] = L[q * p.m + b];
-            xr[k] = x[q].real(), xi[k] = x[q].imag(), iv[k] = 1.0f / v[q];
-        }
-        for (std::size_t t = 0; t < TRUST.size(); ++t) {
-            for (int k = 0; k < LANES; ++k) sum[k] = norm[k] = 0.0f;
-            for (int b = 0; b < p.m; ++b)
-                for (int k = 0; k < LANES; ++k) tl[b][k] = TRUST[t] * l[b][k];
-            point_logs(p, xr, xi, iv, tl, d, best);
-            for (int c = 0; c < p.n; ++c)
-                for (int k = 0; k < LANES; ++k) sum[k] += fast_exp(d[c][k]);
-            for (int b = 0; b < p.m; ++b)
-                for (int k = 0; k < std::min(LANES, i1 - i); ++k) norm[k] += std::max(-tl[b][k], 0.0f) + std::log1p(std::exp(-std::abs(tl[b][k])));
-            for (int k = 0; k < std::min(LANES, i1 - i); ++k)
-                ev[static_cast<std::size_t>((i + k) % n_cw) * TRUST.size() + t] += std::max(static_cast<double>(best[k]) + std::log(sum[k]) - norm[k], -690.7755);
-        }
-    }
-}
-
 }  // namespace
 
 // --- modes and layout -------------------------------------------------------------------
@@ -1459,8 +1434,7 @@ void Rx::prepare(std::span<const cf> a, std::span<const float> v) {
         }
     }
     const auto i = static_cast<std::size_t>(std::find(SPREADS.begin(), SPREADS.end(), spread_) - SPREADS.begin());
-    cands_.clear();
-    for (std::size_t k = i ? i - 1 : 0; k < std::min(SPREADS.size(), i + 2); ++k) cands_.push_back(k);
+    cands_ = {i};
     found_.assign(cands_.size(), {});
 }
 
@@ -1873,21 +1847,64 @@ void Turbo::again(std::span<const double> y, std::int64_t at, const Mat<double>&
             if (tried[c]) L[i] = std::clamp(static_cast<float>(post[c][coded_of(j / n_cw_ * m + b, n)]) - ext_[i], -LLR_CLIP, LLR_CLIP);
         }
     }
-    // trust: the factor on each codeword's fed-back LLRs that makes its symbols' estimates likeliest
+    // trust: the factor on each unconverged codeword's fed-back LLRs that makes its symbols' estimates likeliest
     const Points pts = points(*mode_);
     const auto T = TRUST.size(), C = post.rows;
-    std::vector<std::pair<int, int>> runs;
-    for (int i = 0; i < nd; i += MAX_CODEWORDS * TRUST_EVERY) runs.emplace_back(i, std::min(nd, i + MAX_CODEWORDS));
-    Mat<double> evs(runs.size(), C * T, 0.0);
-    pool::parallel_for(runs.size(), [&](std::size_t r) {
-        trust_evidence(pts, x_.data(), var_.data(), L.data(), runs[r].first, runs[r].second, n_cw_, evs[r]);
-    });
-    std::vector<float> factor(C);
-    for (std::size_t c = 0; c < C; ++c) {
-        std::array<double, TRUST.size()> ev{};
-        for (std::size_t r = 0; r < runs.size(); ++r)
-            for (std::size_t t = 0; t < T; ++t) ev[t] += evs[r][c * T + t];
-        factor[c] = TRUST[static_cast<std::size_t>(std::max_element(ev.begin(), ev.end()) - ev.begin())];
+    std::vector<float> factor(C, 1.0f);
+    if (std::any_of(ok.begin(), ok.end(), [](std::uint8_t v) { return v == 0; })) {
+        std::vector<int> fail_syms;
+        for (int i = 0; i < nd; i += MAX_CODEWORDS * TRUST_EVERY) {
+            const int i1 = std::min(nd, i + MAX_CODEWORDS);
+            for (int j = i; j < i1; ++j)
+                if (!ok[static_cast<std::size_t>(j % n_cw_)]) fail_syms.push_back(j);
+        }
+        const std::size_t nf = fail_syms.size();
+        const std::size_t n_chunks = (nf + 255) / 256;
+        Mat<double> evs(n_chunks, C * T, 0.0);
+        pool::parallel_for(n_chunks, [&](std::size_t ch) {
+            const std::size_t lo = ch * 256, hi = std::min(nf, lo + 256);
+            std::vector<cf> fx(hi - lo);
+            std::vector<float> fv(hi - lo), fL((hi - lo) * static_cast<std::size_t>(m));
+            std::vector<int> fc(hi - lo);
+            for (std::size_t u = 0; u < hi - lo; ++u) {
+                const int j = fail_syms[lo + u];
+                fx[u] = x_[static_cast<std::size_t>(j)];
+                fv[u] = var_[static_cast<std::size_t>(j)];
+                fc[u] = j % n_cw_;
+                std::copy_n(L.data() + j * m, m, fL.data() + u * static_cast<std::size_t>(m));
+            }
+            float d[MAX_POINTS][LANES], l[MAX_BITS][LANES], tl[MAX_BITS][LANES], xr[LANES], xi[LANES], iv[LANES], best[LANES], sum[LANES], norm[LANES];
+            const int cnt = static_cast<int>(hi - lo);
+            double* ev = evs[ch];
+            for (int i = 0; i < cnt; i += LANES) {
+                for (int k = 0; k < LANES; ++k) {
+                    const int q = std::min(i + k, cnt - 1);
+                    for (int b = 0; b < pts.m; ++b) l[b][k] = fL[q * pts.m + b];
+                    xr[k] = fx[q].real(), xi[k] = fx[q].imag(), iv[k] = 1.0f / fv[q];
+                }
+                for (std::size_t t = 0; t < TRUST.size(); ++t) {
+                    for (int k = 0; k < LANES; ++k) sum[k] = norm[k] = 0.0f;
+                    for (int b = 0; b < pts.m; ++b)
+                        for (int k = 0; k < LANES; ++k) tl[b][k] = TRUST[t] * l[b][k];
+                    point_logs(pts, xr, xi, iv, tl, d, best);
+                    for (int c = 0; c < pts.n; ++c)
+                        for (int k = 0; k < LANES; ++k) sum[k] += fast_exp(d[c][k]);
+                    for (int b = 0; b < pts.m; ++b)
+                        for (int k = 0; k < std::min(LANES, cnt - i); ++k)
+                            norm[k] += std::max(-tl[b][k], 0.0f) + std::log1p(std::exp(-std::abs(tl[b][k])));
+                    for (int k = 0; k < std::min(LANES, cnt - i); ++k)
+                        ev[static_cast<std::size_t>(fc[i + k]) * TRUST.size() + t] +=
+                            std::max(static_cast<double>(best[k]) + std::log(sum[k]) - norm[k], -690.7755);
+                }
+            }
+        });
+        for (std::size_t c = 0; c < C; ++c) {
+            if (ok[c]) continue;
+            std::array<double, TRUST.size()> ev{};
+            for (std::size_t r = 0; r < n_chunks; ++r)
+                for (std::size_t t = 0; t < T; ++t) ev[t] += evs[r][c * T + t];
+            factor[c] = TRUST[static_cast<std::size_t>(std::max_element(ev.begin(), ev.end()) - ev.begin())];
+        }
     }
     std::vector<float> all(L.size());
     for (int j = 0; j < nd; ++j) {
@@ -1902,13 +1919,57 @@ void Turbo::again(std::span<const double> y, std::int64_t at, const Mat<double>&
             }
         }
     }
-    // the symbols as the decoder has them, laid in place
+    // the symbols as the decoder has them, laid in place: O(1) lookup for converged hard bits,
+    // factorized bit probabilities (m exp calls instead of 2^m) for soft symbols.
     std::vector<cf> mu(static_cast<std::size_t>(nd));
     std::vector<float> pv(static_cast<std::size_t>(nd));
     auto believe = [&](const std::vector<float>& l, float least) {
         pool::parallel_for(static_cast<std::size_t>((nd + 1023) / 1024), [&](std::size_t i) {
             const std::size_t at_ = i * 1024;
-            demap(pts, nullptr, nullptr, l.data() + at_ * static_cast<std::size_t>(m), std::min(1024, nd - static_cast<int>(at_)), nullptr, mu.data() + at_, pv.data() + at_);
+            const int cnt = std::min(1024, nd - static_cast<int>(at_));
+            float p0[MAX_BITS], p1[MAX_BITS], prob[MAX_POINTS];
+            for (int q = 0; q < cnt; ++q) {
+                const float* lv = l.data() + (at_ + static_cast<std::size_t>(q)) * static_cast<std::size_t>(m);
+                bool all_hard = true;
+                std::size_t hidx = 0;
+                for (int b = 0; b < m; ++b) {
+                    if (std::fabs(lv[b]) < 29.0f) {
+                        all_hard = false;
+                        break;
+                    }
+                    hidx = (hidx << 1) | (lv[b] < 0.0f ? 1u : 0u);
+                }
+                if (all_hard) {
+                    mu[at_ + static_cast<std::size_t>(q)] = {pts.re[hidx], pts.im[hidx]};
+                    pv[at_ + static_cast<std::size_t>(q)] = 0.0f;
+                } else {
+                    for (int b = 0; b < m; ++b) {
+                        const float v = std::clamp(lv[b], -30.0f, 30.0f);
+                        p1[b] = v >= 0.0f ? (1.0f / (1.0f + fast_exp(-v))) * fast_exp(-v) : 1.0f / (1.0f + fast_exp(v));
+                        p0[b] = 1.0f - p1[b];
+                    }
+                    prob[0] = 1.0f;
+                    int cur = 1;
+                    for (int b = 0; b < m; ++b) {
+                        const float q0 = p0[b], q1 = p1[b];
+                        for (int a = cur; a-- > 0;) {
+                            const float pa = prob[a];
+                            prob[2 * a] = pa * q0;
+                            prob[2 * a + 1] = pa * q1;
+                        }
+                        cur *= 2;
+                    }
+                    float re = 0.0f, im = 0.0f, e2 = 0.0f;
+                    for (int a = 0; a < pts.n; ++a) {
+                        const float pa = prob[a];
+                        re += pa * pts.re[static_cast<std::size_t>(a)];
+                        im += pa * pts.im[static_cast<std::size_t>(a)];
+                        e2 += pa * pts.pow[static_cast<std::size_t>(a)];
+                    }
+                    mu[at_ + static_cast<std::size_t>(q)] = {re, im};
+                    pv[at_ + static_cast<std::size_t>(q)] = std::max(e2 - (re * re + im * im), 0.0f);
+                }
+            }
         });
         for (std::size_t s = 0, d = 0; s < a_.size(); ++s)
             if (lay_.is_data[s]) a_[s] = mu[d], v_[s] = std::max(pv[d], least), ++d;

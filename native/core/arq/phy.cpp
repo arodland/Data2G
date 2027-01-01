@@ -1258,8 +1258,22 @@ bool ModemRx::refine(int slot, const codes::Spec& s, std::vector<double> post) {
 bool ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> post) {
     const double t0 = clock_();
     std::vector<int> todo;
-    for (int k = 0; k < n_cw_; ++k)
-        if (k != slot && !post_.count(k)) todo.push_back(k);
+    Mat<double> P(static_cast<std::size_t>(n_cw_), static_cast<std::size_t>(s.coded_bits));
+    for (int k = 0; k < n_cw_; ++k) {
+        if (k == slot || post_.count(k)) continue;
+        if (auto pit = prepared_.find(k); pit != prepared_.end()) {
+            auto& ps = pit->second.pass;
+            if (ps.ok) {
+                auto coded = codes::encode(s, ps.data, pit->second.rv, pit->second.mask, k);
+                post_[k] = known(s, coded);
+            } else {
+                auto p_sent = codes::plain(s, ps.post, k, pit->second.rv);
+                std::copy(p_sent.begin(), p_sent.end(), P[static_cast<std::size_t>(k)]);
+            }
+            continue;
+        }
+        todo.push_back(k);
+    }
     struct Got {
         codes::Posterior p;
         bool alone;
@@ -1278,7 +1292,6 @@ bool ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> p
         got[t] = {codes::decode_posterior(s, {}, combined_buffer(s, k, rv, soft, kept ? &*kept : nullptr), top, rv), false};
         got[t].p.post = codes::plain(s, got[t].p.post, k, rv);  // the codeword as sent
     });
-    Mat<double> P(static_cast<std::size_t>(n_cw_), static_cast<std::size_t>(s.coded_bits));
     for (std::size_t t = 0; t < todo.size(); ++t) {
         const int k = todo[t];
         auto& [p, alone] = got[t];
@@ -1317,6 +1330,9 @@ bool ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> p
     std::erase_if(prepared_, [](const auto& kv) { return !kv.second.pass.ok; });
     pinned_.clear();
     pairs_.clear();
+    if (pool::threads() >= 2 && !requests_.empty()) {
+        // decode_ahead(s) below re-prepares requests_ in parallel on the new soft bits
+    }
     ++passes_;
     ahead_.clear();
     decode_ahead(s);
