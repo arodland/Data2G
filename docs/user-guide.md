@@ -1,6 +1,6 @@
 # Data2G User's Guide
 
-For Data2G 1.0.0.
+For Data2G 1.0.2.
 
 Data2G is a data modem for HF amateur radio. It turns the audio going in and out of your SSB transceiver into a reliable data link, so that other programs can chat, send email, or move files over the air. It is free, open source, and has no speed restrictions.
 
@@ -68,8 +68,8 @@ Downloads are on the [Releases page](https://github.com/arodland/Data2G/releases
 
 Download one of:
 
-- `data2g-1.0.0-windows-x64-setup.exe`: the installer. It installs to `C:\Program Files\Data2G`, adds a Start Menu entry, and can add a desktop shortcut. It needs administrator rights.
-- `data2g-1.0.0-windows-x64-portable.zip`: no installation. Unzip it anywhere and run `data2g-gui.exe`.
+- `data2g-1.0.2-windows-x64-setup.exe`: the installer. It installs to `C:\Program Files\Data2G`, adds a Start Menu entry, and can add a desktop shortcut. It needs administrator rights.
+- `data2g-1.0.2-windows-x64-portable.zip`: no installation. Unzip it anywhere and run `data2g-gui.exe`.
 
 The Start Menu entry opens the GUI. The other programs (`data2g-host.exe`, `data2g-web.exe`) are in the same folder and are run from a Command Prompt or PowerShell window.
 
@@ -77,8 +77,8 @@ The Start Menu entry opens the GUI. The other programs (`data2g-host.exe`, `data
 
 Download the `.dmg` for your Mac:
 
-- `data2g-1.0.0-macos-arm64.dmg` for Apple Silicon (M1 and later).
-- `data2g-1.0.0-macos-x86_64.dmg` for Intel Macs.
+- `data2g-1.0.2-macos-arm64.dmg` for Apple Silicon (M1 and later).
+- `data2g-1.0.2-macos-x86_64.dmg` for Intel Macs.
 
 Open it and drag Data2G to Applications. The first time Data2G opens the sound card, macOS asks for permission to use the microphone. Say yes: that is how Data2G hears your radio.
 
@@ -93,22 +93,22 @@ The command-line programs live inside the app bundle:
 
 Download the AppImage for your machine:
 
-- `data2g-1.0.0-linux-x86_64.AppImage` for Intel and AMD PCs.
-- `data2g-1.0.0-linux-aarch64.AppImage` for 64-bit ARM, including the Raspberry Pi 4 and 5.
-- `data2g-1.0.0-linux-armhf.AppImage` for 32-bit ARM: a Raspberry Pi running a 32-bit OS (section 10).
+- `data2g-1.0.2-linux-x86_64.AppImage` for Intel and AMD PCs.
+- `data2g-1.0.2-linux-aarch64.AppImage` for 64-bit ARM, including the Raspberry Pi 4 and 5.
+- `data2g-1.0.2-linux-armhf.AppImage` for 32-bit ARM: a Raspberry Pi running a 32-bit OS (section 10).
 
 Make it executable and run it:
 
 ```
-chmod +x data2g-1.0.0-linux-x86_64.AppImage
-./data2g-1.0.0-linux-x86_64.AppImage
+chmod +x data2g-1.0.2-linux-x86_64.AppImage
+./data2g-1.0.2-linux-x86_64.AppImage
 ```
 
 With no arguments the AppImage opens the GUI. Put `host` or `web` first to run one of the other front ends:
 
 ```
-./data2g-1.0.0-linux-x86_64.AppImage host --help
-./data2g-1.0.0-linux-x86_64.AppImage web
+./data2g-1.0.2-linux-x86_64.AppImage host --help
+./data2g-1.0.2-linux-x86_64.AppImage web
 ```
 
 There is also a `.tar.gz` for each architecture. Unpack it and run the `data2g` launcher inside, which takes the same `host` and `web` arguments.
@@ -548,11 +548,11 @@ The bottom line of the GUI window (the top bar in the web UI) shows your callsig
 
 ## 8. Settings reference
 
-The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio** and **Computer**) and the web UI's **Settings** tab. Each has a matching command-line flag, listed by `data2g-host --help`. In the GUI, Station and Session below are on the **Station** tab; Decoding, Main window, Ports, Recording and Web UI password are on the **Computer** tab. Radio settings are covered in section 4.
+The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio** and **Computer**) and the web UI's **Settings** tab. Each has a matching command-line flag, listed by `data2g-host --help`. In the GUI, Station and Session below are on the **Station** tab; Decoding, Main window, Ports, Recording, Log and Web UI password are on the **Computer** tab. Radio settings are covered in section 4.
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
-Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, noise rule, nods, dropping fronts, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
+Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, noise rule, nods, dropping fronts, CW ID, live constellation, mid-burst BUSY, recording and the log settings all apply without a restart.
 
 The web UI's Settings tab has the same fields on one page, under the same three headings: Station, Radio and Computer.
 
@@ -596,7 +596,7 @@ The web UI's Settings tab has the same fields on one page, under the same three 
 
 - **Save the log to files**: keeps the program's messages on disk, so they are there when you need to report a problem. On by default. Each day starts a new file, named like `data2g-20261227-001.log`.
 - **Size limit**: the most space the log files may use, 1024 KB by default and 64 KB at least. The oldest files are deleted to stay under it. With two programs logging to one folder, it can go somewhat over.
-- **Folder**: where they go. In the GUI, **Help**, **Open log folder** opens it. Empty means the usual place:
+- **Folder**: where they go. In the GUI, **Help**, **Open log folder** opens it (greyed out when the log isn't saved to files). Empty means the usual place:
 
 | Copy of Data2G | Folder |
 |---|---|
@@ -766,7 +766,7 @@ Listening is not the problem. On a Pi 4, searching for signals takes a few perce
 For a Pi with no screen, run the web UI and do everything else from a browser:
 
 ```
-./data2g-1.0.0-linux-aarch64.AppImage web --web-listen 0.0.0.0
+./data2g-1.0.2-linux-aarch64.AppImage web --web-listen 0.0.0.0
 ```
 
 The first run asks for a password. Then open `http://<the Pi's address>:8400/` from another computer and set up the radio on the Settings tab. Once it is configured you can keep using the web UI, or switch to `host` for the lowest overhead.
