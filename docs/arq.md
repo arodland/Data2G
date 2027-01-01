@@ -387,7 +387,8 @@ Where the rest comes from:
     Everything after the doubled control span is mapped as usual.
   - The burst's receiver asks for it with the empty `T_DUPCTL` = 14 extension,
     when its outcome model predicts P(burst usable) < 0.9 for the recommended
-    data mode. The sender honours it on data bursts only.
+    data mode. The sender honours it on data bursts only, and where the size
+    hint has no room for data after both copies, sends one data codeword anyway.
   - If slot 0 fails alone, the receiver combines slots 0 and 1 and decodes the
     pair. A pair combined on a burst that wasn't duplicated fails its masked
     CRC. One whose frame type isn't `ARQ_DUP` is discarded.
