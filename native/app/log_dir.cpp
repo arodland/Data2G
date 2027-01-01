@@ -72,10 +72,14 @@ QString default_log_dir() {
     return system_log_dir();
 }
 
+QString log_dir(const Args& a) {
+    if (a.log_max_kb == 0) return {};
+    return a.log_dir.empty() ? default_log_dir() : QDir(QString::fromStdString(a.log_dir)).absolutePath();
+}
+
 void open_log(const Args& a) {
     qInstallMessageHandler(log_qt);
-    const QString dir = a.log_max_kb == 0 ? QString() : a.log_dir.empty() ? default_log_dir() : QString::fromStdString(a.log_dir);
-    set_log_file(std::filesystem::path(dir.toStdU16String()), log_stem(), static_cast<std::uintmax_t>(a.log_max_kb) * 1024);
+    set_log_file(std::filesystem::path(log_dir(a).toStdU16String()), log_stem(), static_cast<std::uintmax_t>(a.log_max_kb) * 1024);
 }
 
 void update_log(const Args& from, const Args& to) {

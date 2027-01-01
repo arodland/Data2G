@@ -12,6 +12,8 @@ namespace data2g::app {
 // data2g-portable file), if it can be written; else the system's place for
 // logs. After open_config(), which picks the settings file.
 QString default_log_dir();
+// Where `a` puts the log files, as an absolute path; empty: it asks for none.
+QString log_dir(const Args& a);
 // Starts the log files `a` asks for, and sends Qt's messages to the log.
 void open_log(const Args& a);
 // open_log(to) if its log settings differ from `from`'s.

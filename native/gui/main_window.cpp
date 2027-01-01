@@ -6,8 +6,11 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -27,6 +30,7 @@
 #include <QTextCharFormat>
 #include <QTextCursor>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -441,9 +445,21 @@ void MainWindow::build_menu() {
     connect(exit, &QAction::triggered, this, &MainWindow::close);
 
     QMenu* help = menuBar()->addMenu(tr("&Help"));
+    QAction* logs = help->addAction(tr("Open &log folder"));
+    logs->setObjectName(QStringLiteral("open_log_folder"));
+    logs->setMenuRole(QAction::NoRole);
+    connect(logs, &QAction::triggered, this, &MainWindow::open_log_folder);
+    connect(help, &QMenu::aboutToShow, logs, [this, logs] { logs->setEnabled(station_->args().log_max_kb != 0); });
     QAction* about = help->addAction(tr("&About Data2G"));
     about->setMenuRole(QAction::NoRole);
     connect(about, &QAction::triggered, this, &MainWindow::show_about);
+}
+
+void MainWindow::open_log_folder() {
+    const QString dir = app::log_dir(station_->args());
+    if (dir.isEmpty()) return;  // not saving the log to files
+    if (!QFileInfo(dir).isDir() || !QDesktopServices::openUrl(QUrl::fromLocalFile(dir)))
+        QMessageBox::warning(this, tr("Open log folder"), tr("Can't open the log folder:\n%1").arg(QDir::toNativeSeparators(dir)));
 }
 
 void MainWindow::show_about() {

@@ -615,7 +615,7 @@ The web UI's Settings tab has the same fields on one page, under the same four h
 
 - **Save the log to files**: keeps the program's messages on disk, so they are there when you need to report a problem. On by default. Each day starts a new file, named like `data2g-20261227-001.log`.
 - **Size limit**: the most space the log files may use, 1024 KB by default and 64 KB at least. The oldest files are deleted to stay under it. With two programs logging to one folder, it can go somewhat over.
-- **Folder**: where they go. Empty means the usual place:
+- **Folder**: where they go. In the GUI, **Help**, **Open log folder** opens it. Empty means the usual place:
 
 | Copy of Data2G | Folder |
 |---|---|
@@ -904,7 +904,7 @@ A good report includes:
 
 - The Data2G version (Help, About Data2G in the GUI) and your operating system.
 - What you did, what you expected, and what happened.
-- The log file from the day it happened. Section 8 says where the log files are. If you can make it happen again, run Data2G with `--log-level DEBUG` first for more detail.
+- The log file from the day it happened. In the GUI, **Help**, **Open log folder** shows the log files; section 8 says where they are. If you can make it happen again, run Data2G with `--log-level DEBUG` first for more detail.
 - For anything that happened on the air, a recording: turn on **Record every burst heard and sent**, reproduce the problem, and attach the folder it creates.
 
 ## 13. Glossary
