@@ -34,7 +34,9 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTextBlock>
+#include <QTextBrowser>
 #include <QTextDocument>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
@@ -42,6 +44,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QUrl>
 
 #include <algorithm>
 #include <atomic>
@@ -783,7 +786,7 @@ void test_window(const QTemporaryDir& dir) {
         const std::string exit = "&Quit";
 #endif
         check::equal(seen.join(QLatin1Char(' ')).toStdString(),
-                     std::string("&File>&Settings\xE2\x80\xA6 ") + (config::PROFILE == "hf" ? "&File>S&ounding\xE2\x80\xA6 " : "") + "&File>" + exit + " &Help>&About Data2G", "File and Help menus");
+                     std::string("&File>&Settings\xE2\x80\xA6 ") + (config::PROFILE == "hf" ? "&File>S&ounding\xE2\x80\xA6 " : "") + "&File>" + exit + " &Help>Open &log folder &Help>&About Data2G", "File and Help menus");
         QString menus;
         for (const QAction* m : w.menuBar()->actions()) menus += mnemonic(m->text());
         check_mnemonics(&w, menus, "main window");
@@ -962,6 +965,27 @@ void test_window(const QTemporaryDir& dir) {
     const auto log_files = [&] { return QDir(QString::fromStdString(live.log_dir)).entryList({QStringLiteral("data2g*.log")}).size(); };
     check::equal(static_cast<int>(log_files()), 1, "a log folder set live: a file in it");
     check::is_true(again.state() == QAbstractSocket::ConnectedState, "the command client kept through that too");
+    {
+        // Help > Open log folder, with the desktop's file manager stood in for.
+        // A QTextBrowser because the handler must be a slot taking a QUrl, and this file has no moc.
+        struct Opener : QTextBrowser {
+            QUrl url;
+            void doSetSource(const QUrl& u, QTextDocument::ResourceType) override { url = u; }
+        } opener;
+        QDesktopServices::setUrlHandler(QStringLiteral("file"), &opener, "setSource");
+        QMenu* help = w.menuBar()->actions().last()->menu();
+        auto* open_logs = w.findChild<QAction*>(QStringLiteral("open_log_folder"));
+        Q_EMIT help->aboutToShow();
+        check::is_true(open_logs->isEnabled(), "the log folder can be opened while logging to files");
+        open_logs->trigger();
+        check::equal(opener.url.toLocalFile().toStdString(), live.log_dir, "the log folder opened");
+        app::Args off = live;
+        off.log_max_kb = 0;
+        w.apply_settings(off);
+        Q_EMIT help->aboutToShow();
+        check::is_true(!open_logs->isEnabled(), "not while logging to files is off");
+        QDesktopServices::unsetUrlHandler(QStringLiteral("file"));
+    }
     live.log_max_kb = 0;  // off again: closed before the temporary folder goes
     w.apply_settings(live);
     live.kiss_port += 1;
