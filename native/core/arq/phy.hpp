@@ -359,6 +359,8 @@ private:
     };
     std::map<int, Prepared> prepared_;  // by slot
     std::vector<DecodeRequest> last_reqs_;
+    Est batch_dd_est_;  // OFDM: converged-only DD estimate kept across slots
+    std::size_t batch_dd_post_size_ = 0;
     // dd_estimate()'s per-symbol results, keyed on the symbol's input LLRs: a DD iteration changes
     // one codeword's posterior, and the rest of the burst's symbols come out the same again.
     struct SymCache {

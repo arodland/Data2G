@@ -81,11 +81,15 @@ public:
                    bool posterior = false) const;
 
 private:
-    int k_, n_cols_, filler_end_, n_checks_, dmax_, layers_ = 0;  // layers_: base rows, Z checks each
+    struct ZEntry {
+        int col, shift;
+    };
+    int k_, n_cols_, filler_end_, n_checks_, dmax_, layers_ = 0, z_ = 0, total_edges_ = 0;  // layers_: base rows, Z checks each
     std::vector<int> sent_;
     std::vector<int> var_;      // edge -> variable; edges in check order
     std::vector<int> chk_ptr_;  // check -> its first edge
     std::vector<int> var_ptr_, var_edges_;  // variable -> its edges, ascending
+    std::vector<std::vector<ZEntry>> z_rows_;
 };
 
 }  // namespace data2g::ldpc

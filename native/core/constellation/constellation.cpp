@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <span>
 #include <stdexcept>
@@ -115,9 +117,79 @@ DATA2G_SIMD_CLONES double dist_general(double zr, double zi, double scale, const
     return mx;
 }
 
+std::atomic<bool> exact_llr{std::getenv("DATA2G_EXACT_LLR") != nullptr};
+
 void llr_general(std::span<const cd> y, std::span<const cd> h, std::span<const double> var, const Constellation& c,
                  double* out) {
     const std::size_t M = c.points.size();
+#ifndef DATA2G_HAVE_SIMD_CLONES
+    if (!exact_llr.load(std::memory_order_relaxed) && M <= 256) {
+        // 8-lane transposed float32 demapper (aarch64 NEON: 2.2x faster on 256-pt OFDM, #659).
+        constexpr int LANES = 8;
+        std::vector<float> xr(M), xi(M);
+        for (std::size_t p = 0; p < M; ++p) {
+            xr[p] = static_cast<float>(c.points[p].real());
+            xi[p] = static_cast<float>(c.points[p].imag());
+        }
+        float d[256][LANES], zr[LANES], zi[LANES], sc[LANES], mx[LANES];
+        bool dead[LANES];
+        const std::size_t N = y.size();
+        for (std::size_t i = 0; i < N; i += LANES) {
+            const int here = static_cast<int>(std::min<std::size_t>(LANES, N - i));
+            for (int k = 0; k < LANES; ++k) {
+                const std::size_t idx = i + static_cast<std::size_t>(std::min(k, here - 1));
+                const double hr = h[idx].real(), hi = h[idx].imag(), h2 = hr * hr + hi * hi;
+                dead[k] = !(h2 > 0.0);
+                if (dead[k]) {
+                    zr[k] = zi[k] = sc[k] = 0.0f;
+                } else {
+                    const double inv_h2 = 1.0 / h2;
+                    const double yr = y[idx].real(), yi = y[idx].imag();
+                    zr[k] = static_cast<float>((yr * hr + yi * hi) * inv_h2);
+                    zi[k] = static_cast<float>((yi * hr - yr * hi) * inv_h2);
+                    sc[k] = static_cast<float>(-h2 / var[idx]);
+                }
+                mx[k] = -1e30f;
+            }
+            for (std::size_t p = 0; p < M; ++p) {
+                const float px = xr[p], py = xi[p];
+                for (int k = 0; k < LANES; ++k) {
+                    const float dr = zr[k] - px, di = zi[k] - py;
+                    const float v = sc[k] * (dr * dr + di * di);
+                    d[p][k] = v;
+                    mx[k] = simd::pick(v > mx[k], v, mx[k]);
+                }
+            }
+            for (std::size_t p = 0; p < M; ++p) {
+                for (int k = 0; k < LANES; ++k) {
+                    float x = d[p][k] - mx[k];
+                    x = simd::pick(x < -80.0f, -80.0f, x);
+                    const float yv = x * 1.44269504f;
+                    const int ki = static_cast<int>(yv + 128.5f);
+                    const float f = (yv - static_cast<float>(ki - 128)) * 0.693147181f;
+                    const float poly = 1.0f + f * (1.0f + f * (0.5f + f * (0.166666667f + f * (0.0416666667f + f * 0.00833333333f))));
+                    d[p][k] = poly * std::bit_cast<float>((ki - 1) << 23);
+                }
+            }
+            for (int j = c.m - 1, half = static_cast<int>(M / 2); j >= 0; --j, half /= 2) {
+                float s0[LANES] = {}, s1[LANES] = {};
+                for (int p = 0; p < half; ++p)
+                    for (int k = 0; k < LANES; ++k) {
+                        const float lo = d[2 * p][k], hi = d[2 * p + 1][k];
+                        s0[k] += lo;
+                        s1[k] += hi;
+                        d[p][k] = lo + hi;
+                    }
+                for (int k = 0; k < here; ++k)
+                    out[(i + static_cast<std::size_t>(k)) * c.m + j] =
+                        dead[k] ? 0.0
+                                : (std::log(std::max(static_cast<double>(s0[k]), 1e-35)) -
+                                   std::log(std::max(static_cast<double>(s1[k]), 1e-35)));
+            }
+        }
+        return;
+    }
+#endif
     // Split constellation points once so the inner distance loop vectorizes cleanly without std::fma PLT calls.
     std::vector<double> xr(M), xi(M), d(M), ping(M), pong(M), s0(c.m), s1(c.m);
     for (std::size_t p = 0; p < M; ++p) {
@@ -166,6 +238,8 @@ void llr_general(std::span<const cd> y, std::span<const cd> h, std::span<const d
 }
 
 }  // namespace
+
+bool set_exact_llr(bool exact) { return exact_llr.exchange(exact); }
 
 const Constellation* find(std::string_view name) {
     for (const auto& c : tables::CONSTELLATIONS)
