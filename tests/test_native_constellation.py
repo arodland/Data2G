@@ -49,9 +49,16 @@ def test_modulate(native, reference, name):
         native.constellation.modulate(np.zeros(m, np.uint8), "nope")
 
 
+@pytest.fixture
+def exact_llr(native):
+    was = native.constellation.set_exact_llr(True)
+    yield
+    native.constellation.set_exact_llr(was)
+
+
 @pytest.mark.parametrize("name", NAMES)
 @pytest.mark.parametrize("var_scale", [1e-3, 1.0, 30.0])
-def test_llr(native, reference, name, var_scale):
+def test_llr(native, reference, name, var_scale, exact_llr):
     pts = reference(C, "load")(name)
     rng = np.random.default_rng(len(pts))
     shape = (40, 50)  # 2-D as modem passes it: flattened in C order
@@ -62,6 +69,21 @@ def test_llr(native, reference, name, var_scale):
     got = native.constellation.llr(y, h, var, name)
     assert got.shape == want.shape
     np.testing.assert_allclose(got, want, rtol=0, atol=1e-12 * max(1.0, np.max(np.abs(want))))
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_llr_default_accuracy(native, reference, name):
+    """Default LLR path (including float32 fast_exp on non-AVX targets) agrees within decoder clamp range."""
+    pts = reference(C, "load")(name)
+    rng = np.random.default_rng(len(pts) + 17)
+    shape = (40, 50)
+    y, h = rng.normal(size=(2, *shape)) + 1j * rng.normal(size=(2, *shape))
+    h[0, :5] = 0
+    var = rng.uniform(0.05, 2.0, shape)
+    want = reference(C, "llr")(y, h, var, pts)
+    got = native.constellation.llr(y, h, var, name)
+    assert got.shape == want.shape
+    np.testing.assert_allclose(np.clip(got, -30, 30), np.clip(want, -30, 30), rtol=1e-4, atol=1e-3)
 
 
 @pytest.mark.parametrize("name", NAMES)
