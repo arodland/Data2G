@@ -383,6 +383,9 @@ public:
     // REQ_TX_CONST_ENV (Session::tx_const_env, issue #211) from the next session, as set_nods.
     void set_tx_const_env(bool on);
     bool tx_const_env() const { return tx_const_env_; }
+    // GearShifter::rate_margin (issue #668: 0 off, 1 normal, 2 more); applies immediately.
+    void set_rate_margin(int margin);
+    int rate_margin() const { return rate_margin_; }
     std::optional<double> next_event() { return session_->next_event(); }
     const std::optional<Tx>& tx() const { return tx_; }
     // The burst on air's submode (the session's, when an ID rides with it); nullptr: nothing on air.
@@ -698,6 +701,7 @@ private:
     bool nods_ = true;
     bool nofront_ = true;
     bool tx_const_env_ = false;
+    int rate_margin_ = RATE_MARGIN_DEFAULT;
     void watch_nods(std::int64_t end);
     void nod_collect(std::span<const double> x, double t);
     double hand_hold_ = 0.0;  // no CQ/broadcast/CW starts before this (an open window)

@@ -28,6 +28,11 @@ inline constexpr double TIMEOUT_S = 1.0 + 1.0 + 1.5;
 inline constexpr double PREV_MAX_S = 30.0;
 inline constexpr double BIAS_STEP = 1.0, BIAS_MAX = 6.0;
 inline constexpr double DUP_BELOW = 0.9;
+// Rate margin (policy.py RATE_MARGIN_*, issue #668): 0 off, 1 normal (default), 2 more.
+inline constexpr int RATE_MARGIN_DEFAULT = 1;
+inline constexpr int RATE_MARGIN_MIN = 0;
+inline constexpr int RATE_MARGIN_MAX = 2;
+inline constexpr int RATE_MARGIN_BITS = 4;
 inline constexpr double CPM_SIZE_SCALE = 4.0;
 inline constexpr double CPM_MAX_S = 24.0;  // ... but at most this long
 inline constexpr double T_RECOVER_S = TIMEOUT_S + 2 * 5.0;  // a timeout, a robust poll and its reply
@@ -138,6 +143,7 @@ public:
     // recommend() sizes and predicts the peer's bursts by it, my reply by `front`), as policy.py's
     bool rx_front = true;
     double min_success = 0.0;
+    int rate_margin = RATE_MARGIN_DEFAULT;  // policy.py rate_margin (issue #668): 0 off, 1 normal, 2 more
     std::optional<Measured> measured;  // the peer's last burst
     std::string measured_band = "w";
     double measured_at = 0.0;
@@ -234,6 +240,7 @@ public:
     std::optional<bool> front() const override { return shifter.front; }
     void set_tx_const_env(bool on) override { shifter.tx_const_env = on; }
     void set_peer_const_env(bool on) override { shifter.peer_const_env = on; }
+    void set_rate_margin(int m) override { shifter.rate_margin = m; }
     std::string connect_mode(int cap, int tries, bool last) override;
     std::string peer_connect_mode(int cap) override;
     bool weak_path() override { return shifter.weak_path(); }

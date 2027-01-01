@@ -309,6 +309,16 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     noise_row->addWidget(noise_label);
     link->addRow(tr("Noise rule"), noise_row);
     link->addRow(QString(), hint("noise_rule_hint", tr("How far the mode choice keeps away from parts of the band where you hear interference. 0 turns it off.")));
+    rate_margin_ = new QComboBox;
+    rate_margin_->setObjectName(QStringLiteral("rate_margin"));
+    rate_margin_->addItem(tr("Off"), 0);
+    rate_margin_->addItem(tr("Normal (default)"), 1);
+    rate_margin_->addItem(tr("More"), 2);
+    rate_margin_->setCurrentIndex(std::max(0, rate_margin_->findData(a.rate_margin)));
+    rate_margin_->setToolTip(tr("Leaves more headroom when recommending fast modes (16QAM and above), "
+                                "so fewer bursts need expensive fallback decoding. Takes effect immediately."));
+    link->addRow(tr("Rate margin"), rate_margin_);
+    link->addRow(QString(), hint("rate_margin_hint", tr("Leaves more headroom on fast modes so bursts decode with less CPU. Set to More on a slow computer.")));
     link->addRow(nods_);
     link->addRow(hint("nods_hint", tr("Very short replies on the slowest modes. Turn off if they keep going unheard."), true));
     link->addRow(drop_fronts_);
@@ -958,6 +968,7 @@ void SettingsDialog::apply_to(app::Args& a) const {
     // left where it opened: the cap it came with (a command line's need not be on a step)
     const int effort_shown = std::clamp(static_cast<int>(std::lround(base_.decoder_effort / 5.0)), EFFORT_MIN / 5, EFFORT_MAX / 5);
     a.decoder_effort = effort_->value() == effort_shown ? base_.decoder_effort : 5 * effort_->value();
+    a.rate_margin = rate_margin_->currentData().toInt();
     a.cw_id = cw_id_->currentData().toString().toStdString();
     a.tx_path = tx_path_->currentData().toString().toStdString();
     if (cw_wpm_->value() != static_cast<int>(std::lround(base_.cw_wpm))) a.cw_wpm = cw_wpm_->value();

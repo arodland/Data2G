@@ -552,7 +552,7 @@ The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
-Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, noise rule, nods, dropping fronts, CW ID, live constellation, mid-burst BUSY, recording and the log settings all apply without a restart.
+Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, rate margin, noise rule, nods, dropping fronts, CW ID, live constellation, mid-burst BUSY, recording and the log settings all apply without a restart.
 
 The web UI's Settings tab has the same fields on one page, under the same three headings: Station, Radio and Computer.
 
@@ -568,6 +568,10 @@ The web UI's Settings tab has the same fields on one page, under the same three 
 ### Session
 
 - **Noise rule**: how cautious the gear shifter is about using parts of the passband where your receiver has recently heard interference. At 1.00, the default, a mode whose band has been noisy is treated as if the signal were weaker there. Slide it to 0 to turn the rule off. Most stations should leave it alone.
+- **Rate margin** (`--rate-margin`): controls how much extra headroom your receiver asks for before recommending the faster modes (16QAM and above). Without a margin, the gear shifter will pick a fast mode right at its threshold where a fraction of codewords fail on the first try and have to be recovered with extra LDPC iterations and decision-directed passes. Those passes cost far more CPU than a clean decode and can push a slower computer past its reply deadline. Adding margin steers the other station one step down the ladder until the faster mode has comfortable headroom, cutting receive CPU substantially for little or no loss in throughput (and often higher throughput on a slow computer, where fewer bursts overrun the decode budget). It leaves the slow QPSK and CPM modes untouched so weak-signal range isn't affected, changes only how your station receives, and takes effect immediately.
+  - **Off** (`0`): maximize raw expected goodput with no extra margin.
+  - **Normal** (`1`, the default): a moderate margin that avoids most borderline fast-mode bursts while keeping full speed on clean paths.
+  - **More** (`2`): a wider margin for slower computers such as a Raspberry Pi 3B, or when you want the lowest receive CPU and turnaround latency.
 - **Nods**: on the slowest modes, lets a station answer with a nod, a very short reply, in place of a full acknowledgment burst (section 6). Leave it on. Turn it off if the log shows nods repeatedly going unheard, which unsteady audio timing at either station can cause. Turning it off at either station stops nods in both directions. A change takes effect at the next session.
 - **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send its OFDM bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi 3B, or if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
 - **Constant-envelope TX only (QDX / QMX DIGI)** (`--tx-const-env`): restricts your station's transmissions to constant-envelope FSK/CPM modes, for Class-E or direct-synthesis transceivers such as the QDX or a QMX in DIGI mode. Your station still receives OFDM from linear-rig peers, and tells the other station at connect time to recommend only FSK/CPM modes to you. HF only. A change takes effect at the next session.
@@ -778,7 +782,7 @@ To let applications on other computers use the Pi's modem, also set the listen a
 Start with the first three changes. If the audio counters still climb or fast links stall, go on to the others. A Pi 4 or 5 shouldn't need any of them.
 
 1. **Turn off Drop fronts in sessions** (Settings, Station), or start Data2G with `--no-drop-fronts`. With it on, the Pi searches every band for the whole of a session, which costs far more CPU than listening does otherwise. With it off, the other station's bursts are 0.32 s longer.
-2. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades.
+2. **Set Rate margin to More** (Settings, Station, or `--rate-margin 2`) and **lower Decoder effort** to 20, then 15. Rate margin keeps fast modes away from their threshold so fewer bursts need expensive fallback decoding; lowering decoder effort gives up a little sensitivity in deep fades.
 3. **Lower the DD budget.** Start Data2G with `--dd-budget 0.5`, then `--dd-budget 0` if that isn't enough. This limits an extra decoding pass that helps in fast fading. In a session the pass already stops when your reply is due, so a lower budget helps most with broadcast (KISS) traffic. At 0 you give up a decibel or two of sensitivity on fading signals.
 4. **Run headless.** Use `web` or `host` instead of the GUI. If you do run the GUI, right-click the waterfall and choose 1 or 2 fps, and turn off **Live constellation**.
 5. **Try fewer threads.** Data2G decodes on all four cores. If the Pi also runs other programs, `--threads 2` leaves them room, at the cost of slower decodes.
