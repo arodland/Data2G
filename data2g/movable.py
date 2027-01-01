@@ -1,5 +1,5 @@
-"""FM bursts whose data go on a band the receiver chose (issue #677, docs/fm-adaptive.md; FM protocol 7). Python only so far, and
-known to neither receiver.Receiver nor the ARQ: modulate and receive are the whole of it.
+"""FM bursts whose data go on a band the receiver chose (issue #677, docs/fm-adaptive.md; FM protocol 7). Python only so far.
+receiver.Receiver takes them if its Accept.movable_s asks for them, and arq.phy.MovableRx decodes them; no station sends any yet.
 
 On air:
 
@@ -18,7 +18,8 @@ The sender's tilt and level are the receiver's to ask for and nobody's to be tol
 
 Receiver: the radios' audio response is fixed, so one channel estimate serves the burst, each symbol weighted by its own noise (an FM
 click, a dropout). It is made from the pilots, evened over EVEN carriers, then ROUNDS - 1 times more from what the demapper believes of every cell. The
-sample clocks' offset is fitted on the pilots and the audio resampled: 60 ppm turns 6 kHz by a third of a turn every 50 ms.
+sample clocks' offset is fitted on the pilots and the audio resampled: 60 ppm turns 6 kHz by a third of a turn in a second. While a burst
+arrives its groups are read one by one, each once the pilot behind it is in (ready): an offset takes two pilots to see.
 """
 
 import math
@@ -44,6 +45,10 @@ CP = NCP  # samples of prefix, either symbol: 2 ms
 HEADERS = {13: "fast", 14: "slow"}  # the opening's header submode -> the data's symbol
 # One ladder for every band: f108's codes and constellations, slowest first
 CODES = tuple(n for n, s in sorted(SUBMODES.items(), key=lambda q: q[1].index) if s.band == "f108")
+# The second word's last two codes, not sent yet: 1024 points at r.80 and r.87 of 4320 bits, worth up to 25% between clean radios
+# (scripts/fm_dense_study.py). A burst that names one is a movable burst that this version cannot read.
+RESERVED = ("1024-r80", "1024-r87")
+assert len(CODES) + len(RESERVED) == 16
 GROUP_S = 1.0
 GOLDEN = (math.sqrt(5) - 1) / 2
 TILT_REF_HZ = 1000.0
@@ -108,24 +113,39 @@ def burst_seconds(lay: Layout, n_cw: int) -> float:
     return (config.LEADIN_SAMPLES + opening_samples() + data_samples(lay, n_cw) + config.LEADOUT_SAMPLES) / FS
 
 
+def groups(lay: Layout, n_cw: int) -> list[int]:
+    """Codewords up to each group's end."""
+    size, every = SYMBOLS[lay.symbol]
+    a_second = FS / (size + CP) * (1 - 1 / every) * len(lay.carriers)
+    per = max(1, round(GROUP_S * a_second * lay.bits / lay.spec.coded_bits))
+    return [per * g for g in range(1, max(1, n_cw // per))] + [n_cw]  # (what is left over joins the last)
+
+
 @lru_cache(maxsize=64)
 def deal(lay: Layout, n_cw: int) -> np.ndarray:
     """The data cell, counted along the section, of each of the codewords' cells in order. Within a group of N the i-th goes to cell i s mod N, s
     near the golden section of N: any run of them is spread evenly over the group's time, and falls on all its carriers."""
-    each = lay.spec.coded_bits // lay.bits
-    per = SYMBOLS[lay.symbol]
-    a_second = FS / (per[0] + CP) * (1 - 1 / per[1]) * len(lay.carriers)
-    size = max(1, round(GROUP_S * a_second / each))
-    out, at = [], 0
-    for g in range(max(1, n_cw // size)):  # (what is left over joins the last)
-        last = g == max(1, n_cw // size) - 1
-        n = (n_cw - g * size if last else size) * each
+    each, out, at = lay.spec.coded_bits // lay.bits, [], 0
+    for end in groups(lay, n_cw):
+        n = end * each - at
         s = round(GOLDEN * n)
         while math.gcd(s, n) != 1:
             s += 1
         out.append(at + np.arange(n) * s % n)
         at += n
     return np.concatenate(out)
+
+
+@lru_cache(maxsize=64)
+def ready(lay: Layout, n_cw: int) -> tuple[tuple[int, int], ...]:
+    """Per group: (codewords up to its end, symbols of the section that reading them takes: to the pilot behind their last cell)."""
+    data, each = shape(lay, n_cw), lay.spec.coded_bits // lay.bits
+    row, full = np.cumsum(data), np.flatnonzero(~data)
+    out = []
+    for end in groups(lay, n_cw):
+        last = np.searchsorted(row, -(-end * each // len(lay.carriers)))  # the symbol of its last cell
+        out.append((end, int(full[np.searchsorted(full, last)]) + 1))
+    return tuple(out)
 
 
 def pilot(lay: Layout) -> np.ndarray:
@@ -145,8 +165,8 @@ def _word_cells(word: int) -> np.ndarray:
 
 @lru_cache(maxsize=None)
 def _second_words() -> tuple[np.ndarray, np.ndarray]:
-    """(every second word there is, their +-1 codewords)."""
-    words = np.array([(c << 6 | b) << 6 | modem.crc6(c << 6 | b) for c in range(len(CODES)) for b in range(len(BANDS))])
+    """(every second word there is, RESERVED's too, their +-1 codewords)."""
+    words = np.array([(c << 6 | b) << 6 | modem.crc6(c << 6 | b) for c in range(len(CODES) + len(RESERVED)) for b in range(len(BANDS))])
     return words, modem._signs(words, OPENING)
 
 
@@ -213,23 +233,29 @@ def _first_words() -> tuple[np.ndarray, np.ndarray]:
     return words, modem._signs(words, OPENING)
 
 
-def find(x: np.ndarray) -> dict:
-    """The first burst of this kind in x, from its opening alone: layout, n_cw, start (the preamble's first sample), at (the data section's),
-    end, score (the weaker word's). SyncError: none. Of the places the preamble detector offers and a repeat or two either
-    side, the one whose two words read best; an ordinary w header that reads better than the first word wins over it."""
+def find(x: np.ndarray, S: np.ndarray | None = None) -> dict | None:
+    """The first burst of this kind in x, from its opening alone: spec and layout, n_cw, start (the preamble's first sample), at (the data
+    section's), end, score (the weaker word's), in receiver.Receiver's terms (family "movable"). Of the places the preamble detector offers
+    and a repeat or two either side, the one whose two words read best; an ordinary w header that reads better than the first word wins over it.
+    S: a stream's detection statistic for x's starts (sync.StreamDetector). SyncError: none. None: there is one and it has not all arrived; its
+    first word must keep others from reading its opening as an ordinary burst's. Or it is one of RESERVED's: "layout" is then None."""
     z = dsp.to_baseband(np.asarray(x, dtype=np.float64))
     b = ofdm.band(OPENING)
-    acq = modem._sync.acquire(z, band=b)  # (SyncError: no preamble)
+    acq = modem._sync.acquire(z, band=b, S=S)  # (SyncError: no preamble)
     words, signs = _second_words()
-    best = None
-    for start, cfo in [(acq.preamble_start, acq.freq_offset)] + acq.alternatives:
+    best, coming = None, 0.0
+    first_end = b.spec.preamble_samples + modem.header_samples(OPENING) + NSYM
+    for start, _ in [(acq.preamble_start, acq.freq_offset)] + acq.alternatives:  # (an FM receiver's audio has no frequency offset: noise)
         for i in (0, -1, 1, -2, 2):
             at = start + i * M
-            if not 0 <= at <= len(z) - opening_samples():
+            if not 0 <= at <= len(z) - first_end:
                 continue
-            r = modem._read_header(z, at, OPENING)  # (an FM receiver's audio has no frequency offset: cfo is noise)
+            r = modem._read_header(z, at, OPENING)
             sub, n_cw, score, h = _first_word(r)
             if score < modem.HEADER_MIN_SCORE[OPENING] or r["hdr"] is not None and r["score"] > score:
+                continue
+            if at > len(z) - opening_samples():
+                coming = max(coming, score)
                 continue
             t = r["p0"] + NSYM * (1 + np.arange(b.spec.header_syms)) + NCP
             y = np.array([b.demod_window(z, int(q), modem.HEADER_BACKOFF) for q in t])
@@ -239,12 +265,32 @@ def find(x: np.ndarray) -> dict:
             score = min(score, float(corr[j] / (np.sqrt(np.sum(soft**2) * soft.size) + 1e-12)))
             if score >= modem.HEADER_MIN_SCORE[OPENING] and (best is None or score > best[0]):
                 best = score, at, sub, n_cw, int(words[j]) >> 6
-    if best is None:
+    if best is None or coming > best[0]:
+        if coming:
+            return None
         raise SyncError("no movable burst's header")
     score, start, sub, n_cw, v = best
+    got = dict(family="movable", n_cw=n_cw, start=start, at=start + opening_samples(), score=score, band=OPENING, cfo=0.0)
+    if v >> 6 >= len(CODES):
+        return dict(got, layout=None, spec=None, end=got["at"])
     lay = Layout(*BANDS[v & 63], HEADERS[sub], CODES[v >> 6])
-    at = start + opening_samples()
-    return dict(layout=lay, n_cw=n_cw, start=start, at=at, end=at + data_samples(lay, n_cw), score=score)
+    return dict(got, layout=lay, spec=lay.spec, end=got["at"] + data_samples(lay, n_cw))
+
+
+PILOTS_MIN = 0.45  # pilots_there over it: a pilot symbol, not noise (23 carriers of it: 0.4 in 1 of 100) nor data
+
+
+def pilots_there(x: np.ndarray, got: dict) -> tuple[int, float]:
+    """(pilot symbols of the section that x holds, how alike the newest's neighbouring carriers are with the pilot's phases off, 0..1)."""
+    lay = got["layout"]
+    size, full = SYMBOLS[lay.symbol][0], np.flatnonzero(~shape(lay, got["n_cw"]))
+    at = got["at"] + full * (size + CP)
+    at = at[(at >= 0) & (at + size + CP <= len(x))]
+    if not len(at):
+        return 0, 0.0
+    H = np.fft.rfft(x[at[-1] + CP // 2 : at[-1] + CP // 2 + size])[lay.carriers] * pilot(lay).conj()
+    d = H[1:] * H[:-1].conj()
+    return len(at), float(np.abs(d.sum()) / max(np.abs(d).sum(), 1e-30))
 
 
 def _symbols(x: np.ndarray, lay: Layout, n: int) -> np.ndarray:
@@ -285,20 +331,27 @@ def _demap(x: np.ndarray, v: np.ndarray, pts: np.ndarray) -> tuple[np.ndarray, n
     return np.log(np.maximum(1 - one, 1e-30)) - np.log(np.maximum(one, 1e-30)), mean, np.maximum(p @ np.abs(pts) ** 2 - np.abs(mean) ** 2, 0)
 
 
-def soft(x: np.ndarray, got: dict) -> dict:
-    """find's result -> that and llr (n_cw, coded_bits), snr (carriers,) each carrier's over noise and distortion, clock_ppm, and
-    symbol_noise (symbols,) each symbol's noise over the burst's."""
+def soft(x: np.ndarray, got: dict, partial: bool = False) -> dict:
+    """find's result -> that and llr (n_cw, coded_bits), snr (carriers,) each carrier's over noise and distortion, clock_ppm,
+    symbol_noise (symbols,) each symbol's noise over the burst's, and ready, the codewords read. partial: x holds the burst only so far; the groups that are
+    in are read, the other codewords' llr is 0. SyncError: not all in, or no group yet."""
     lay, n_cw = got["layout"], got["n_cw"]
-    size, data = SYMBOLS[lay.symbol][0], shape(lay, n_cw)
+    size, data, n_ready = SYMBOLS[lay.symbol][0], shape(lay, n_cw), n_cw
     if got["end"] > len(x):
-        raise SyncError("burst runs past the buffer")
+        inside = [q for q in ready(lay, n_cw) if got["at"] + q[1] * (size + CP) <= len(x)] if partial else []
+        if not inside:
+            raise SyncError("burst runs past the buffer")
+        n_ready, n = inside[-1]
+        data = data[:n]
     n, k, pts = len(data), lay.carriers, constellation.load(lay.spec.constellation)
     margin = CP
-    part = np.pad(np.asarray(x, float), (margin, margin))[got["at"] : got["end"] + 2 * margin]  # the section and `margin` either side
+    part = np.pad(np.asarray(x, float), (margin, margin))[got["at"] : got["at"] + n * (size + CP) + 2 * margin]  # the section and `margin` either side
     off = _clock(_symbols(part[margin:], lay, n), lay, data)
     t = (margin + np.arange(n * (size + CP)) * (1 + off)) * FINE
     Y = _symbols(np.interp(t, np.arange(len(part) * FINE), signal.resample_poly(part, FINE, 1)), lay, n)
     at = deal(lay, n_cw)
+    here = at < int(data.sum()) * len(k)  # (of a partial burst; the next group's first cells among them, which the estimate can use)
+    at = at[here]
     mean = np.tile(pilot(lay), (n, 1))  # what is believed of each cell; var: how far that may be out
     var = np.zeros(mean.shape)
     free = np.zeros(int(data.sum()) * len(k), bool)
@@ -312,9 +365,9 @@ def soft(x: np.ndarray, got: dict) -> dict:
         if it == 0:
             h = _even(h)
         e = (np.abs(Y - h * mean) ** 2 + np.abs(h) ** 2 * var) * w
-        here = np.maximum(w.sum(0), 1)
+        used = np.maximum(w.sum(0), 1)
         # (h was fitted to these cells: one fewer to divide by)
-        nk = np.maximum(_smooth(np.sum(e / g[:, None], 0) / np.maximum(here - 1, 0.5), 15 if it == 0 else 9), 1e-20)
+        nk = np.maximum(_smooth(np.sum(e / g[:, None], 0) / np.maximum(used - 1, 0.5), 15 if it == 0 else 9), 1e-20)
         on = w.sum(1) > 0
         g[on] = np.maximum(np.sum(e / nk, 1)[on] / w.sum(1)[on], 0.3)
         if it == 0:  # a few cells' worth says little of a symbol, and nothing of those with no pilot
@@ -328,10 +381,17 @@ def soft(x: np.ndarray, got: dict) -> dict:
             block[at] = new
             whole[data] = block.reshape(-1, len(k))
         w = np.ones(w.shape)
-    return dict(got, llr=L.reshape(n_cw, -1), snr=np.abs(h) ** 2 / nk, clock_ppm=off * 1e6, symbol_noise=g)
+    llr = np.zeros((len(here), L.shape[1]))
+    llr[here] = L
+    llr = llr.reshape(n_cw, -1)
+    llr[n_ready:] = 0
+    return dict(got, llr=llr, ready=n_ready, snr=np.abs(h) ** 2 / nk, clock_ppm=off * 1e6, symbol_noise=g)
 
 
 def receive(x: np.ndarray) -> dict:
-    """The first such burst in x: soft's result and payloads, [(payload, CRC held)]. SyncError: none, or not all of it there."""
-    r = soft(x, find(x))
+    """The first such burst in x: soft's result and payloads, [(payload, CRC held)]. SyncError: none, not all of it there, or RESERVED's."""
+    got = find(x)
+    if got is None or got["layout"] is None:
+        raise SyncError("a movable burst cut short" if got is None else "a movable burst in a code of a later version")
+    r = soft(x, got)
     return dict(r, payloads=codes.decode_many(r["layout"].spec, r["llr"]))
