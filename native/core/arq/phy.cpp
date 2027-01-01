@@ -1237,15 +1237,10 @@ void ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> p
     Mat<double> P(static_cast<std::size_t>(n_cw_), static_cast<std::size_t>(s.coded_bits));
     for (int k = 0; k < n_cw_; ++k) {
         if (k == slot || post_.count(k)) continue;
-        if (auto pit = prepared_.find(k); pit != prepared_.end()) {
+        if (auto pit = prepared_.find(k); pit != prepared_.end() && pit->second.pass.ok) {
             auto& ps = pit->second.pass;
-            if (ps.ok) {
-                auto coded = codes::encode(s, ps.data, pit->second.rv, pit->second.mask, k);
-                post_[k] = known(s, coded);
-            } else {
-                auto p_sent = codes::plain(s, ps.post, k, pit->second.rv);
-                std::copy(p_sent.begin(), p_sent.end(), P[static_cast<std::size_t>(k)]);
-            }
+            auto coded = codes::encode(s, ps.data, pit->second.rv, pit->second.mask, k);
+            post_[k] = known(s, coded);
             continue;
         }
         todo.push_back(k);
