@@ -359,8 +359,8 @@ private:
         DecodePass pass;
     };
     std::map<int, Prepared> prepared_;  // by slot
-    // After a single-carrier pass every slot still to be read is decoded at once on its new soft bits, not one at a time as it
-    // is asked for: as the last prepare() asked, or, if none was made, alone.
+    // After a single-carrier pass or OFDM converged-first DD, every slot still to be read is decoded at once
+    // on its new soft bits, not one at a time as it is asked for: as the last prepare() asked, or, if none was made, alone.
     std::vector<DecodeRequest> requests_;
     std::map<int, codes::Posterior> ahead_;  // by slot, for decoded()
     void prepare_requests(std::span<const DecodeRequest> reqs);

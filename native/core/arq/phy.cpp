@@ -1244,7 +1244,7 @@ std::optional<Bytes> ModemRx::stored_read(int slot, const MaskId& mask, int rv, 
 // asks for them one at a time. Only on the burst's own estimate (a DD re-estimate changes every slot's soft bits)
 // and with every key distinct (two slots sharing one combine into the same stored buffer, in order).
 void ModemRx::prepare(std::span<const DecodeRequest> reqs) {
-    if (r_.single) requests_.assign(reqs.begin(), reqs.end());
+    requests_.assign(reqs.begin(), reqs.end());
     prepare_requests(reqs);
 }
 
