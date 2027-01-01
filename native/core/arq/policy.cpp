@@ -102,7 +102,8 @@ int slots_for(const Mode& m, double seconds, bool data, bool dup, bool front) {
     const int lim = m.is_cpm() ? 64 : config::max_codewords(m.ofdm->sync_band);
     int n = 1;
     while (n < lim && burst_seconds(m, n + 1, false, front) <= seconds) ++n;
-    n = std::max({n, min_cw(m, data), ctl_slots(m) + data});
+    const int copies = dup && data && !m.is_cpm() ? 2 : 1;  // room for data after both copies of the control
+    n = std::max({n, min_cw(m, data), copies * ctl_slots(m) + data});
     if (m.is_cpm()) n = std::min(n + (dup && data), 1 + dup + tables::CPM.max_data);
     return n;
 }
