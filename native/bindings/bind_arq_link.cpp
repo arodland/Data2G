@@ -713,6 +713,7 @@ void bind_arq_link(py::module_& m) {
         .def_property_readonly("state", [](const Session& s) { return state_name(s.state); })
         .def_readwrite("peer", &Session::peer)
         .def_readwrite("cap", &Session::cap)
+        .def_readwrite("own_cap", &Session::own_cap)
         .def_property("station", [station_py](py::object self) { return station_py(self.cast<Session&>(), self); },
                       [](py::object self, py::object v) { py::getattr(self, "__dict__")["_station_override"] = v; })
         .def_property_readonly("events", [](py::object self) {

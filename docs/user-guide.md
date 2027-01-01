@@ -321,7 +321,7 @@ In the application's VARA or modem settings:
 - Command port: `8300`. The data port is always the command port plus one, so `8301`.
 - KISS port, if the application uses it: `8100`.
 - PTT: let Data2G key the radio. If the application has its own "PTT via modem" or "key the rig myself" choice, turn its own keying off unless you have set Data2G to not control the rig.
-- Bandwidth: the application chooses 500 Hz or 2300/2750 Hz for each session. Choose 500 Hz when you are in a narrow-band segment of the band plan. Data2G then stays inside 500 Hz for that session.
+- Bandwidth: the application chooses 500 Hz or 2300/2750 Hz for each session. Choose 500 Hz when you are in a narrow-band segment of the band plan. Data2G then stays inside 500 Hz for that session. This also covers calls you answer: a station that calls you with a wider setting is held to 500 Hz as soon as it hears your answer, but its first call goes out at its own width.
 
 As an example, Pat's `varahf` section looks like this at the time of writing:
 

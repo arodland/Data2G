@@ -410,6 +410,7 @@ void Engine::new_session() {
                               : std::make_shared<Session>(call_, std::move(policy), 1.0, std::move(rng), aliases_,
                                                           cfg_.stats_interval_s);
     session_->set_chat(chat_);
+    session_->cap = session_->own_cap = cap_;
     session_->nods = nods_;
     session_->nofront = nofront_;
     session_->single = single_;
@@ -512,6 +513,11 @@ void Engine::connect(const std::string& peer, int cap, std::optional<int> tries)
 void Engine::set_idle_close(std::optional<double> s) {
     session_->tune.idle_close_s = s.value_or(IDLE_CLOSE_S);
     idle_close_ = s;
+}
+
+void Engine::set_cap(int cap) {
+    cap_ = session_->own_cap = cap;
+    if (idle()) session_->cap = cap;
 }
 
 void Engine::set_chat(bool on) {
