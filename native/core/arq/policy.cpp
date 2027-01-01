@@ -332,6 +332,8 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
     if (noise_rule)
         for (const Mode* s : cands)
             if (!shift.count(s->band)) shift[std::string(s->band)] = noise_shift_db(measured->noise, measured_band, s->band, *noise_rule);
+    // a single carrier can't leave out the interference an OFDM burst read the SNR beside (policy.py)
+    for (const auto& [band, db] : measured->uneven) shift[band] = std::max(shift.count(band) ? shift[band] : 0.0, db);
     // by the burst's rounded length, the noise rule's shift and the mode
     std::map<std::tuple<double, double, int>, Outcome> memo;
     const int gated = gate();

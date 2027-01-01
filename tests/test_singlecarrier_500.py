@@ -7,6 +7,7 @@ import pytest
 
 from data2g import codes, front, hfchannel, modem
 from data2g import singlecarrier as sc
+from data2g.arq import phy as PHY
 from data2g.config import FS, PROFILE
 from data2g.receiver import Receiver, receive_any
 
@@ -31,6 +32,15 @@ def test_every_mode_reads_back(name):
     r = receive_any(y, lead=2 * FS)
     assert (r["spec"].name, r["n_cw"]) == (name, 3)
     assert sc.decode(r) == [(p, True) for p in payloads] and abs(r["cfo"] - 17) < 0.5
+
+
+@pytest.mark.parametrize("name", ["sc5-4-r1/3", "sc5-16-r2/3"])
+@pytest.mark.parametrize("fading", [None, "mpg"])
+def test_snr_read_is_the_paths(name, fading):
+    """Its short words' fit took the noise for 2 to 8 dB less than it was: read beside the band too."""
+    got = [PHY.measure(receive_any(_burst(name, 3, pep, fading, seed=3)[1], lead=2 * FS))["snr_est"] for pep in (17, 27)]
+    wide = [PHY.measure(receive_any(_burst("sc24-16-r2/3", 12, pep, fading, seed=3)[1], lead=2 * FS))["snr_est"] for pep in (17, 27)]
+    assert np.abs(np.array(got) - wide).max() < 2
 
 
 def test_width():
