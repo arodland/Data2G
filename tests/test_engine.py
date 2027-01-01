@@ -415,6 +415,53 @@ def test_disconnect_while_dialing_frees_the_modem_after_one_try(data2g):
     assert keyed == 1 and a.engine.session.state == S.CLOSED
 
 
+@pytest.mark.parametrize("lines", [("BW500", "LISTEN ON"), ("LISTEN ON", "BW500")])
+def test_a_called_stations_bw_caps_the_session(tmp_path, lines):
+    """A BW500 station called at BW2300: nothing it sends is wider than 500 Hz,
+    its CONNECT_ACK (the CONNECT came in a wider mode) included, and the caller
+    follows once it has read that."""
+    import json
+
+    from data2g.arq.modes import MODES, width_hz
+    from data2g.host import Host
+
+    a = Host(Engine("NOCALL", seed=4, record_dir=tmp_path / "a"))
+    b = Host(Engine("NOCALL", seed=5, record_dir=tmp_path / "b"))
+    for line in ("MYCALL K2XYZ", *lines):
+        b.command(line)
+    a.command("BW2300")
+    a.command("CONNECT W1AW K2XYZ")
+    a.data_in(b"hello from W1AW" * 20)
+    b.data_in(b"hello from K2XYZ" * 20)
+
+    def done():
+        a.after_step(bool(a.engine.tx))
+        b.after_step(bool(b.engine.tx))
+        return len(b.out_data) == 300 and len(a.out_data) == 320
+    assert link(a.engine, b.engine, 20, 180, done, seed=3)
+    assert "CONNECTED W1AW K2XYZ 500" in a.out_cmd and "CONNECTED W1AW K2XYZ 500" in b.out_cmd
+    sent = {side: [MODES[json.loads(line)["submode"]] for line in open(tmp_path / side / "events.jsonl")
+                   if '"kind": "tx"' in line] for side in "ab"}
+    assert width_hz(sent["a"][0]) > 500  # its CONNECT: it can't know yet
+    assert len(sent["b"]) > 1 and all(width_hz(m) <= 500 for m in sent["a"][1:] + sent["b"])
+
+
+def test_set_cap_is_for_the_next_call():
+    """Engine.set_cap: an idle or listening session takes it at once, one under
+    way keeps its own, and a call placed with another cap leaves it as it was."""
+    e = Engine("W1AW", seed=1)
+    e.listen()
+    e.set_cap(0)
+    assert e.session.state == S.LISTEN and e.session.cap == 0
+    e.connect("K2XYZ", 2)
+    assert e.session.cap == 2
+    e.set_cap(1)
+    assert e.session.cap == 2
+    e.abort()
+    e.listen()
+    assert e.session.cap == 1
+
+
 def test_vara_commands_drive_a_session(tmp_path):
     import json
 
