@@ -713,6 +713,8 @@ std::vector<int> ModemRx::advance(Heard r, std::optional<double> budget_s) {
         return std::none_of(kv.second.usable.begin(), kv.second.usable.end(), [](auto u) { return u != 0; });
     });
     cur_ = DdState{nullptr, std::make_shared<std::map<int, std::vector<double>>>(), nullptr};
+    batch_dd_est_.reset();
+    batch_dd_post_size_ = 0;
     sym_cache_ = {};  // its soft pilots were made on the last estimate's noise
     if (dd_total_) {
         const double left = std::max(0.0, *dd_total_ - dd_spent_);
@@ -1090,15 +1092,15 @@ std::optional<Bytes> ModemRx::stored_read(int slot, const MaskId& mask, int rv, 
         stored.reset();
     }
     const int top = std::max(stored ? stored->top : 0, rv);
-    const DdState saved = cur_;
+    DdState saved = cur_;
     const std::vector<double>* kept = stored ? &stored->buf : nullptr;
     if (r_.single) asked_[slot] = {rv, stored ? std::optional(stored->buf) : std::nullopt, top};
     std::vector<double> buf;
     for (int i = 0; i <= iters(); ++i) {
         DecodePass ps;
         const auto pre = prepared_.find(slot);
-        if (i == 0 && pre != prepared_.end() && !cur_.refined() && pre->second.rv == rv && pre->second.mask == m &&
-            pre->second.had_stored == stored.has_value()) {
+        if (i == 0 && pre != prepared_.end() && (!cur_.refined() || cur_.est == batch_dd_est_) && pre->second.rv == rv &&
+            pre->second.mask == m && pre->second.had_stored == stored.has_value()) {
             ps = std::move(pre->second.pass);  // made ahead, on this same estimate and these same bits
             prepared_.erase(pre);
         } else {
@@ -1117,6 +1119,99 @@ std::optional<Bytes> ModemRx::stored_read(int slot, const MaskId& mask, int rv, 
             return std::move(ps.data);
         }
         if (i == iters() || late()) break;
+        // OFDM converged-first batch DD (#659): before falling back to per-slot soft-posterior DD,
+        // build one converged-only estimate from post_ and parallel-decode remaining slots on it.
+        // That estimate is kept as `saved` so undo() never discards verified pilots.
+        if (i == 0 && r_.ofdm && !n_ctl_slots_ && (!blind_ || (!post_.empty() && post_.size() != batch_dd_post_size_))) {
+            const cancel::Expired expired = [this] { return late(); };
+            const cancel::Scope scope(dd_until_ ? &expired : nullptr);
+            try {
+                if (!blind_) {
+                    blind_ = true;
+                    std::vector<int> need;
+                    for (int k : modem::ready_slots(*r_.ofdm)) {
+                        if (post_.count(k)) continue;
+                        if (auto pit = prepared_.find(k); pit != prepared_.end()) {
+                            if (pit->second.pass.ok) {
+                                auto coded = codes::encode(s, pit->second.pass.data, pit->second.rv, pit->second.mask, k);
+                                post_[k] = known(s, coded);
+                                coded_[k] = std::move(coded);
+                            }
+                            continue;
+                        }
+                        need.push_back(k);
+                    }
+                    if (!need.empty()) {
+                        make_soft(need);
+                        std::vector<std::vector<double>> got(need.size());
+                        std::vector<std::vector<std::uint8_t>> got_coded(need.size());
+                        pool::parallel_for(need.size(), [&](std::size_t t) {
+                            const auto& v = made(need[t]);
+                            Mat<float> llr(1, v.size());
+                            std::copy(v.begin(), v.end(), llr[0]);
+                            const auto info = codes::decode_llrs(s, llr);
+                            if (info.ok[0]) {
+                                auto coded = codes::encode_info(s, info.bits, 0).data;
+                                got[t] = known(s, coded);
+                                got_coded[t] = std::move(coded);
+                            }
+                        });
+                        for (std::size_t t = 0; t < need.size(); ++t) {
+                            if (!got[t].empty()) post_[need[t]] = std::move(got[t]);
+                            if (!got_coded[t].empty()) coded_[need[t]] = std::move(got_coded[t]);
+                        }
+                    }
+                }
+                if (!post_.empty() && post_.size() != batch_dd_post_size_) {
+                    ++refines_;
+                    batch_dd_post_size_ = post_.size();
+                    batch_dd_est_ = dd_estimate();
+                    auto cache = std::make_shared<std::map<int, std::vector<double>>>();
+                    cur_ = DdState{batch_dd_est_, cache, nullptr};
+                    saved = cur_;
+                    if (pool::threads() >= 2 && !last_reqs_.empty()) {
+                        std::vector<const DecodeRequest*> rem;
+                        for (const auto& q : last_reqs_) {
+                            if (q.slot == slot || ok_.count(q.slot) || post_.count(q.slot)) continue;
+                            if (auto pit = prepared_.find(q.slot); pit != prepared_.end() && pit->second.pass.ok) continue;
+                            rem.push_back(&q);
+                        }
+                        if (rem.size() >= 2) {
+                            std::vector<std::vector<double>> sbits(rem.size());
+                            std::vector<Prepared> out(rem.size());
+                            pool::parallel_for(rem.size(), [&](std::size_t t) {
+                                const DecodeRequest& q = *rem[t];
+                                sbits[t] = modem::slot_soft(*r_.ofdm, *cur_.est, q.slot);
+                                const std::vector<double>* qkept = nullptr;
+                                if (store_)
+                                    if (const auto it = store_->find(q.key); it != store_->end() && it->second.submode == submode_)
+                                        qkept = &it->second.buf;
+                                int qtop = q.rv;
+                                if (qkept) qtop = std::max(store_->find(q.key)->second.top, q.rv);
+                                out[t] = {q.rv, mask_value(q.mask), qkept != nullptr,
+                                          decode_pass(spec(q.slot), true, q.slot, q.rv, mask_value(q.mask), qtop, sbits[t], qkept)};
+                            });
+                            for (std::size_t t = 0; t < rem.size(); ++t) {
+                                (*cur_.soft)[rem[t]->slot] = std::move(sbits[t]);
+                                prepared_[rem[t]->slot] = std::move(out[t]);
+                            }
+                        }
+                    }
+                    // Retry this slot on the converged-only estimate before per-slot soft fallback.
+                    ps = decode_pass(s, true, slot, rv, m, top, slot_soft(slot), kept);
+                    buf = std::move(ps.buf);
+                    if (ps.ok) {
+                        learn(slot, s, ps.data, rv, m);
+                        ok_.insert(slot);
+                        return std::move(ps.data);
+                    }
+                    if (late()) break;
+                }
+            } catch (const cancel::Cancelled&) {
+                dd_until_ = clock_();
+                break;
+            }
+        }
         // back to the codeword as sent (codes.plain: LDPC's signs flipped, GF(M)'s values permuted)
         if (!refine(slot, s, codes::plain(s, ps.post, slot, rv))) break;
     }
@@ -1149,6 +1244,7 @@ std::optional<Bytes> ModemRx::stored_read(int slot, const MaskId& mask, int rv, 
 // and with every key distinct (two slots sharing one combine into the same stored buffer, in order).
 void ModemRx::prepare(std::span<const DecodeRequest> reqs) {
     prepared_.clear();
+    last_reqs_.assign(reqs.begin(), reqs.end());
     if (reqs.size() < 2 || cur_.refined() || pool::threads() < 2) return;
     std::set<SoftKey> keys;
     std::vector<const DecodeRequest*> todo;
