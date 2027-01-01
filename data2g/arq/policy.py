@@ -48,6 +48,14 @@ TIMEOUT_S = 1.0 + 1.0 + 1.5  # t_turn + reply start margin + a poll: what a lost
 PREV_MAX_S = 30.0
 BIAS_STEP = 1.0  # online correction: logit step per unit of surprise (its bound: BIAS_MAX, below)
 DUP_BELOW = 0.9  # predicted P(burst usable) under which control is duplicated
+# Rate margin (issue #668): weight expected data goodput by pn ** rate_margin on
+# 16QAM+ / single-carrier modes (bits_per_cu >= RATE_MARGIN_BITS), leaving QPSK
+# and CPM floor modes untouched. 0: off, 1: normal (default), 2: more.
+# Paired 12-seed x 300 s study (PEP 5): cuts RX decode CPU 42-94% at fading and
+# threshold cells for ~0-7% bps on OFDM and ~0% on single-carrier.
+RATE_MARGIN_DEFAULT = 1
+RATE_MARGIN_MIN, RATE_MARGIN_MAX = 0, 2
+RATE_MARGIN_BITS = 4
 CPM_SIZE_SCALE = 4.0  # SIZE_S for a CPM burst: 4-48 s (fsk8r50: 1-6 data codewords)
 # ... but at most this long: a missed header loses the whole burst and no soft
 # bits (MPP -8: two 30 s fsk32r62 bursts missed outright; a 48 s one then
@@ -360,6 +368,8 @@ class GearShifter(L.Policy):
     # sets it (no resends there; a lost codeword is a lost AX.25 frame and a
     # retry), the ARQ doesn't (IR resends recover codewords)
     min_success: float = 0.0  # expected time from the end of the peer's burst to its next
+    # rate margin (issue #668): 0 off, 1 normal (default), 2 more; weights 16QAM+/SC data goodput by pn ** rate_margin
+    rate_margin: int = RATE_MARGIN_DEFAULT
     measured: dict | None = None  # the peer's last burst, as measured
     measured_band: str = "w"
     measured_at: float = 0.0
@@ -861,9 +871,18 @@ class GearShifter(L.Policy):
                     n = min(n, k + c)
                 pn = q_cw(s, n)
                 ok_ctl = q_burst(s, n)  # the burst survives sync and its control codeword
+                apply_margin = self.rate_margin > 0 and not is_cpm(s) and s.bits_per_cu >= RATE_MARGIN_BITS
+                # rate_margin (issue #668): weight each slot's expected decode by pn ** rate_margin
+                # on 16QAM+ / single-carrier modes, using each HARQ resend's own boosted probability.
+                w_p = (lambda p: p * (p ** self.rate_margin)) if apply_margin else (lambda p: p)
                 bonus = 0.0
+                eff_cw = w_p(pn) * (n - c)
                 if not chat and s.name == cur and cur_boosts:
-                    bonus = sum(max(0.0, q_cw(s, n, b) - pn) for b in cur_boosts[:max(0, n - c)] if b > 0.0)
+                    for b in cur_boosts[:max(0, n - c)]:
+                        if b > 0.0:
+                            pb_slot = q_cw(s, n, b)
+                            bonus += max(0.0, pb_slot - pn)
+                            eff_cw += max(0.0, w_p(pb_slot) - w_p(pn))
                 if ok_ctl * (pn + bonus / max(n - c, 1)) < self.min_success:
                     continue
                 # a CPM burst whose control is at risk goes with it twice (one
@@ -888,7 +907,7 @@ class GearShifter(L.Policy):
                     # carrying more, for whatever follows it
                     v = -t * bursts / ok + 1e-6 * (n - c) * pb
                 else:
-                    v = (ok_ctl * (pn * (n - c) + bonus) * pb - (held if s.name != cur else 0)) / t
+                    v = (ok_ctl * eff_cw * pb - (held if s.name != cur else 0)) / t
                 if v > best_v:
                     best, best_v = (s.name, hint), v
                 if chat:

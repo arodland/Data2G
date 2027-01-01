@@ -141,6 +141,8 @@ void bind_engine(py::module_& m) {
         .def_property_readonly("nofront", [](const PyEngine& e) { return e.nofront(); })
         .def("set_tx_const_env", &PyEngine::set_tx_const_env)
         .def_property_readonly("tx_const_env", [](const PyEngine& e) { return e.tx_const_env(); })
+        .def("set_rate_margin", &PyEngine::set_rate_margin)
+        .def_property_readonly("rate_margin", [](const PyEngine& e) { return e.rate_margin(); })
         .def("set_idle_close", &PyEngine::set_idle_close)
         .def_property_readonly("idle_close_s", &PyEngine::idle_close_s)
         .def("disconnect", &PyEngine::disconnect)

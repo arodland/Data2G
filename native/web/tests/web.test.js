@@ -121,7 +121,7 @@ test("settings come in the guidelines' three parts, with visible help", async ()
   assert.deepEqual(parts, ["Station", "Radio", "Computer"]);
   const legends = await page.locator("#part-computer ~ .groups legend").allTextContents();
   assert.deepEqual(legends, ["Decoding", "Main window", "Ports", "Recording", "Log"]);
-  for (const id of ["decoder_effort", "tx_path", "noise_rule", "nods", "drop_fronts", "tx_prebuffer_ms", "announce"]) {
+  for (const id of ["decoder_effort", "rate_margin", "tx_path", "noise_rule", "nods", "drop_fronts", "tx_prebuffer_ms", "announce"]) {
     const hint = await page.getAttribute(`#${id}`, "aria-describedby");
     assert.ok(hint && (await text(page, hint)).length > 10, `${id} has visible help`);
     assert.ok(await page.isVisible(`#${hint}`), `${id}'s help shows`);
@@ -130,6 +130,22 @@ test("settings come in the guidelines' three parts, with visible help", async ()
   await page.close();
 });
 
+test("rate margin saves without a restart", async () => {
+  const page = await open();
+  await page.click("#tab-btn-settings");
+  await page.waitForFunction(() => document.getElementById("mycall").value !== "");
+  assert.equal(await page.inputValue("#rate_margin"), "1");
+  await page.selectOption("#rate_margin", "2");
+  assert.equal(await page.textContent("#save"), "Save", "not Save and restart");
+  await page.click("#save");
+  await page.waitForFunction(() => document.getElementById("save").disabled);
+  await page.close();
+  const again = await open();
+  await again.click("#tab-btn-settings");
+  await again.waitForFunction(() => document.getElementById("rate_margin").value === "2");
+  assert.deepEqual(again.errors, []);
+  await again.close();
+});
 test("the tabs work from the keyboard", async () => {
   const page = await open();
   await page.focus("#tab-btn-monitor");

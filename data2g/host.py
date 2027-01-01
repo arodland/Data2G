@@ -730,6 +730,7 @@ def serve(a, pa, stop: threading.Event | None = None):
     engine.pending = getattr(a, "pending", "all")
     engine.sense = getattr(a, "busy_sense", BUSY_SENSE_DEFAULT)
     engine.set_tx_const_env(getattr(a, "tx_const_env", False))
+    engine.set_rate_margin(getattr(a, "rate_margin", 1))
     host = Host(engine, None if a.buffer_credit < 0 else a.buffer_credit)
     inbox: queue.Queue = queue.Queue()
     cmd = _Port((a.host, a.command_port), lambda line, cid: inbox.put(("cmd", (line, cid))), lines=True,
@@ -893,6 +894,9 @@ def main():
     ap.add_argument("--hand-decoder", choices=("full", "cheap"), default="full",
                     help="net control's Hand round: cheap, one fewer candidate and coarser grids, half the CPU"
                          " of a 40-channel round for 0.2-0.4 dB (docs/hand-burst.md)")
+    ap.add_argument("--rate-margin", type=int, choices=(0, 1, 2), default=1,
+                    help="extra headroom on 16QAM+ mode recommendations so fewer bursts need"
+                         " expensive fallback decoding: 0 off, 1 normal (default), 2 more")
     ap.add_argument("--busy-sense", action=argparse.BooleanOptionalAction, default=BUSY_SENSE_DEFAULT,
                     help="detect ongoing Data2G transmissions whose start was missed: light BUSY and hold KISS"
                          " broadcasts (default: on; off on FM, its thresholds unmeasured there)")
