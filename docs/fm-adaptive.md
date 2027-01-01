@@ -56,11 +56,14 @@ level -8 to +2 dB off. The receiver has one sounding (`arq.probe`, 1.9 s), then 
   most over 108 formats, keeps them all within it on a mic or a flat transmitter.
 - Weak spot: under about 12 dB CNR the sounding's tones are too quiet to choose well.
 
-## Proposed format (FM protocol 7)
+## Format (FM protocol 7, approved 2027-01-01, issue #677)
 
-1. **Opening.** Every burst: today's `w` preamble and header, 950 to 2100 Hz. `f55` and `f108` openings go, so a receiver listens for one wide band.
-2. **Header.** Two of today's 16-bit words instead of one, 88 ms more. The first is today's: code (4 bits) and codewords (6). The second: low edge
-   (2), top edge (4), symbol (1), 3 spare, CRC-6. Anyone can read any burst.
+Built so far: the burst itself, `data2g/movable.py`, in Python. The streaming receiver and the ARQ do not know it yet.
+
+1. **Opening.** Today's `w` preamble and header, 950 to 2100 Hz. `f55` and `f108` openings go, so a receiver listens for one wide band.
+2. **Header.** An ordinary `w` burst's is as it was. Two spare `w` submode numbers, 13 and 14, say that the data are on a movable band, in 20 or
+   40 ms symbols; the codeword count is in its usual place. Behind them come a pilot and a second word, 110 ms: a code (4 bits), one of 36 bands
+   (6), CRC-6. (The proposal had a second word in every burst. This carries the same and costs the narrow bursts nothing.)
 3. **Data.** Low edges 300, 450, 600, 900 Hz. Tops 2000, 2400, 2750, 3150, 3700, 4300, 5000, 5650, 6400. Two symbols: 40 ms with a pilot every 24, and
    20 ms with one in 6. One set of codes for all of them, cells dealt over whatever carriers there are.
 4. **Baseline.** CONNECT and its answers, DISC, CQ, ID and bursts of control alone always go in baseline modes: `w`, and 450 to 2750 Hz where there is
@@ -74,10 +77,53 @@ Codewords still go over about 1 s of air, so that decoding starts while a burst 
 
 ## Gates before the native port
 
-- The `w` opening finds bursts at least as far down as the slowest data mode, and times a 6400 Hz band well enough, through the streaming receiver.
+- The `w` opening finds bursts at least as far down as the slowest data mode, and times a 6400 Hz band well enough. Passed for whole bursts
+  (below); still to do through the streaming receiver.
 - Sessions on the 26 cells of `scripts/fm_compare.py` beat today's ladder, with no cell clearly worse, mobile ones above all.
 - A Pi CM4 keeps up with 6400 Hz at 40 ms.
 - Two real radios, one of them on a mic input.
+
+### How far the opening reaches (`scripts/fm_opening_study.py`)
+
+Whole bursts after open-squelch hiss, clocks up to 100 ppm apart, nothing given to the receiver. 40 bursts of 3 codewords a cell, seeds 1000 on.
+Bursts not found / codewords lost of those found, %:
+
+| Radio, path, CNR | 20 ms, slowest code | 40 ms, slowest code | Today's slowest (`f55` mic, `f108` flat) |
+|---|---:|---:|---:|
+| mic static -2 dB | 22 / 100 | 45 / 100 | 100 / 100 |
+| mic static 0 dB | 0 / 8 | 0 / 37 | 35 / 100 |
+| mic static 2 dB | 0 / 0 | 0 / 0 | 0 / 0 |
+| flat static -2 dB | 2 / 100 | 0 / 100 | 10 / 100 |
+| flat static 2 dB | 0 / 28 | 0 / 74 | 0 / 10 |
+| flat static 4 dB | 0 / 0 | 0 / 0 | 0 / 0 |
+| mic rural mobile 4 dB | 25 / 13 | 28 / 14 | 30 / 21 |
+| flat rural mobile 4 dB | 25 / 29 | 22 / 38 | 18 / 48 |
+
+- On static paths the opening is found 2 dB or more under where its data are read. On mobile it is lost about as often as today's.
+- 300 to 6400 Hz in 40 ms symbols at 256 points r.75 reads every codeword from 20 dB on static, so the narrow opening times it well enough.
+- On a flat radio the slowest code over 300 to 5650 Hz is up to 1 dB behind `f108`'s. The receiver would ask for a narrower band there.
+
+### 512 and 1024 points (`scripts/fm_dense_study.py`)
+
+Static paths, 40 ms symbols, the best code of each size, kbit/s. The radios' own noise and distortion set the limit, so the
+audio chain's S/N is swept too. 5 trials a cell, the best code and level picked from the same trials; the receiver is given its timing.
+
+| Radio and band | Chain S/N | CNR | 256 points | 512 | 1024 |
+|---|---:|---:|---:|---:|---:|
+| flat, 300 to 5650 Hz | 30 dB | 38 dB | 33.0 | 34.3 | 31.6 |
+| | 35 | 28 | 33.0 | 34.3 | 34.1 |
+| | 35 | 38 | 33.0 | 37.5 | 37.7 |
+| | 40 | 28 | 33.0 | 37.1 | 35.4 |
+| | 40 | 38 | 33.0 | 37.5 | 41.2 |
+| mic, 300 to 3150 Hz | 30 | 38 | 17.6 | 18.3 | 16.9 |
+| | 35 | 38 | 17.6 | 20.0 | 20.2 |
+| | 40 | 38 | 17.6 | 20.0 | 22.0 |
+
+- Worth up to 14% at 512 points and 25% at 1024, from about 28 dB CNR and with a clean chain. Under about 24 dB CNR, 256 points are as good or better.
+- The four directions measured on real radios in 2026-11 read 30 to 34 dB (FT-8800R to the IC-9700's IF), about 30 (TH-D75 to the IC-9700), 22 to 24 and 17.5.
+  The first two may carry them. The last two could not.
+- The code field has two values to spare. 1024 points at r.80 and r.87 would fill them: where 512 points gain, 1024 at r.80 gains as much with 4 to 6 dB more CNR, and
+  a square Gray set splits into two cheap halves in the demapper, which a 512-point cross does not.
 
 # Background: the hiss method and the wider goal
 
