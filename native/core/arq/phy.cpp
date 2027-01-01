@@ -1329,8 +1329,17 @@ bool ModemRx::refine(int slot, const codes::Spec& s, std::vector<double> post) {
 void ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> post) {
     const double t0 = clock_();
     std::vector<int> todo;
-    for (int k = 0; k < n_cw_; ++k)
-        if (k != slot && !post_.count(k)) todo.push_back(k);
+    Mat<double> P(static_cast<std::size_t>(n_cw_), static_cast<std::size_t>(s.coded_bits));
+    for (int k = 0; k < n_cw_; ++k) {
+        if (k == slot || post_.count(k)) continue;
+        if (auto pit = prepared_.find(k); pit != prepared_.end() && pit->second.pass.ok) {
+            auto& ps = pit->second.pass;
+            auto coded = codes::encode(s, ps.data, pit->second.rv, pit->second.mask, k);
+            post_[k] = known(s, coded);
+            continue;
+        }
+        todo.push_back(k);
+    }
     struct Got {
         codes::Posterior p;
         bool alone;
@@ -1348,7 +1357,6 @@ void ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> p
         got[t] = {codes::decode_posterior(s, {}, combined_buffer(s, k, rv, soft, kept ? &*kept : nullptr), top, rv), false};
         got[t].p.post = codes::plain(s, got[t].p.post, k, rv);  // the codeword as sent
     });
-    Mat<double> P(static_cast<std::size_t>(n_cw_), static_cast<std::size_t>(s.coded_bits));
     for (std::size_t t = 0; t < todo.size(); ++t) {
         const int k = todo[t];
         auto& [p, alone] = got[t];
@@ -1381,6 +1389,27 @@ void ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> p
     std::erase_if(prepared_, [](const auto& kv) { return !kv.second.pass.ok; });
     pinned_.clear();
     pairs_.clear();
+    if (pool::threads() >= 2 && !last_reqs_.empty()) {
+        std::vector<const DecodeRequest*> rem;
+        for (const auto& q : last_reqs_) {
+            if (q.slot == slot || ok_.count(q.slot) || post_.count(q.slot) || prepared_.count(q.slot)) continue;
+            rem.push_back(&q);
+        }
+        if (rem.size() >= 2) {
+            std::vector<Prepared> out(rem.size());
+            pool::parallel_for(rem.size(), [&](std::size_t t) {
+                const DecodeRequest& q = *rem[t];
+                const std::vector<double>* kept = nullptr;
+                if (store_)
+                    if (const auto it = store_->find(q.key); it != store_->end() && it->second.submode == submode_) kept = &it->second.buf;
+                int top = q.rv;
+                if (kept) top = std::max(store_->find(q.key)->second.top, q.rv);
+                out[t] = {q.rv, mask_value(q.mask), kept != nullptr,
+                          decode_pass(spec(q.slot), true, q.slot, q.rv, mask_value(q.mask), top, (*soft_)[static_cast<std::size_t>(q.slot)], kept)};
+            });
+            for (std::size_t t = 0; t < rem.size(); ++t) prepared_[rem[t]->slot] = std::move(out[t]);
+        }
+    }
     ++passes_;
     pass_s_ = clock_() - t0;
 }
