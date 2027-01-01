@@ -10,12 +10,15 @@ from data2g import decoders_torch, ldpc, polar  # noqa: E402
 
 
 @pytest.mark.parametrize("alpha", [None, 0.8])
-def test_ldpc_numpy_matches_torch(alpha):
-    code = ldpc.qc_code(500, 1000)
+def test_ldpc_numpy_matches_torch(alpha, reference):
+    # Under --native, ldpc.Decoder is C++'s fast hybrid NMS->SP decoder unless
+    # set_exact_phi(True) is set; compare torch against the numpy reference it
+    # mirrors (native parity is tested in test_native_ldpc.py).
+    code = reference(ldpc, "qc_code")(500, 1000)
     rng = np.random.default_rng(1)
     x = 1.0 - 2.0 * code.encode(rng.integers(0, 2, (16, 500)))
     llr = (2 * (x + rng.normal(scale=0.9, size=x.shape)) / 0.81).astype(np.float32)
-    out, ok, post = ldpc.Decoder(code).decode(llr, iters=40, alpha=alpha, posterior=True)
+    out, ok, post = reference(ldpc, "Decoder")(code).decode(llr, iters=40, alpha=alpha, posterior=True)
     t_out, t_ok, t_post = decoders_torch.Decoder(code).decode(torch.tensor(llr), iters=40, alpha=alpha,
                                                                     posterior=True)
     assert 0 < ok.sum() < len(ok)  # a mix of converged and failed decodes
