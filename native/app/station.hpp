@@ -113,7 +113,8 @@ struct BurstLogEntry {
     bool lost = false;
     std::optional<double> snr_db;
     int decoded = 0, failed = 0;  // slots (Engine::set_on_decoded)
-    bool another = false;  // decoded 0, but the monitor read it: of a session this station isn't in
+    bool another = false;  // decoded 0, but the monitor named it: of a session this station isn't in
+    std::string from;      // who sent it (monitor::Dump::from); empty: not known
 };
 
 // The live sounding (Station::start_sounding), for its dialog or tab.
@@ -262,7 +263,7 @@ private:
     mutable std::mutex status_mu_;
     LinkStatus link_status_;
     SoundingStatus sounding_;
-    // (held: an id, not 0, while the monitor reads what the session could not; it and all after it wait, to stay in order)
+    // (held: an id, not 0, while the monitor finds who sent it; it and all after it wait, to stay in order)
     std::deque<std::pair<BurstLogEntry, std::uint64_t>> bursts_;
     std::uint64_t held_ = 0, last_held_ = 0;  // on_decoded's for the on_read that follows; the last id given. The engine's thread
     BurstLogEntry reading_;  // heard, awaiting on_decoded; engine's thread

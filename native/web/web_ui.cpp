@@ -179,11 +179,12 @@ void WebUi::poll() {
     }
     for (const auto& b : s.take_bursts()) {
         const QString result = b.lost           ? QStringLiteral("Lost")
-                               : b.another    ? QStringLiteral("Another session")  // read by the monitor
+                               : b.another    ? QStringLiteral("Another session")  // named by the monitor
                                : b.decoded == 0 ? QStringLiteral("Undecoded")  // none of it ours, or none of it decoded
                                : b.failed       ? QStringLiteral("Incomplete data (%1/%2)").arg(b.n_cw - b.failed).arg(b.n_cw)
                                                 : QStringLiteral("OK");
         bursts_.push({{"t", double(std::chrono::duration_cast<std::chrono::milliseconds>(b.when.time_since_epoch()).count())},
+                      {"from", qs(b.from)},
                       {"mode", QStringLiteral("%1 x%2").arg(qs(b.mode)).arg(b.n_cw)},
                       {"snr", b.snr_db ? QJsonValue(std::round(*b.snr_db * 10.0) / 10.0) : QJsonValue()},
                       {"result", result}});

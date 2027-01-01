@@ -336,9 +336,9 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent)
     top->addLayout(grid);
     top->addLayout(lamps);
 
-    log_ = new QTableWidget(0, 4);
+    log_ = new QTableWidget(0, 5);
     log_->setObjectName(QStringLiteral("burst_log"));
-    log_->setHorizontalHeaderLabels({tr("Time"), tr("Mode"), tr("SNR (dB)"), tr("Result")});
+    log_->setHorizontalHeaderLabels({tr("Time"), tr("From"), tr("Mode"), tr("SNR (dB)"), tr("Result")});
     log_->horizontalHeader()->setStretchLastSection(true);
     {
         // Each column as wide as its widest cell (the longest mode name), Result taking what is left.
@@ -351,8 +351,9 @@ MainWindow::MainWindow(app::Args args, QSettings& store, QWidget* parent)
             log_->setColumnWidth(col, std::max(text_w, header_w) + pad);
         };
         fit(0, fm.horizontalAdvance(QStringLiteral("00:00:00")));
-        fit(1, mode_w);
-        fit(2, fm.horizontalAdvance(QStringLiteral("-00.0")));
+        fit(1, fm.horizontalAdvance(QStringLiteral("WA1WWW-15")));
+        fit(2, mode_w);
+        fit(3, fm.horizontalAdvance(QStringLiteral("-00.0")));
     }
     log_->verticalHeader()->setVisible(false);
     log_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -603,10 +604,10 @@ void MainWindow::append_bursts(const std::vector<app::BurstLogEntry>& bursts) {
         log_->insertRow(0);  // newest first
         const auto when = QDateTime::fromMSecsSinceEpoch(
             std::chrono::duration_cast<std::chrono::milliseconds>(b.when.time_since_epoch()).count());
-        const QStringList cells = {when.toString(QStringLiteral("HH:mm:ss")), tr("%1 x%2").arg(qs(b.mode)).arg(b.n_cw),
+        const QStringList cells = {when.toString(QStringLiteral("HH:mm:ss")), b.from.empty() ? QStringLiteral("-") : qs(b.from), tr("%1 x%2").arg(qs(b.mode)).arg(b.n_cw),
                                    b.snr_db ? QString::number(*b.snr_db, 'f', 1) : QStringLiteral("-"),
                                    b.lost             ? tr("Lost")
-                                   : b.another        ? tr("Another session")  // read by the monitor
+                                   : b.another        ? tr("Another session")  // named by the monitor
                                    : b.decoded == 0   ? tr("Undecoded")  // none of it ours, or none of it decoded
                                    : b.failed         ? tr("Incomplete data (%1/%2)").arg(b.n_cw - b.failed).arg(b.n_cw)
                                                       : tr("OK")};

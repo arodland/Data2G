@@ -54,6 +54,7 @@ struct Dump {
     bool tx = false;  // ours, sent (Monitor::sent), not heard
     int key = 0;      // the session whose key it was read under; 0: none
     bool another = false;  // ... heard, and one this station has sent nothing in
+    std::string from;      // the station that sent it; "W1AW's session": one of the two; empty: not known
 };
 
 // Non-printables as <AB>, unknown bytes as <??>; a line break follows each <0A>.
@@ -72,6 +73,9 @@ std::vector<Part> render_parts(const Dump& d, Format f);
 
 class Monitor {
 public:
+    // Only who sent each burst, and in which session (Dump::from, key, another): what it carries isn't read, and no stream is followed.
+    bool brief = false;
+
     // A burst the engine heard (BurstHeard::heard set unless lost), decoded
     // here. `when` starts the first line: the caller's clock.
     Dump burst(const arq::BurstHeard& b, const std::string& when);
@@ -140,6 +144,7 @@ private:
     };
 
     std::string who(int key, int direction) const;
+    std::string sender(int key, int direction) const;  // Dump::from
     void learn(int key, const std::string& caller = {}, const std::string& callee = {}, const std::string& id = {});
     void read(arq::PlainRx& rx, Dump& d);
     bool broadcast(arq::PlainRx& rx, Dump& d);

@@ -55,12 +55,13 @@ button.act, .act { background: var(--panel); color: var(--text); border: 1px sol
 button.act:disabled { opacity: .45; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 .spacer { flex: 1; }
-.cols { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 @media (max-width: 900px) { .cols { grid-template-columns: minmax(0, 1fr); } .scope { height: 180px; } }
 .log { max-height: 420px; overflow: auto; }
 table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
 th, td { text-align: left; padding: 2px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th { position: sticky; top: 0; background: var(--panel); color: var(--dim); font-weight: 500; }
+td.from { max-width: 7.5em; overflow: hidden; text-overflow: ellipsis; }
 td.res-lost, td.res-undecoded, td.res-another { color: var(--dim); }
 td.res-incomplete { color: var(--busy-text); }
 h2 { font-size: 0.8125rem; text-transform: uppercase; letter-spacing: .05em; color: var(--dim); margin: 0 0 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
@@ -153,7 +154,7 @@ input[type=range] { flex: 1; min-width: 120px; }
   <div class="cols">
     <div class="panel">
       <h2>Bursts</h2>
-      <div class="log"><table><thead><tr><th>Time</th><th>Mode</th><th>SNR (dB)</th><th>Result</th></tr></thead><tbody id="bursts"></tbody></table></div>
+      <div class="log"><table><thead><tr><th>Time</th><th>From</th><th>Mode</th><th>SNR (dB)</th><th>Result</th></tr></thead><tbody id="bursts"></tbody></table></div>
     </div>
     <div class="panel">
       <h2>Monitor <span class="spacer"></span>
@@ -588,8 +589,10 @@ function addBursts(list) {
   for (const b of list) {
     const tr = body.insertRow(0);  // newest first
     const time = new Date(b.t).toTimeString().slice(0, 8);
-    for (const v of [time, b.mode, b.snr === null ? "-" : b.snr.toFixed(1), b.result]) tr.insertCell().textContent = v;
-    tr.cells[3].className = "res-" + b.result.split(" ")[0].toLowerCase();
+    for (const v of [time, b.from || "-", b.mode, b.snr === null ? "-" : b.snr.toFixed(1), b.result]) tr.insertCell().textContent = v;
+    tr.cells[1].className = "from";
+    tr.cells[1].title = b.from;  // cut short in the column: a callsign fits, "W1AW's session" may not
+    tr.cells[4].className = "res-" + b.result.split(" ")[0].toLowerCase();
   }
   while (body.rows.length > 500) body.deleteRow(-1);
 }

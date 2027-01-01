@@ -243,6 +243,11 @@ public:
     // read answers from that read, under its mask (another mask: no), without decoding again. A read made
     // primed, combined with stored bits, or as a repeat is so seen by the reader too.
     void for_reader();
+    // No DD or turbo passes from here on: a reader that can do without what they would find.
+    void stop_dd() {
+        dd_ = false;
+        if (without_) without_->dd_ = false;
+    }
     // Reads run (plain, stored, primed), not answered from an earlier one: for_reader's saving, measured.
     int reads_run() const { return reads_run_; }
 

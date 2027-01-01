@@ -256,7 +256,7 @@ release notes.
 | **constellation** | The plot of received symbols. | scatter plot, IQ plot |
 | **BUSY** | Data2G hears a signal on the frequency. Amber lamp. | DCD, CHANNEL BUSY, carrier |
 | **TX** | Data2G is transmitting. Red lamp. It lights whenever Data2G sends audio, whoever keys the radio, so it is right with keying set to None too. | PTT (as the lamp), ON AIR, keyed |
-| **burst log** | The table of bursts: Time, Mode, SNR (dB), Result. | activity, history, bursts |
+| **burst log** | The table of bursts: Time, From, Mode, SNR (dB), Result. | activity, history, bursts |
 | **log** | The program's own message log. | activity, console, debug output |
 | **monitor** | The decoded dump of every burst heard and sent. Its on/off control is **Monitor packets**. **Follow other stations' sessions**, beside Payloads in the monitor, also searches for bursts sent without a front. | packets, packet log, sniffer |
 | **Audio counters** | Overflows, dropped, backlog, late, underruns, decode dropped. | audio trouble, audio errors |
@@ -269,8 +269,8 @@ release notes.
   W1AW (BW2300), Disconnecting from W1AW, Stopped. Use the same words in the
   GUI, the web UI, the Android status line and its notification.
 - **Burst results**: OK, Incomplete data (5/8), Another session, Undecoded,
-  Lost. Same words, same order, everywhere (only the monitor tells another
-  session, so the Android app never shows that one).
+  Lost. Same words, same order, everywhere. The sender is **From** (a column,
+  or "from W1AW" in the Android app's line).
 - **SNR** is always the displayed (PEP) scale: peak signal power against the
   noise in 2500 Hz (see AGENTS.md section 11). A number on another scale must
   not appear next to it unlabelled.

@@ -933,9 +933,10 @@ void test_window(const QTemporaryDir& dir) {
     check::is_true(heard, "a burst in the log");
     check::is_true(busy_seen, "BUSY lit while it arrived");
     if (heard) {
-        check::is_true(log->item(0, 1)->text().startsWith(QString::fromStdString(cq_mode)), "logged in the CQ's mode");
-        check::equal(log->item(0, 3)->text().toStdString(), std::string("OK"), "logged ok");
-        check::is_true(log->item(0, 2)->text() != QStringLiteral("-"), "an SNR logged");
+        check::is_true(log->item(0, 2)->text().startsWith(QString::fromStdString(cq_mode)), "logged in the CQ's mode");
+        check::equal(log->item(0, 4)->text().toStdString(), std::string("OK"), "logged ok");
+        check::equal(log->item(0, 1)->text().toStdString(), std::string("N0CQ"), "logged with who sent it");
+        check::is_true(log->item(0, 3)->text() != QStringLiteral("-"), "an SNR logged");
         // The row can be a poll ahead of the label and the plot: the station gives out the mode only once the
         // engine's block is done, and poll() reads both before it takes the bursts.
         check::is_true(wait_for([&] { return mode->text().startsWith(QString::fromStdString(cq_mode)); }, 5000), "mode label shows it");
@@ -976,7 +977,12 @@ void test_window(const QTemporaryDir& dir) {
     if (config::PROFILE == "hf") {
         const auto result = [&](const QString& r) { return !log->findItems(r, Qt::MatchExactly).isEmpty(); };
         check::is_true(wait_for([&] { return result(QStringLiteral("Undecoded")); }, 5000), "nobody's: undecoded");
-        check::is_true(wait_for([&] { return result(QStringLiteral("Another session")); }, 60000), "a session of others', read by the monitor");
+        check::is_true(wait_for([&] { return result(QStringLiteral("Another session")); }, 60000), "a session of others', named by the monitor");
+        const auto named = [&](const QString& call) {
+            const auto rows = log->findItems(QStringLiteral("Another session"), Qt::MatchExactly);
+            return std::any_of(rows.begin(), rows.end(), [&](const QTableWidgetItem* x) { return log->item(x->row(), 1)->text() == call; });
+        };
+        check::is_true(wait_for([&] { return named(QStringLiteral("W1AW")) && named(QStringLiteral("K2XYZ")); }, 60000), "each side of it by its callsign");
         wait_for([&] { return !busy->property("lit").toBool(); }, 20000);
     }
     follow->setChecked(false);
@@ -1023,8 +1029,12 @@ void test_window(const QTemporaryDir& dir) {
     // a restart on new settings listens again on the same ports
     check::current_step = "window: restart";
     a.mycall = "N1GUI";
+    const auto cqs = [&] { return log->findItems(QStringLiteral("N0CQ"), Qt::MatchExactly).size(); };
+    const auto cqs_before = cqs();
+    monitoring->setChecked(false);
     w.restart(a);
     check::is_true(w.station().running(), "station restarted");
+    check::is_true(wait_for([&] { return cqs() > cqs_before; }, 30000), "the CQ again: named without monitoring");
     QTcpSocket again;
     again.connectToHost(QHostAddress::LocalHost, static_cast<quint16>(a.command_port));
     check::is_true(again.waitForConnected(5000), "command port open after the restart");
@@ -1292,7 +1302,7 @@ void test_burst_log_scroll(const QTemporaryDir& dir) {
         };
         const auto top_text = [&] {
             const int r = log->rowAt(0);
-            return r >= 0 && log->item(r, 1) ? log->item(r, 1)->text().toStdString() : std::string();
+            return r >= 0 && log->item(r, 2) ? log->item(r, 2)->text().toStdString() : std::string();
         };
 
         // 1. Growing (< MAX_LOG_ROWS): default stays pinned at the top (newest).
