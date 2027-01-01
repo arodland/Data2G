@@ -1253,10 +1253,14 @@ void ModemRx::prepare(std::span<const DecodeRequest> reqs) {
 void ModemRx::decode_ahead(const codes::Spec& s) {
     if (pool::threads() < 2 || passes_ >= singlecarrier::TURBO) return;
     if (!requests_.empty()) {
+        std::map<int, Prepared> kept_ok;
+        for (auto& [k, v] : prepared_)
+            if (v.pass.ok) kept_ok.emplace(k, std::move(v));
         std::vector<DecodeRequest> left;
         for (const auto& q : requests_)
             if (!post_.count(q.slot) && !asked_.count(q.slot)) left.push_back(q);
         prepare_requests(left);
+        for (auto& [k, v] : kept_ok) prepared_.emplace(k, std::move(v));
         return;
     }
     std::vector<int> todo;
@@ -1356,15 +1360,10 @@ bool ModemRx::another_pass(int slot, const codes::Spec& s, std::vector<double> p
     Mat<double> P(static_cast<std::size_t>(n_cw_), static_cast<std::size_t>(s.coded_bits));
     for (int k = 0; k < n_cw_; ++k) {
         if (k == slot || post_.count(k)) continue;
-        if (auto pit = prepared_.find(k); pit != prepared_.end()) {
+        if (auto pit = prepared_.find(k); pit != prepared_.end() && pit->second.pass.ok) {
             auto& ps = pit->second.pass;
-            if (ps.ok) {
-                auto coded = codes::encode(s, ps.data, pit->second.rv, pit->second.mask, k);
-                post_[k] = known(s, coded);
-            } else {
-                auto p_sent = codes::plain(s, ps.post, k, pit->second.rv);
-                std::copy(p_sent.begin(), p_sent.end(), P[static_cast<std::size_t>(k)]);
-            }
+            auto coded = codes::encode(s, ps.data, pit->second.rv, pit->second.mask, k);
+            post_[k] = known(s, coded);
             continue;
         }
         todo.push_back(k);
