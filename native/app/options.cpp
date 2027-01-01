@@ -49,7 +49,7 @@ const char* USAGE =
     "                   [--nods | --no-nods] [--drop-fronts | --no-drop-fronts]\n"
     "                   [--single-carrier | --no-single-carrier]\n"
     "                   [--tx-const-env | --no-tx-const-env]\n"
-    "                   [--dd-budget S] [--decoder-effort N] [--cw-id {off,add,only}] [--cw-wpm WPM]\n"
+    "                   [--dd-budget S] [--decoder-effort N] [--rate-margin {0,1,2}] [--cw-id {off,add,only}] [--cw-wpm WPM]\n"
     "                   [--channel-estimator {off,lite,full}] [--hand-decoder {full,cheap}]";
 // FM only (HF ignores it): between USAGE and USAGE_TAIL.
 const char* USAGE_FM = " [--tx-path {mic,flat}]";
@@ -167,6 +167,8 @@ const char* HELP =
     "  --decoder-effort N    the LDPC decoder's iteration cap (data2g-gui offers 15-40). More decodes a little\n"
     "                        further into a fade (about 0.1 dB from 20 to 25) and spends longer on a burst\n"
     "                        that fails. Lower it on a slow machine (default 25)\n"
+    "  --rate-margin {0,1,2} extra headroom on 16QAM+ and single-carrier mode recommendations so fewer bursts\n"
+    "                        need expensive fallback decoding: 0 off, 1 normal (default), 2 more\n"
     "  --channel-estimator {off,lite,full}\n"
     "                        HF OFDM bursts: correct the channel estimate with a neural net, mostly for fast\n"
     "                        fading (polar and near-vertical paths). lite: the small net, the one for a\n"
@@ -325,6 +327,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--threads", [&](auto& o, auto& v) { pool::set_threads(i_(o, v)); }},
         {"--dd-budget", [&](auto& o, auto& v) { a.dd_budget = d_(o, v); }},
         {"--decoder-effort", [&](auto& o, auto& v) { a.decoder_effort = i_(o, v); }},
+        {"--rate-margin", [&](auto& o, auto& v) { a.rate_margin = i_(o, v); }},
         {"--cw-id", [&](auto&, auto& v) { a.cw_id = v; }},
         {"--tx-path", [&](auto&, auto& v) { a.tx_path = v; }},
         {"--cw-wpm", [&](auto& o, auto& v) { a.cw_wpm = d_(o, v); }},
@@ -527,6 +530,8 @@ std::optional<std::string> check(const Args& a) {
     if (!(a.noise_rule >= 0)) return "--noise-rule: must be 0 (off) or more";
     if (!(a.dd_budget >= 0)) return "--dd-budget: must be 0 (no DD) or more";
     if (a.decoder_effort < 1) return "--decoder-effort: must be 1 or more";
+    if (a.rate_margin < 0 || a.rate_margin > 2)
+        return "--rate-margin: invalid choice: '" + std::to_string(a.rate_margin) + "' (choose from 0, 1, 2)";
     if (!tci_address(a.tci_host)) return "--tci-host " + a.tci_host + ": want HOST or HOST:PORT";
     if (a.tci) {
         if (!a.audio_io.empty()) return "--tci and --audio-io: one or the other";

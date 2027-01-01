@@ -564,7 +564,7 @@ The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
-Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, channel estimator, noise rule, nods, dropping fronts, single-carrier modes, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
+Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, channel estimator, rate margin, noise rule, nods, dropping fronts, single-carrier modes, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
 
 The web UI's Settings tab has the same fields on one page, under the same four headings: Station, Radio, Modem and Computer.
 
@@ -595,6 +595,10 @@ The web UI's Settings tab has the same fields on one page, under the same four h
   - **Off**: Data2G's ordinary estimate.
   - **Lite**, the default: the small network. It suits a Raspberry Pi 4 or better, where it adds about 0.25 s to the decode of a long burst.
   - **Full**: a larger network that does a little more. It needs a desktop computer. On a Raspberry Pi 4 it takes seconds per burst, too long to reply in time, and the link will stall.
+- **Rate margin** (`--rate-margin`): controls how much extra headroom your receiver asks for before recommending the faster modes (16QAM and above, and single-carrier). Without a margin, the gear shifter will pick a fast mode right at its threshold where a fraction of codewords fail on the first try and have to be recovered with extra LDPC iterations and decision-directed or turbo passes. Those passes cost far more CPU than a clean decode and can push a slower computer past its reply deadline. Adding margin steers the other station one step down the ladder until the faster mode has comfortable headroom, cutting receive CPU substantially for little or no loss in throughput (and often higher throughput on a slow computer, where fewer bursts overrun the decode budget). It leaves the slow QPSK and CPM modes untouched so weak-signal range isn't affected, changes only how your station receives, and takes effect immediately.
+  - **Off** (`0`): maximize raw expected goodput with no extra margin.
+  - **Normal** (`1`, the default): a moderate margin that avoids most borderline fast-mode bursts while keeping full speed on clean paths.
+  - **More** (`2`): a wider margin for slower computers such as a Raspberry Pi 3B, or when you want the lowest receive CPU and turnaround latency.
 - **Live constellation**: fills in the constellation plot while a burst is still arriving, at a small cost in CPU. Turn it off on a slow machine.
 
 ### Main window
@@ -798,7 +802,7 @@ Start with the first four changes. If the audio counters still climb or fast lin
 
 1. **Turn off Drop fronts in sessions** (Settings, Modem), or start Data2G with `--no-drop-fronts`. With it on, the Pi searches every band for the whole of a session, which costs far more CPU than listening does otherwise. With it off, the other station's bursts are 0.32 s longer.
 2. **Turn off Single-carrier modes and set Channel estimator to Off** (Settings, Modem), or start Data2G with `--no-single-carrier --channel-estimator off`. Both make each burst more work to decode. You give up some speed on most paths.
-3. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades.
+3. **Set Rate margin to More** (Settings, Modem, or `--rate-margin 2`) and **lower Decoder effort** to 20, then 15. Rate margin keeps fast modes away from their threshold so fewer bursts need expensive fallback decoding; lowering decoder effort gives up a little sensitivity in deep fades.
 4. **Lower the DD budget.** Start Data2G with `--dd-budget 0.5`, then `--dd-budget 0` if that isn't enough. This limits an extra decoding pass that helps in fast fading. In a session the pass already stops when your reply is due, so a lower budget helps most with broadcast (KISS) traffic. At 0 you give up a decibel or two of sensitivity on fading signals.
 5. **Run headless.** Use `web` or `host` instead of the GUI. If you do run the GUI, right-click the waterfall and choose 1 or 2 fps, and turn off **Live constellation**.
 6. **Try fewer threads.** Data2G decodes on all four cores. If the Pi also runs other programs, `--threads 2` leaves them room, at the cost of slower decodes.

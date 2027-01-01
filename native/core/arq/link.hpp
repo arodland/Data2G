@@ -106,6 +106,7 @@ public:
     virtual void set_tx_const_env(bool) {}    // this station transmits constant-envelope (CPM) modes only (issue #211)
     virtual void set_peer_const_env(bool) {}  // the peer advertised REQ_TX_CONST_ENV: recommend CPM modes only
     virtual void set_single(bool) {}  // the peer and I both have the single-carrier modes (CAP_SINGLE)
+    virtual void set_rate_margin(int) {}  // GearShifter::rate_margin (issue #668: 0 off, 1 normal, 2 more)
     virtual std::string connect_mode(int /*cap*/, int /*tries*/, bool /*last*/) { return {}; }  // last: a CONNECT's last try
     virtual std::string peer_connect_mode(int cap) { return connect_mode(cap, 0, false); }
     // Session::robust_start, the caller's: the peer's last burst as measured says the path is why the cap's

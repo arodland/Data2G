@@ -264,6 +264,17 @@ void test_channel_estimator() {
     check::is_true(app::check(parse({"--channel-estimator", "on"})).has_value(), "anything else is refused");
 }
 
+void test_rate_margin() {
+    check::current_step = "rate margin";
+    check::equal(parse({}).rate_margin, 1, "1 (Normal) by default");
+    for (int v : {0, 1, 2}) {
+        const auto s = std::to_string(v);
+        check::is_true(!app::check(parse({"--rate-margin", s.c_str()})) && parse({"--rate-margin", s.c_str()}).rate_margin == v, s);
+    }
+    check::is_true(app::check(parse({"--rate-margin", "3"})).has_value(), "above 2 is refused");
+    check::is_true(app::check(parse({"--rate-margin", "-1"})).has_value(), "below 0 is refused");
+}
+
 void test_drop_fronts() {
     check::current_step = "drop fronts";
     check::is_true(parse({}).drop_fronts && !parse({"--no-drop-fronts"}).drop_fronts &&
@@ -320,6 +331,7 @@ int main() {
     test_cw_id();
     test_nods();
     test_channel_estimator();
+    test_rate_margin();
     test_drop_fronts();
     test_single_carrier();
     test_tx_const_env();

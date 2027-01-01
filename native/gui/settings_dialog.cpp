@@ -246,6 +246,16 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
                               " HF only."));
     decoding->addRow(tr("Channel estimator"), estimator_);
     decoding->addRow(QString(), hint("channel_estimator_hint", tr("Helps when HF signals fade fast.")));
+    rate_margin_ = new QComboBox;
+    rate_margin_->setObjectName(QStringLiteral("rate_margin"));
+    rate_margin_->addItem(tr("Off"), 0);
+    rate_margin_->addItem(tr("Normal (default)"), 1);
+    rate_margin_->addItem(tr("More"), 2);
+    rate_margin_->setCurrentIndex(std::max(0, rate_margin_->findData(a.rate_margin)));
+    rate_margin_->setToolTip(tr("Leaves more headroom when recommending fast modes (16QAM and above, and single-carrier), "
+                                "so fewer bursts need expensive fallback decoding. Takes effect immediately."));
+    decoding->addRow(tr("Rate margin"), rate_margin_);
+    decoding->addRow(QString(), hint("rate_margin_hint", tr("Leaves more headroom on fast modes so bursts decode with less CPU. Set to More on a slow computer.")));
     decoding->addRow(live_);
     cw_id_ = new QComboBox;
     cw_id_->setObjectName(QStringLiteral("cw_id"));
@@ -983,6 +993,7 @@ void SettingsDialog::apply_to(app::Args& a) const {
     const int effort_shown = std::clamp(static_cast<int>(std::lround(base_.decoder_effort / 5.0)), EFFORT_MIN / 5, EFFORT_MAX / 5);
     a.decoder_effort = effort_->value() == effort_shown ? base_.decoder_effort : 5 * effort_->value();
     a.channel_estimator = estimator_->currentData().toString().toStdString();
+    a.rate_margin = rate_margin_->currentData().toInt();
     a.cw_id = cw_id_->currentData().toString().toStdString();
     a.tx_path = tx_path_->currentData().toString().toStdString();
     if (cw_wpm_->value() != static_cast<int>(std::lround(base_.cw_wpm))) a.cw_wpm = cw_wpm_->value();

@@ -415,6 +415,7 @@ void Engine::new_session() {
     session_->single = single_;
     session_->tx_const_env = tx_const_env_;
     session_->policy->set_tx_const_env(tx_const_env_ && (SUPPORTED_REQ & REQ_TX_CONST_ENV));
+    session_->policy->set_rate_margin(rate_margin_);
     if (idle_close_) session_->tune.idle_close_s = *idle_close_;
     session_->accept_connect = accept_connect;
     store_.clear();
@@ -446,6 +447,13 @@ void Engine::set_tx_const_env(bool on) {
         session_->tx_const_env = on;  // no station yet: this session's too (and CQ/ID frames while idle)
         session_->policy->set_tx_const_env(on && (SUPPORTED_REQ & REQ_TX_CONST_ENV));
     }
+}
+
+void Engine::set_rate_margin(int margin) {
+    if (margin < RATE_MARGIN_MIN || margin > RATE_MARGIN_MAX)
+        throw std::invalid_argument("rate_margin: " + std::to_string(margin) + " not in 0..2");
+    rate_margin_ = margin;
+    session_->policy->set_rate_margin(margin);
 }
 
 void Engine::listen(bool on) {
