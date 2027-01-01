@@ -810,3 +810,51 @@ def test_a_run_of_nods_asks_for_a_measured_reply():
     assert not reply_cpm()  # the second probe, twice as far apart
     g.observe(measured(-4.0, 0.5), "fsk32r62-r2/3", 20.0)
     assert reply_cpm() and (g.nod_run, g.probe_next) == (0, G.NOD_PROBE_AFTER)
+
+
+@pytest.mark.parametrize("cap", G.CAP_HZ)
+def test_duplicated_control_leaves_room_for_data(cap):
+    """A data burst holds a data codeword after both copies of its control, at every size."""
+    for s in G.allowed(cap):
+        for seconds in G.SIZE_S:
+            n = G.slots_for(s, seconds, data=True, dup=True)
+            assert n > 2 * G.ctl_slots(s), (s.name, seconds)
+            assert n >= G.slots_for(s, seconds) and G.slots_for(s, seconds, data=False, dup=True) == G.slots_for(s, seconds, data=False)
+
+
+@pytest.mark.hf_only("names HF modes")
+@pytest.mark.parametrize("mode", ["sc24-8-r1/2", "w48-qpsk-r1/3"])
+@pytest.mark.parametrize("size", [51, 2000])
+def test_shortest_burst_with_duplicated_control_carries_data(mode, size):
+    """On air 2027-01-01 (recordings/20270101-031917): asked for sc24-8-r1/2 at size 0 with
+    its control twice, both stations sent bursts of control alone with data queued, six in a
+    row, until the request changed."""
+    from data2g.arq import link as L
+
+    class Asks(G.GearShifter):
+        def choose(self, station, escalation):
+            return "qpsk-r1/5", 1
+
+        def recommend(self, station):
+            return G.encode(mode), 0, G.encode("ack-1f")
+
+    class Heard:
+        def __init__(self, burst):
+            self.submode, self.slots, self.n_cw = burst.submode, burst.slots, len(burst.slots)
+
+        def decode(self, slot, mask_id, rv, key):
+            s = self.slots[slot]
+            return s.payload if (s.mask_id, s.rv) == (mask_id, rv) else None
+
+        def forget(self, key):
+            pass
+
+    asks = Asks()
+    asks.want_dup = True
+    asker = L.Station(0, asks, master=True, key=7)
+    st = L.Station(1, G.GearShifter(), key=7)
+    assert st.handle(Heard(asker.build())) and st.peer_wants_dup
+    st.write(np.random.default_rng(0).bytes(size))
+    burst = st.build()
+    assert burst.submode == mode and st.tx.pending()
+    assert asker.handle(Heard(burst)) and asker.rx.cum > 0  # its data arrived
