@@ -1,0 +1,173 @@
+# An FM modem that sets itself up (proposal)
+
+> TLDR: OFDM bursts that open in one narrow band every radio passes, and whose data go on whatever band, tilt and level the receiver
+> asks for. Static paths get long symbols with few pilots, mobile ones today's short symbols. In simulation the receiver's own choice
+> averages 17.3 kbit/s over 600 random radio pairs, where the best of today's three set-ups averages 15.8 and the baseline band 12.9.
+> The long symbols add about 18% on top. It stays at 16 kHz sampling and within today's 15 kHz (26 dB down), and nobody needs to know
+> a deviation in Hz. Simulation only. The on-air format below needs approval before it is built.
+
+## The step (scope set 2027-01-01)
+
+Kept: 16 kHz sampling, mobile, 15 kHz occupied at 26 dB down, OFDM. Not needed: a deviation calibration. Single carrier is set aside
+until it shows a benefit over this design. The wider goal and the hiss method are at the end.
+
+The operator sets the level once, for the baseline band, as today. That level is a ceiling. The modem backs off from it and never goes
+over, because it cannot know how wide a louder signal would be.
+
+## Measured
+
+### Symbols and pilots (`scripts/fm_format_study.py`)
+
+kbit/s at the best code, codewords really decoded, the opening's air time left out. Mic 450 to 3150 Hz, flat 300 to 5650. 8 trials static
+(seeds 69000 on), 12 on moving paths (69100 on).
+
+| Symbol, a pilot every | mic static 9 / 20 dB | flat static 10 / 26 dB | flat slow fading 14 / 26 | flat rural mobile 8 / 20 / 32 | flat urban 440 MHz 8 / 20 / 32 |
+|---|---:|---:|---:|---:|---:|
+| 20 ms, 4 | 8.5 / 12.7 | 10.7 / 24.9 | 15.9 / 22.8 | 3.4 / 11.8 / 24.8 | 2.4 / 8.4 / 19.2 |
+| 20 ms, 6 (today) | 9.1 / 14.2 | 12.0 / 27.9 | 17.7 / 25.6 | 3.5 / 13.7 / 27.9 | 2.7 / 9.5 / 23.1 |
+| 20 ms, 12 | 9.0 / 15.6 | 13.1 / 30.6 | 19.4 / 28.0 | 4.2 / 15.2 / 28.4 | 3.0 / 9.0 / 23.5 |
+| 40 ms, 12 | 10.5 / 16.0 | 13.5 / 31.6 | 20.2 / 28.9 | 3.2 / 14.3 / 30.8 | 2.5 / 9.0 / 23.5 |
+| 40 ms, 24 | 10.1 / 16.8 | 14.2 / 33.1 | 20.8 / 30.3 | 3.3 / 14.0 / 31.5 | 2.2 / 9.4 / 22.7 |
+| 80 ms, 12 | 9.2 / 15.9 | 13.5 / 31.5 | 19.9 / 28.9 | 2.7 / 13.5 / 28.8 | 2.2 / 7.9 / 21.2 |
+
+- 40 ms with a pilot every 24 carries 11 to 18% more than today's on static paths, and does as well or better on slow fading and aircraft flutter.
+- Mobile: short symbols win at low CNR, and nothing separates them for certain above it. 80 ms is the worst.
+- Pilots closer than today's gained nothing on any path. An FM audio channel is the radios' fixed response; RF fading arrives as clicks.
+  The simulator holds that response exactly still, which real radios may not.
+
+### The receiver's choice (`scripts/fm_band_study.py`)
+
+Nobody is told mic or flat. Random mic, 12.5 kHz mic, flat and 4 kHz flat radios at each end, static path, CNR 8 to 32 dB, the operator's
+level -8 to +2 dB off. The receiver has one sounding (`arq.probe`, 1.9 s), then corrects itself on the data bursts it gets.
+
+600 pairs, seeds 5000 on, 40 ms symbols with a pilot every 12 in every column, kbit/s at the best code:
+
+| Pairs | Baseline band | Today's set-ups, best for each pair | Chosen | More than 5% under today's best |
+|---|---:|---:|---:|---:|
+| Flat at both ends (140) | 14.8 | 22.5 | 23.0 | 16% |
+| A mic radio somewhere (460) | 12.4 | 13.8 | 15.5 | 10% |
+| CNR 8 to 16 dB (203) | 9.9 | 10.7 | 11.0 | 21% |
+| CNR 16 to 32 dB (397) | 14.5 | 18.4 | 20.5 | 7% |
+| All | 12.9 | 15.8 | 17.3 | 12% |
+
+- "Today's best" is an operator who never picks wrong. On the first 60 pairs, where every format was tried, the choice got 96% of the best there is.
+- It settles in 1.3 data bursts on average.
+- **Width.** With the same audio level, other bands and tilts are hardly wider on the air than the baseline. A fixed table of offsets, 1.25 dB at
+  most over 108 formats, keeps them all within it on a mic or a flat transmitter.
+- Weak spot: under about 12 dB CNR the sounding's tones are too quiet to choose well.
+
+## Proposed format (FM protocol 7)
+
+1. **Opening.** Every burst: today's `w` preamble and header, 950 to 2100 Hz. `f55` and `f108` openings go, so a receiver listens for one wide band.
+2. **Header.** Two of today's 16-bit words instead of one, 88 ms more. The first is today's: code (4 bits) and codewords (6). The second: low edge
+   (2), top edge (4), symbol (1), 3 spare, CRC-6. Anyone can read any burst.
+3. **Data.** Low edges 300, 450, 600, 900 Hz. Tops 2000, 2400, 2750, 3150, 3700, 4300, 5000, 5650, 6400. Two symbols: 40 ms with a pilot every 24, and
+   20 ms with one in 6. One set of codes for all of them, cells dealt over whatever carriers there are.
+4. **Baseline.** CONNECT and its answers, DISC, CQ, ID and bursts of control alone always go in baseline modes: `w`, and 450 to 2750 Hz where there is
+   more to say. So does everything after two data bursts running are lost.
+5. **The request.** The receiver asks for edges, symbol, tilt (-3, 0, +3 dB/octave) and back-off (0 to 8 dB): 2 bytes in a control extension, when they
+   change. The code stays in the recommendation field. Each direction has its own.
+6. **The sounding.** Behind the first data burst each way, or the first after the far end asks. Kept for that peer until bursts disagree with it.
+7. **Settings.** `--tx-path` goes. NARROW or WIDE becomes an upper limit on the top edge.
+
+Codewords still go over about 1 s of air, so that decoding starts while a burst arrives.
+
+## Gates before the native port
+
+- The `w` opening finds bursts at least as far down as the slowest data mode, and times a 6400 Hz band well enough, through the streaming receiver.
+- Sessions on the 26 cells of `scripts/fm_compare.py` beat today's ladder, with no cell clearly worse, mobile ones above all.
+- A Pi CM4 keeps up with 6400 Hz at 40 ms.
+- Two real radios, one of them on a mic input.
+
+# Background: the hiss method and the wider goal
+
+Set aside for this step.
+
+Study: `scripts/fm_adapt_study.py`. Nothing here changes the modem yet.
+
+## What is measured
+
+| Wanted | From | Airtime |
+|---|---|---|
+| My receive path, mic or flat, and whether it carries WIDE | my own idle hiss | none |
+| Your transmit path: mic rises 6 dB an octave, flat 0 | any burst of yours over my hiss | none |
+| Your deviation in Hz, so the level change you need | the same | none |
+| Whether your transmitter carries WIDE | tones up to 5.4 kHz (the ping's probe) | 1.9 s, once |
+| Where your limiter starts | the probe's staircase, or data bursts' MER | the same 1.9 s |
+
+## Results, simulated
+
+| | Probe (1.9 s) | One CONNECT burst (`qpsk-r1/5`) | A ping today |
+|---|---|---|---|
+| Transmit path named wrong: static / flutter / mobile | 0.2 / 0.2 / 0.8% | 10 / 10 / 12% | not named |
+| Level error, 1% to 99% of pairs, static | -1.5 to +1.7 dB | -8.3 to +1.8 dB | -14.9 to +8.5 dB, after one step |
+| Level error, median, any path and radio | within 0.3 dB | within 0.3 dB | -4.5 to +1.0 dB |
+| WIDE found where both ends carry it | 82 of 88 | cannot tell | 43 of 88 |
+| WIDE claimed where they do not | 2 of 1189 | cannot tell | 20 of 1189 |
+
+The probe's columns count the pairs it answered (1277 of 1500).
+
+Random pairs of mic, 12.5 kHz mic, flat and 4 kHz flat radios, the two ends independent; CNR 8 to 32 dB; the sender's level up
+to 10 dB off; IF filters 11 to 18 kHz; static, flutter and mobile paths.
+
+- The IF filter's width is not known and is most of the bias: +0.9 dB at 11 to 13 kHz, -0.6 dB at 16 to 18.
+- The probe gives no answer when its tones are not heard: 36% of pairs at 8 to 14 dB CNR, 2% at 26 to 32. The CONNECT burst
+  was heard in all but 3 of 1500.
+- With the squelch closed there is no hiss. The path then comes from S/N times f squared: 1 to 3% wrong on static and flutter,
+  24% on mobile. The level falls back to the staircase, which one step leaves up to 14 dB off.
+
+## Proposed behaviour
+
+1. `--tx-path auto` becomes the default; `mic` and `flat` stay as overrides. What is learned belongs to the station and its radio,
+   so it is kept between sessions. It is not relearned for each peer.
+2. A new station starts as mic, untilted and quiet. CONNECT goes in a mode that decodes near 0 dB CNR, so it has the margin.
+3. Each receiver reports the sender's level (0.5 dB steps) and slope in CONNECT_ACK, then again when it has changed.
+4. The sender moves its digital level to the path's target and picks the path's shaping. It lowers freely. It raises only up to the
+   target, because past that the signal is wider than 15 kHz.
+5. The probe goes out behind a connect burst only if the sender has not been sounded before and the receiver's own hiss says it can
+   hear WIDE.
+6. Each direction gets its own cap: WIDE where the sender's transmit path and the receiver's receive path both carry it. The
+   operator's NARROW or WIDE becomes an upper limit.
+
+The report and the probe's place are on-air changes to the FM profile (FM protocol 7). FM is not released, so nothing is broken.
+
+## Where this could go later
+
+The ideas in this section are based on a description of OfdmFm, without reading its code: one setting for the bandwidth, and everything else learned,
+each way apart. They need a higher sample rate and another measure of width, so they are not part of this step.
+
+What a wider band is worth here (`scripts/fm_width_study.py`: flat radio passing 10 kHz, 16 kHz at 99% power, +3 dB/octave, today's pilots
+and prefix; an estimate of a good ladder's reach, kbit/s, with up to 256 / 1024 points):
+
+| Top edge | CNR 15 dB | 20 dB | 25 dB | 30 dB | 40 dB |
+|---|---:|---:|---:|---:|---:|
+| 5.65 kHz | 22 / 22 | 27 / 28 | 29 / 33 | 29 / 35 | 29 / 35 |
+| 7 kHz | 23 / 23 | 30 / 31 | 35 / 38 | 36 / 42 | 36 / 44 |
+| 8 kHz | 23 / 23 | 32 / 32 | 38 / 40 | 41 / 46 | 41 / 50 |
+
+- Width pays from about 20 dB and 1024 points from about 25. At 15 dB neither does.
+- Overhead is the other lever. A third of our air goes on pilots, prefix and code; a fixed path needs fewer pilots
+  and a longer symbol. Mobile does not allow that, so it needs its own modes.
+- At 8 kHz the 26 dB figure fails as a limit: the first sidebands span 16 kHz, and pass or fail by the height of what is left of the carrier.
+
+What that would take:
+
+1. The FM profile's sample rate goes to 24 kHz or more. Everything frozen at 16 kHz is redone, so this comes first.
+2. Bands become edges on one 50 Hz or finer grid, learned each way, in place of `f55` and `f108`.
+3. One setting, the bandwidth cap. It sets the drive, from the deviation read.
+4. Single carrier waits. Its lead was measured against `f108`'s overhead and 256 points, and each learned band would need a rate and
+   filters of its own. Measure it again against the new OFDM.
+
+## What it cannot do
+
+- Undo compression ahead of the modulator. With the IC-9700 at USB MOD 40%, cutting the sound card by 36 dB lowered the received
+  level by 0.5 dB (2026-11-22). The modem can tell the operator: the level does not follow.
+- Raise a sound card that is at full scale. The FT-8800R through a DigiRig was 7 dB under target at 100%.
+- Tell a 12.5 kHz radio from a 25 kHz one by level alone. Its limiter is half as high, so it needs the staircase, or the operator.
+
+## Before building it
+
+1. Record 30 s of open-squelch hiss and then bursts at three known levels, on each receive path of the four test radios. Gate: the
+   deviation read from the hiss is within 2 dB of the IF recording's, and every path is named right.
+2. Write the wire format and get it approved.
+3. Receiver side first (hiss, per-burst reading, a log line), since it is useful alone; then the report; then the sender acting on it.
