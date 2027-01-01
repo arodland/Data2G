@@ -327,8 +327,15 @@ bool set_exact_phi(bool exact) { return exact_phi.exchange(exact); }
 
 Decoder::Decoder(const Code& code)
     : k_(code.k), n_cols_(code.n_cols()), filler_end_(code.kb * code.z), n_checks_(code.mb * code.z), dmax_(0),
-      sent_(code.sent()) {
+      layers_(code.mb), z_(code.z), sent_(code.sent()) {
     const int z = code.z;
+    z_rows_.resize(static_cast<std::size_t>(code.mb));
+    for (int r = 0; r < code.mb; ++r)
+        for (int c = 0; c < code.kb + code.mb; ++c)
+            if (const int s = code.shift(r, c); s >= 0) {
+                z_rows_[static_cast<std::size_t>(r)].push_back({c, s});
+                total_edges_ += z;
+            }
     chk_ptr_.push_back(0);
     for (int r = 0; r < code.mb; ++r)
         for (int i = 0; i < z; ++i) {
@@ -378,12 +385,129 @@ Decoded Decoder::decode(const Mat<float>& llr, int iters, std::span<const float>
     };
     const int z = n_checks_ / layers_;
     std::vector<std::uint8_t> ok(B, 0);
-    const auto phi_fn = exact_phi.load(std::memory_order_relaxed) ? phi_all : phi_all_fast;
+    const bool use_exact = exact_phi.load(std::memory_order_relaxed);
+    // Hybrid fast path (#659): circulant-vectorized (Z-parallel) float32 layered normalized min-sum
+    // (~7.7x faster per iter on Cortex-A72 NEON). Codewords that converge here skip sum-product;
+    // any that do not fall back to exact sum-product below (honoring cancel::check() so deadlines hold).
+    constexpr int HYBRID_MIN_ITERS = 10;
+    constexpr int HYBRID_NMS_ITERS = 15;
+    constexpr float HYBRID_NMS_ALPHA = 0.80f;
+    if (alpha.empty() && !use_exact && iters >= HYBRID_MIN_ITERS) {
+        struct NmsScratch {
+            std::vector<float> c2v, m_buf, min1, min2;
+            std::vector<std::int32_t> idx1;
+            std::vector<std::uint32_t> sgn_all;
+            std::vector<std::uint8_t> syn;
+        };
+        const int nms_iters = std::min(HYBRID_NMS_ITERS, iters);
+        pool::parallel_for(B, [&](std::size_t b) {
+            thread_local NmsScratch w;
+            w.c2v.assign(static_cast<std::size_t>(total_edges_), 0.0f);
+            w.m_buf.resize(static_cast<std::size_t>(dmax_ * z));
+            w.min1.resize(static_cast<std::size_t>(z));
+            w.min2.resize(static_cast<std::size_t>(z));
+            w.idx1.resize(static_cast<std::size_t>(z));
+            w.sgn_all.resize(static_cast<std::size_t>(z));
+            w.syn.resize(static_cast<std::size_t>(z));
+            float* t_row = tot[b];
+            bool good = false;
+            for (int it = 0; it < nms_iters; ++it) {
+                cancel::check();
+                int edge_base = 0;
+                for (int l = 0; l < layers_; ++l) {
+                    const auto& row = z_rows_[static_cast<std::size_t>(l)];
+                    const int d = static_cast<int>(row.size());
+                    std::fill(w.min1.begin(), w.min1.end(), 1e30f);
+                    std::fill(w.min2.begin(), w.min2.end(), 1e30f);
+                    std::fill(w.idx1.begin(), w.idx1.end(), 0);
+                    std::fill(w.sgn_all.begin(), w.sgn_all.end(), 0u);
+                    for (int j = 0; j < d; ++j) {
+                        const int col_off = row[static_cast<std::size_t>(j)].col * z;
+                        const int sh = row[static_cast<std::size_t>(j)].shift, p1 = z - sh;
+                        float* __restrict dst = w.m_buf.data() + j * z;
+                        const float* __restrict c = w.c2v.data() + edge_base + j * z;
+                        const float* __restrict t = t_row + col_off;
+                        for (int i = 0; i < p1; ++i) dst[i] = t[i + sh] - c[i];
+                        for (int i = p1; i < z; ++i) dst[i] = t[i - p1] - c[i];
+                        float* __restrict m1 = w.min1.data();
+                        float* __restrict m2 = w.min2.data();
+                        std::int32_t* __restrict id1 = w.idx1.data();
+                        std::uint32_t* __restrict sa = w.sgn_all.data();
+                        for (int i = 0; i < z; ++i) {
+                            const float v = dst[i];
+                            const std::uint32_t vb = std::bit_cast<std::uint32_t>(v);
+                            sa[i] ^= vb & 0x80000000u;
+                            const float a = std::bit_cast<float>(vb & 0x7fffffffu);
+                            const bool lt1 = a < m1[i];
+                            const bool lt2 = a < m2[i];
+                            m2[i] = lt1 ? m1[i] : (lt2 ? a : m2[i]);
+                            m1[i] = lt1 ? a : m1[i];
+                            id1[i] = lt1 ? j : id1[i];
+                        }
+                    }
+                    for (int i = 0; i < z; ++i) {
+                        w.min1[static_cast<std::size_t>(i)] *= HYBRID_NMS_ALPHA;
+                        w.min2[static_cast<std::size_t>(i)] *= HYBRID_NMS_ALPHA;
+                    }
+                    for (int j = 0; j < d; ++j) {
+                        const int col_off = row[static_cast<std::size_t>(j)].col * z;
+                        const int sh = row[static_cast<std::size_t>(j)].shift, p1 = z - sh;
+                        const float* __restrict src = w.m_buf.data() + j * z;
+                        float* __restrict c = w.c2v.data() + edge_base + j * z;
+                        float* __restrict t = t_row + col_off;
+                        const float* __restrict m1 = w.min1.data();
+                        const float* __restrict m2 = w.min2.data();
+                        const std::int32_t* __restrict id1 = w.idx1.data();
+                        const std::uint32_t* __restrict sa = w.sgn_all.data();
+                        for (int i = 0; i < p1; ++i) {
+                            const float v = src[i];
+                            const std::uint32_t sgn = sa[i] ^ (std::bit_cast<std::uint32_t>(v) & 0x80000000u);
+                            const float mag = (id1[i] == j) ? m2[i] : m1[i];
+                            const float nc = std::bit_cast<float>(std::bit_cast<std::uint32_t>(mag) | sgn);
+                            c[i] = nc;
+                            t[i + sh] = v + nc;
+                        }
+                        for (int i = p1; i < z; ++i) {
+                            const float v = src[i];
+                            const std::uint32_t sgn = sa[i] ^ (std::bit_cast<std::uint32_t>(v) & 0x80000000u);
+                            const float mag = (id1[i] == j) ? m2[i] : m1[i];
+                            const float nc = std::bit_cast<float>(std::bit_cast<std::uint32_t>(mag) | sgn);
+                            c[i] = nc;
+                            t[i - p1] = v + nc;
+                        }
+                    }
+                    edge_base += d * z;
+                }
+                good = true;
+                for (int l = 0; l < layers_ && good; ++l) {
+                    std::fill(w.syn.begin(), w.syn.end(), 0);
+                    for (const auto& e : z_rows_[static_cast<std::size_t>(l)]) {
+                        const float* t = t_row + e.col * z;
+                        const int p1 = z - e.shift;
+                        for (int i = 0; i < p1; ++i) w.syn[static_cast<std::size_t>(i)] ^= (t[i + e.shift] < 0);
+                        for (int i = p1; i < z; ++i) w.syn[static_cast<std::size_t>(i)] ^= (t[i - p1] < 0);
+                    }
+                    for (int i = 0; i < z; ++i)
+                        if (w.syn[static_cast<std::size_t>(i)]) {
+                            good = false;
+                            break;
+                        }
+                }
+                if (good) break;
+            }
+            ok[b] = good;
+            if (!good) std::copy_n(ch[b], n_cols_, t_row);  // reset for sum-product fallback
+        });
+    }
+    const auto phi_fn = use_exact ? phi_all : phi_all_fast;
+    const std::vector<std::uint8_t> nms_ok = ok;
+    if (!std::all_of(ok.begin(), ok.end(), [](std::uint8_t v) { return v != 0; }))
     for (int it = 0; it < iters; ++it) {
         cancel::check();
         const bool bp = alpha.empty();
         const float a = bp ? 0.0f : alpha.size() == 1 ? alpha[0] : alpha[static_cast<std::size_t>(it)];
         pool::parallel_for(B, [&](std::size_t b) {
+            if (nms_ok[b]) return;
             cancel::check();
             thread_local Scratch w;
             w.m.resize(E);
