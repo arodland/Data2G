@@ -39,6 +39,7 @@ void bind_constellation(py::module_& m) {
     c.def("llr", [](const In<cd>& y, const In<cd>& h, const In<double>& var, const std::string& name) {
         return np(constellation::llr(vec(y), vec(h), vec(var), constel(name)));
     });
+    c.def("set_exact_llr", &constellation::set_exact_llr);
     c.def("ace_project", [](const In<cd>& got, const In<cd>& want, const In<cd>& dirs) {
         return np(constellation::ace_project(vec(got), vec(want), vec(dirs)));
     });
