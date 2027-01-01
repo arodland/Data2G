@@ -627,7 +627,7 @@ Fit fit(const Observed& o, const Basis& B, std::vector<double> gam, int em, cons
 
 // --- demapping --------------------------------------------------------------------------
 
-constexpr int MAX_BITS = 8, MAX_POINTS = 1 << MAX_BITS;
+constexpr int MAX_BITS = 8, MAX_POINTS = 1 << MAX_BITS;  // the largest set the demapper has room for
 
 struct Points {
     int n = 0, m = 0;
@@ -639,6 +639,7 @@ Points points(const Mode& mode) {
     if (!c) throw std::invalid_argument("no constellation " + std::string(mode.constellation));
     Points p;
     p.m = mode.bits_per_cu;
+    if (p.m > MAX_BITS) throw std::invalid_argument("too many points: " + std::string(mode.constellation));
     p.n = 1 << p.m;
     for (const auto& x : c->points) {
         p.re.push_back(static_cast<float>(x.real()));
@@ -655,7 +656,7 @@ inline void point_logs(const Points& p, const float* xr, const float* xi, const 
     for (int k = 0; k < LANES; ++k) best[k] = -1e30f;
     // the priors: a point's is that of the one without its last set bit (c's bits are its label's, the first the highest),
     // less that bit's LLR
-    float prior[64][LANES];
+    float prior[MAX_POINTS][LANES];
     for (int k = 0; k < LANES; ++k) prior[0][k] = 0.0f;
     for (int c = 1; c < p.n; ++c) {
         const float* from = prior[c & (c - 1)];
@@ -680,7 +681,7 @@ inline void point_logs(const Points& p, const float* xr, const float* xi, const 
 
 // demap (ext, mu, pv; each may be null) of n symbols x, variances v, prior LLRs L (n, m); x null: moments(L).
 DATA2G_SIMD_CLONES void demap(const Points& p, const cf* x, const float* v, const float* L, int n, float* ext, cf* mu, float* pv) {
-    float d[64][LANES], l[8][LANES], xr[LANES], xi[LANES], iv[LANES], best[LANES];
+    float d[MAX_POINTS][LANES], l[MAX_BITS][LANES], xr[LANES], xi[LANES], iv[LANES], best[LANES];
     for (int i = 0; i < n; i += LANES) {
         for (int k = 0; k < LANES; ++k) {
             const int q = std::min(i + k, n - 1);

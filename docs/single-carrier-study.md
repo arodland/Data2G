@@ -365,3 +365,54 @@ steady and Rayleigh.
 - The receiver had 3.3 dB's clip constants for these, so an older one gains as much. 1.0 dB more was level with 0.7, 1.4 worse.
 - Sessions on strong paths gain nothing measurable (24 cells, 12 paired seeds 41000+ x 600 s: +0.2% at 500 Hz, 0.0% at 2400): they are cells where
   the mode had signal to spare.
+
+## 256 points
+
+2026-12-31. `256-r3/4` and `256-r5/6` go past `64-r5/6`, for `sc24` and `sc5`. Within the data `sc24` carries 11.1 and 12.3 kbps for 9.2,
+`sc5` 2.2 and 2.4 for 1.8.
+
+10% codeword loss, dB PEP (standard error), 4 codewords a burst, native, 60 bursts a point on AWGN and 160 shared fades elsewhere. "-": not reached
+by 38 dB (`sc24`) or 34 (`sc5`). "<": under the range tried.
+
+| Mode | AWGN | MPG | MPA | MPP | MPD | NVIS-D |
+|---|---:|---:|---:|---:|---:|---:|
+| sc24-64-r5/6 | 20.8 (0.1) | 30.8 (0.7) | 29.2 (0.4) | 28.6 (0.3) | 28.5 (0.3) | 28.8 (0.4) |
+| sc24-256-r5/8, not kept | 20.7 (0.1) | 30.6 (0.6) | 29.8 (0.4) | 28.8 (0.4) | 30.4 (0.6) | 29.8 (0.8) |
+| sc24-256-r3/4 | 24.5 (0.1) | 35.1 (0.8) | 33.5 (0.5) | 32.8 (0.3) | - | - |
+| sc24-256-r5/6 | 26.7 (0.1) | 37.8 (0.5) | 36.6 (0.6) | 36.8 (0.6) | - | - |
+| w48-256l-r5/8 | 24.4 (0.1) | 31.5 (0.5) | 31.4 (0.6) | 31.1 (0.4) | - | - |
+| sc5-64-r5/6 | 14.4 (0.1) | 24.9 (0.6) | < | < | 24.3 (0.8) | < |
+| sc5-256-r3/4 | 18.0 (0.1) | 28.2 (0.7) | 26.6 (0.3) | 24.8 (0.2) | - | - |
+| sc5-256-r5/6 | 20.3 (0.1) | 31.2 (0.8) | 29.5 (0.4) | 29.0 (0.5) | - | - |
+| n10-256l-r3/4 | 21.5 (0.1) | 31.1 (0.8) | - | 31.7 (1.0) | - | - |
+
+- `256-r5/8` carries what `64-r5/6` does at the same SNR, and loses 1 to 2 dB on fast fading. Left out as a near-clone.
+- `sc5-256-r3/4` is 6% faster than `n10-256l-r3/4` and needs 3 to 7 dB less.
+- Constellations: learned through the clipper (`scripts/single_carrier_constellation.py 8 25.5` and `8 28.5`), 6.24 to 6.48 and 6.85 to 7.23 bits a
+  symbol. Starting from `c256-w48-r58` ends in the same place (within 0.01).
+- The headroom learned with them, 4.5 and 4.9 dB, is the best of three on AWGN: 0.7 less costs 0.2 to 1.0 dB and 0.7 more up to 0.4. Fading does not tell
+  it from 0.7 more.
+- Trained for 24 to 30.5 dB instead, the sets come out within 0.2 dB on AWGN and within the error on MPP (300 fades).
+- A 10 s burst on MPP: 79 ms for the first look and 120 ms a pass, for `64-r5/6`'s 57 and 77 (one desktop core).
+
+### 256 points on a Raspberry Pi
+
+2026-12-31, Compute Module 4, 1.5 GHz, 4 threads, the bursts fed as they arrive, a 1 s budget. Decode time after the burst's end, on MPP at 4 dB over
+the 10% point ("read") and 1 dB under it ("hard"), two fades each for the hard ones, 10 s bursts:
+
+| | read, before -> now | hard, before -> now |
+|---|---:|---:|
+| sc24-64-r5/6 | 177 -> 177 ms | 551, 1030 -> 504, 783 ms |
+| sc24-256-r3/4 | 1160 -> 1088 ms | 1069, 1345 -> 829, 1017 ms |
+| sc24-256-r5/6 | 668 -> 638 ms | 2586, 2985 -> 1877, 2279 ms (nothing reads) |
+| sc5-256-r3/4 | 227 -> 194 ms | 575, 730 -> 502, 632 ms |
+| sc5-256-r5/6 | 617 -> 541 ms | 1187, 519 -> 1024, 462 ms |
+
+- 15 s bursts: 1469 ms at most (`sc24-256-r5/6`), from 1690. On AWGN 209 ms at most. While a burst arrives: 4% of a core at most.
+- The peer waits its `t_turn` (1 s) and 2.5 s more for the reply's header, so all of these are in time, though the slow ones are answered up to 1.3 s late.
+- Before: after a pass the codewords were decoded one at a time, on one core, as they were asked for. They are decoded at once now (`ModemRx::decode_ahead`),
+  with the same results.
+- The first pass of a burst has no earlier one to tell how long it takes. It is now given up after its first decodes if it would end more than 0.7 s past
+  the budget (`SINGLE_LATE_S`). With 4 threads none of these bursts met that. With one thread, slow bursts end at about 2 s for 2.4 to 4.4, and some codewords that
+  read before are sent again.
+- Most of the time is the LDPC decoder on codewords that fail, and the channel fit. The demapper, four times the points, is 3 to 7%.

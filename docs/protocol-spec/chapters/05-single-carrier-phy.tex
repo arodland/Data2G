@@ -139,7 +139,7 @@ $\mathbf{G}_{\text{sc}}$ is the first $312$ bytes of SHAKE-256 over the ASCII st
 
 \paragraph{Second copy.} When $B > N_C$, the header is sent again after the first $N_C$ data blocks, multiplied by $-1$. A receiver that missed the opening therefore knows the second copy for what it is, and knows when the burst started.
 
-\paragraph{Unknown headers.} A receiver \MUST{} discard a header with a nonzero \code{version} or an unassigned \code{mode\_index}, without effect on an active session. Versions \code{1..3} and mode indices \code{12..31} (\code{s24}) and \code{10..31} (\code{s5}) are reserved.
+\paragraph{Unknown headers.} A receiver \MUST{} discard a header with a nonzero \code{version} or an unassigned \code{mode\_index}, without effect on an active session. Versions \code{1..3} and mode indices \code{14..31} (\code{s24}) and \code{12..31} (\code{s5}) are reserved.
 
 \section{Codewords to Symbols}
 \label{sec:sc-mapping}
@@ -158,11 +158,11 @@ Codewords are built as in Chapter~\ref{ch:fec}: CRC and mask, scrambler seeded b
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=0.95\textwidth]{fig_constellations_single.pdf}
-\caption{The five constellations used only by single-carrier modes. Numbers are the point index $i$, whose $m$-bit form is the label, MSB first.}
+\caption{The seven constellations used only by single-carrier modes. Numbers are the point index $i$, whose $m$-bit form is the label, MSB first. The two 256-point ones are drawn without numbers.}
 \label{fig:constellations-single}
 \end{figure}
 
-QPSK modes use \code{gray-qam4}. The other five constellations (Figure~\ref{fig:constellations-single}) are \code{c8-psk}, \code{c16-sc-r23}, \code{c16-sc-r34}, \code{c32-sc-r34}, and \code{c64-sc-r34}. All but \code{c8-psk} were learned through this chapter's clipper. Table~\ref{tab:sc-constellations} prints the smaller ones. Full-precision coordinates of all are in \datafile{constellations.json}.
+QPSK modes use \code{gray-qam4}. The other seven constellations (Figure~\ref{fig:constellations-single}) are \code{c8-psk}, \code{c16-sc-r23}, \code{c16-sc-r34}, \code{c32-sc-r34}, \code{c64-sc-r34}, \code{c256-sc-r34}, and \code{c256-sc-r56}. All but \code{c8-psk} were learned through this chapter's clipper. Table~\ref{tab:sc-constellations} prints the smaller ones. Full-precision coordinates of all are in \datafile{constellations.json}.
 
 {\scriptsize
 \setlength{\tabcolsep}{5pt}
@@ -221,7 +221,7 @@ $i$ & \code{c8-psk} & \code{c16-sc-r23} & \code{c16-sc-r34} & \code{c32-sc-r34} 
 {\scriptsize
 \setlength{\tabcolsep}{3.2pt}
 \begin{longtable}{@{}lrrllrrrrrrrrrc@{}}
-\caption{Normative Single-Carrier Modes ($12$ in \code{s24}, $10$ in \code{s5})}
+\caption{Normative Single-Carrier Modes ($14$ in \code{s24}, $12$ in \code{s5})}
 \label{tab:sc-modes} \\
 \toprule
 \textbf{Band} & \textbf{Idx} & \textbf{No.} & \textbf{Mode Name} & \textbf{Constell.} & \textbf{BG/$Z$} & $k$ & \textbf{CRC} & \textbf{Pay B} & $N_{\text{coded}}$ & $C$ & $S_{\text{cw}}$ & \textbf{Clip} & \textbf{bit/s} & \textbf{Front} \\
@@ -247,6 +247,8 @@ $i$ & \code{c8-psk} & \code{c16-sc-r23} & \code{c16-sc-r34} & \code{c32-sc-r34} 
 \code{s24} & 9 & 73 & \code{sc24-32-r3/4} & \code{c32-sc-r34} & BG1/144 & 2880 & 32 & 356 & 3840 & 1 & 768 & $+2.6$ & 6{,}922 &  \\
 \code{s24} & 10 & 74 & \code{sc24-64-r3/4} & \code{c64-sc-r34} & BG1/144 & 2880 & 32 & 356 & 3840 & 1 & 640 & $+3.3$ & 8{,}307 &  \\
 \code{s24} & 11 & 75 & \code{sc24-64-r5/6} & \code{c64-sc-r34} & BG1/160 & 3200 & 32 & 396 & 3840 & 1 & 640 & $+4.0$ & 9{,}240 &  \\
+\code{s24} & 12 & 86 & \code{sc24-256-r3/4} & \code{c256-sc-r34} & BG1/144 & 2880 & 32 & 356 & 3840 & 1 & 480 & $+4.5$ & 11{,}076 &  \\
+\code{s24} & 13 & 87 & \code{sc24-256-r5/6} & \code{c256-sc-r56} & BG1/160 & 3200 & 32 & 396 & 3840 & 1 & 480 & $+4.9$ & 12{,}320 &  \\
 \midrule
 \code{s5} & 0 & 76 & \code{sc5-4-r1/5} & \code{gray-qam4} & BG2/26 & 200 & 16 & 23 & 1000 & 1 & 500 & $-3.0$ & 136 & always \\
 \code{s5} & 1 & 77 & \code{sc5-4-r1/3} & \code{gray-qam4} & BG2/44 & 336 & 16 & 40 & 1000 & 1 & 500 & $-3.0$ & 237 & always \\
@@ -258,6 +260,8 @@ $i$ & \code{c8-psk} & \code{c16-sc-r23} & \code{c16-sc-r34} & \code{c32-sc-r34} 
 \code{s5} & 7 & 83 & \code{sc5-32-r3/4} & \code{c32-sc-r34} & BG1/88 & 1880 & 32 & 231 & 2500 & 1 & 500 & $+2.6$ & 1{,}369 &  \\
 \code{s5} & 8 & 84 & \code{sc5-64-r3/4} & \code{c64-sc-r34} & BG1/104 & 2256 & 32 & 278 & 3000 & 1 & 500 & $+3.3$ & 1{,}647 &  \\
 \code{s5} & 9 & 85 & \code{sc5-64-r5/6} & \code{c64-sc-r34} & BG1/120 & 2504 & 32 & 309 & 3000 & 1 & 500 & $+4.0$ & 1{,}831 &  \\
+\code{s5} & 10 & 88 & \code{sc5-256-r3/4} & \code{c256-sc-r34} & BG1/104 & 2256 & 32 & 278 & 3000 & 1 & 375 & $+4.5$ & 2{,}197 &  \\
+\code{s5} & 11 & 89 & \code{sc5-256-r5/6} & \code{c256-sc-r56} & BG1/120 & 2504 & 32 & 309 & 3000 & 1 & 375 & $+4.9$ & 2{,}441 &  \\
 \end{longtable}
 }
 

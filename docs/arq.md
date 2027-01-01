@@ -373,7 +373,8 @@ everywhere (Python too) for A/B runs.
 | 2 | size hint | peer burst length: shrink / hold / grow / max |
 
 **Mode numbers and the session's table.** A mode has one number everywhere else (`T_REPLY`, `T_REC_EXT`, a broadcast's
-reports): its index in `RECOMMEND_TABLE`, or, by rate, `64..75` for the `sc24` modes and `76..85` for `sc5`
+reports): its index in `RECOMMEND_TABLE`, or, by rate, `64..75` for the `sc24` modes and `76..85` for `sc5`, then `86..89` for the 256-point
+modes of both
 (`modes.SINGLE_IDS`). The 6 bits of
 `recommend` are that number too, except where both ends advertised `CAP_SINGLE` and the session's cap has a table in
 `modes.SINGLE_TABLES` (`rec_code`, `rec_number`). The table is settled by `CONNECT` and `CONNECT_ACK` and never changes
@@ -385,18 +386,22 @@ in a session, so there is no state to disagree about.
 | 9..13 | 64..68 | `sc24-4-r1/12` to `sc24-4-r1/2` |
 | 14..34 | 9..29 | `w` and `w48` |
 | 35..41 | 69..75 | `sc24-8-r1/2` to `sc24-64-r5/6` |
-| 42..60 | 30..48 | `n10`, `n4`, polar, `ack-4f` |
-| 61 | 50 | `n10-ack-4f` |
+| 42, 43 | 86, 87 | `sc24-256-r3/4`, `sc24-256-r5/6` |
+| 44..57 | 30..43 | `n10`, `n4` to `n4-qpsk-r2/3` |
+| 58..61 | 45..48 | polar, `ack-4f` |
+| 62 | 50 | `n10-ack-4f` |
 
 | Code (500 and 1200 Hz, `CAP_SINGLE`) | Mode numbers | |
 |---|---|---|
 | 0..5 | 0..5 | the 500 Hz CPM floor |
 | 6..15 | 76..85 | `sc5-4-r1/5` to `sc5-64-r5/6` |
-| 16..21 | 9, 10, 12, 14, 16, 18 | `w` (1200 Hz only) |
-| 22..44 | 30..52 | `n10`, `n4`, polar, ACK-only |
+| 16, 17 | 88, 89 | `sc5-256-r3/4`, `sc5-256-r5/6` |
+| 18..23 | 9, 10, 12, 14, 16, 18 | `w` (1200 Hz only) |
+| 24..46 | 30..52 | `n10`, `n4`, polar, ACK-only |
 
 - A session has one band of single-carrier modes, by its cap: `sc24` at 2400 Hz, `sc5` at 500 and 1200 (`modes.single_band`).
-- Left out at 2400 Hz, so sent by `T_REC_EXT` if ever recommended for data: `ack-1f`, `n4-ack-8f`, `n4-ack-2f`. Data went in an
+- Left out at 2400 Hz, so sent by `T_REC_EXT` if ever recommended for data: `n4-16qam-r1/3`, 200 Hz wide and never the best there,
+  and `ack-1f`, `n4-ack-8f`, `n4-ack-2f`. Data went in an
   ACK-only mode in 3 of 255,028 simulated data bursts.
 - The slow `sc24` modes sit beside CPM for the nods' steps of ±2 (§3b). Of 2219 consecutive recommendations made with a
   CPM reply mode (19 weak cells x 6 seeds x 600 s, `loss_study`, seeds 40000+), 97.7% are within a step; the best order
@@ -1144,8 +1149,18 @@ As built (data2g/arq/policy.py):
     +0.1%. With single carrier off the new model is level with the old: +0.6% at 500 Hz, -0.2% at 2400.
   - 500 Hz chat messages (`CHAT_PROBE_CAP=0`, 16 paired seeds x 900 s): mean delay down 9.2 s on `mpp` -6 (16.9 to 7.8), 6.9 on `mpg` -4,
     3.7 on `awgn` -8, 2.4 on `nvis-d` 8 and 1.9 on `mpp` 0. No cell of 14 is slower.
-  - At +20 dB on awgn `n10-256l-r3/4` is the faster mode, and a session on `sc5` can be slow to leave for it.
-  - How they were trained: `docs/outcome-training-data.md` (r4s of #609; k3s).
+  - The 256-point modes (`sc24-256-*`, `sc5-256-*`) with the model that knows them, as installed, against the one before (k3s), single carrier on,
+    `lite`, 12 paired seeds x 600 s that nothing was tuned on (52000+, 53000+; 51000+ for `awgn` +25 and +30 and `mpg`, `mpp` +30 at 500 Hz):
+
+    | Session | Gain by cell SNR |
+    |---|---|
+    | 2400 Hz | awgn +20: +12% (0.4), +25: +36% (0.3), +30: +36% (0.1); mpg +25: -4% (1), +30: +18% (1); mpp +25: 0% (1), +30: +32% (1) |
+    | 500 Hz | awgn +12: +10% (0.4), +15: +38% (0.4), +20: +31% (2), +25 and +30: +22% (0); mpg +20: +14% (2), +25: +26% (1), +30: +21% (0.4); mpp +20: +17% (2), +30: +30% (3) |
+    | 1200 Hz | awgn +20: +23% (1), +25: +22% (0); mpg +20: +10% (3); mpp +20: +23% (2) |
+
+    Those are k6s's. k7s, the one installed, is k6s with more rows about MPG +25: +1.6% there (SE 0.4, 36 seeds 56000+ to 57100+), level elsewhere (48
+    cells, +0.6 and +0.9% on average). Over the 39 cells of the table above: +4.7% at 500 Hz, 0.0% at 2400. 500 Hz chat delay: no cell of 14 slower by more than 2 standard errors, two faster.
+  - How they were trained: `docs/outcome-training-data.md` (r4s of #609; k3s; k6s, k7s).
 - **Nod probe (`NOD_PROBE_AFTER`, issue #460).** A CPM reply recommendation the peer nods
   in brings back no measurement to revisit it. Measured in a CPM band, the shifter recommends
   the fsk32r62 reply where the same reading in an OFDM band gives ack-4f. One CPM data burst

@@ -81,7 +81,7 @@ Bytes $0\dots 3$ of the concatenated control payload stream form a big-endian 32
 
 \subsection{Mode Numbers, Recommendation Codes, and Advisory Semantics}
 \label{sec:hf-recommend}
-Every mode has one \textbf{mode number}, the same in every session. \code{T\_REPLY}, \code{T\_REC\_EXT}, and Broadcast reports use it. Table~\ref{tab:hf-recommend} gives numbers \code{0..52}, and Table~\ref{tab:sc-modes} gives the single-carrier modes' \code{64..85}. Numbers \code{53..62} are unallocated, and \code{63} never names a mode.
+Every mode has one \textbf{mode number}, the same in every session. \code{T\_REPLY}, \code{T\_REC\_EXT}, and Broadcast reports use it. Table~\ref{tab:hf-recommend} gives numbers \code{0..52}, and Table~\ref{tab:sc-modes} gives the single-carrier modes' \code{64..89}. Numbers \code{53..62} are unallocated, and \code{63} never names a mode.
 
 The 6-bit \code{Core.recommend} holds a \textbf{recommendation code}. Which mode a code stands for depends on the session:
 \begin{itemize}
@@ -99,39 +99,39 @@ The table is settled by \code{CONNECT} and \code{CONNECT\_ACK} and does not chan
 \toprule
 \textbf{Code} & \textbf{Mode Name} & \textbf{Code} & \textbf{Mode Name} & \textbf{Code} & \textbf{Mode Name} & \textbf{Code} & \textbf{Mode Name} \\
 \midrule
-\multicolumn{8}{@{}l}{\textbf{Agreed cap \code{2} (2400 Hz): codes \code{0..61}. No code: \code{ack-1f}, \code{n4-ack-8f}, \code{n4-ack-2f}}} \\
+\multicolumn{8}{@{}l}{\textbf{Agreed cap \code{2} (2400 Hz): codes \code{0..62}. No code: \code{n4-16qam-r1/3}, \code{ack-1f}, \code{n4-ack-8f}, \code{n4-ack-2f}}} \\
 \addlinespace
-0 & \code{fsk8w50-r1/3} & 16 & \code{w48-qpsk-r1/5} & 32 & \code{w48-64l-r2/3} & 48 & \code{n10-16qam-r2/3} \\
-1 & \code{fsk8w50-r1/2} & 17 & \code{qpsk-r1/2} & 33 & \code{w48-64l-r3/4} & 49 & \code{n10-16qam-r3/4} \\
-2 & \code{fsk16r25-r1/3} & 18 & \code{w48-qpsk-r1/3} & 34 & \code{w48-256l-r5/8} & 50 & \code{n10-64l-r3/4} \\
-3 & \code{fsk16r25-r1/2} & 19 & \code{16qam-r1/3} & 35 & \code{sc24-8-r1/2} & 51 & \code{n10-256l-r3/4} \\
-4 & \code{fsk8r50-r1/3} & 20 & \code{w48-qpsk-r1/2} & 36 & \code{sc24-8-r2/3} & 52 & \code{n4-qpsk-r1/5} \\
-5 & \code{fsk8r50-r1/2} & 21 & \code{qpsk-r3/4} & 37 & \code{sc24-16-r2/3} & 53 & \code{n4-qpsk-r1/3} \\
-6 & \code{fsk32r62-r1/3} & 22 & \code{w48-16qam-r1/3} & 38 & \code{sc24-16-r3/4} & 54 & \code{n4-qpsk-r1/2} \\
-7 & \code{fsk32r62-r1/2} & 23 & \code{16qam-r1/2} & 39 & \code{sc24-32-r3/4} & 55 & \code{n4-qpsk-r2/3} \\
-8 & \code{fsk32r62-r2/3} & 24 & \code{w48-qpsk-r2/3} & 40 & \code{sc24-64-r3/4} & 56 & \code{n4-16qam-r1/3} \\
-9 & \code{sc24-4-r1/12} & 25 & \code{w48-qpsk-r3/4} & 41 & \code{sc24-64-r5/6} & 57 & \code{polar-k96-f8} \\
-10 & \code{sc24-4-r1/6} & 26 & \code{w48-16qam-r1/2} & 42 & \code{n10-qpsk-r1/5} & 58 & \code{polar-k96-f4} \\
-11 & \code{sc24-4-r1/4} & 27 & \code{w48-16qam-r2/3} & 43 & \code{n10-qpsk-r1/3} & 59 & \code{polar-k192-f8} \\
-12 & \code{sc24-4-r1/3} & 28 & \code{w48-64l-r1/2} & 44 & \code{n10-qpsk-r1/2} & 60 & \code{ack-4f} \\
-13 & \code{sc24-4-r1/2} & 29 & \code{w48-16qam-r3/4} & 45 & \code{n10-16qam-r1/3} & 61 & \code{n10-ack-4f} \\
-14 & \code{qpsk-r1/5} & 30 & \code{w48-64l-r7/12} & 46 & \code{n10-qpsk-r3/4} &  &  \\
-15 & \code{qpsk-r1/3} & 31 & \code{w48-16qam-r5/6} & 47 & \code{n10-16qam-r1/2} &  &  \\
+0 & \code{fsk8w50-r1/3} & 16 & \code{w48-qpsk-r1/5} & 32 & \code{w48-64l-r2/3} & 48 & \code{n10-qpsk-r3/4} \\
+1 & \code{fsk8w50-r1/2} & 17 & \code{qpsk-r1/2} & 33 & \code{w48-64l-r3/4} & 49 & \code{n10-16qam-r1/2} \\
+2 & \code{fsk16r25-r1/3} & 18 & \code{w48-qpsk-r1/3} & 34 & \code{w48-256l-r5/8} & 50 & \code{n10-16qam-r2/3} \\
+3 & \code{fsk16r25-r1/2} & 19 & \code{16qam-r1/3} & 35 & \code{sc24-8-r1/2} & 51 & \code{n10-16qam-r3/4} \\
+4 & \code{fsk8r50-r1/3} & 20 & \code{w48-qpsk-r1/2} & 36 & \code{sc24-8-r2/3} & 52 & \code{n10-64l-r3/4} \\
+5 & \code{fsk8r50-r1/2} & 21 & \code{qpsk-r3/4} & 37 & \code{sc24-16-r2/3} & 53 & \code{n10-256l-r3/4} \\
+6 & \code{fsk32r62-r1/3} & 22 & \code{w48-16qam-r1/3} & 38 & \code{sc24-16-r3/4} & 54 & \code{n4-qpsk-r1/5} \\
+7 & \code{fsk32r62-r1/2} & 23 & \code{16qam-r1/2} & 39 & \code{sc24-32-r3/4} & 55 & \code{n4-qpsk-r1/3} \\
+8 & \code{fsk32r62-r2/3} & 24 & \code{w48-qpsk-r2/3} & 40 & \code{sc24-64-r3/4} & 56 & \code{n4-qpsk-r1/2} \\
+9 & \code{sc24-4-r1/12} & 25 & \code{w48-qpsk-r3/4} & 41 & \code{sc24-64-r5/6} & 57 & \code{n4-qpsk-r2/3} \\
+10 & \code{sc24-4-r1/6} & 26 & \code{w48-16qam-r1/2} & 42 & \code{sc24-256-r3/4} & 58 & \code{polar-k96-f8} \\
+11 & \code{sc24-4-r1/4} & 27 & \code{w48-16qam-r2/3} & 43 & \code{sc24-256-r5/6} & 59 & \code{polar-k96-f4} \\
+12 & \code{sc24-4-r1/3} & 28 & \code{w48-64l-r1/2} & 44 & \code{n10-qpsk-r1/5} & 60 & \code{polar-k192-f8} \\
+13 & \code{sc24-4-r1/2} & 29 & \code{w48-16qam-r3/4} & 45 & \code{n10-qpsk-r1/3} & 61 & \code{ack-4f} \\
+14 & \code{qpsk-r1/5} & 30 & \code{w48-64l-r7/12} & 46 & \code{n10-qpsk-r1/2} & 62 & \code{n10-ack-4f} \\
+15 & \code{qpsk-r1/3} & 31 & \code{w48-16qam-r5/6} & 47 & \code{n10-16qam-r1/3} &  &  \\
 \midrule
-\multicolumn{8}{@{}l}{\textbf{Agreed cap \code{0} or \code{1} (500 or 1200 Hz): codes \code{0..44}. The \code{w} modes are used at cap~\code{1} only}} \\
+\multicolumn{8}{@{}l}{\textbf{Agreed cap \code{0} or \code{1} (500 or 1200 Hz): codes \code{0..46}. The \code{w} modes are used at cap~\code{1} only}} \\
 \addlinespace
-0 & \code{fsk8w50-r1/3} & 12 & \code{sc5-16-r3/4} & 24 & \code{n10-qpsk-r1/2} & 36 & \code{n4-16qam-r1/3} \\
-1 & \code{fsk8w50-r1/2} & 13 & \code{sc5-32-r3/4} & 25 & \code{n10-16qam-r1/3} & 37 & \code{polar-k96-f8} \\
-2 & \code{fsk16r25-r1/3} & 14 & \code{sc5-64-r3/4} & 26 & \code{n10-qpsk-r3/4} & 38 & \code{polar-k96-f4} \\
-3 & \code{fsk16r25-r1/2} & 15 & \code{sc5-64-r5/6} & 27 & \code{n10-16qam-r1/2} & 39 & \code{polar-k192-f8} \\
-4 & \code{fsk8r50-r1/3} & 16 & \code{qpsk-r1/5} & 28 & \code{n10-16qam-r2/3} & 40 & \code{ack-4f} \\
-5 & \code{fsk8r50-r1/2} & 17 & \code{qpsk-r1/3} & 29 & \code{n10-16qam-r3/4} & 41 & \code{ack-1f} \\
-6 & \code{sc5-4-r1/5} & 18 & \code{qpsk-r1/2} & 30 & \code{n10-64l-r3/4} & 42 & \code{n10-ack-4f} \\
-7 & \code{sc5-4-r1/3} & 19 & \code{16qam-r1/3} & 31 & \code{n10-256l-r3/4} & 43 & \code{n4-ack-8f} \\
-8 & \code{sc5-4-r1/2} & 20 & \code{qpsk-r3/4} & 32 & \code{n4-qpsk-r1/5} & 44 & \code{n4-ack-2f} \\
-9 & \code{sc5-8-r1/2} & 21 & \code{16qam-r1/2} & 33 & \code{n4-qpsk-r1/3} &  &  \\
-10 & \code{sc5-8-r2/3} & 22 & \code{n10-qpsk-r1/5} & 34 & \code{n4-qpsk-r1/2} &  &  \\
-11 & \code{sc5-16-r2/3} & 23 & \code{n10-qpsk-r1/3} & 35 & \code{n4-qpsk-r2/3} &  &  \\
+0 & \code{fsk8w50-r1/3} & 12 & \code{sc5-16-r3/4} & 24 & \code{n10-qpsk-r1/5} & 36 & \code{n4-qpsk-r1/2} \\
+1 & \code{fsk8w50-r1/2} & 13 & \code{sc5-32-r3/4} & 25 & \code{n10-qpsk-r1/3} & 37 & \code{n4-qpsk-r2/3} \\
+2 & \code{fsk16r25-r1/3} & 14 & \code{sc5-64-r3/4} & 26 & \code{n10-qpsk-r1/2} & 38 & \code{n4-16qam-r1/3} \\
+3 & \code{fsk16r25-r1/2} & 15 & \code{sc5-64-r5/6} & 27 & \code{n10-16qam-r1/3} & 39 & \code{polar-k96-f8} \\
+4 & \code{fsk8r50-r1/3} & 16 & \code{sc5-256-r3/4} & 28 & \code{n10-qpsk-r3/4} & 40 & \code{polar-k96-f4} \\
+5 & \code{fsk8r50-r1/2} & 17 & \code{sc5-256-r5/6} & 29 & \code{n10-16qam-r1/2} & 41 & \code{polar-k192-f8} \\
+6 & \code{sc5-4-r1/5} & 18 & \code{qpsk-r1/5} & 30 & \code{n10-16qam-r2/3} & 42 & \code{ack-4f} \\
+7 & \code{sc5-4-r1/3} & 19 & \code{qpsk-r1/3} & 31 & \code{n10-16qam-r3/4} & 43 & \code{ack-1f} \\
+8 & \code{sc5-4-r1/2} & 20 & \code{qpsk-r1/2} & 32 & \code{n10-64l-r3/4} & 44 & \code{n10-ack-4f} \\
+9 & \code{sc5-8-r1/2} & 21 & \code{16qam-r1/3} & 33 & \code{n10-256l-r3/4} & 45 & \code{n4-ack-8f} \\
+10 & \code{sc5-8-r2/3} & 22 & \code{qpsk-r3/4} & 34 & \code{n4-qpsk-r1/5} & 46 & \code{n4-ack-2f} \\
+11 & \code{sc5-16-r2/3} & 23 & \code{16qam-r1/2} & 35 & \code{n4-qpsk-r1/3} &  &  \\
 \bottomrule
 \end{tabular}
 \end{table}

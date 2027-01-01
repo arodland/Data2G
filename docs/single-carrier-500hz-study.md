@@ -396,3 +396,7 @@ Some bursts lost every codeword at any SNR, the same data each time. Carriers ar
   better. One cell of 18 reads worse, 42% of codewords lost for 40%, within its noise.
 - 500 Hz sessions (`loss_study`, 12 paired seeds 41000+ x 600 s, PEP 5, `lite`): +4.1% over 14 cells. nvis-d 20 +14% (SE 2), mpp 20 +8% (1), mpp 10
   +7% (2), mpg 20 +6% (1), awgn 18 +6% (1). None loses more than its error.
+
+## 256 points
+
+2026-12-31. `sc5-256-r3/4` and `sc5-256-r5/6`: measured with `sc24`'s, in [single-carrier-study.md](single-carrier-study.md#256-points).

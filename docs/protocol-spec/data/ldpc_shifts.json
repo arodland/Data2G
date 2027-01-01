@@ -579,6 +579,30 @@
       "filler_zero_bits": 320,
       "shift_table_key": "bg1_z160"
     },
+    "sc24-256-r3/4": {
+      "base_graph": 1,
+      "Z": 144,
+      "kb": 22,
+      "k": 2880,
+      "n": 3840,
+      "mb_active_rows": 9,
+      "mother_n": 9216,
+      "punctured_prefix_bits": 288,
+      "filler_zero_bits": 288,
+      "shift_table_key": "bg1_z144"
+    },
+    "sc24-256-r5/6": {
+      "base_graph": 1,
+      "Z": 160,
+      "kb": 22,
+      "k": 3200,
+      "n": 3840,
+      "mb_active_rows": 6,
+      "mother_n": 10240,
+      "punctured_prefix_bits": 320,
+      "filler_zero_bits": 320,
+      "shift_table_key": "bg1_z160"
+    },
     "sc5-4-r1/5": {
       "base_graph": 2,
       "Z": 26,
@@ -698,6 +722,30 @@
       "punctured_prefix_bits": 240,
       "filler_zero_bits": 136,
       "shift_table_key": "bg1_z120"
+    },
+    "sc5-256-r3/4": {
+      "base_graph": 1,
+      "Z": 104,
+      "kb": 22,
+      "k": 2256,
+      "n": 3000,
+      "mb_active_rows": 10,
+      "mother_n": 6832,
+      "punctured_prefix_bits": 208,
+      "filler_zero_bits": 32,
+      "shift_table_key": "bg1_z104"
+    },
+    "sc5-256-r5/6": {
+      "base_graph": 1,
+      "Z": 120,
+      "kb": 22,
+      "k": 2504,
+      "n": 3000,
+      "mb_active_rows": 7,
+      "mother_n": 7784,
+      "punctured_prefix_bits": 240,
+      "filler_zero_bits": 136,
+      "shift_table_key": "bg1_z120"
     }
   },
   "shift_tables": {
@@ -710,7 +758,8 @@
       "used_by_hf_modes": [
         "n10-64l-r3/4",
         "w48-64l-r3/4",
-        "sc5-64-r3/4"
+        "sc5-64-r3/4",
+        "sc5-256-r3/4"
       ],
       "shifts": [
         [
@@ -7172,7 +7221,8 @@
       "cols": 68,
       "kb": 22,
       "used_by_hf_modes": [
-        "sc5-64-r5/6"
+        "sc5-64-r5/6",
+        "sc5-256-r5/6"
       ],
       "shifts": [
         [
@@ -13638,7 +13688,8 @@
         "w48-16qam-r3/4",
         "sc24-16-r3/4",
         "sc24-32-r3/4",
-        "sc24-64-r3/4"
+        "sc24-64-r3/4",
+        "sc24-256-r3/4"
       ],
       "shifts": [
         [
@@ -16871,7 +16922,8 @@
       "kb": 22,
       "used_by_hf_modes": [
         "w48-16qam-r5/6",
-        "sc24-64-r5/6"
+        "sc24-64-r5/6",
+        "sc24-256-r5/6"
       ],
       "shifts": [
         [

@@ -56,6 +56,7 @@ cpm::Pass cpm_pass(const cpm::Received& r, const codes::Spec& s, std::span<const
 cpm::PassFn cpm_pass_fn();
 // A live receiver's DD starts no refines this long after the burst's decode began.
 inline constexpr double DD_BUDGET_S = 1.0;
+inline constexpr double SINGLE_LATE_S = 0.7;  // phy.py: how far past the budget a single-carrier pass begun may run
 // A control slot that fails is decoded again with the control stream past
 // each of these byte counts in turn known zero (codes::decode_raw_pinned;
 // phy.PIN_CUTS, POLAR_PIN_CUTS). LDPC (phy.PIN_EST; DATA2G_PIN_EST=0, read
@@ -301,7 +302,7 @@ private:
     bool dd(const codes::Spec& s) const;
     int iters() const { return r_.single ? singlecarrier::TURBO : n_ctl_slots_ ? CPM_DD_ITERS : DD_ITERS; }
     bool late() const;  // no more refines: out of time, or (single carrier) of passes, or one as long as the last would be
-    void another_pass(int slot, const codes::Spec& s, std::vector<double> post);
+    bool another_pass(int slot, const codes::Spec& s, std::vector<double> post);
     void learn(int slot, const codes::Spec& s, const Bytes& payload, int rv, std::uint32_t m);
     bool refine(int slot, const codes::Spec& s, std::vector<double> post);  // false: the budget ran out inside it
     void remake_estimate(const codes::Spec& s);
@@ -358,7 +359,12 @@ private:
         DecodePass pass;
     };
     std::map<int, Prepared> prepared_;  // by slot
-    std::vector<DecodeRequest> last_reqs_;
+    // After a single-carrier pass or OFDM converged-first DD, every slot still to be read is decoded at once
+    // on its new soft bits, not one at a time as it is asked for: as the last prepare() asked, or, if none was made, alone.
+    std::vector<DecodeRequest> requests_;
+    std::map<int, codes::Posterior> ahead_;  // by slot, for decoded()
+    void prepare_requests(std::span<const DecodeRequest> reqs);
+    void decode_ahead(const codes::Spec& s);
     Est batch_dd_est_;  // OFDM: converged-only DD estimate kept across slots
     std::size_t batch_dd_post_size_ = 0;
     // dd_estimate()'s per-symbol results, keyed on the symbol's input LLRs: a DD iteration changes

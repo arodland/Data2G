@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <map>
+#include <optional>
 #include <random>
 #include <thread>
 #include <utility>
@@ -106,8 +108,64 @@ void passes() {
     arq::ModemRx timed(heard, nullptr, 10.0, nullptr, true, [&now] { return now += 1.0; });
     timed.raw(0);
     check::is_true(timed.dd_refines() > 0 && timed.dd_refines() < sc::TURBO - 1, "until one more would not fit the budget");
+    now = 0.0;
+    arq::ModemRx slow(heard, nullptr, 1.5, nullptr, true, [&now] { return now += 1.0; });
+    // looks at the clock: made, may a pass start, its start, its decodes in. Then given up, and never timed as a whole
+    check::is_true(slow.raw(0).empty() && now == 4.0, "a first pass far too slow is given up after its first decodes");
+    check::is_true(slow.raw(1).empty() && now == 4.0, "and the other slots are not decoded once more");
     arq::ModemRx none(heard, nullptr, 0.0);
     check::is_true(none.raw(0).empty() && none.dd_refines() == 0, "no budget, no pass");
+}
+
+// What is decoded at once after a pass is what is decoded one at a time (one thread): alone, and as a session asks.
+void decodes_ahead() {
+    const auto& mode = *sc::mode("sc24-256-r3/4");
+    const auto& spec = codes::spec(mode);
+    constexpr int N = 9;
+    int some = 0;
+    for (const double level : {0.021, 0.022, 0.023, 0.024, 0.026}) {  // from most read to few
+        std::mt19937 rng(11);
+        std::normal_distribution<double> normal(0.0, level);
+        Mat<std::uint8_t> coded(N, static_cast<std::size_t>(mode.coded_bits));
+        for (int i = 0; i < N; ++i) {
+            arq::Bytes p(static_cast<std::size_t>(spec.payload_bytes));
+            for (auto& x : p) x = static_cast<std::uint8_t>(rng());
+            const auto c = codes::encode(spec, p, 0, arq::mask_value({1, 0, i}), i);
+            std::copy(c.begin(), c.end(), coded[static_cast<std::size_t>(i)]);
+        }
+        const auto x = sc::modulate_coded(coded, mode);
+        std::vector<double> y(4000, 0.0);
+        for (std::size_t i = 0; i < x.size(); ++i)  // a weaker echo, 1 ms late
+            y.push_back((x[i] + (i >= 8 ? 0.7 * x[i - 8] : 0.0)) / sc::full_level(mode) / 1.7);
+        y.resize(y.size() + 4000, 0.0);
+        for (auto& v : y) v += normal(rng);
+        const auto b = receiver::receive_any(y, 8000, std::nullopt, false, true);
+        const arq::Heard heard{.single = std::make_shared<const sc::Received>(std::get<sc::Received>(*b))};
+        std::vector<std::vector<arq::Bytes>> alone[2];
+        std::vector<std::optional<arq::Bytes>> asked[2];
+        std::map<arq::SoftKey, std::vector<double>> kept[2];
+        int passes[2][2];
+        for (const int w : {0, 1}) {
+            pool::set_threads(w ? 4 : 1);
+            arq::ModemRx rx(heard);
+            for (int i = 0; i < N; ++i) alone[w].push_back(rx.raw(i));
+            passes[w][0] = rx.dd_refines();
+            arq::SoftStore store;
+            arq::ModemRx session(heard, &store);
+            std::vector<arq::DecodeRequest> reqs;
+            for (int i = 0; i < N; ++i) reqs.push_back({i, {1, 0, i}, 0, arq::SoftKey{false, 0, i, 0}});
+            session.prepare(reqs);
+            for (const auto& q : reqs) asked[w].push_back(session.decode(q.slot, q.mask, q.rv, &q.key));
+            passes[w][1] = session.dd_refines();
+            for (const auto& [k, v] : store) kept[w][k] = v.buf;
+        }
+        check::is_true(alone[0] == alone[1] && passes[0][0] == passes[1][0], "one thread and four read the same");
+        check::is_true(asked[0] == asked[1] && passes[0][1] == passes[1][1], "as a session asks too");
+        check::is_true(kept[0] == kept[1], "and keep the same soft bits of what fails");
+        some += passes[0][0] > 0 && std::any_of(alone[0].begin(), alone[0].end(), [](const auto& g) { return !g.empty(); });
+    }
+    check::is_true(some > 0, "a pass was made and something was read");
+    pool::set_threads(0);
 }
 
 }  // namespace
@@ -170,5 +228,6 @@ int main() {
     receives(800, false);
     receives(1777, true);
     passes();
+    decodes_ahead();
     return check::report("test_singlecarrier");
 }

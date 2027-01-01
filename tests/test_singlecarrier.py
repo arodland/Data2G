@@ -1,6 +1,7 @@
 """data2g.singlecarrier: the prototype single-carrier modes (issue #555), end to end behind their switch."""
 
 import dataclasses
+import itertools
 import os
 
 import numpy as np
@@ -275,6 +276,19 @@ def test_modem_rx_reads_what_decode_reads():
     assert 0 < rx._passes < sc.TURBO
     late = phy.ModemRx(dict(r), {}, dd_budget=0.0)
     assert sum(bool(late.raw(i)) for i in range(8)) < 8 and late._passes == 0
+
+
+@pytest.mark.python_only("the clock is Python's; native/tests/test_singlecarrier.cpp has the C++ one")
+def test_a_first_pass_far_too_slow_is_given_up(monkeypatch):
+    spec = sc.MODES["sc28-64-r5/6"]
+    payloads, x = _burst(spec.name, 8, seed=1)
+    r = receive_any(_heard(x, spec, 28, "mpp", seed=3), lead=FS)
+    clock = itertools.count()  # a second a look
+    monkeypatch.setattr(phy.time, "monotonic", lambda: float(next(clock)))
+    rx = phy.ModemRx(dict(r), {}, dd_budget=1.5)
+    monkeypatch.setattr(sc.Turbo, "again", lambda *a: pytest.fail("the pass went on"))
+    got = [rx.raw(i) for i in range(8)]
+    assert rx._passes == 0 and all(g in ([], [p]) for g, p in zip(got, payloads)) and any(g == [] for g in got)
 
 
 def test_resends_combine():

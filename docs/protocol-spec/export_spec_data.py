@@ -218,6 +218,8 @@ def export_constellations() -> None:
         "c16-sc-r34",
         "c32-sc-r34",
         "c64-sc-r34",
+        "c256-sc-r34",
+        "c256-sc-r56",
     ]
     out = {}
     for name in names:
@@ -1174,24 +1176,24 @@ def plot_constellations_learned() -> None:
 
 
 def plot_constellations_single() -> None:
-    names = ("c8-psk", "c16-sc-r23", "c16-sc-r34", "c32-sc-r34", "c64-sc-r34")
-    fig, axes = plt.subplots(2, 3, figsize=(7.2, 4.9))
+    names = ("c8-psk", "c16-sc-r23", "c16-sc-r34", "c32-sc-r34", "c64-sc-r34", "c256-sc-r34", "c256-sc-r56")
+    fig, axes = plt.subplots(2, 4, figsize=(9.4, 4.9))
     palette = ["#1f77b4", "#d95f02", "#2ca02c", "#7570b3"]
     for ax, name in zip(axes.flat, names):
         pts = constellation.load(name)
         m = constellation.bits_per_symbol(pts)
         for g in range(4):
             sel = np.arange(len(pts)) >> (m - 2) == g
-            ax.scatter(pts[sel].real, pts[sel].imag, s=13, color=palette[g], label=f"b0b1={g:02b}", zorder=3)
-        for i, p in enumerate(pts):
+            ax.scatter(pts[sel].real, pts[sel].imag, s=13 if m < 8 else 4, color=palette[g], label=f"b0b1={g:02b}", zorder=3)
+        for i, p in enumerate(pts if m < 8 else ()):  # (256 numbers would not be readable)
             ax.text(p.real, p.imag + 0.05, str(i), fontsize=5.6 if m < 6 else 4.4, ha="center", va="bottom", color="#222222")
         ax.set_xlim(-1.7, 1.7)
         ax.set_ylim(-1.7, 1.7)
         ax.set_aspect("equal")
         ax.set_title(name, fontsize=8.0)
         ax.tick_params(labelsize=7.0)
-    axes.flat[5].axis("off")
-    axes.flat[5].legend(*axes.flat[0].get_legend_handles_labels(), loc="center", fontsize=8.0, title="Two first label bits")
+    axes.flat[7].axis("off")
+    axes.flat[7].legend(*axes.flat[0].get_legend_handles_labels(), loc="center", fontsize=8.0, title="Two first label bits")
     fig.tight_layout()
     fig.savefig(FIG_DIR / "fig_constellations_single.pdf", bbox_inches="tight")
     plt.close(fig)
