@@ -173,7 +173,7 @@ it.
 | Data | Written by |
 |---|---|
 | `data2g/codes_data/*` | see `data2g/codes_data/README.md` (LDPC shifts, header codes, clip constants, the outcome model, capacity tables, mode thresholds, link abstraction) |
-| `data2g/format/*.npz` | `tools/freeze_format.py`: each submode's interleaver and polar info set, the on-air format proper |
+| `data2g/format/*.npz` | `tools/freeze_format.py`: each submode's interleaver (single-carrier modes included) and polar info set, the on-air format proper |
 | `data2g/constellations/*.npy` | `scripts/train_constellation.py --out`, kept after `scripts/retest_constellations.py` |
 | `data2g/arq/zdict.bin` | `scripts/build_zdict.py` |
 | `config.SUBMODES` | the ladder studies: `scripts/ladder_study.py`, `scripts/prune.py` (`CANDIDATES.md`, written by prune.py, lists the kept candidates) |

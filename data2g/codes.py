@@ -176,12 +176,14 @@ def fingerprint(spec: CodeSpec) -> str:
 def frozen(spec: CodeSpec) -> dict | None:
     """The committed on-air data for a submode (tools/freeze_format.py),
     or None if there is none for exactly this spec (a candidate, or a
-    submode whose parameters changed since it was frozen)."""
+    submode whose parameters changed since it was frozen). The fingerprint
+    leaves out coded_bits, which a single-carrier spec sets for itself: the
+    permutation's length is checked instead."""
     path = FORMAT_DIR / f"{spec.band}_{spec.index:02d}.npz"
     if not path.exists():
         return None
     d = np.load(path)
-    return dict(d) if str(d["fingerprint"]) == fingerprint(spec) else None
+    return dict(d) if str(d["fingerprint"]) == fingerprint(spec) and len(d["perm"]) == spec.coded_bits else None
 
 
 @lru_cache(maxsize=None)
