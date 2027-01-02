@@ -2,7 +2,8 @@
 
 Two things are computed rather than tabulated, and either could change
 with a numpy version or a platform: each submode's bit interleaver (a
-seeded permutation plus a Monte Carlo label-reliability ranking) and a
+seeded permutation plus a Monte Carlo label-reliability ranking; the
+single-carrier modes' too) and a
 polar submode's info set (floating-point density evolution). As in
 SSTVAE, what goes on the air must be written down, so this writes them
 to data2g/format/<band>_<index>.npz, each stamped with the submode
@@ -20,7 +21,7 @@ import sys
 
 import numpy as np
 
-from data2g import codes
+from data2g import codes, singlecarrier
 from data2g.config import SUBMODES
 
 
@@ -40,7 +41,7 @@ def main():
     a = ap.parse_args()
     codes.FORMAT_DIR.mkdir(exist_ok=True)
     bad = 0
-    for spec in SUBMODES.values():
+    for spec in [*SUBMODES.values(), *singlecarrier.MODES.values()]:
         path = codes.FORMAT_DIR / f"{spec.band}_{spec.index:02d}.npz"
         new = compute(spec)
         if a.verify:
