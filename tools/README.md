@@ -5,7 +5,7 @@ Each file's header has its usage.
 | Tool | What |
 |---|---|
 | **Generated data** | |
-| `gen_native_tables.py` | `native/core/generated/` from `data2g/` (constants, submodes, frozen tables). `--check` in CI: fails until regenerated. |
+| `gen_native_tables.py` | `native/core/generated/` from `data2g/` (constants, submodes, frozen tables). `--check` in CI: fails until regenerated. Differences in the last bits of a float, as between CPUs, do not count. |
 | `freeze_format.py` | `data2g/format/*.npz`: each submode's interleaver and polar info set, frozen so the on-air format can't drift with numpy. |
 | `gen_icons.py` | The app icons from `native/packaging/data2g.svg`. |
 | **Checks (CI)** | |

@@ -1,10 +1,12 @@
 """data2g.modem end to end: burst loopback per submode, the header code,
 framing, HARQ through the modem, timing slips and the header copy."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 
-from data2g import codes, hfchannel, modem
+from data2g import codes, hfchannel, modem, singlecarrier
 from data2g.config import ACQUIRE_REACH_HZ, BANDS, FS, SC_BANDS, SUBMODES
 
 # A sound card's offset: 37 Hz on HF; FM audio has none (an RF one comes out
@@ -170,8 +172,14 @@ def test_every_submode_is_frozen():
     computes: a submode changed without re-freezing fails here."""
     from data2g.codes import frozen
 
-    stale = [s.name for s in SUBMODES.values() if frozen(s) is None]
+    stale = [s.name for s in [*SUBMODES.values(), *singlecarrier.MODES.values()] if frozen(s) is None]
     assert not stale, f"re-run tools/freeze_format.py: {stale}"
+
+
+def test_a_frozen_file_of_another_length_is_stale():
+    """A single-carrier spec's coded_bits is its own field, not in the fingerprint."""
+    spec = singlecarrier.MODES["sc24-4-r1/4"]
+    assert codes.frozen(dataclasses.replace(spec, coded_bits=2880)) is None
 
 
 def test_resend_at_rv1_combines_through_the_modem():
