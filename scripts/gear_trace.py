@@ -6,7 +6,7 @@ each of CANDS through the same fading and interference. Per cell, the bit/s over
   best      the best of each turn: nobody can know it
 so `static` and `last` over `chose` is what a better shifter could have had.
 
-    DATA2G_PEP_REF_DB=5 .venv/bin/python tools/with_native.py scripts/gear_trace.py --out runs/gear/trace.jsonl
+    DATA2G_PEP_REF_DB=5 DATA2G_SINGLE_CARRIER=1 .venv/bin/python tools/with_native.py scripts/gear_trace.py --out runs/gear/trace.jsonl
     .venv/bin/python scripts/gear_trace.py report runs/gear/trace.jsonl
 """
 
