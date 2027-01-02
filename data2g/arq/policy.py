@@ -795,6 +795,10 @@ class GearShifter(L.Policy):
         shift = {}
         if NOISE_RULE is not None:
             shift = {s.band: P.noise_shift_db(m.get("noise"), self.measured_band, s.band, NOISE_RULE) for s in cands}
+        # a single carrier can't leave out the interference an OFDM burst read the SNR beside (phy.uneven_db): edge cells
+        # (interference.PRESETS) at 4 to 16 dB, 24 seeds x 600 s, +1.5 to +6%; mpg and mpp +10 without it ran the same to the bit
+        for b, db in m.get("uneven", {}).items():
+            shift[b] = max(shift.get(b, 0.0), db)
 
         def quantize_boost(b):
             return math.floor(b / HARQ_BOOST_STEP_DB + 0.5) * HARQ_BOOST_STEP_DB if b > 0.0 else 0.0

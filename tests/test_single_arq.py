@@ -227,6 +227,37 @@ def test_on_air_and_back(name, preset, pep):
         assert m["snr_est"] + G.pep_db(name) == pytest.approx(pep, abs=1.5)
 
 
+def _ofdm_through(intf):
+    from data2g import codes, interference
+
+    name = "w48-16qam-r1/2"
+    rng, spec = np.random.default_rng(2), MD.MODES[name]
+    burst = TxBurst(name, [Slot(ctl_mask(0, 0, 5) if i == 0 else data_mask(0, i, 5), 0, rng.bytes(codes.payload_bytes(spec)))
+                           for i in range(6)], 0, 2)
+    x = np.pad(PHY.full_scale(PHY.tx_audio(burst), burst), 4000)
+    sigma = np.sqrt(0.25 * config.FS / config.SNR_REF_BW_HZ / 10 ** 1.7)  # 17 dB at the peak
+    y = x + rng.normal(scale=sigma, size=len(x)) + interference.Interference(
+        interference.Spec(qrm=(interference.Qrm(*intf),)), 1, 60.0).render(0.0, len(x), sigma)
+    return PHY.measure(receive_any(y, lead=8000))
+
+
+def test_interference_ofdm_reads_beside():
+    """400 Hz of noise 20 dB over the floor at the band's edge: OFDM's SNR is the other carriers', a single carrier's the lot's."""
+    clean, edge, tone = (_ofdm_through(q) for q in (("noise", 2400, 400, -60, 60, 1.0), ("noise", 2400, 400, 20, 60, 1.0),
+                                                    ("carrier", 800, 50, 25, 60, 1.0)))
+    assert "uneven" not in clean and "uneven" not in tone  # (a steady carrier is taken out: singlecarrier.without_lines)
+    assert edge["snr_est"] == pytest.approx(clean["snr_est"], abs=2)
+    assert edge["uneven"].keys() == {"s24"}  # (sc5 is clear of it)
+    assert edge["uneven"]["s24"] == pytest.approx(10 * np.log10(1 + 100 * 400 / 2400), abs=2.5)
+    asked = []
+    for m in (edge, {k: v for k, v in edge.items() if k != "uneven"}):
+        sh = G.GearShifter(use_cpm=True)
+        sh.single = True
+        sh.observe(m, "w48-16qam-r1/2", 0.0)
+        asked.append(MD.decode(sh.recommend(G.StationView(cap=2))[0]))
+    assert MD.is_single(MD.MODES[asked[1]]) and G.MODE_THRESHOLDS[asked[0]][0] < G.MODE_THRESHOLDS[asked[1]][0]
+
+
 @pytest.mark.parametrize("nofront", [True, False])
 def test_engines_stream_a_transfer(tmp_path, monkeypatch, nofront):
     """Two stations sample by sample (engine, streaming receiver, the turnaround's decode budget), the bursts toward b

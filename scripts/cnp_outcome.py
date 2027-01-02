@@ -312,6 +312,8 @@ def main():
     ap.add_argument("--fast-snr-min", type=float, default=None,
                     help="--teacher-fast only where the row's snr_est is at least this (ramped over 2 dB below): "
                          "under -10 dB slow fading can read SPREAD_MAX_HZ on CPM")
+    ap.add_argument("--only-band", default="", help="the teacher's targets only on rows this band read, or read the burst before "
+                    "(predictor.BANDS' names, s24, s5); --init's own on the rest, which so stays as it was")
     ap.add_argument("--init",default="", help="start from this CNP's weights (--labels: see train_labels)")
     ap.add_argument("--lr", type=float, default=1e-3, help="learning rate (distillation, --labels)")
     ap.add_argument("--hold", default="", help="modes left out of training (zero-shot test)")
@@ -372,6 +374,11 @@ def main():
             w = w * np.clip((snr_est - a.fast_snr_min + 2) / 2, 0, 1)[:, None]
         z_t = w * zf + (1 - w) * z_t
         print(f"fast teacher {a.teacher_fast}: weight mean {w.mean():.3f}, full on {np.mean(w == 1):.1%} of rows")
+    if a.only_band:
+        other = np.array([a.only_band not in (r["band"], r["prev_band"]) for r in rows])
+        own = P.outcome_model(a.init)
+        z_t[other] = np.concatenate([own(v) for v in np.array_split(x[other], max(1, other.sum() // 4096))])
+        print(f"{a.only_band}: the teacher's on {1 - other.mean():.1%} of rows")
     if a.cond:  # the shifter's conditional offsets (policy.COND_OFFSETS), on each row's own spread_est
         spread = np.array([float(r["spread_est"]) for r in rows])
         snr_est = np.array([float(r["snr_est"]) for r in rows])

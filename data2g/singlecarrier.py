@@ -664,7 +664,7 @@ class Rx:
         i = min(max(i, 1), len(near) - 2)
         lo, mid, hi = (near[i + d][0]["ev"] for d in (-1, 0, 1))
         off = (lo - hi) / (2 * (lo - 2 * mid + hi)) if lo - 2 * mid + hi < 0 else 0.0
-        self.n0_read = near[i][2] * self.band.density * N0_STEPS[3] ** min(max(off, -1.5), 1.5)
+        self.n0_read = max(near[i][2] * self.band.density * N0_STEPS[3] ** min(max(off, -1.5), 1.5), self.beside)
         self.gam, self.n0 = f["gam"], max(self.n0 * self.band.density, self.beside)
         # carried to the burst's grid
         W = 1 / (self.n0 + self.band.density * leak @ self.gam)[None]

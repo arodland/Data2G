@@ -276,6 +276,45 @@ def _measure_single(r: dict) -> dict:
     return out
 
 
+# A hit carrier's noise is over UNEVEN_X times the band's quietest; a run of at most LINE_CARRIERS of them is a steady
+# carrier (50 Hz spaced, it leaks into its neighbours), which a single-carrier receiver subtracts (singlecarrier.without_lines)
+UNEVEN_X, LINE_CARRIERS = 1.5, 4
+
+
+def noise_by_carrier(r: modem.Received) -> np.ndarray:
+    """An OFDM burst's noise estimate per carrier, in the band's order."""
+    est, nc = r["est"], r["est"]["h"].shape[2]
+    nk = np.asarray(est.get("n0_k", est["n0"]), float)
+    if nk.size == est["h"].size:  # scattered pilots' hot carriers: per data cell, a frame's in sending order, every frame alike
+        out = np.empty(nc)
+        cells = modem.sc_frame_cells(nc, int(r["kc"] == 0))[2] % nc  # the first data frame's
+        out[cells] = nk.reshape(-1)[: len(cells)]
+        return out
+    return np.array(np.broadcast_to(nk, (nc,)) if nk.ndim < 2 else nk.reshape(-1, nc).mean(0))
+
+
+def uneven_db(r: modem.Received) -> dict[str, float]:
+    """{single-carrier band: how much louder the noise over it is, as its receiver hears it, than what snr_est is over (dB)}:
+    OFDM leaves out the carriers that interference hits and reads the SNR on the others; a single carrier has it on every
+    symbol. Of its band, what this burst did not cover counts as quiet. {} where the noise is even."""
+    nk = noise_by_carrier(r)
+    low = float(np.min(nk))
+    edge = np.flatnonzero(np.diff(np.r_[0, nk > UNEVEN_X * low, 0]))
+    for a, b in zip(edge[::2], edge[1::2]):
+        if b - a <= LINE_CARRIERS:
+            nk[a:b] = low
+    if not (nk > low * UNEVEN_X).any():
+        return {}
+    f, out = ofdm.band(r["band"]).freqs, {}
+    for name in dict.fromkeys(s.band for s in MODES.values() if is_single(s)):
+        lo, hi = P.band_span_hz(name)
+        over = (f >= lo) & (f <= hi)
+        up = np.sum(nk[over] / low - 1) * float(f[1] - f[0]) / (hi - lo)
+        if up > 0:
+            out[name] = float(10 * np.log10(1 + up))
+    return out
+
+
 def _measure_ofdm(r: modem.Received) -> dict:
     """The gear shifter's inputs from modem.receive's result: effective MI
     against thermal noise and estimation error, not the transmitter's clip
@@ -288,6 +327,8 @@ def _measure_ofdm(r: modem.Received) -> dict:
                spread_est=est["spread_hz"], delay_est_ms=(d1 - d0) / modem.FS * 1000,
                headroom=r["spec"].headroom, frames=r["n_cw"] * r["spec"].frames_per_cw,
                n0_spread_db=n0_spread_db(est))
+    if uneven := uneven_db(r):
+        out["uneven"] = uneven
     for c in P.CONSTS:
         out[f"mi_{c}"] = P.effective_mi(h, var, c)
     return out

@@ -343,6 +343,45 @@ double n0_k_at(const modem::DataEstimate& est, std::size_t row, std::size_t k) {
 
 }  // namespace
 
+// phy.py uneven_db (and noise_by_carrier)
+constexpr double UNEVEN_X = 1.5;
+constexpr std::size_t LINE_CARRIERS = 4;
+
+std::map<std::string, double, std::less<>> uneven_db(const modem::Received& R) {
+    const auto& est = R.est;
+    const auto nc = static_cast<std::size_t>(est.nc);
+    if (!nc || est.n0_k.empty()) return {};
+    std::vector<double> nk(nc, 0.0);
+    if (est.n0_k.size() == est.h.data.size()) {
+        const auto& cells = modem::sc_frame_cells(est.nc, R.kc && *R.kc == 0 ? 1 : 0);
+        for (std::size_t j = 0; j < cells.Dc.size(); ++j) nk[static_cast<std::size_t>(cells.Dc[j]) % nc] = est.n0_k[j];
+    } else {
+        for (std::size_t i = 0; i < est.n0_k.size(); ++i) nk[i % nc] += est.n0_k[i] / static_cast<double>(est.n0_k.size() / nc);
+    }
+    const double low = *std::min_element(nk.begin(), nk.end());
+    bool any = false;
+    for (std::size_t a = 0; a < nc;) {
+        std::size_t b = a;
+        while (b < nc && nk[b] > UNEVEN_X * low) ++b;
+        if (b > a && b - a <= LINE_CARRIERS) std::fill(nk.begin() + static_cast<std::ptrdiff_t>(a), nk.begin() + static_cast<std::ptrdiff_t>(b), low);
+        else if (b > a) any = true;
+        a = b + 1;
+    }
+    std::map<std::string, double, std::less<>> out;
+    if (!any) return out;
+    const auto& f = waveform::band(R.band).freqs;
+    for (const auto& m : modes()) {
+        if (!m.is_single() || out.count(m.band)) continue;
+        const auto [lo, hi] = band_span_hz(m.band);
+        double up = 0.0;
+        for (std::size_t k = 0; k < nc; ++k)
+            if (static_cast<double>(f[k]) >= lo && static_cast<double>(f[k]) <= hi) up += nk[k] / low - 1;
+        up *= static_cast<double>(f[1] - f[0]) / (hi - lo);
+        if (up > 0) out.emplace(m.band, 10 * std::log10(1 + up));
+    }
+    return out;
+}
+
 Measured measure(const Heard& r) {
     Measured out;
     if (r.cpm) {
@@ -389,6 +428,7 @@ Measured measure(const Heard& r) {
     out.delay_est_ms = static_cast<double>(R.seen_support.second - R.seen_support.first) / config::FS * 1000;
     out.headroom = R.spec->headroom;
     out.frames = R.n_cw * R.spec->frames_per_cw;
+    out.uneven = uneven_db(R);
     std::vector<double> h2(est.h.data.size());
     for (std::size_t i = 0; i < h2.size(); ++i) h2[i] = std::norm(est.h.data[i]);
     out.mi = effective_mi_all(h2, var);
