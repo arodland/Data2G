@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import codes, config, cpm, cwid, front, hand, handcall, modem, neural, singlecarrier
-from ..config import FS, LEADIN_SAMPLES, PROFILE, SPREAD_WINDOW, max_codewords
+from ..config import FS, LEADIN_SAMPLES, LEADOUT_SAMPLES, PROFILE, SPREAD_WINDOW, max_codewords
 from ..kisslink import KissLink
 from ..receiver import NoiseProfile, Receiver, ReplySlot
 from . import burst as B
@@ -38,6 +38,7 @@ from . import link as LK
 from . import nod as N
 from . import phy as PHY
 from . import ping as PG
+from . import policy as GP
 from . import probe as PR
 from . import session as S
 from .modes import MODES, SINGLE, burst_seconds, is_cpm, max_ctl, single_band
@@ -46,6 +47,8 @@ from .policy import (CONNECT, RATE_MARGIN_DEFAULT, RATE_MARGIN_MAX, RATE_MARGIN_
 
 log = logging.getLogger("data2g.engine")
 
+# what a peer that hears my starts cut (arq.place.pack) has me add to the PTT delay each time it says so, and the most I go to
+TX_DELAY_STEP_S, TX_DELAY_MAX_S = 0.1, 0.5
 MAX_BURST_S = 16.0  # longest burst accepted from a header (the shifter's largest is 12 s)
 # ...raised per submode to hold one KISS frame this long, with a full control
 # (4 codewords, each twice under DUP) and its framing (kisslink.framed_len, and
@@ -208,7 +211,7 @@ def receive_accept(min_header_score: float = 0.0, single: bool = singlecarrier.D
         out.append((n, cw))
     # (only the bands a session has modes in: a lock on a mode it cannot name would end it)
     return modem.Accept(tuple(out), a.min_score, single_s=MAX_BURST_S if singlecarrier.HF and single else 0.0,
-                        single_bands=tuple(sorted({s.band for s in SINGLE.values()})))
+                        single_bands=tuple(sorted({s.band for s in SINGLE.values()})), movable_s=MAX_BURST_S if GP.MOVE else 0.0)
 
 
 def _heard_span(h: dict, t: float, spec) -> tuple[float, float]:
@@ -221,6 +224,8 @@ def _heard_span(h: dict, t: float, spec) -> tuple[float, float]:
         start = t - (h["stream_end"] - h["start"] + LEADIN_SAMPLES) / FS
     if spec is None:
         return start, 0.0
+    if h.get("family") == "movable":  # (its mode's name says nothing of its length)
+        return start, (h["end"] - h["start"] + LEADIN_SAMPLES) / FS
     secs = burst_seconds(spec, h["n_cw"], h.get("dup", False), h.get("front", True))
     if front.ENABLED and "head" not in h and not is_cpm(spec):
         secs -= front.ofdm_samples() / FS
@@ -266,6 +271,8 @@ class Engine:
         self._extra: list = []  # bursts outside any session (CQ frames), sent when the channel is free
         self._ping_replied: dict = {}  # caller -> time of our last ping reply (PG.REPLY_HOLDOFF_S)
         self._ping_sent: set = set()  # stations we pinged, until their reply
+        self._burst_end = 0  # the last burst whose header was heard: its end, in samples fed
+        self._sounding = None  # the first sample of the peer's sounding (arq.place) still arriving behind its burst: my reply waits for it
         self._probes: list = []  # pings heard whose probe is still arriving: [from, to, report, first sample]
         self._fed = 0  # stream samples heard, this block's included (self.n's basis)
         self._hold_to = 0  # a head this version doesn't know asked for the channel until then (self.n's basis, #507)
@@ -797,6 +804,16 @@ class Engine:
         after = len(ev["audio"]) - (h["end"] - h["start"])  # heard since the burst's end
         self._probes.append([frm, to, report, self._fed - after])
 
+    def _sounding_check(self):
+        """The peer's sounding, once it is all in: to the shifter, before my answer is built."""
+        n, first = PR.n_samples(), self._sounding
+        if self._fed < first + n:
+            return
+        self._sounding = None
+        if first >= self._fed - len(self._hist):
+            self.session.policy.sounded(PR.analyse(self._hist[np.arange(first, first + n) % len(self._hist)]))
+            log.info("RX sounding: %s", getattr(self.session.policy, "path", None))
+
     def _probe_check(self, t: float):
         """Probes now wholly heard: measure them; a ping: PING, and a reply when
         free (once per caller per REPLY_HOLDOFF_S); a reply to ours: PINGACK (how
@@ -994,6 +1011,8 @@ class Engine:
             self._hear_unknown()
             if self._probes:
                 self._probe_check(t)
+            if self._sounding is not None:
+                self._sounding_check()
             self._hand_collect(x, k)
             self._cw_false_lock()
             hand_hold = max(self._hand_hold, self._call_hold)
@@ -1012,7 +1031,7 @@ class Engine:
                 self._kiss_deferred = True
             free = (t >= self._hold and t >= self._cw_until and hand_free
                     and t >= self._peer_id_hold and self._id_pending is None)
-            busy = self.receiver.busy or cw
+            busy = self.receiver.busy or cw or self._sounding is not None
             if busy and self._id_pending is not None:
                 # the peer's trailing ID runs past ID_GUARD_S: its CW after its ID frame
                 # (cw_id "add"), which CwSense needs ~1 s to hear, so a gap opened there
@@ -1188,6 +1207,7 @@ class Engine:
                 self._hear_call(kind, ev, t)
                 continue
             if kind == "header":
+                self._burst_end = self._fed - ev["stream_end"] + ev["end"]
                 self.session.on_header(ev["spec"].name, ev["n_cw"], t)
                 # the burst's span: its lead-in (the header's start, stream_end
                 # samples ago being now, t) to its end
@@ -1196,7 +1216,8 @@ class Engine:
                 self.noise.mark(start, start + (secs if spec else MAX_BURST_S))
                 # the energy span from the burst behind an OFDM front (phy.peak_db's burst), to its end
                 lead = front.ofdm_samples() / FS if "head" in ev and spec and not is_cpm(spec) else 0.0
-                self._span = (start + lead, start + secs, spec.name) if spec else None
+                # (a movable band is not its mode's, whose energy these inputs are read in)
+                self._span = (start + lead, start + secs, spec.name) if spec and ev.get("family") != "movable" else None
                 self._pending_resolve()  # a superseded header's
                 if self._pend is None and self.session.state == S.LISTEN and self._pending_match(ev):
                     self._pend = [start + secs + PENDING_SLACK_S, False]
@@ -1208,7 +1229,7 @@ class Engine:
                 # the burst's budget; the "burst" event finishes the same ModemRx
                 h = ev["header"]
                 if self._inc_rx is None or self._inc_rx[0] != h["start"]:
-                    self._inc_rx = (h["start"], PHY.ModemRx(ev["rx"], self.store, PHY.DD_BUDGET_S))
+                    self._inc_rx = (h["start"], PHY.burst_rx(ev["rx"], self.store, PHY.DD_BUDGET_S))
                 n_f = h["n_cw"] * h["spec"].frames_per_cw
                 self._inc_rx[1].advance(ev["rx"], PHY.DD_BUDGET_S * min(1.0, SPREAD_WINDOW / n_f))
                 continue
@@ -1274,7 +1295,14 @@ class Engine:
                 continue
             # the noise profile too (a model with its inputs reads it; recorded apart, with the rx event)
             self.session.policy.observe(dict(meas, noise=self.noise.snapshot()), r["spec"].name, t)
+            if GP.MOVE and r.get("family") != "movable":  # (that has no copy of its header: cut, it is lost)
+                self.session.policy.heard_start("copy" not in h)
             self.session.on_rx(rx, t)
+            st = self.session.station
+            if st is not None and st.sounding_due:
+                st.sounding_due = False
+                self._sounding = self._burst_end + LEADOUT_SAMPLES
+                self.noise.mark(end, end + PR.n_samples() / FS)
             if self.session.station is not station:  # its CONNECT or CONNECT_ACK, under no session key: the next may have no front
                 self.peer_cfo = cfo
 
@@ -1383,7 +1411,7 @@ class Engine:
         from . import predictor as P
 
         spectra = self.noise.span_spectra(max(start, t - CARRIER_TAIL_S), t)
-        z = self.noise.span_z(spectra, *P.band_span_hz(MODES[exp[0]].band))
+        z = self.noise.span_z(spectra, *P.band_span_hz("w" if GP.moved(MODES[exp[0]]) else MODES[exp[0]].band))
         if z is not None and z >= CARRIER_Z:
             if self._carrier_for != self._tx_end:
                 self._carrier_for = self._tx_end
@@ -1401,7 +1429,7 @@ class Engine:
             return
         self._timeouts = n
         exp = pol.expected_reply()
-        if self._tx_end is None or exp is None:
+        if self._tx_end is None or exp is None or GP.moved(MODES[exp[0]]):
             return
         start = self._tx_end + EXPECT_REPLY_S
         self._energy(start, start + exp[1], exp[0], self.now, MISSED_MIN_DB)
@@ -1498,6 +1526,11 @@ class Engine:
         # 1.8 dB between 8 kHz samples, which went out over full scale (clipped
         # at 48 kHz) and above the PEP that the sim and PHY.peak_db assume.
         # A CW ID and a Hand call are built at that peak.
+        if getattr(self.session.policy, "key_earlier", False):
+            self.session.policy.key_earlier = False
+            if self.ptt_delay < TX_DELAY_MAX_S * FS:
+                self.ptt_delay = min(self.ptt_delay + int(TX_DELAY_STEP_S * FS), int(TX_DELAY_MAX_S * FS))
+                log.info("the peer hears my bursts with their start cut: PTT delay now %.0f ms", 1000 * self.ptt_delay / FS)
         xs = [cwid.audio(b.text, b.wpm) if isinstance(b, cwid.CwBurst)
               else handcall.tx_audio(b.payload, b.form, b.cap) if isinstance(b, handcall.CallBurst)
               else PHY.tx_audio(b) for b in bursts]
@@ -1511,7 +1544,8 @@ class Engine:
             # the PTT delay, as a lone burst's always did (scripts/replay.py)
             for i, (b, x) in enumerate(zip(bursts, xs)):
                 seconds = (len(x) + (self.ptt_delay if i == 0 else 0)) / FS
-                self.rec.event("tx", t=t, submode=b.submode, burst_seq=b.burst_seq,
+                place = getattr(b, "place", None)
+                self.rec.event("tx", t=t, **({"place": str(place)} if place else {}), submode=b.submode, burst_seq=b.burst_seq,
                                slots=[dict(mask=list(s.mask_id), rv=s.rv, payload=s.payload) for s in b.slots],
                                seconds=seconds)
                 t += seconds

@@ -198,12 +198,18 @@ def cells(coded: np.ndarray, lay: Layout) -> np.ndarray:
 
 
 def modulate(payloads: list[bytes], lay: Layout, rvs=None, tilt_db_oct: float = 0.0, level_db: float = 0.0) -> np.ndarray:
-    """Codeword payloads -> audio. The opening is at unit rms, the data at level_db from that; rvs as modem.modulate's."""
-    if not 1 <= len(payloads) <= config.max_codewords(OPENING):
-        raise ValueError(f"1..{config.max_codewords(OPENING)} codewords per burst, got {len(payloads)}")
-    spec, n = lay.spec, SYMBOLS[lay.symbol][0]
-    coded = np.stack([codes.encode(spec, p, rv, index=i) for i, (p, rv) in enumerate(zip(payloads, rvs or [0] * len(payloads)))])
-    k = lay.carriers
+    """Codeword payloads -> modulate_coded's audio; rvs as modem.modulate's."""
+    if not payloads:
+        raise ValueError("a burst of no codewords")
+    return modulate_coded(np.stack([codes.encode(lay.spec, p, rv, index=i) for i, (p, rv) in enumerate(zip(payloads, rvs or [0] * len(payloads)))]),
+                          lay, tilt_db_oct, level_db)
+
+
+def modulate_coded(coded: np.ndarray, lay: Layout, tilt_db_oct: float = 0.0, level_db: float = 0.0) -> np.ndarray:
+    """(n_cw, coded_bits) -> audio. The opening is at unit rms, the data at level_db from that."""
+    if not 1 <= len(coded) <= config.max_codewords(OPENING):
+        raise ValueError(f"1..{config.max_codewords(OPENING)} codewords per burst, got {len(coded)}")
+    n, k = SYMBOLS[lay.symbol][0], lay.carriers
     S = np.zeros((len(shape(lay, len(coded))), n // 2 + 1), complex)
     S[:, k] = cells(coded, lay) * tilt(lay, tilt_db_oct)
     s = np.fft.irfft(S, n, axis=1) * n / math.sqrt(2 * len(k)) * 10 ** (level_db / 20)

@@ -56,7 +56,7 @@ PRIME_TRIES = int(os.environ.get("DATA2G_PRIME_TRIES", "6"))
 # everything, least useful first. None is state the peer must agree on, except
 # T_REPLY (kept unconditionally across bursts, docs/arq.md §8a): shed, it says
 # none first (Station._shed), and left out altogether the peer keeps its last
-OPTIONAL_TLVS = (F.T_BUFFER, F.T_CHAT, F.T_REPLY, F.T_DUPCTL)
+OPTIONAL_TLVS = (F.T_BUFFER, F.T_CHAT, F.T_REPLY, F.T_DUPCTL, F.T_PLACE)
 LINK_LOST_MISSES = 12  # consecutive timeouts; the session layer adds its 90 s bound
 # DATA2G_COMPRESS=0: send every codeword raw (for testing); compressed ones are still received
 COMPRESS = os.environ.get("DATA2G_COMPRESS", "1") != "0"
@@ -156,6 +156,10 @@ class Policy:
 
     # -- session.Session
 
+    def peer_airtime(self, submode: str, n_cw: int, dup: bool = False) -> float | None:
+        """airtime of a burst of the peer's (FM: its data's band is not mine's)."""
+        return self.airtime(submode, n_cw, dup)
+
     def connect_mode(self, cap: int, tries: int = 0, last: bool = False) -> str:
         """The mode of session frames at bandwidth cap `cap`, `tries` retries
         in; `last`, a CONNECT's last try."""
@@ -202,6 +206,27 @@ class Policy:
 
     def observe_energy(self, snr_db: float, now: float):
         """A peer burst's in-band SNR from its power alone, heard or not."""
+
+    def heard_start(self, whole: bool):
+        """FM (arq.place): whether the start of the peer's burst was heard, or its header's copy alone."""
+
+    def sound_now(self, queued: int) -> bool:
+        """FM (arq.place): whether my next burst has a sounding behind it, `queued` bytes waiting to go."""
+        return False
+
+    def place_request(self) -> tuple[bytes, bool] | None:
+        """FM: T_PLACE for my next burst, and whether to repeat it though the peer has it."""
+        return None
+
+    def take_place(self, b: bytes):
+        """FM: the peer's T_PLACE."""
+
+    def place_for(self, submode: str):
+        """FM: the place.Place my burst in `submode` goes in; None: an ordinary burst."""
+        return None
+
+    def sounded(self, analysis: dict):
+        """FM: the peer's sounding, as probe.analyse measured it."""
 
     def expected_reply(self) -> tuple[str, float] | None:
         """The burst I asked the peer for last: its mode and seconds on air."""
@@ -585,6 +610,8 @@ class Station:
     _sent_ctl: dict = field(default_factory=dict)  # my bn -> (cum, recommend, acted-on seq, new end | None, _kept)
     _peer_ctl_core: dict = field(default_factory=dict)  # seq -> (cum 7-bit, recommend, my bn acted on, new end | None)
     _rx_new_end: int | None = None  # the last peer burst's new data end (1 + its highest new seq)
+    _place_said: dict = field(default_factory=dict)  # my bn -> the T_PLACE it carried
+    sounding_due: bool = False  # the peer's burst just handled has a sounding behind it: measure it before I answer (policy.sounded)
     _rx_failed: list = field(default_factory=list)  # (seq, rv) data slots that failed in _take_data
 
     @property
@@ -633,6 +660,9 @@ class Station:
         self.tx_end = self._tx_end(submode, max_cw, missing, fresh)
         rec, hint, reply = self.policy.recommend(self)  # what the peer should send me next (§8)
         ext, reply_same = self._control_tlvs(bn, reply)
+        sounding = fresh and not escalation and self.policy.sound_now(self.new_available())
+        if sounding:
+            ext[F.T_SOUNDING] = b""
         core_rec = rec_code(rec, self.cap, self.single)
         if core_rec == REC_EXT:
             ext[F.T_REC_EXT] = bytes([rec]) if rec < 256 else rec.to_bytes(2, "big")
@@ -701,7 +731,12 @@ class Station:
         self._asked_dup = F.T_DUPCTL in ext
 
         burst = TxBurst(submode, self._slots(ctl, dup, resend, rvs, new), self.bursts_sent, self.cap,
-                        front=not (self.nofront_peer and (m := MODES.get(submode)) is not None and not is_cpm(m)))
+                        front=not (self.nofront_peer and (m := MODES.get(submode)) is not None and not is_cpm(m)),
+                        place=self.policy.place_for(submode), sounding=sounding)
+        if F.T_PLACE in ext:
+            self._place_said[bn] = ext[F.T_PLACE]
+            for old in [b for b in self._place_said if b < self._confirmed and any(b < c <= self._confirmed for c in self._place_said)]:
+                del self._place_said[old]  # (the newest the peer acted on is what it has)
         news = [c.seq for c in new] + ([inline.seq] if inline else [])
         if news:
             self._drained_at = max(news) + 1 if F.T_DRAINED in ext else None
@@ -852,6 +887,11 @@ class Station:
             ext[F.T_CHAT] = b""
         if self.policy.want_dup:
             ext[F.T_DUPCTL] = b""  # the peer's next data burst: duplicate its control (ARQ_DUP)
+        if (ask := self.policy.place_request()) is not None:
+            place, again = ask
+            had = max((b for b in self._place_said if b <= self._confirmed), default=None)
+            if again or had is None or self._place_said[had] != place:
+                ext[F.T_PLACE] = place
         if self.chat or self.peer_chat:
             # what I have queued, so the peer's CHAT objective plans for a file
             # rather than a chat line when there is one (informational only)
@@ -1059,8 +1099,8 @@ class Station:
     def _mode(self, rec: int | None) -> str:
         return "-" if rec is None else self.policy.mode_name(rec)
 
-    def _burst_desc(self, submode: str, n_cw: int, dup: bool = False) -> str:
-        t = self.policy.airtime(submode, n_cw, dup)
+    def _burst_desc(self, submode: str, n_cw: int, dup: bool = False, peer: bool = False) -> str:
+        t = (self.policy.peer_airtime if peer else self.policy.airtime)(submode, n_cw, dup)
         return f"{submode} x{n_cw}" + (f" {t:.1f}s" if t is not None else "")
 
     def _snr(self) -> str:
@@ -1160,7 +1200,7 @@ class Station:
         self.stats["rx_ok" if (ok := self._handle(rx)) else "rx_lost"] += 1
         if not ok:
             self._refine_measured(rx)
-            log.info("RX %s%s | control lost, discarded", self._burst_desc(rx.submode, rx.n_cw), self._snr())
+            log.info("RX %s%s | control lost, discarded", self._burst_desc(rx.submode, rx.n_cw, peer=True), self._snr())
         return ok
 
     def _handle(self, rx: RxBurst) -> bool:
@@ -1185,6 +1225,12 @@ class Station:
             return True
         if self._rx_new_end is not None:  # new data: its end is the peer's drained end if it said so
             self._peer_drained_at = self._rx_new_end if F.T_DRAINED in ext else None
+        if len(ext.get(F.T_PLACE, b"")) >= 2:
+            self.policy.take_place(ext[F.T_PLACE])
+        self.sounding_due = F.T_SOUNDING in ext
+        if self.sounding_due and hasattr(rx, "sounding"):  # (a simulated session's: all of it is there already)
+            self.policy.sounded(rx.sounding)
+            self.sounding_due = False
         self._nod_fate(core.burst_seq, acted)
         self._refine_measured(rx)
         self._note_harq(rx.submode, bool(slots) or F.T_INLINE in ext)
@@ -1608,7 +1654,7 @@ class Station:
     def _log_rx(self, rx, core, dup, slots, n_dec, n_old, before, was, repeat, abandoned):
         base0, next0, cum0 = before
         kind = "data" if slots else ("poll" if core.ftype == F.PROBE else "ack")
-        parts = [f"{kind} {self._burst_desc(rx.submode, rx.n_cw, dup == 2)}" + self._snr()]
+        parts = [f"{kind} {self._burst_desc(rx.submode, rx.n_cw, dup == 2, peer=True)}" + self._snr()]
         if slots:
             parts.append(f"resend {core.k} + new {len(slots) - core.k}, decoded {n_dec}/{len(slots) - n_old}"
                          + (f", {n_old} already had" if n_old else "")

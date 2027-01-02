@@ -32,7 +32,10 @@ from data2g import agc as AGC
 from data2g import front, hfchannel, modem, neural, singlecarrier
 from data2g import interference as INTF
 from data2g.arq import phy as PHY
+from data2g.arq.policy import MOVE
 from data2g.config import BANDS, FS, LEADIN_SAMPLES, SNR_REF_BW_HZ, SUBMODES
+if MOVE:
+    from data2g import movable
 from data2g.receiver import NoiseProfile, ReplySlot, receive_any
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -197,10 +200,13 @@ class FmSessionChannel(ContinuousChannel):
     occupied (fmchannel.drive_for_bandwidth). Between bursts the floor is
     ContinuousChannel's (the receiver's noise profile)."""
 
-    def __init__(self, condition: str, radio: str, cnr_db, seed: int, horizon: float, carrier_mhz: float = 146.0):
-        """`cnr_db`: dB, or a function of the burst's start time (s) for a CNR ramp."""
+    def __init__(self, condition: str, radio: str, cnr_db, seed: int, horizon: float, carrier_mhz: float = 146.0,
+                 rx_radio=None, level_db: float = 0.0):
+        """`rx_radio`: the receiver's, if not `radio` (either way: each station transmits through one and hears through the other). `level_db`: the
+        operator's level against the drive 15 kHz allows. `cnr_db`: dB, or a function of the burst's start time (s) for a CNR ramp."""
         super().__init__("awgn", 30.0, seed, horizon)
         self.condition, self.radio, self.cnr_db = condition, radio, cnr_db
+        self.rx_radio, self.level_db = rx_radio, level_db
         self.carrier_mhz = carrier_mhz
         self.drive_hz = self.ref_rms = None
         self.n_bursts = 0
@@ -213,12 +219,19 @@ class FmSessionChannel(ContinuousChannel):
         rms = np.sqrt(np.mean(x[np.abs(x) > 0] ** 2))
         if self.drive_hz is None:
             self.ref_rms = rms
-            self.drive_hz = fmchannel.drive_for_bandwidth(x[np.abs(x) > 0], self.radio)[0]
+            self.drive_hz = fmchannel.drive_for_bandwidth(x[np.abs(x) > 0], self.radio)[0] * 10 ** (self.level_db / 20)
         cnr = self.cnr_db(t0) if callable(self.cnr_db) else self.cnr_db
         ch = fmchannel.FmChannel(self.condition, self.radio, cnr, seed=self.seed, carrier_mhz=self.carrier_mhz,
                                  duration_s=t0 + PRE_S + len(y) / FS + 1, drive_dev_hz=self.drive_hz * rms / self.ref_rms)
         self.n_bursts += 1
-        return ch.apply(y, t0 + PRE_S - PAD_S, burst=self.n_bursts)
+        if self.rx_radio is None:
+            return ch.apply(y, t0 + PRE_S - PAD_S, burst=self.n_bursts)
+        rx_radio = fmchannel.RADIOS[self.rx_radio] if isinstance(self.rx_radio, str) else self.rx_radio
+        was, fmchannel.rx_audio = fmchannel.rx_audio, lambda z, _, *a: was(z, rx_radio, *a)  # (FmChannel has one radio at both ends)
+        try:
+            return ch.apply(y, t0 + PRE_S - PAD_S, burst=self.n_bursts)
+        finally:
+            fmchannel.rx_audio = was
 
 
 class RecordedNoise:
@@ -365,6 +378,12 @@ class RealPhy:
             kw = dict(band_search=s.band_search()) if s is not None else {}
             lead = int(PAD_S * FS) + FS // 2
             r = None
+            if MOVE:  # as the engine's receiver: movable bursts beside the ordinary
+                try:
+                    q = movable.find(y[: lead + movable.opening_samples() + FS // 2])
+                    r = movable.soft(y, q) if q is not None and q["layout"] is not None else None
+                except modem.SyncError:
+                    pass
             if kw.get("band_search") and s.policy.single:  # as the engine: fronts, then words, then the bands' searches
                 r = receive_any(y, lead=lead)
                 if r is None:
@@ -492,8 +511,15 @@ class RealPhy:
             t1 = time.perf_counter()
             rx = PHY.burst_rx(soft_r, store)
             self.decode_s.append(time.perf_counter() - t1)
+            if burst.sounding:  # its probe, which the engine waits for
+                from data2g.arq import probe
+
+                n = probe.n_samples()
+                at = int(PAD_S * FS) + len(x) - n
+                rx.sounding = probe.analyse(heard[at : at + n])
             return rx
 
+        heard = self.last_y
         self.decode_s.append(time.perf_counter() - t)
         return end, (t_hdr, spec.name, r["n_cw"]), make_rx, dict(PHY.measure(r), noise=noise)
 

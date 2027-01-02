@@ -52,6 +52,9 @@ class TxBurst:
     connect_callee: str = ""
     # the universal front ahead of an OFDM burst (data2g.front): False to a CAP_NOFRONT peer in a session
     front: bool = True
+    # FM: the band, tilt and back-off a movable band's data go at (arq.place.Place); None: an ordinary burst
+    place: object | None = None
+    sounding: bool = False  # FM: a sounding probe follows on the same PTT, and the control says so (T_SOUNDING)
 
 
 def dup_ctl(burst) -> bool:

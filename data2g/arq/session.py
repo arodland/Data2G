@@ -390,7 +390,7 @@ class Session:
     def on_header(self, submode: str, n_cw: int, now: float):
         """A burst started arriving: wait for its end instead of timing out
         (caller), or hold a wake past it (callee)."""
-        end = now + self._airtime(submode, n_cw, front=True)  # (my peer's: with its front, the safe side)
+        end = now + self._airtime(submode, n_cw, front=True, peer=True)  # (my peer's: with its front, the safe side)
         if self._deadline is not None:
             # a peer's ID burst (one codeword in the peer's connect mode) runs straight
             # into its reply, whose header must still be found (engine.ID_INTERVAL_S)
@@ -444,6 +444,12 @@ class Session:
                       and not self._pending_write and not recovery)  # REPLY_HOLD_S
         if self._hold and not (answer_due or settled or recovery):
             return  # another burst while I hold a reply (a duplicate decode, a late nod): the hold stands
+        if st.sounding_due:  # FM: the answer waits for what the sounding says (the engine measures it: policy.sounded)
+            from ..config import FS
+            from . import probe
+
+            self._build_at, self._hold = now + probe.n_samples() / FS, False
+            return
         if not self.master:
             if settled or answer_due:
                 self._build_at, self._hold = now + REPLY_HOLD_S, True  # poll() builds it; write() brings it forward
@@ -655,14 +661,15 @@ class Session:
             else:
                 self._queue(b, now)
 
-    def _airtime(self, submode: str, n_cw: int, dup: bool = False, front: bool | None = None) -> float | None:
+    def _airtime(self, submode: str, n_cw: int, dup: bool = False, front: bool | None = None, peer: bool = False) -> float | None:
         """policy.airtime (my link's bursts: policy.front), for a burst with or without the universal front
         (data2g.front; None: as policy.front): the front added or taken off, in a mode that can go without."""
         from .. import front as FR
         from ..config import FS
         from .modes import MODES, keeps_front
 
-        t = self.policy.airtime(submode, n_cw, dup) if dup else self.policy.airtime(submode, n_cw)
+        airtime = self.policy.peer_airtime if peer else self.policy.airtime
+        t = airtime(submode, n_cw, dup) if dup else airtime(submode, n_cw)
         if (t is None or front is None or not hasattr(self.policy, "front") or front == self.policy.front
                 or not FR.ENABLED or submode not in MODES or keeps_front(MODES[submode])):
             return t  # (a policy without the flag: its own lengths)

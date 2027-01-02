@@ -63,6 +63,11 @@ T_CAPS = 23
 # station's packed callsign where the codeword has room (docs/arq.md §7a). For whoever listens; no station acts on it
 T_ID_SIDE = 24
 
+# FM (arq.place, docs/fm-adaptive.md): what my data bursts to you show I want of yours, 2 bytes; and, empty, "a sounding probe (arq.probe) follows
+# this burst on the same PTT"
+T_PLACE = 25
+T_SOUNDING = 26
+
 TLV_CRITICAL = 128  # 1..127 ignorable if unknown; 128..255 must-understand (Control.unpack rejects unknown)
 KNOWN_CRITICAL_TLVS: frozenset[int] = frozenset()
 
