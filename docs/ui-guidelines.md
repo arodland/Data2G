@@ -55,8 +55,8 @@ it doesn't, or where the platforms disagree and one answer serves all three.
 
 ### Desktop (data2g-gui)
 
-- A menu bar with **File** (Settings…, Sounding… on HF, Exit or Quit) and **Help** (About
-  Data2G). Keep the menus short. Commands in a menu also have a button only if
+- A menu bar with **File** (Settings…, Sounding… on HF, Exit or Quit) and **Help** (Open log
+  folder, About Data2G). Keep the menus short. Commands in a menu also have a button only if
   they are used during operation.
 - Standard shortcuts from `QKeySequence` (Preferences, Quit), never literal key
   combinations. Every menu item and button label has a mnemonic (`&`) that is
@@ -108,6 +108,9 @@ it doesn't, or where the platforms disagree and one answer serves all three.
   fonts in pixels and Qt doesn't apply the setting (Qt 6.11), so the app
   scales the window's font by `Configuration.fontScale` (`Tnc::fontScale`).
   Size other text as a share of the window's font, never in fixed pixels.
+- **Share**, beside **Clear** above the log, opens Android's share sheet with
+  the saved log as one text file. The files are always kept, at the default
+  size, so there is no Log group in Settings. **Clear** empties the screen only.
 - No tooltips. Anything a desktop tooltip says that the operator needs goes in
   a visible hint below the control.
 

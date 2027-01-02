@@ -34,7 +34,9 @@
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTextBlock>
+#include <QTextBrowser>
 #include <QTextDocument>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
 #include <QFile>
@@ -42,6 +44,7 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QUrl>
 
 #include <algorithm>
 #include <atomic>
@@ -156,6 +159,7 @@ app::Args persisted() {
     a.tx_const_env = true;
     a.noise_rule = 0.5;
     a.decoder_effort = 35;
+    a.rate_margin = 2;
     return a;
 }
 
@@ -274,7 +278,7 @@ void test_settings_mnemonics() {
     for (int i = 0; i < tabs->count(); ++i) check_mnemonics(tabs->widget(i), tab_keys, "tab " + tabs->tabText(i).toStdString());
 
     // settings a label can't explain carry visible help, not only a tooltip
-    for (const char* name : {"decoder_effort_hint", "tx_path_hint", "noise_rule_hint", "nods_hint", "drop_fronts_hint", "tx_prebuffer_hint"}) {
+    for (const char* name : {"decoder_effort_hint", "rate_margin_hint", "tx_path_hint", "noise_rule_hint", "nods_hint", "drop_fronts_hint", "tx_prebuffer_hint"}) {
         const auto* h = d.findChild<QLabel*>(QLatin1String(name));
         check::is_true(h && !h->text().isEmpty(), std::string(name) + ": visible help");
     }
@@ -339,6 +343,24 @@ void test_decoder_effort() {
     }
 }
 
+void test_rate_margin() {
+    check::current_step = "rate margin";
+    app::Args a, e;
+    {
+        gui::SettingsDialog d(a, {}, {});
+        auto* box = d.findChild<QComboBox*>(QStringLiteral("rate_margin"));
+        check::is_true(box && box->count() == 3 && box->currentText() == QStringLiteral("Normal (default)"),
+                       "three choices, Normal by default");
+        box->setCurrentIndex(box->findData(2));
+        d.apply_to(e);
+        check::equal(e.rate_margin, 2, "More applied");
+        check::is_true(!app::check(e), "and a value the modem takes");
+    }
+    a.rate_margin = 0;
+    gui::SettingsDialog d(a, {}, {});
+    d.apply_to(e);
+    check::equal(e.rate_margin, 0, "kept when untouched");
+}
 // LIVE_SETTINGS change without a restart; anything else restarts, and the dialog says so while the station runs.
 void test_restart_warning() {
     check::current_step = "restart warning";
@@ -348,6 +370,7 @@ void test_restart_warning() {
     b.output_volume = -3.0;
     b.noise_rule = 0.5;
     b.decoder_effort = 30;
+    b.rate_margin = 2;
     b.cw_id = "add";
     b.busy_sense = false;
     b.nods = false;
@@ -783,7 +806,7 @@ void test_window(const QTemporaryDir& dir) {
         const std::string exit = "&Quit";
 #endif
         check::equal(seen.join(QLatin1Char(' ')).toStdString(),
-                     std::string("&File>&Settings\xE2\x80\xA6 ") + (config::PROFILE == "hf" ? "&File>S&ounding\xE2\x80\xA6 " : "") + "&File>" + exit + " &Help>&About Data2G", "File and Help menus");
+                     std::string("&File>&Settings\xE2\x80\xA6 ") + (config::PROFILE == "hf" ? "&File>S&ounding\xE2\x80\xA6 " : "") + "&File>" + exit + " &Help>Open &log folder &Help>&About Data2G", "File and Help menus");
         QString menus;
         for (const QAction* m : w.menuBar()->actions()) menus += mnemonic(m->text());
         check_mnemonics(&w, menus, "main window");
@@ -962,6 +985,27 @@ void test_window(const QTemporaryDir& dir) {
     const auto log_files = [&] { return QDir(QString::fromStdString(live.log_dir)).entryList({QStringLiteral("data2g*.log")}).size(); };
     check::equal(static_cast<int>(log_files()), 1, "a log folder set live: a file in it");
     check::is_true(again.state() == QAbstractSocket::ConnectedState, "the command client kept through that too");
+    {
+        // Help > Open log folder, with the desktop's file manager stood in for.
+        // A QTextBrowser because the handler must be a slot taking a QUrl, and this file has no moc.
+        struct Opener : QTextBrowser {
+            QUrl url;
+            void doSetSource(const QUrl& u, QTextDocument::ResourceType) override { url = u; }
+        } opener;
+        QDesktopServices::setUrlHandler(QStringLiteral("file"), &opener, "setSource");
+        QMenu* help = w.menuBar()->actions().last()->menu();
+        auto* open_logs = w.findChild<QAction*>(QStringLiteral("open_log_folder"));
+        Q_EMIT help->aboutToShow();
+        check::is_true(open_logs->isEnabled(), "the log folder can be opened while logging to files");
+        open_logs->trigger();
+        check::equal(opener.url.toLocalFile().toStdString(), live.log_dir, "the log folder opened");
+        app::Args off = live;
+        off.log_max_kb = 0;
+        w.apply_settings(off);
+        Q_EMIT help->aboutToShow();
+        check::is_true(!open_logs->isEnabled(), "not while logging to files is off");
+        QDesktopServices::unsetUrlHandler(QStringLiteral("file"));
+    }
     live.log_max_kb = 0;  // off again: closed before the temporary folder goes
     w.apply_settings(live);
     live.kiss_port += 1;
@@ -1262,6 +1306,7 @@ int main(int argc, char** argv) {
     test_announcements();
     test_colors();
     test_decoder_effort();
+    test_rate_margin();
     test_settings_fit_small_screen();
     test_restart_warning();
     test_waterfall_tx();

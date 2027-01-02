@@ -387,7 +387,8 @@ Where the rest comes from:
     Everything after the doubled control span is mapped as usual.
   - The burst's receiver asks for it with the empty `T_DUPCTL` = 14 extension,
     when its outcome model predicts P(burst usable) < 0.9 for the recommended
-    data mode. The sender honours it on data bursts only.
+    data mode. The sender honours it on data bursts only, and where the size
+    hint has no room for data after both copies, sends one data codeword anyway.
   - If slot 0 fails alone, the receiver combines slots 0 and 1 and decodes the
     pair. A pair combined on a burst that wasn't duplicated fails its masked
     CRC. One whose frame type isn't `ARQ_DUP` is discarded.
@@ -794,6 +795,8 @@ type-1 control codeword; CQ, ID and ping frames keep 6-bit callsign packing (8 B
 Capability negotiation: unknown bits in `caps` are ignored; an unknown bit in `req` (`req & ~SUPPORTED_REQ`)
 is rejected immediately by the callee with `CONNECT_NAK` reason 5 (`NAK_CAPS`, detail = unsupported mask),
 and a caller that receives an unsupported `req` in `CONNECT_ACK` closes immediately (`refused: CAPS 0x<hex>`).
+A `CONNECT_ACK` or `CONNECT_NAK` goes in the mode its `CONNECT` came in, unless that is wider than the callee's
+own bandwidth cap: then in the callee's connect mode. So a 500 Hz station called at 2400 Hz never sends a wide burst.
 A callee whose `[MIN_VERSION, MAX_VERSION]` excludes the caller's version replies with `CONNECT_NAK` reason 1
 (`NAK_VERSION`, detail = `(MIN_VERSION << 4) | MAX_VERSION`).
 
@@ -1268,6 +1271,9 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
       listen; the window ends with `HAND END`. Always OK.
   - BW500 caps at 500 Hz. This one matters: it keeps a session inside a 500 Hz
     band-plan segment.
+  - The BW command holds for calls answered as well as calls made, from the next
+    session on (`Engine.set_cap`). The session gets the lower of the two stations'
+    caps.
   - BW2300 and BW2750 set no cap (2400 Hz, the widest band).
   - BW1200 is an extension, not in VARA; a minor feature.
   - **SN** answers `SN snr`: the pilot SNR (snr_est, dB, average power in 2500 Hz,

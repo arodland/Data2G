@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- All that the FileProvider can hand to another app: the copy of the log Share makes (Tnc::shareLog). -->
+<paths>
+    <cache-path name="shared" path="shared/" />
+</paths>

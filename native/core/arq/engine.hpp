@@ -349,6 +349,9 @@ public:
     // throws std::runtime_error while a session is under way. `tries`: CONNECTs sent before giving up
     // (nullopt: the session's tune, CONNECT_TRIES)
     void connect(const std::string& peer, int cap, std::optional<int> tries = std::nullopt);
+    // This station's bandwidth cap code (the host's BW500...: cap_hz) for the calls it answers: a session gets the
+    // lower of it and the caller's. Not for the session under way; connect() takes its own.
+    void set_cap(int cap);
     void set_chat(bool on);
     // engine.py's: a connected session with no data this long disconnects; this session and the next.
     // nullopt: the session's own tuning (IDLE_CLOSE_S).
@@ -383,6 +386,9 @@ public:
     // REQ_TX_CONST_ENV (Session::tx_const_env, issue #211) from the next session, as set_nods.
     void set_tx_const_env(bool on);
     bool tx_const_env() const { return tx_const_env_; }
+    // GearShifter::rate_margin (issue #668: 0 off, 1 normal, 2 more); applies immediately.
+    void set_rate_margin(int margin);
+    int rate_margin() const { return rate_margin_; }
     std::optional<double> next_event() { return session_->next_event(); }
     const std::optional<Tx>& tx() const { return tx_; }
     // The burst on air's submode (the session's, when an ID rides with it); nullptr: nothing on air.
@@ -695,9 +701,11 @@ private:
         std::vector<double> buf;
     };
     std::optional<NodWatch> nod_watch_;
+    int cap_ = 2;  // set_cap
     bool nods_ = true;
     bool nofront_ = true;
     bool tx_const_env_ = false;
+    int rate_margin_ = RATE_MARGIN_DEFAULT;
     void watch_nods(std::int64_t end);
     void nod_collect(std::span<const double> x, double t);
     double hand_hold_ = 0.0;  // no CQ/broadcast/CW starts before this (an open window)

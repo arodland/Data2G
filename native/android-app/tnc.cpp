@@ -1,17 +1,21 @@
 #include "tnc.hpp"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QJniEnvironment>
 #include <QJniObject>
 #include <QNetworkInterface>
 #include <QPermissions>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QVariantMap>
 #include <QtCore/qcoreapplication_platform.h>
 
 #include <algorithm>
 #include <cmath>
 
+#include "app/log.hpp"
+#include "app/log_file.hpp"
 #include "app/options.hpp"
 #include "app/settings.hpp"
 #include "arq/modes.hpp"
@@ -192,6 +196,25 @@ void Tnc::clearLog() {
     Modem::instance().clear_log();
     log_.clear();
     Q_EMIT logCleared();
+}
+
+void Tnc::shareLog() {
+    // One copy, replaced each time: res/xml/shared_paths.xml lends out this directory.
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + QStringLiteral("/shared");
+    const QString file = dir + QStringLiteral("/data2g-log.txt");
+    QDir().mkpath(dir);  // if it can't be, join_logs says so
+    try {
+        data2g::app::join_logs(data2g::androidapp::log_dir(), file.toStdString());
+    } catch (const std::exception& e) {
+        data2g::app::log_line(data2g::app::ERROR, std::string("log not shared: ") + e.what());
+        Q_EMIT error(tr("The log couldn't be copied for sharing. Check that the phone has free storage."));
+        return;
+    }
+    const QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+    const bool shown = QJniObject::callStaticMethod<jboolean>("org/cleverdomain/data2g/Share", "textFile",
+                                                              "(Landroid/content/Context;Ljava/lang/String;)Z", ctx.object(),
+                                                              QJniObject::fromString(file).object<jstring>());
+    if (QJniEnvironment().checkAndClearExceptions() || !shown) Q_EMIT error(tr("Android couldn't open its share sheet."));
 }
 
 // --- start and stop

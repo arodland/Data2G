@@ -67,8 +67,10 @@ int main() {
                 h.emplace_back(i < 3 ? 0.0 : gauss(rng), i < 3 ? 0.0 : gauss(rng));  // a dead carrier: LLR 0
                 var.push_back(0.05 + i / 200.0);
             }
+            const bool was = constellation::set_exact_llr(true);
             check::close(constellation::llr(y, h, var, c), constellation::llr(y, h, var, general), 1e-9,
                          n + " fast LLR path equals the exact one");
+            constellation::set_exact_llr(was);
         }
     }
     check::is_true(std::abs(constellation::find("gray-qam16")->points[0] - cd(-3, -3) / std::sqrt(10.0)) < 1e-15,

@@ -497,6 +497,7 @@ class ModemRx:
         # made from it, per slot as asked: remaking the whole burst's on each
         # refine cost 0.53 s of a 12 s 256l burst's 0.73 s
         self._est, self._soft_dd = None, {}
+        self._batch_dd_est, self._batch_dd_post_size = None, 0
         self.dd_total = dd_budget  # advance(): the whole burst's DD budget, shared out per window
         self._dd_spent = 0.0
         self._early = set()  # slots advance() decoded: a keyed read at RV 0 checks that decode first
@@ -532,6 +533,7 @@ class ModemRx:
         self._memo, self._pin, self._pairs = {}, {}, {}
         self._raw = {s: v for s, v in self._raw.items() if v[1].any()}
         self._est, self._soft_dd = None, {}
+        self._batch_dd_est, self._batch_dd_post_size = None, 0
         if self.dd_total is not None:
             left = max(0.0, self.dd_total - self._dd_spent)
             budget_s = left if budget_s is None else min(budget_s, left)
@@ -608,6 +610,37 @@ class ModemRx:
                 return payload
             if it == self._iters() or self._late():
                 break
+            # OFDM converged-first batch DD (#659): build one converged-only estimate from
+            # verified codewords before falling back to per-slot soft-posterior DD.
+            if (it == 0 and not self.n_ctl_slots
+                    and self.r.get("family") != "cpm"
+                    and (not self._blind or (self._post and len(self._post) != self._batch_dd_post_size))):
+                if not self._blind:
+                    self._blind = True
+                    todo = [s for s in range(self.n_cw) if s not in self._post]
+                    if isinstance(self.soft, _SlotSoft):
+                        todo = [s for s in todo if s in set(modem.ready_slots(self.r))]
+                    if todo:
+                        info, ok_b = codes.decode_llrs(spec, np.stack([self.soft[s] for s in todo]))
+                        for s, i_b, o_b in zip(todo, info, ok_b):
+                            if o_b:
+                                coded = codes.encode_info(spec, i_b[None], 0)[0]
+                                self._post[s] = _sure(spec, coded)
+                                self._coded[s] = coded
+                if self._post and len(self._post) != self._batch_dd_post_size:
+                    self._batch_dd_post_size = len(self._post)
+                    self._batch_dd_est = _dd_estimate(self.r, self._post)
+                    self._est, self._soft_dd = self._batch_dd_est, {}
+                    soft0 = (self._est, self._soft_dd)
+                    plain = codes.plain(spec, self._soft(slot), slot, rv)
+                    buf = codes.combine(spec, None if buf0 is None else buf0.copy(), plain, rv)
+                    bits, conv, post = codes.decode_posterior(spec, buf=buf, max_rv=top, rv=rv)
+                    payload, ok = codes.payloads(spec, bits[None], [conv], [m], [codes.PLAIN])[0]
+                    if ok:
+                        self._learn(slot, spec, payload, rv, m)
+                        return payload
+                    if self._late():
+                        break
             self._refine(slot, spec, codes.plain(spec, post, slot, rv))  # back to the codeword as sent
         if self._est is not soft0[0]:
             self._undo(slot, soft0)

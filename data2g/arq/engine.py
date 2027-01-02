@@ -41,7 +41,8 @@ from . import ping as PG
 from . import probe as PR
 from . import session as S
 from .modes import MODES, burst_seconds, is_cpm, max_ctl
-from .policy import CONNECT, ROBUST_CONNECT, ROBUST_MODES, GearShifter
+from .policy import (CONNECT, RATE_MARGIN_DEFAULT, RATE_MARGIN_MAX, RATE_MARGIN_MIN,
+                     ROBUST_CONNECT, ROBUST_MODES, GearShifter)
 
 log = logging.getLogger("data2g.engine")
 
@@ -256,6 +257,8 @@ class Engine:
         self._idle_close_s = None  # set_idle_close
         self.nofront = True  # set_nofront: Session.nofront (CAP_NOFRONT) for the next session
         self.tx_const_env = False  # set_tx_const_env: Session.tx_const_env (REQ_TX_CONST_ENV) for the next session
+        self.cap = 2  # set_cap
+        self.rate_margin = RATE_MARGIN_DEFAULT  # set_rate_margin: GearShifter.rate_margin (issue #668)
         self._extra: list = []  # bursts outside any session (CQ frames), sent when the channel is free
         self._ping_replied: dict = {}  # caller -> time of our last ping reply (PG.REPLY_HOLDOFF_S)
         self._ping_sent: set = set()  # stations we pinged, until their reply
@@ -389,11 +392,14 @@ class Engine:
                                  aliases=self.aliases, stats_interval_s=self.stats_interval_s,
                                  accept_connect=self.accept_connect)
         self.session.set_chat(self.chat)
+        self.session.cap = self.session.own_cap = self.cap
         self.session.idle_close_s = self._idle_close_s
         self.session.nofront = self.nofront
         self.session.tx_const_env = self.tx_const_env
         if hasattr(self.session.policy, "tx_const_env"):
             self.session.policy.tx_const_env = self.tx_const_env and bool(F.SUPPORTED_REQ & F.REQ_TX_CONST_ENV)
+        if hasattr(self.session.policy, "rate_margin"):
+            self.session.policy.rate_margin = self.rate_margin
         self.store = {}
         self.session_snr = None  # the last of its peer's bursts claimed: snr_est (host SN)
 
@@ -444,6 +450,14 @@ class Engine:
         self.session.connect_tries = tries
         self.session.connect(peer, cap, self.now)
 
+    def set_cap(self, cap: int):
+        """This station's bandwidth cap code (the host's BW500...: modes.CAP_HZ)
+        for the calls it answers: a session gets the lower of it and the
+        caller's. Not for the session under way; connect() takes its own."""
+        self.cap = self.session.own_cap = cap
+        if self.session.state in (S.IDLE, S.LISTEN, S.CLOSED):
+            self.session.cap = cap
+
     def set_chat(self, on: bool):
         self.chat = on
         self.session.set_chat(on)
@@ -463,6 +477,16 @@ class Engine:
             self.session.tx_const_env = self.tx_const_env
             if hasattr(self.session.policy, "tx_const_env"):
                 self.session.policy.tx_const_env = self.tx_const_env and bool(F.SUPPORTED_REQ & F.REQ_TX_CONST_ENV)
+
+    def set_rate_margin(self, margin: int):
+        """GearShifter.rate_margin (issue #668): 0 off, 1 normal (default), 2 more.
+        Applies immediately to this session and future sessions."""
+        m = int(margin)
+        if m < RATE_MARGIN_MIN or m > RATE_MARGIN_MAX:
+            raise ValueError(f"rate_margin: {margin!r} not in {RATE_MARGIN_MIN}..{RATE_MARGIN_MAX}")
+        self.rate_margin = m
+        if hasattr(self.session.policy, "rate_margin"):
+            self.session.policy.rate_margin = m
 
     def set_idle_close(self, s: float | None):
         """A connected session with no data this long, seconds, disconnects;

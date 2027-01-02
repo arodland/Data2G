@@ -23,7 +23,7 @@ it (`docs/ARCHITECTURE.md`, "The parity contract").
 | `app/` | `data2g_station`: the runtime both front ends share (`host.py`'s `serve()`), Qt Core + Network only. `app/station.hpp` lists its threads. The log files are `app/log_file.*` (rotation, pruning) and `app/log_dir.*` (where they go). `app/tci.*` (`--tci`, with Qt WebSockets): the radio's audio, PTT and dial over TCI instead of a sound card and Hamlib. |
 | `apps/` | The command-line programs' `main()`s. |
 | `gui/` | `data2g-gui`: the only place Qt Widgets may appear. |
-| `android-app/` | The Android TNC: a Qt Quick front end and a foreground service over `data2g_station`. Its own CMake project (`tools/build_android.sh`). |
+| `android-app/` | The Android TNC: a Qt Quick front end and a foreground service over `data2g_station`. Its own CMake project (`tools/build_android.sh`). Its log files are in the app's no-backup directory, and `Tnc::shareLog` hands Android's share sheet a joined copy. |
 | `web/` | `data2g-web`: the station headless, the GUI as a web page (`--web-listen`, `--web-port`, default 127.0.0.1:8400). Core, Network and WebSockets (the Monitor tab is a WebSocket). One password: `data2g-web --set-password` or data2g-gui's settings (`app/web_password.*`). Settings shared with data2g-gui (`app::settings_store()`). |
 | `bindings/` | `data2g_native`, the pybind11 module that `pytest --native` substitutes into the Python suite (`tests/native_subs/`). |
 | `tests/` | One ctest per area (`test_<area>.cpp`), Python-free. |

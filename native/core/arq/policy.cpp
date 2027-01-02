@@ -102,7 +102,8 @@ int slots_for(const Mode& m, double seconds, bool data, bool dup, bool front) {
     const int lim = m.is_cpm() ? 64 : config::max_codewords(m.ofdm->sync_band);
     int n = 1;
     while (n < lim && burst_seconds(m, n + 1, false, front) <= seconds) ++n;
-    n = std::max({n, min_cw(m, data), ctl_slots(m) + data});
+    const int copies = dup && data && !m.is_cpm() ? 2 : 1;  // room for data after both copies of the control
+    n = std::max({n, min_cw(m, data), copies * ctl_slots(m) + data});
     if (m.is_cpm()) n = std::min(n + (dup && data), 1 + dup + tables::CPM.max_data);
     return n;
 }
@@ -498,11 +499,25 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
             }
             const double pn = q_cw(*s, n);
             const double ok_ctl = q_burst(*s, n);
+            const int bpc = s->ofdm ? s->ofdm->bits_per_cu : 0;
+            const bool apply_margin = rate_margin > 0 && bpc >= RATE_MARGIN_BITS;
+            const auto w_p = [&](double p) {
+                if (!apply_margin) return p;
+                if (rate_margin == 1) return p * p;
+                if (rate_margin == 2) return p * p * p;
+                return p * std::pow(p, static_cast<double>(rate_margin));
+            };
             double bonus = 0.0;
+            double eff_cw = w_p(pn) * (n - c);
             if (!chat && s == cur && !cur_boosts.empty()) {
                 const std::size_t lim = std::min<std::size_t>(cur_boosts.size(), static_cast<std::size_t>(std::max(0, n - c)));
-                for (std::size_t j = 0; j < lim; ++j)
-                    if (cur_boosts[j] > 0.0) bonus += std::max(0.0, q_cw(*s, n, cur_boosts[j]) - pn);
+                for (std::size_t j = 0; j < lim; ++j) {
+                    if (cur_boosts[j] > 0.0) {
+                        const double pb_slot = q_cw(*s, n, cur_boosts[j]);
+                        bonus += std::max(0.0, pb_slot - pn);
+                        eff_cw += std::max(0.0, w_p(pb_slot) - w_p(pn));
+                    }
+                }
             }
             if (ok_ctl * (pn + bonus / std::max(n - c, 1)) < min_success) continue;
             const bool dup = s->is_cpm() && ok_ctl < DUP_BELOW;
@@ -520,7 +535,7 @@ GearRecommendation GearShifter::recommend(const StationView& st) {
                 const double ok = std::max(ok_ctl * (bursts == 1 ? std::pow(pn, static_cast<double>(n - c)) : pn), 1e-3);
                 v = -t * bursts / ok + 1e-6 * (n - c) * pb;
             } else {
-                v = (ok_ctl * (pn * (n - c) + bonus) * pb - static_cast<double>(s != cur ? held : 0)) / t;
+                v = (ok_ctl * eff_cw * pb - static_cast<double>(s != cur ? held : 0)) / t;
             }
             if (v > best_v) best = s, best_hint = hint, best_v = v;
             if (chat) break;

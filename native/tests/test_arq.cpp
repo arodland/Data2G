@@ -56,6 +56,8 @@ int main() {
     if (check::hf_only("burst timing golden at 8 kHz"))
         check::equal(arq::slots_for(arq::mode_at("w48-16qam-r1/2"), 6.0), 9, "w48-16qam-r1/2 slots in 6 s");
     check::equal(arq::slots_for(arq::mode_at("fsk8r50-r1/2"), 3.0), 2, "fsk8r50-r1/2 slots in 3 s");
+    // the shortest burst has room for data after both copies of its control
+    check::equal(arq::slots_for(arq::mode_at("n10-qpsk-r1/2"), 1.0, true, true), 3, "n10-qpsk-r1/2 slots in 1 s, control twice");
     check::equal(arq::ctl_slots(arq::mode_at("ack-4f")), 3, "ack-4f control slots");
     for (const auto* m : arq::allowed(0)) check::is_true(arq::width_hz(*m) <= 500, std::string(m->name) + " in 500 Hz");
 

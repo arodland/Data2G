@@ -1,6 +1,6 @@
 # Data2G User's Guide
 
-For Data2G 1.0.0.
+For Data2G 1.0.2.
 
 Data2G is a data modem for HF amateur radio. It turns the audio going in and out of your SSB transceiver into a reliable data link, so that other programs can chat, send email, or move files over the air. It is free, open source, and has no speed restrictions.
 
@@ -68,8 +68,8 @@ Downloads are on the [Releases page](https://github.com/arodland/Data2G/releases
 
 Download one of:
 
-- `data2g-1.0.0-windows-x64-setup.exe`: the installer. It installs to `C:\Program Files\Data2G`, adds a Start Menu entry, and can add a desktop shortcut. It needs administrator rights.
-- `data2g-1.0.0-windows-x64-portable.zip`: no installation. Unzip it anywhere and run `data2g-gui.exe`.
+- `data2g-1.0.2-windows-x64-setup.exe`: the installer. It installs to `C:\Program Files\Data2G`, adds a Start Menu entry, and can add a desktop shortcut. It needs administrator rights.
+- `data2g-1.0.2-windows-x64-portable.zip`: no installation. Unzip it anywhere and run `data2g-gui.exe`.
 
 The Start Menu entry opens the GUI. The other programs (`data2g-host.exe`, `data2g-web.exe`) are in the same folder and are run from a Command Prompt or PowerShell window.
 
@@ -77,8 +77,8 @@ The Start Menu entry opens the GUI. The other programs (`data2g-host.exe`, `data
 
 Download the `.dmg` for your Mac:
 
-- `data2g-1.0.0-macos-arm64.dmg` for Apple Silicon (M1 and later).
-- `data2g-1.0.0-macos-x86_64.dmg` for Intel Macs.
+- `data2g-1.0.2-macos-arm64.dmg` for Apple Silicon (M1 and later).
+- `data2g-1.0.2-macos-x86_64.dmg` for Intel Macs.
 
 Open it and drag Data2G to Applications. The first time Data2G opens the sound card, macOS asks for permission to use the microphone. Say yes: that is how Data2G hears your radio.
 
@@ -93,22 +93,22 @@ The command-line programs live inside the app bundle:
 
 Download the AppImage for your machine:
 
-- `data2g-1.0.0-linux-x86_64.AppImage` for Intel and AMD PCs.
-- `data2g-1.0.0-linux-aarch64.AppImage` for 64-bit ARM, including the Raspberry Pi 4 and 5.
-- `data2g-1.0.0-linux-armhf.AppImage` for 32-bit ARM: a Raspberry Pi running a 32-bit OS (section 10).
+- `data2g-1.0.2-linux-x86_64.AppImage` for Intel and AMD PCs.
+- `data2g-1.0.2-linux-aarch64.AppImage` for 64-bit ARM, including the Raspberry Pi 4 and 5.
+- `data2g-1.0.2-linux-armhf.AppImage` for 32-bit ARM: a Raspberry Pi running a 32-bit OS (section 10).
 
 Make it executable and run it:
 
 ```
-chmod +x data2g-1.0.0-linux-x86_64.AppImage
-./data2g-1.0.0-linux-x86_64.AppImage
+chmod +x data2g-1.0.2-linux-x86_64.AppImage
+./data2g-1.0.2-linux-x86_64.AppImage
 ```
 
 With no arguments the AppImage opens the GUI. Put `host` or `web` first to run one of the other front ends:
 
 ```
-./data2g-1.0.0-linux-x86_64.AppImage host --help
-./data2g-1.0.0-linux-x86_64.AppImage web
+./data2g-1.0.2-linux-x86_64.AppImage host --help
+./data2g-1.0.2-linux-x86_64.AppImage web
 ```
 
 There is also a `.tar.gz` for each architecture. Unpack it and run the `data2g` launcher inside, which takes the same `host` and `web` arguments.
@@ -321,7 +321,7 @@ In the application's VARA or modem settings:
 - Command port: `8300`. The data port is always the command port plus one, so `8301`.
 - KISS port, if the application uses it: `8100`.
 - PTT: let Data2G key the radio. If the application has its own "PTT via modem" or "key the rig myself" choice, turn its own keying off unless you have set Data2G to not control the rig.
-- Bandwidth: the application chooses 500 Hz or 2300/2750 Hz for each session. Choose 500 Hz when you are in a narrow-band segment of the band plan. Data2G then stays inside 500 Hz for that session.
+- Bandwidth: the application chooses 500 Hz or 2300/2750 Hz for each session. Choose 500 Hz when you are in a narrow-band segment of the band plan. Data2G then stays inside 500 Hz for that session. This also covers calls you answer: a station that calls you with a wider setting is held to 500 Hz as soon as it hears your answer, but its first call goes out at its own width.
 
 As an example, Pat's `varahf` section looks like this at the time of writing:
 
@@ -548,11 +548,11 @@ The bottom line of the GUI window (the top bar in the web UI) shows your callsig
 
 ## 8. Settings reference
 
-The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio** and **Computer**) and the web UI's **Settings** tab. Each has a matching command-line flag, listed by `data2g-host --help`. In the GUI, Station and Session below are on the **Station** tab; Decoding, Main window, Ports, Recording and Web UI password are on the **Computer** tab. Radio settings are covered in section 4.
+The same settings appear in the GUI's settings dialog (tabs **Station**, **Radio** and **Computer**) and the web UI's **Settings** tab. Each has a matching command-line flag, listed by `data2g-host --help`. In the GUI, Station and Session below are on the **Station** tab; Decoding, Main window, Ports, Recording, Log and Web UI password are on the **Computer** tab. Radio settings are covered in section 4.
 
 ![The Station tab of the settings dialog](user-guide-img/gui-settings-station.png)
 
-Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, noise rule, nods, dropping fronts, CW ID, live constellation, mid-burst BUSY and recording all apply without a restart.
+Some changes restart the modem, which drops any session in progress and disconnects applications. A red warning appears beside the OK or Save button when the changes you have made will do that. Callsign, transmit level, PTT delays, build ahead, decoder effort, rate margin, noise rule, nods, dropping fronts, CW ID, live constellation, mid-burst BUSY, recording and the log settings all apply without a restart.
 
 The web UI's Settings tab has the same fields on one page, under the same three headings: Station, Radio and Computer.
 
@@ -568,6 +568,10 @@ The web UI's Settings tab has the same fields on one page, under the same three 
 ### Session
 
 - **Noise rule**: how cautious the gear shifter is about using parts of the passband where your receiver has recently heard interference. At 1.00, the default, a mode whose band has been noisy is treated as if the signal were weaker there. Slide it to 0 to turn the rule off. Most stations should leave it alone.
+- **Rate margin** (`--rate-margin`): controls how much extra headroom your receiver asks for before recommending the faster modes (16QAM and above). Without a margin, the gear shifter will pick a fast mode right at its threshold where a fraction of codewords fail on the first try and have to be recovered with extra LDPC iterations and decision-directed passes. Those passes cost far more CPU than a clean decode and can push a slower computer past its reply deadline. Adding margin steers the other station one step down the ladder until the faster mode has comfortable headroom, cutting receive CPU substantially for little or no loss in throughput (and often higher throughput on a slow computer, where fewer bursts overrun the decode budget). It leaves the slow QPSK and CPM modes untouched so weak-signal range isn't affected, changes only how your station receives, and takes effect immediately.
+  - **Off** (`0`): maximize raw expected goodput with no extra margin.
+  - **Normal** (`1`, the default): a moderate margin that avoids most borderline fast-mode bursts while keeping full speed on clean paths.
+  - **More** (`2`): a wider margin for slower computers such as a Raspberry Pi 3B, or when you want the lowest receive CPU and turnaround latency.
 - **Nods**: on the slowest modes, lets a station answer with a nod, a very short reply, in place of a full acknowledgment burst (section 6). Leave it on. Turn it off if the log shows nods repeatedly going unheard, which unsteady audio timing at either station can cause. Turning it off at either station stops nods in both directions. A change takes effect at the next session.
 - **Drop fronts in sessions**: every HF burst starts with a short tone sequence, its front, so that a listening station can spot it cheaply. Once a session is up, this setting lets the other station send its OFDM bursts without the front, saving 0.32 s a burst. Your station then searches every band during the session, which costs more CPU. Leave it on; turn it off on a slow computer such as a Raspberry Pi 3B, or if decodes run late during sessions. It has no effect on FM. A change takes effect at the next session.
 - **Constant-envelope TX only (QDX / QMX DIGI)** (`--tx-const-env`): restricts your station's transmissions to constant-envelope FSK/CPM modes, for Class-E or direct-synthesis transceivers such as the QDX or a QMX in DIGI mode. Your station still receives OFDM from linear-rig peers, and tells the other station at connect time to recommend only FSK/CPM modes to you. HF only. A change takes effect at the next session.
@@ -596,7 +600,7 @@ The web UI's Settings tab has the same fields on one page, under the same three 
 
 - **Save the log to files**: keeps the program's messages on disk, so they are there when you need to report a problem. On by default. Each day starts a new file, named like `data2g-20261227-001.log`.
 - **Size limit**: the most space the log files may use, 1024 KB by default and 64 KB at least. The oldest files are deleted to stay under it. With two programs logging to one folder, it can go somewhat over.
-- **Folder**: where they go. Empty means the usual place:
+- **Folder**: where they go. In the GUI, **Help**, **Open log folder** opens it (greyed out when the log isn't saved to files). Empty means the usual place:
 
 | Copy of Data2G | Folder |
 |---|---|
@@ -766,7 +770,7 @@ Listening is not the problem. On a Pi 4, searching for signals takes a few perce
 For a Pi with no screen, run the web UI and do everything else from a browser:
 
 ```
-./data2g-1.0.0-linux-aarch64.AppImage web --web-listen 0.0.0.0
+./data2g-1.0.2-linux-aarch64.AppImage web --web-listen 0.0.0.0
 ```
 
 The first run asks for a password. Then open `http://<the Pi's address>:8400/` from another computer and set up the radio on the Settings tab. Once it is configured you can keep using the web UI, or switch to `host` for the lowest overhead.
@@ -778,7 +782,7 @@ To let applications on other computers use the Pi's modem, also set the listen a
 Start with the first three changes. If the audio counters still climb or fast links stall, go on to the others. A Pi 4 or 5 shouldn't need any of them.
 
 1. **Turn off Drop fronts in sessions** (Settings, Station), or start Data2G with `--no-drop-fronts`. With it on, the Pi searches every band for the whole of a session, which costs far more CPU than listening does otherwise. With it off, the other station's bursts are 0.32 s longer.
-2. **Lower Decoder effort** to 20, then 15. You give up a little sensitivity in deep fades.
+2. **Set Rate margin to More** (Settings, Station, or `--rate-margin 2`) and **lower Decoder effort** to 20, then 15. Rate margin keeps fast modes away from their threshold so fewer bursts need expensive fallback decoding; lowering decoder effort gives up a little sensitivity in deep fades.
 3. **Lower the DD budget.** Start Data2G with `--dd-budget 0.5`, then `--dd-budget 0` if that isn't enough. This limits an extra decoding pass that helps in fast fading. In a session the pass already stops when your reply is due, so a lower budget helps most with broadcast (KISS) traffic. At 0 you give up a decibel or two of sensitivity on fading signals.
 4. **Run headless.** Use `web` or `host` instead of the GUI. If you do run the GUI, right-click the waterfall and choose 1 or 2 fps, and turn off **Live constellation**.
 5. **Try fewer threads.** Data2G decodes on all four cores. If the Pi also runs other programs, `--threads 2` leaves them room, at the cost of slower decodes.
@@ -884,7 +888,7 @@ A good report includes:
 
 - The Data2G version (Help, About Data2G in the GUI) and your operating system.
 - What you did, what you expected, and what happened.
-- The log file from the day it happened. Section 8 says where the log files are. If you can make it happen again, run Data2G with `--log-level DEBUG` first for more detail.
+- The log file from the day it happened. In the GUI, **Help**, **Open log folder** shows the log files; section 8 says where they are. If you can make it happen again, run Data2G with `--log-level DEBUG` first for more detail.
 - For anything that happened on the air, a recording: turn on **Record every burst heard and sent**, reproduce the problem, and attach the folder it creates.
 
 ## 13. Glossary
