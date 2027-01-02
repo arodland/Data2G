@@ -12,10 +12,16 @@ those in place of HF's and finds its headers first.
 Python is normative: these files are only ever regenerated, never edited.
 Everything the C++ core needs at run time is compiled in, so a build has no
 data files to find (Android stays possible).
+
+numpy and scipy round the last bits differently from one CPU to another (a
+Raspberry Pi against x86), so a file whose numbers are all within REL_TOL of
+the committed ones is not stale, and is not rewritten.
 """
 
 import argparse
+import math
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -730,6 +736,22 @@ def singlecarrier_cpp() -> str:
 FILES["singlecarrier.cpp"] = singlecarrier_cpp
 
 
+# The most two CPUs' results may differ, relative. Measured: a Pi 5's gamma_q99.cpp and singlecarrier.cpp against
+# x86's, up to 2e-14 (numpy 2.5.3, scipy 1.18.1 on both)
+REL_TOL = 1e-12
+FLOAT = re.compile(r"(-?\d+(?:\.\d+(?:e[+-]?\d+)?|e[+-]?\d+))")
+
+
+def same(a: bytes | None, b: bytes | None) -> bool:
+    """Whether two generated files (None: no file) are the same but for their floats' last bits."""
+    if a == b:
+        return True
+    if a is None or b is None:
+        return False
+    x, y = FLOAT.split(a.decode()), FLOAT.split(b.decode())  # text, float, text, ...
+    return x[::2] == y[::2] and all(math.isclose(float(u), float(v), rel_tol=REL_TOL) for u, v in zip(x[1::2], y[1::2]))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true", help="compare, write nothing")
@@ -753,19 +775,20 @@ def main():
     for name, gen in FILES.items():
         path, text = OUT / name, gen().encode()
         # another profile keeps only what differs from HF's (committed, checked first)
-        want = None if OUT != HF_OUT and (HF_OUT / name).read_bytes() == text else text
+        want = None if OUT != HF_OUT and same((HF_OUT / name).read_bytes(), text) else text
         have = path.read_bytes() if path.exists() else None
+        if same(have, want):
+            continue
         if args.check:
-            if have != want:
-                stale.append(name)
-                # the first lines that differ: a value that regenerates differently on another
-                # machine (an FFT's last bits) shows here, where a CI log can be read
-                import difflib
+            stale.append(name)
+            # the first lines that differ: a value that regenerates differently on another
+            # machine (an FFT's last bits) shows here, where a CI log can be read
+            import difflib
 
-                diff = difflib.unified_diff((have or b"").decode().splitlines(), (want or b"").decode().splitlines(),
-                                            f"committed/{name}", f"generated/{name}", n=0, lineterm="")
-                for line in list(diff)[:12]:
-                    print(line[:300], file=sys.stderr)
+            diff = difflib.unified_diff((have or b"").decode().splitlines(), (want or b"").decode().splitlines(),
+                                        f"committed/{name}", f"generated/{name}", n=0, lineterm="")
+            for line in list(diff)[:12]:
+                print(line[:300], file=sys.stderr)
         elif want is None:
             path.unlink(missing_ok=True)
         else:

@@ -110,6 +110,8 @@ inline arq::Measured measured(const py::dict& d) {
         l.impulses_per_min = n["impulses_per_min"].cast<double>();
         m.noise = l;
     }
+    if (d.contains("uneven"))
+        for (const auto& [band, db] : d["uneven"].cast<std::map<std::string, double>>()) m.uneven[band] = db;
     if (d.contains("energy") && !d["energy"].is_none()) {
         const auto e = d["energy"].cast<std::vector<double>>();
         m.energy = std::array<double, 3>{e.at(0), e.at(1), e.at(2)};
@@ -133,6 +135,11 @@ inline py::dict to_dict(const arq::Measured& m) {
         n["noise_tail_db"] = std::vector<double>(m.noise->tail_db.begin(), m.noise->tail_db.end());
         n["impulses_per_min"] = m.noise->impulses_per_min;
         d["noise"] = n;
+    }
+    if (!m.uneven.empty()) {
+        py::dict u;
+        for (const auto& [band, db] : m.uneven) u[py::str(band)] = db;
+        d["uneven"] = u;
     }
     if (m.energy) d["energy"] = std::vector<double>(m.energy->begin(), m.energy->end());
     return d;

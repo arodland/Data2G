@@ -171,6 +171,48 @@ def test_redial_replaces_a_dead_callee_session():
     assert a2.state == S.CONNECTED and a2.station.key == b.station.key
 
 
+def test_own_cap_bounds_every_answer():
+    """A BW500 station's answers to a wider CONNECT are 500 Hz: the refusal and
+    the CONNECT_ACK, which says the cap. A caller's redial is answered by the
+    station's own cap, not the one of the session it replaces."""
+    from data2g.arq import modes as M
+    from data2g.arq import policy as G
+    from test_tx_const_env import FullRx
+
+    def dial(cap, t, seed):
+        a = S.Session("W1AW", G.GearShifter(), rng=random.Random(seed))
+        a.connect("K2XYZ", cap, t)
+        return a, FullRx(a.poll(t))
+
+    def width(burst):
+        return M.width_hz(M.MODES[burst.submode])
+
+    b = S.Session("K2XYZ", G.GearShifter(), rng=random.Random(4))
+    b.cap = b.own_cap = 0
+    a, conn = dial(2, 0.0, 1)
+    b.on_rx(conn, 1.0)  # not listening
+    nak = b.poll(1.0)
+    assert width(nak) <= 500
+    a.on_rx(FullRx(nak), 2.0)
+    assert a.state == S.CLOSED and a.close_reason == "NOT_LISTENING"
+
+    b = S.Session("K2XYZ", G.GearShifter(), rng=random.Random(5))
+    b.cap = b.own_cap = 0
+    b.listen()
+    a, conn = dial(2, 0.0, 2)
+    b.on_rx(conn, 1.0)
+    ack = b.poll(1.0)
+    assert width(ack) <= 500
+    a.on_rx(FullRx(ack), 2.0)
+    assert a.state == b.state == S.CONNECTED and a.cap == b.cap == a.station.cap == b.station.cap == 0
+
+    b.own_cap = 2  # BW2300 during the session
+    assert b.cap == 0
+    a, conn = dial(2, 40.0, 3)
+    b.on_rx(conn, 41.0)
+    assert b.state == S.CONNECTED and b.cap == 2
+
+
 @pytest.mark.parametrize("seed", range(5))
 def test_dead_link_closes_both_within_bound(seed):
     r = run(50 + seed, n_a=50000, die_at=20.0)
