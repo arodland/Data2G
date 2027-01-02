@@ -29,7 +29,7 @@ Connected ARQ Session & \code{session.VERSION} & \code{1} & Upper 4 bits of 20-b
 \end{table}
 
 \begin{infonote}{Scope Note: VHF/UHF FM Profile Isolation}
-The Data2G reference codebase also contains an experimental VHF/UHF FM profile (\code{PROFILE = "fm"}, $F_s = 16000\text{ Hz}$, wider \code{f55} and \code{f108} bands, FM level-check probes, and time-slotted Hands). As of Data2G~1.1, the FM profile is \emph{draft and unfrozen} and is outside the scope of this specification. To prevent accidental cross-decoding where carrier grids overlap, FM headers XOR \code{PROFILE\_TAG = 0x20} into the PHY header CRC-6 seed, ensuring HF and FM headers are mutually orthogonal on the air.
+The Data2G reference codebase also contains an experimental VHF/UHF FM profile (\code{PROFILE = "fm"}, $F_s = 16000\text{ Hz}$, data bursts on bands the receiver chooses, sounding probes, and time-slotted Hands). As of Data2G~1.1, the FM profile is \emph{draft and unfrozen} and is outside the scope of this specification. To prevent accidental cross-decoding where carrier grids overlap, FM headers XOR \code{PROFILE\_TAG = 0x20} into the PHY header CRC-6 seed, ensuring HF and FM headers are mutually orthogonal on the air.
 \end{infonote}
 
 \section{Normative Requirements vs.\ Implementation Freedom}

@@ -493,7 +493,7 @@ RawStat raw_stat(std::span<const cdouble> z, const Band& band, double reach, int
     std::vector<double> all(r.freqs);
     // sync.NOISE_REF_BY_BAND: bands near the audio passband's edges use the near bins
     const auto nm = band.spec->name;
-    const auto& refs = nm == "w48" || nm == "f55" || nm == "f108" ? NOISE_REF_HZ_W48 : NOISE_REF_HZ;
+    const auto& refs = nm == "w48" ? NOISE_REF_HZ_W48 : NOISE_REF_HZ;
     all.insert(all.end(), refs.begin(), refs.end());
     const std::size_t nf = r.freqs.size(), nc = z.size() - t.size() + 1;
     if (!sink) r.S = Mat<double>(nf, n_out);

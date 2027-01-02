@@ -8,14 +8,13 @@
 #include <tuple>
 #include "arq/frames.hpp"
 namespace data2g::arq::ping {
-inline const std::string PING_MODE = "f55-qpsk-r21";
+inline const std::string PING_MODE = "qpsk-r1/3";
 inline constexpr double REPLY_HOLDOFF_S = 10.0;
 inline constexpr double CLIP_DBFS = -0.1;
 struct Level {
     double rms_dbfs = -64, peak_dbfs = -64;
     int clip_permille = 0;
 };
-double tx_level(std::string_view tx_path);  // the quietest top mode's gain on mic, 1 on flat
 Bytes ping_body(const std::string& frm, const std::string& to, const std::optional<Bytes>& report);
 // -> (from, to, report if a reply); throws std::invalid_argument if malformed
 std::tuple<std::string, std::string, std::optional<Bytes>> unpack_ping(ByteView body);

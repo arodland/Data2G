@@ -28,12 +28,14 @@ struct Mode {
     bool is_single() const { return single != nullptr; }
 };
 
+bool is_movable(const Mode& m);  // one of FM's codes, whose data go on a movable band (movable::)
 std::span<const Mode> modes();  // MODES' order
 const Mode* mode(std::string_view name);  // nullptr: no such mode
 const Mode& mode_at(std::string_view name);  // throws std::out_of_range
 
 // front: an OFDM burst carries the universal front (front.hpp), as it does but in a CAP_NOFRONT session.
-double burst_seconds(const Mode& m, int n_cw, bool dup = false, bool front = true);
+// A movable one: on the band of cap `cap` that no receiver asked for (movable::plain); in a session, place::seconds.
+double burst_seconds(const Mode& m, int n_cw, bool dup = false, bool front = true, int cap = 2);
 bool keeps_front(const Mode& m);  // its bursts have their front even toward a CAP_NOFRONT peer (HF)
 int max_slots(const Mode& m);  // the codewords a header can announce
 const codes::Spec& code(const Mode& m);  // its data codewords'

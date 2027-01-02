@@ -1,8 +1,7 @@
-"""FM ping / level check (FM plan M7): is a station's TX path setting and
-audio level right, and which bandwidth does the path carry, checked on air
+"""FM ping / level check (FM plan M7): is a station's audio level right, and which bandwidth does the path carry, checked on air
 without a session (VARA FM's Autotune is what users expect).
 
-A ping is one over: an identity burst (a T_PING frame in PING_MODE, f55, which
+A ping is one over: an identity burst (a T_PING frame in PING_MODE, which
 any FM path carries) and the sounding probe right behind it (arq.probe: known
 multitones, measured without decoding). The station pinged measures the probe
 and replies the same way: an identity burst carrying its report of the ping's
@@ -19,19 +18,12 @@ HF never sends or reads it."""
 
 import numpy as np
 
-from .. import config
 from . import frames as F
 from . import probe as PR
 
-PING_MODE = "f55-qpsk-r21"
+PING_MODE = "qpsk-r1/3"
 REPLY_HOLDOFF_S = 10.0  # one reply per caller per this long (an unattended station is not a beacon)
 CLIP_DBFS = -0.1  # an input peak this close to full scale: the sound card clipped
-
-
-def tx_level(tx_path: str) -> float:
-    """A probe's reference level against unit rms: the quietest top mode's on
-    the mic path (config.FM_MIC_GAIN), where the radio's limiter is what matters."""
-    return min(config.FM_MIC_GAIN) if tx_path == "mic" else 1.0
 
 
 def ping_body(frm: str, to: str, report: bytes | None) -> bytes:

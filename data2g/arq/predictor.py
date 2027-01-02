@@ -123,7 +123,7 @@ N_NOISE = 2 * len(NOISE_BANDS_HZ) + 2
 
 @lru_cache(maxsize=None)
 def band_span_hz(band: str) -> tuple[float, float]:
-    """What a sync band (OFDM band or CPM grid) occupies, Hz."""
+    """What a sync band (OFDM band or CPM grid) occupies, Hz. FM's codes of no band of their own: their opening's, w's."""
     from .. import cpm, singlecarrier
     from ..waveform import ofdm
 
@@ -133,7 +133,7 @@ def band_span_hz(band: str) -> tuple[float, float]:
     if band in cpm.GRIDS:
         g = cpm.GRIDS[band]
         return g.f0 - g.bp, g.f0 + (g.m - 1) * g.rate + g.bp
-    f = np.sort(ofdm.band(band).freqs)
+    f = np.sort(ofdm.band("w" if band == "fm" else band).freqs)
     half = (f[1] - f[0]) / 2 if len(f) > 1 else 25.0
     return float(f[0] - half), float(f[-1] + half)
 
@@ -446,26 +446,14 @@ FM_SLOPE_FADING = 0.51
 # and at 0.7 the shifter read flutter as fading (sessions at 1.0: flutter -797 -> -257 bps
 # flat at CNR 32, -567 -> +102 mic at 14, against the provisional predictor)
 FM_FADING_SPREAD_DB = float(os.environ.get("DATA2G_FM_FADING_SPREAD_DB", "1.0"))  # env: studies
-FM_BAND_OFFSET_DB = {"w": 0.8, "n10": -3.9, "f55": 0.0, "f108": -3.9}  # snr_est against f55's, same channel
+FM_BAND_OFFSET_DB = {"w": 0.8, "n10": -3.9}  # snr_est on the same channel, against the 450..3150 Hz band's that FM once had
 # DATA2G_FM_BAND_OFFSET="band:dB,..." (studies): these entries instead
 FM_BAND_OFFSET_DB.update({b: float(v) for b, v in (e.split(":") for e in
                                                     os.environ.get("DATA2G_FM_BAND_OFFSET", "").split(",") if e)})
-# On steady noise only, a reading on another band moves this much more for a mode
-# on these bands. f55 and w readings overstate f108 by 0.5-1.2 dB at CNR 8-12 on
-# flat (static; scripts/fm_band_predict.py), where a full f108 burst then failed
-# once a session; mobile has its own column. Sessions (scripts/fm_session_study.py
-# off1s, 8 paired seeds): flat static CNR 10 +584 bps, flutter +453, ramp +756,
-# CNR 16-32 -53..-85, mic unchanged, flat mobile 32 -835. A short first burst on a
-# new band instead lost 0.6-1.5 kbps at every flat CNR above 10 (one per session).
-# DATA2G_FM_STEADY_OFFSET="band:dB,..." (studies): this table instead.
-FM_STEADY_OFFSET_DB = {"f108": -1.0}
-if os.environ.get("DATA2G_FM_STEADY_OFFSET") is not None:
-    FM_STEADY_OFFSET_DB = {b: float(v) for b, v in (e.split(":") for e in
-                                                    os.environ["DATA2G_FM_STEADY_OFFSET"].split(",") if e)}
 # Data-aided MER (issue #290): DATA2G_DATA_MER=0 disables it (paired studies).
 DATA_MER = os.environ.get("DATA2G_DATA_MER", "1") == "1"
 # FM: mode_thresholds.json is calibrated in pilot snr_est, which sits ~2-2.5 dB
-# above data-cell MER/MIESM at the top of f108 due to the 15 kHz IF filter.
+# above data-cell MER/MIESM at 5650 Hz due to the 15 kHz IF filter.
 # Adding this offset before capping snr_est keeps healthy flat/mic links on
 # their calibrated thresholds while dropping distorted or rolled-off paths.
 FM_MER_OFFSET_DB = float(os.environ.get("DATA2G_FM_MER_OFFSET", "2.0"))
@@ -493,8 +481,6 @@ def fm_outcome(snr_est: float, submode: str, measured_band: str | None = None, n
                     snr_est = min(snr_est, eq + band_bw_db(band) + FM_MER_OFFSET_DB)
         if measured_band is not None:
             snr_est += FM_BAND_OFFSET_DB.get(band, 0.0) - FM_BAND_OFFSET_DB.get(measured_band, 0.0)
-            if band != measured_band and not fading:
-                snr_est += FM_STEADY_OFFSET_DB.get(band, 0.0)
         z = np.log(9.0) + (FM_SLOPE_FADING if fading else FM_SLOPE_STEADY) * (snr_est - thr[2 if fading else 0])
     return float(1 / (1 + np.exp(-np.clip(z, -40, 40))))
 

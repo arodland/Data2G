@@ -290,13 +290,13 @@ These notes apply to the FM build of Data2G.
 
 - **Where it is.** The same download holds both. Start **Data2G FM** from its own shortcut (Windows), app (macOS) or desktop entry (Linux; from the AppImage, `Data2G.AppImage fm`). Its programs are `data2g-fm`, `data2g-host-fm` and `data2g-web-fm`. It keeps its own settings, in `Data2G/data2g-fm.conf` beside the HF profile's `data2g.conf`. Both use the same default ports, which client applications expect, so to run HF and FM at once, change the ports of one of them (and in the client that uses it).
 
-- **TX path.** Set **TX path** to **flat** for a radio's 9600 or data port (no pre-emphasis), and to **mic** for a microphone or speaker-mic input. A ping says when this looks wrong.
-- **Ping.** Ping another station before a session (`PING call` on the host's command port). One exchange measures both directions, and reports how much audio band the path carries (NARROW or WIDE) and whether your transmit level suits your radio. Follow its advice on the level.
-- **Bandwidth.** Many radios' audio paths stop near 3.4 kHz. WIDE needs a flat path at both ends, such as 9600 ports or a receiver's IF output. If a ping says "NARROW only", use NARROW.
+- **Set the level once.** Ping another station before a session (`PING call` on the host's command port). One exchange measures both directions, and says whether your transmit level suits your radio. Follow its advice on the level, then leave it alone.
+- **Everything else is automatic.** In a session the stations measure the path between them and choose how wide to send, where in the audio band, and with what tone balance. It does not matter whether either radio uses a microphone input or a 9600 port.
+- **Bandwidth** is an upper limit. WIDE lets a path that carries more audio use it; most microphone and speaker radios stop near 3.4 kHz, and Data2G finds that out. NARROW keeps every burst under 3.2 kHz of audio. CQ, KISS and other bursts to nobody in particular go in the chosen width without measuring first, so use NARROW for those unless you know the radios pass WIDE.
 - **Radios tested so far:**
   - **IC-9700**: DATA MOD USB, USB MOD level about 10% (at 40% its limiter distorts the signal and throughput drops by about a quarter). Its USB AF output carries NARROW only; for WIDE use "USB Output IF".
   - **TH-D75** through an AIOC: mic level high, PTT on the AIOC's serial port with DTR high and RTS low. Its receive audio limits S/N to about 15 dB, which caps the speed of anything sent to it.
-  - **FT-8800R** through a DigiRig: data port set to 9600, TX path flat. Turn off the DigiRig sound chip's **Auto Gain Control** (in `alsamixer` or your mixer): left on, it overloads the input from a 9600 port even at the lowest gain.
+  - **FT-8800R** through a DigiRig: data port set to 9600. Turn off the DigiRig sound chip's **Auto Gain Control** (in `alsamixer` or your mixer): left on, it overloads the input from a 9600 port even at the lowest gain.
 
 -->
 
@@ -321,7 +321,7 @@ In the application's VARA or modem settings:
 - Command port: `8300`. The data port is always the command port plus one, so `8301`.
 - KISS port, if the application uses it: `8100`.
 - PTT: let Data2G key the radio. If the application has its own "PTT via modem" or "key the rig myself" choice, turn its own keying off unless you have set Data2G to not control the rig.
-- Bandwidth: the application chooses 500 Hz or 2300/2750 Hz for each session. Choose 500 Hz when you are in a narrow-band segment of the band plan. Data2G then stays inside 500 Hz for that session.
+- Bandwidth: the application chooses 500 Hz or 2300/2750 Hz for each session. Choose 500 Hz when you are in a narrow-band segment of the band plan. Data2G then stays inside 500 Hz for that session. This also covers calls you answer: a station that calls you with a wider setting is held to 500 Hz as soon as it hears your answer, but its first call goes out at its own width.
 
 As an example, Pat's `varahf` section looks like this at the time of writing:
 
@@ -574,7 +574,6 @@ The web UI's Settings tab has the same fields on one page, under the same four h
 
 - **Callsign**: your station's callsign.
 - **Mid-burst BUSY**: detects ongoing Data2G transmissions whose start was missed, lights BUSY and holds KISS broadcasts. Leave on; turn it off if passband interference keeps BUSY stuck on.<!-- FM, unhide when it ships: It is off by default on FM, where it hasn't been tested yet. -->
-<!-- FM, unhide when it ships: - **TX audio path**: Mic for a microphone input, Flat for a 9600 or data port. -->
 - **CW ID**: adds a Morse ID (`DE` and your callsign, on 1500 Hz) to the normal ID bursts, or sends it in their place. The box beside it sets the speed, from 15 to 40 words per minute.
 
 ### Session

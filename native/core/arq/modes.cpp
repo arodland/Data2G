@@ -13,17 +13,17 @@
 #include "codes/codes.hpp"
 #include "cpm/cpm.hpp"
 #include "modem/timing.hpp"
+#include "movable/movable.hpp"
 #include "singlecarrier/singlecarrier.hpp"
 
 namespace data2g::arq {
 
 namespace {
 
-// frames.BANDS_CODE: sync bands, 2 bits. FM: w and n10 (floor, ACKs), f55 and
-// f108; no w48, n4 or CPM, so every code names a band (plan M6, Q2).
+// frames.BANDS_CODE: sync bands, 2 bits. FM: w and n10 (floor, ACKs); no w48, n4 or CPM (plan M6, Q2).
 constexpr bool FM = config::PROFILE == "fm";
 constexpr std::pair<std::string_view, int> HF_BANDS_CODE[] = {{"w", 0}, {"n10", 1}, {"w48", 2}};
-constexpr std::pair<std::string_view, int> FM_BANDS_CODE[] = {{"w", 0}, {"n10", 1}, {"f55", 2}, {"f108", 3}};
+constexpr std::pair<std::string_view, int> FM_BANDS_CODE[] = {{"w", 0}, {"n10", 1}};
 
 std::span<const std::pair<std::string_view, int>> bands_code() {
     if constexpr (FM) return FM_BANDS_CODE;
@@ -55,21 +55,17 @@ constexpr std::array<std::string_view, 53> HF_RECOMMEND = {
     "ack-4f", "ack-1f", "n10-ack-4f", "n4-ack-8f", "n4-ack-2f",
 };
 
-constexpr std::array<std::string_view, 48> FM_RECOMMEND = {
+constexpr std::array<std::string_view, 34> FM_RECOMMEND = {
     // 0..7: n10 data
     "n10-qpsk-r1/5", "n10-qpsk-r1/3", "n10-qpsk-r1/2", "n10-16qam-r1/3",
     "n10-qpsk-r3/4", "n10-16qam-r1/2", "n10-16qam-r2/3", "n10-16qam-r3/4",
     // 8..13: w data
     "qpsk-r1/5", "qpsk-r1/3", "qpsk-r1/2", "16qam-r1/3", "qpsk-r3/4", "16qam-r1/2",
-    // 14..27: f55 data
-    "f55-qpsk-r21", "f55-qpsk-r40", "f55-qpsk-r60", "f55-16qam-r47",
-    "f55-64l-r50", "f55-64l-r67", "f55-64l-r75", "f55-64l-r80", "f55-64l-r83",
-    "f55-256l-r67", "f55-256l-r72", "f55-256l-r80", "f55-256l-r83", "f55-256l-r88",
-    // 28..41: f108 data
-    "f108-qpsk-r21", "f108-qpsk-r41", "f108-qpsk-r60", "f108-16qam-r41",
-    "f108-64l-r40", "f108-64l-r50", "f108-64l-r59", "f108-64l-r67", "f108-64l-r75", "f108-64l-r80",
-    "f108-256l-r67", "f108-256l-r75", "f108-256l-r80", "f108-256l-r87",
-    // 42..47: polar & ACK-only
+    // 14..27: the movable bands' codes
+    "fm-qpsk-r21", "fm-qpsk-r41", "fm-qpsk-r60", "fm-16qam-r41",
+    "fm-64l-r40", "fm-64l-r50", "fm-64l-r59", "fm-64l-r67", "fm-64l-r75", "fm-64l-r80",
+    "fm-256l-r67", "fm-256l-r75", "fm-256l-r80", "fm-256l-r87",
+    // 28..33: polar & ACK-only
     "polar-k96-f8", "polar-k96-f4", "polar-k192-f8",
     "ack-4f", "ack-1f", "n10-ack-4f",
 };
@@ -136,7 +132,10 @@ const Mode& mode_at(std::string_view name) {
     return *m;
 }
 
-double burst_seconds(const Mode& m, int n_cw, bool dup, bool front) {
+bool is_movable(const Mode& m) { return FM && m.band == "fm"; }
+
+double burst_seconds(const Mode& m, int n_cw, bool dup, bool front, int cap) {
+    if (is_movable(m)) return movable::burst_seconds(movable::plain(cap, m.name), n_cw);
     if (m.is_cpm()) return cpm::burst_seconds(*m.cpm, n_cw, dup);
     if (m.is_single()) return singlecarrier::burst_seconds(*m.single, n_cw, front || keeps_front(m));
     const double s = modem::burst_seconds(*m.ofdm, n_cw);
@@ -171,7 +170,7 @@ double mother_blocks(const Mode& m) {
 }
 
 int cap_hz(int cap) {
-    // modes.py CAP_HZ. FM: 500 Hz (the n10 floor), narrow (w, f55), wide (f108)
+    // modes.py CAP_HZ. FM: 500 Hz (the n10 floor), and how high a movable band may reach (movable::top_most)
     switch (cap) {
         case 0: return 500;
         case 1: return FM ? 2700 : 1200;
@@ -196,14 +195,13 @@ double width_hz(const Mode& m) {
     if (m.band == "w") return 1200;
     if (m.band == "s5") return 500;
     if (m.band == "w48" || m.is_single()) return 2400;
-    if (m.band == "f55") return 2700;
-    if (m.band == "f108") return 5350;
+    if (m.band == "fm") return 2700;
     throw std::out_of_range("no width for band " + std::string(m.band));
 }
 
 bool selectable(const Mode& m) {
-    // modes.py SELECTABLE. FM (plan M6, Q2): its coded bands, indices under 16; no w48, no CPM
-    if (!FM) return true;
+    // modes.py SELECTABLE. FM (plan M6, Q2): the movable bands' codes, and its coded bands, indices under 16; no w48, no CPM
+    if (!FM || is_movable(m)) return true;
     if (m.is_cpm() || m.ofdm->index >= 16) return false;
     const auto codes = bands_code();
     return std::any_of(codes.begin(), codes.end(), [&](const auto& b) { return b.first == m.ofdm->sync_band; });

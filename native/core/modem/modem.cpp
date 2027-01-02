@@ -250,7 +250,9 @@ Accept Accept::of(std::span<const std::string_view> names, std::optional<double>
     a.min_score = min_score;
     std::vector<std::string_view> all;
     if (names.empty())
-        for (const auto& s : SUBMODES) all.push_back(s.name);
+        for (const auto& s : SUBMODES) {
+            if (s.sync_band != "fm") all.push_back(s.name);  // modem.py's BY_INDEX: FM's codes of no band have no header of their own
+        }
     else
         all.assign(names.begin(), names.end());
     for (auto n : all) {
@@ -592,28 +594,15 @@ std::vector<double> burst_waveform(const Mat<cd>& data_in, const Spec& spec, std
     return burst_waveform_impl(data_in, spec, connect_hash, {}, spec.headroom, 4);
 }
 
-namespace {
-std::string tx_path_ = "mic";
-std::mutex tx_path_mu_;
-}  // namespace
-
-std::string_view tx_path() {
-    std::lock_guard lk(tx_path_mu_);
-    return tx_path_ == "flat" ? "flat" : "mic";  // a view of a literal: safe after a later set
+// config.fm_tx_gain
+static std::optional<double> fm_tx_gain(const Spec& spec, std::size_t active) {
+    for (const auto& p : config::FM_TX_POWER)
+        if (p.band == spec.band && p.headroom == spec.headroom)
+            return 1 / std::sqrt(p.a + p.b * config::FS / static_cast<double>(active));
+    return std::nullopt;
 }
 
-void set_tx_path(std::string_view path) {
-    if (path != "mic" && path != "flat")
-        throw std::invalid_argument("tx_path: '" + std::string(path) + "', not mic or flat");
-    std::lock_guard lk(tx_path_mu_);
-    tx_path_ = std::string(path);
-}
-
-std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec& spec, std::string_view path,
-                                  std::optional<int> connect_hash) {
-    if (path.empty()) path = tx_path();
-    if (path != "mic" && path != "flat")
-        throw std::invalid_argument("tx_path: '" + std::string(path) + "', not mic or flat");
+std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec& spec, std::optional<int> connect_hash) {
     const bool fm = config::PROFILE == "fm";
     const auto& b = waveform::band(spec.band);
     const auto& pts = points_of(spec);
@@ -622,8 +611,6 @@ std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec
     if (sym.size() % (DATA_SYMS_PER_FRAME * nc)) throw std::invalid_argument("modulate_bits: not whole frames");
     Mat<cd> data(sym.size() / nc, nc);
     data.data = sym;
-    // FM flat path: sent unclipped from 16-QAM up (a headroom no burst reaches)
-    const double headroom = fm && path == "flat" && pts.m >= config::FM_FLAT_NOCLIP_BITS ? 40.0 : spec.headroom;
     std::vector<cd> dirs;
     if (!spec.ace.empty() && !fm) {
         const int m = pts.m;
@@ -635,42 +622,25 @@ std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec
             dirs[2 * s + 1] = pts.ace[2 * idx + 1];
         }
     }
-    const auto x = burst_waveform_impl(data, spec, connect_hash, dirs, headroom, pts.m);
+    const auto x = burst_waveform_impl(data, spec, connect_hash, dirs, spec.headroom, pts.m);
     const bool use_bb_ace = !dirs.empty();
     const std::span<const double> ov = use_bb_ace ? spec.ace : std::span<const double>(b.spec->clip_overshoot);
     const double p_ref = use_bb_ace ? (0.5 * static_cast<double>(nc)) : 0.0;
-    auto y = waveform::tx_condition(x, headroom, ov, LEADIN_SAMPLES, x.size() - LEADOUT_SAMPLES,
-                                    waveform::band(spec.sync_band).tx_bandpass(), !fm, p_ref);
+    const std::size_t lo = LEADIN_SAMPLES, hi = x.size() - LEADOUT_SAMPLES;
+    auto y = waveform::tx_condition(x, spec.headroom, ov, lo, hi, waveform::band(spec.sync_band).tx_bandpass(), true, p_ref);
     if (!fm) return y;
-    if (path == "mic") {
-        const double g = config::FM_MIC_GAIN[static_cast<size_t>(pts.m)];
-        for (auto& v : y) v *= g;
-        return y;
+    auto g = fm_tx_gain(spec, hi - lo);
+    if (!g) {  // a mode FM never sends
+        double e = 0.0;
+        for (std::size_t i = lo; i < hi; ++i) e += y[i] * y[i];
+        g = std::sqrt(static_cast<double>(hi - lo) / e);
     }
-    // the tilt: np.convolve(y, h, "same") (odd h: centred), then the rms over the burst kept
-    std::span<const double> h;
-    for (const auto& [name, taps] : TX_TILT)
-        if (name == spec.sync_band) h = taps;
-    if (h.empty()) throw std::logic_error("modulate_bits: no TX tilt for band " + std::string(spec.sync_band));
-    const auto n = static_cast<std::ptrdiff_t>(y.size()), L = static_cast<std::ptrdiff_t>(h.size()), c = (L - 1) / 2;
-    std::vector<double> t(y.size(), 0.0);
-    for (std::ptrdiff_t i = 0; i < n; ++i) {
-        double acc = 0.0;
-        for (std::ptrdiff_t j = 0; j < L; ++j) {
-            const std::ptrdiff_t k = i + c - j;
-            if (k >= 0 && k < n) acc += h[static_cast<size_t>(j)] * y[static_cast<size_t>(k)];
-        }
-        t[static_cast<size_t>(i)] = acc;
-    }
-    double py = 0.0, pt = 0.0;
-    for (size_t i = LEADIN_SAMPLES; i < y.size() - LEADOUT_SAMPLES; ++i) py += y[i] * y[i], pt += t[i] * t[i];
-    const double g = std::sqrt(py / pt);
-    for (auto& v : t) v *= g;
-    return t;
+    for (auto& v : y) v *= *g;
+    return y;
 }
 
 std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads, const Spec& spec,
-                             std::span<const int> rvs, std::string_view tx_path, std::optional<int> connect_hash) {
+                             std::span<const int> rvs, std::optional<int> connect_hash) {
     if (payloads.empty() || payloads.size() > static_cast<size_t>(max_codewords(spec.sync_band)))
         throw std::invalid_argument("1.." + std::to_string(max_codewords(spec.sync_band)) + " codewords per burst, got " +
                                     std::to_string(payloads.size()));
@@ -683,7 +653,7 @@ std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads
     }
     const auto bits = codes::spread<std::uint8_t>(coded, static_cast<int>(payloads.size()), spec.bits_per_cu,
                                                   spread_group(spec), spread_cells(spec));
-    return with_front(modulate_bits(bits, spec, tx_path, connect_hash), spec);
+    return with_front(modulate_bits(bits, spec, connect_hash), spec);
 }
 
 std::vector<double> with_front(std::vector<double> y, const Spec& spec) {
@@ -700,7 +670,7 @@ double full_level(const Spec& spec) {
 
 std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits, const Spec& spec,
                                               std::optional<int> connect_hash, bool with, double gain) {
-    if (config::PROFILE != "hf") return nullptr;  // FM's output RMS: whole
+    constexpr bool fm = config::PROFILE == "fm";
     const auto& b = waveform::band(spec.band);
     const auto& pts = points_of(spec);
     const auto sym = constellation::modulate(bits, pts);
@@ -721,6 +691,11 @@ std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits
     }
     auto x = burst_waveform_impl(data, spec, connect_hash, dirs, spec.headroom, pts.m);
     if (!waveform::TxStream::fits(x.size())) return nullptr;
+    if (fm) {
+        const auto g = fm_tx_gain(spec, x.size() - LEADIN_SAMPLES - LEADOUT_SAMPLES);
+        if (!g) return nullptr;
+        gain *= *g;
+    }
     std::vector<double> f;
     if (with && front::enabled())
         f = front::tones_ahead(front::OFDM_GRID, front::FAMILY[front::band_front(spec.sync_band)], front_level(spec));
@@ -730,7 +705,7 @@ std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits
     const std::size_t hi = x.size() - LEADOUT_SAMPLES;
     return std::make_unique<waveform::TxStream>(std::move(x), spec.headroom, std::vector<double>(o.begin(), o.end()),
                                                 LEADIN_SAMPLES, hi, waveform::band(spec.sync_band).tx_bandpass(),
-                                                std::move(f), gain, p_ref);
+                                                std::move(f), gain, p_ref, !fm);
 }
 
 double front_level(const Spec& spec) {

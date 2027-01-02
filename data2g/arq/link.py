@@ -210,6 +210,10 @@ class Policy:
     def heard_start(self, whole: bool):
         """FM (arq.place): whether the start of the peer's burst was heard, or its header's copy alone."""
 
+    def shorten(self, submode: str, max_cw: int, queued: int) -> tuple[str, int]:
+        """choose's answer once more, for a burst of `queued` new bytes and no resends."""
+        return submode, max_cw
+
     def sound_now(self, queued: int) -> bool:
         """FM (arq.place): whether my next burst has a sounding behind it, `queued` bytes waiting to go."""
         return False
@@ -654,6 +658,8 @@ class Station:
         bn = self._latest + 1  # this burst's absolute number; wire seq bn mod 8
         escalation = self._sent_esc = self._escalation()
         submode, max_cw = self.policy.choose(self, escalation)
+        if fresh and not escalation and not self.tx.cws:
+            submode, max_cw = self.policy.shorten(submode, max_cw, self.new_available())
         if not self._data_allowed(fresh, submode):
             max_cw = 0  # control only
         missing = self.tx.missing() if fresh else []
@@ -732,7 +738,7 @@ class Station:
 
         burst = TxBurst(submode, self._slots(ctl, dup, resend, rvs, new), self.bursts_sent, self.cap,
                         front=not (self.nofront_peer and (m := MODES.get(submode)) is not None and not is_cpm(m)),
-                        place=self.policy.place_for(submode), sounding=sounding)
+                        place=self.policy.place_for(submode), probe=sounding)
         if F.T_PLACE in ext:
             self._place_said[bn] = ext[F.T_PLACE]
             for old in [b for b in self._place_said if b < self._confirmed and any(b < c <= self._confirmed for c in self._place_said)]:

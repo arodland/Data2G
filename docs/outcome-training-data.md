@@ -300,6 +300,22 @@ Round 2 (`runs/sc256/round2.sh`), steered by k6s, held at the cells it gave up:
 | `session_data_s5b_1200.csv` | `--caps 1 --sessions 160 --first 32650000 --cells` mpg:-4, mpp:-14, lowlat-d:20, awgn:-18 | k1s | the same at 1200 Hz | 11,623 |
 | `session_data_s5c_faster.csv` | `--caps 0 --explore-faster --sessions 420 --first 32700000 --cells` awgn:14..26 by 2, mpg:16/20/24/28, mpp:20/26/30 | k2s | on `sc5` the shifter never left for `n10-256l-r3/4`, which is faster there: 50 such rows in the rounds before, 1752 here | 41,956 |
 
+**`sc5` readings round (`runs/gear/round1.sh`, archived with the rest).** `with_native session_data --agc --estimators`, PEP 5,
+`DATA2G_SINGLE_CARRIER=1`, steered by k7s, on master 627ddb1 with `sc5`'s noise reading put right (commit 174db26's).
+
+| File | Command | Rows |
+|---|---|---:|
+| `session_data_g1.csv` | `--caps 0,0,1 --sessions 800 --first 34000000` | 37,688 |
+| `session_data_g1_cells.csv` | `--caps 0 --explore-faster --sessions 700 --first 34100000 --cells` awgn:10/14/18/22, mpg:12/20/26, mpp:4/8/12/20/26, mpd:0/4/8/12/20, nvis-d:5/10/20 | 71,773 |
+| `session_data_g1_high.csv` | `--caps 0,0,1 --high --sessions 300 --first 34200000` | 14,214 |
+| `session_data_g1_sev.csv` | `--caps 0,0,1 --severe --sessions 300 --first 34300000` | 11,116 |
+| `session_data_g1_slow.csv` | `--caps 0,0,1 --slow --sessions 150 --first 34400000` | 13,851 |
+| `session_data_g1_fastlow.csv` | `--caps 0,0,1 --fastlow --sessions 200 --first 34500000` | 20,195 |
+| `session_data_g1_short.csv` | `--caps 0,0,1 --short --sessions 250 --first 34600000` | 9,247 |
+| `session_data_g1_floor.csv` | `--caps 0,0,1 --floor --sessions 100 --first 34700000` | 6,548 |
+| `session_data_g1_intf.csv` (not in g3s) | `--caps 2,2,0,1 --interference --sessions 700 --first 34800000` | 30,576 |
+| `session_data_g1_intf_cells.csv` (not in g3s) | `--caps 2 --sessions 300 --first 34900000 --cells` awgn:10, mpg:4/10, mpp:4/10/18 with `:edge`, awgn:4, mpg:10/16, mpp:10 with `:mid` | 28,253 |
+
 Older sets carry no link-history or energy columns: their rows read as "no
 history" (the inputs' flag 0).
 
@@ -546,7 +562,17 @@ sent at the same moment; one row per candidate.
     on: +56.0% (seeds 30000+), +55.6% (31000+), +55.2% (32000+, untouched). Switch off: -0.1% on all three.
     `mpp` -8 -7.0% (SE 1.9) and `mpg` -8 -5.0% (2.4) over 60 seeds with the switch on; the table is in docs/arq.md §8.
     The FM profile's predictor holds the same weights and was not judged.
-- **k7 (k7s installed; `runs/sc256/train.sh k7`):** k6's twelve members and student continued the same way on k6's mix and the `s7` sets.
+- **g3 (g3s installed; `runs/gear/`, drivers `train1.sh`, `student3.sh`):** `sc5`'s noise reading put right
+  (`singlecarrier.Rx.n0_read`), which k7s had learned to make up for: the reading alone lost up to 20% at 500 Hz (mpd +12).
+  The `s5` to `s7` sets less every row read, or with the burst before it read, on `sc5`, and the `g1` sets in their place;
+  the rest of k7's mix. k7's twelve members continued on it (g2le12). The student is k7s with g2le12's answers (LCB 0.5) only
+  on the rows `sc5` read, or read the burst before (3.4%), its own on the rest (`cnp_outcome --only-band s5`).
+  - g2s, the same with g2le12's answers on every row: 500 Hz +1.3% (26 cells, 24 seeds), but at 2400 Hz -0.4%, mpd 0
+    -6.7% (1.8) and awgn +20 -2.5% (1.0). g3s: +0.8% and 0.0%.
+  - g1s, with the `g1_intf` sets too: mpg and mpp +10 with interference at the band's edge +31% and +37%, and awgn +10 with
+    steady carriers -26%, with a wandering SNR -8%, mpp +10 -5% (12 seeds). The model has no input that tells interference from
+    fading. The receiver's noise profile does: p90 over its bands 12 dB or more apart in those sessions, under 1 dB without.
+- **k7 (`runs/sc256/train.sh k7`):** k6's twelve members and student continued the same way on k6's mix and the `s7` sets.
   - Against k6s: mpg +25 at 2400 Hz +1.6% (SE 0.4, 36 seeds). The 500 Hz floor (mpg -10 to -8), which it was also meant for: no change (+0.6%, SE 5,
     on 24 fresh seeds after +13.6% on the first 12). lowlat-d +10 without single carrier: +1.7% (SE 4.4).
 - **k6 (CNP, knows the 256-point modes; `runs/sc256/train.sh`, models in `runs/sc256/`):** k3's twelve members and student given

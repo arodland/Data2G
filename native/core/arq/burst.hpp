@@ -17,6 +17,7 @@
 
 #include "arq/frames.hpp"
 #include "arq/measured.hpp"
+#include "arq/place.hpp"
 
 namespace data2g::arq {
 
@@ -65,8 +66,7 @@ struct TxBurst {
     // sent as a nod (docs/arq.md §3b): its meaning and family key (session key, direction, burst seq mod 8,
     // acted-on); the slots hold the control it stands for
     std::optional<std::pair<int, std::array<int, 4>>> nod{};
-    double level = 1.0;  // audio level against the mode's own (an FM ping: its top modes', arq/ping)
-    bool probe = false;  // FM: the sounding probe follows on the same PTT (arq/probe; a ping)
+    bool probe = false;  // FM: the sounding probe follows on the same PTT (arq/probe): a ping, or a session's burst whose control says so (T_SOUNDING)
     // CONNECT burst: callee callsign for the header's callee hash (docs/pending-header.md); empty for all other bursts
     std::string connect_callee{};
     // the universal front ahead of an OFDM burst (front::enabled()): false to a CAP_NOFRONT peer in a session
@@ -74,6 +74,8 @@ struct TxBurst {
     // submode "hand-call": a Hand call's payload and form (handcall::tx_audio), no slots (engine.py's handcall.CallBurst)
     std::uint64_t call_payload = 0;
     std::string call_form{};
+    // FM: the band, tilt and back-off a movable band's data go at; nullopt: an ordinary burst, or the cap's own band (place::plain)
+    std::optional<place::Place> place{};
     std::optional<SentHand> hand{};  // submode "hand": what it carries, no slots
 };
 using TxBurstPtr = std::shared_ptr<const TxBurst>;
@@ -135,6 +137,8 @@ public:
     virtual bool is_nod() const { return false; }
     // Post-decode data-aided MER refinement of the burst's measurements (ModemRx::measure_data; nullopt: unsupported).
     virtual std::optional<Measured> measure_data(const Measured&) { return std::nullopt; }
+    // FM: the sounding behind it, where a simulated session has all of it at once (nullptr: still to come)
+    virtual const probe::Analysis* sounding() const { return nullptr; }
 };
 
 }  // namespace data2g::arq

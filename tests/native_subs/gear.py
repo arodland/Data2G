@@ -51,9 +51,9 @@ def substitutions(native):
     def burst_end(p0, spec, n_cw):
         return T.burst_end(int(p0), spec.name, n_cw) if own(spec) else py["burst_end"](p0, spec, n_cw)
 
-    def burst_seconds(spec, n_cw, dup=False, front=True):
-        return A.burst_seconds(spec.name, int(n_cw), bool(dup), bool(front)) if own_mode(spec) else \
-            py["modes.burst_seconds"](spec, n_cw, dup, front)
+    def burst_seconds(spec, n_cw, dup=False, front=True, cap=2):
+        return A.burst_seconds(spec.name, int(n_cw), bool(dup), bool(front), int(cap)) if own_mode(spec) else \
+            py["modes.burst_seconds"](spec, n_cw, dup, front, cap)
 
     ctl_payload_bytes = by_spec(A.ctl_payload_bytes, py["modes.ctl_payload_bytes"])
     max_ctl = by_spec(A.max_ctl, py["modes.max_ctl"])
@@ -157,12 +157,35 @@ def substitutions(native):
         def reply_hold(self, station, burst):
             return self._n.reply_hold(station, burst.submode)
 
-        def airtime(self, m, n_cw, dup=False):
-            return A.burst_seconds(m, int(n_cw), bool(dup), bool(self.front))
+        def fading(self):
+            return self._n.fading()
+
+        def seconds(self, s, n_cw, dup=False, front=True):
+            return self._n.seconds(s.name, int(n_cw), bool(dup), bool(front))
+
+        def heard_start(self, whole):
+            self._n.heard_start(bool(whole))
+
+        def shorten(self, submode, max_cw, queued):
+            return self._n.shorten(submode, int(max_cw), int(queued))
+
+        def place_request(self):
+            return self._n.place_request()
+
+        def sound_now(self, queued):
+            return self._n.sound_now(int(queued))
+
+        def take_place(self, b):
+            self._n.take_place(bytes(b))
+
+        def keep_path(self, path):
+            self._n.keep_path(path)
+
+        def sounded(self, analysis):
+            self._n.sounded(analysis)
 
         def mode_name(self, rec):
             return A.decode(int(rec)) or f"?{rec}"
-
     for f in dataclasses.fields(G.GearShifter):
         if f.name in PY_ONLY_GEAR:  # study state the C++ shifter doesn't keep (link history, energy)
             continue
@@ -186,9 +209,9 @@ def substitutions(native):
         (G, "encode"): A.encode,
         (G, "decode"): decode,
         (G, "ctl_slots"): by_spec(A.ctl_slots, py["G.ctl_slots"]),
-        (G, "slots_for"): lambda spec, seconds, data=True, dup=False, front=True: (
-            A.slots_for(spec.name, float(seconds), bool(data), bool(dup), bool(front)) if own_mode(spec)
-            else py["G.slots_for"](spec, seconds, data, dup, front)),
+        (G, "slots_for"): lambda spec, seconds, data=True, dup=False, front=True, place=None: (
+            A.slots_for(spec.name, float(seconds), bool(data), bool(dup), bool(front), place) if own_mode(spec)
+            else py["G.slots_for"](spec, seconds, data, dup, front, place)),
         (G, "GearShifter"): GearShifter,
         (engine, "GearShifter"): GearShifter,
     }

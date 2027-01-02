@@ -410,9 +410,8 @@ StreamRun run_stream(const Burst& b, bool early, std::optional<double> dd_budget
                 auto r = receiver::receive_partial(*q, rx.accept());
                 if (!r) continue;
                 ++out.partials;
-                const double share = std::min(1.0, static_cast<double>(config::SPREAD_WINDOW) / r->n_frames());
-                arq::Heard h;
-                h.ofdm = std::make_shared<const modem::Received>(std::move(*r));
+                arq::Heard h = arq::heard_of(std::move(*r));
+                const double share = std::min(1.0, static_cast<double>(config::SPREAD_WINDOW) / (h.n_cw() * h.mode().ofdm->frames_per_cw));
                 if (!m || m_start != q->header.start()) {
                     m = std::make_shared<arq::ModemRx>(h, &store, dd_budget);
                     m_start = q->header.start();

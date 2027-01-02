@@ -81,7 +81,7 @@ def order(modes=None) -> list[str]:
     fams = {}
     for n in sorted(names, key=lambda n: MODE_THRESHOLDS[n][0]):
         fams.setdefault(family(MODES[n]), []).append(n)
-    fam_rank = {f: i for i, f in enumerate(("n10", "w", "cpm", "w48", "n4", "f55", "f108"))}
+    fam_rank = {f: i for i, f in enumerate(("n10", "w", "cpm", "w48", "n4", "fm"))}
     key = [((i + 0.5) / len(v), fam_rank[f], n) for f, v in fams.items() for i, n in enumerate(v)]
     return [n for *_, n in sorted(key)]
 
@@ -153,14 +153,13 @@ def public(b: dict) -> dict:
 # --- make ----------------------------------------------------------------------------
 
 def make(a):
-    modem.TX_PATH = a.tx_path  # the sender's settings shape every burst (FM; HF ignores it)
     audio, bursts = sequence(a.call, a.seed, a.reps, a.modes)
     if a.rate != FS:
         audio = signal.resample_poly(audio, a.rate // FS, 1)
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     wavfile.write(out, a.rate, (np.clip(audio, -1, 1) * 32767).astype(np.int16))
-    meta = dict(call=a.call, seed=a.seed, reps=a.reps, modes=a.modes, rate=a.rate, key=SOUND_KEY, tx_path=a.tx_path,
+    meta = dict(call=a.call, seed=a.seed, reps=a.reps, modes=a.modes, rate=a.rate, key=SOUND_KEY,
                 seconds=len(audio) / a.rate, bursts=[public(b) for b in bursts])
     out.with_suffix(".json").write_text(json.dumps(meta, indent=1))
     print(f"{out}: {len(bursts)} bursts ({len(bursts) // a.reps} modes x {a.reps}), "
@@ -206,7 +205,7 @@ def decode_slots(ev: dict) -> None:
     if ev["r"] is None:
         return
     spec = MODES[ev["submode"]]
-    rx = PHY.ModemRx(ev["r"], {})
+    rx = PHY.burst_rx(ev["r"], {})
     for i, m in enumerate(masks(spec, ev["n_cw"])):
         p = rx.decode(i, m, 0, None)
         ev["payloads"].append(p)
@@ -460,9 +459,9 @@ def analyse(x0: np.ndarray, fs0: int, call: str, seed: int, reps: int, modes=Non
                        header_n_cw=ev["n_cw"])
             row.update(integrity(ev, y, x0, fs0))
             if r is not None:
-                row["meas"] = {k: round(float(v), 3) for k, v in PHY.measure(r).items() if not k.startswith("mi_")}
+                row["meas"] = {k: round(float(v), 3) for k, v in PHY.measure(r).items() if not k.startswith("mi_") and k != "movable"}
                 row["cfo_hz"] = round(float(r["cfo"]), 2)
-                if ev["n_cw"] == b["n_cw"]:
+                if ev["n_cw"] == b["n_cw"] and r.get("family") != "movable":  # (their snr_est has the distortion in it)
                     row["genie"] = genie_cpm(r, b) if is_cpm(MODES[b["submode"]]) else genie_ofdm(r, b)
                     s = row["genie"].get("snr_db")
                     if s is not None:
@@ -583,7 +582,6 @@ def report_text(rep: dict) -> str:
 
 
 def decode(a):
-    modem.TX_PATH = a.tx_path  # the burst audio the genie compares against is the sender's
     x0, fs0 = read_wav(a.rec)
     rep = analyse(x0, fs0, a.call, a.seed, a.reps, a.modes)
     out = Path(a.out) if a.out else Path(a.rec).with_suffix("")
@@ -605,9 +603,7 @@ def main():
         p.add_argument("--seed", type=int, default=0)
         p.add_argument("--reps", type=int, default=2)
         p.add_argument("--modes", nargs="+", choices=list(MODES), help="a subset (decode: the same as make's)")
-        p.add_argument("--bands", nargs="+", help="the modes of these bands only (e.g. f55 f108 w n10); with --modes, both")
-        p.add_argument("--tx-path", choices=("mic", "flat"), default="mic",
-                       help="FM: the sender's TX path (decode: the same as make's)")
+        p.add_argument("--bands", nargs="+", help="the modes of these bands only (e.g. fm w n10); with --modes, both")
     sub.choices["make"].add_argument("--rate", type=int, choices=(FS, 48000), default=FS)
     sub.choices["decode"].add_argument("--out", help="report path prefix (default: the recording's, less .wav)")
     a = ap.parse_args()

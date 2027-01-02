@@ -5,17 +5,11 @@ import pytest
 
 from data2g import config, movable as mv
 
-pytestmark = [pytest.mark.skipif(config.PROFILE != "fm", reason="movable bands exist under DATA2G_PROFILE=fm only"),
-              pytest.mark.python_only("no native port yet (#677)")]
+pytestmark = pytest.mark.skipif(config.PROFILE != "fm", reason="movable bands exist under DATA2G_PROFILE=fm only")
 if config.PROFILE == "fm":
     from data2g import fmchannel
-    from data2g.arq import engine as E, place as PL, policy as GP, probe as PR, session as S
+    from data2g.arq import engine as E, place as PL, probe as PR, session as S
     from data2g.config import FM_TX_PEAK, FS
-
-
-@pytest.fixture
-def moved(monkeypatch):
-    monkeypatch.setattr(GP, "MOVE", True)
 
 
 def test_every_request_reads_back_and_no_bytes_crash():
@@ -23,9 +17,9 @@ def test_every_request_reads_back_and_no_bytes_crash():
         for symbol in mv.SYMBOLS:
             for tilt in PL.TILTS:
                 for back in PL.BACKOFFS:
-                    want = (PL.Place(*band, symbol, tilt, back), True, False)
+                    want = (PL.Place(*band, symbol, tilt, back), True, False, True)
                     assert PL.unpack(PL.pack(*want)) == want
-    assert PL.unpack(PL.pack(None, False, True)) == (None, False, True)
+    assert PL.unpack(PL.pack(None, False, True)) == (None, False, True, False)
     for v in range(1 << 16):
         place, *_ = PL.unpack(v.to_bytes(2, "big"))
         assert place is None or (place.low, place.top) in mv.BANDS
@@ -34,7 +28,7 @@ def test_every_request_reads_back_and_no_bytes_crash():
 
 
 def _path(radio, cnr, seed=1):
-    x = PR.waveform("mic", PL.PROBE_LEVEL)
+    x = PR.waveform()
     rms = np.sqrt(np.mean(x[np.abs(x) > 0] ** 2))
     drive = {"mic": 1460.0, "flat": 2350.0}[radio] * rms  # a unit-rms baseline burst at 15 kHz occupied
     return PL.Path.heard(PR.analyse(fmchannel.FmChannel("static", radio, cnr, seed=seed, duration_s=6.0, drive_dev_hz=drive).apply(x)))
@@ -71,7 +65,7 @@ def _pair():
     return a, b
 
 
-def test_live_engines_sound_then_move_both_ways(moved):
+def test_live_engines_sound_then_move_both_ways():
     a, b = _pair()
     there, back = np.random.default_rng(3).bytes(18_000), np.random.default_rng(4).bytes(20_000)
     got_a, got_b, used = bytearray(), bytearray(), set()
@@ -91,7 +85,7 @@ def test_live_engines_sound_then_move_both_ways(moved):
         assert any(c == call and p.top > 5000 for c, p in used), used
 
 
-def test_a_station_whose_start_is_cut_keys_up_earlier(moved):
+def test_a_station_whose_start_is_cut_keys_up_earlier():
     a, b = _pair()
     before = a.ptt_delay
     got = bytearray()
@@ -104,3 +98,9 @@ def test_a_station_whose_start_is_cut_keys_up_earlier(moved):
     assert _run(a, b, until, 120, cut_a=int(0.3 * FS))
     assert before < a.ptt_delay <= int(E.TX_DELAY_MAX_S * FS) and b.ptt_delay == before
     assert a.session.state == S.CONNECTED
+
+
+def test_a_short_burst_goes_a_code_slower():
+    place = PL.Place(300, 6400, "slow")
+    assert PL.short_step(place, "fm-64l-r50", 2) == "fm-64l-r40"
+    assert PL.short_step(place, "fm-64l-r50", 40) == "fm-64l-r50" and PL.short_step(place, PL.CODES[0], 1) == PL.CODES[0]

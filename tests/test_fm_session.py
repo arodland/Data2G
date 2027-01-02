@@ -1,27 +1,25 @@
 """FM ARQ sessions end to end through the FM simulator (FM profile): the real
 modem, ARQ and gear shifter (scripts/phy_session.py's RealPhy on
-FmSessionChannel), each station's TX path matching its radio. At a
-comfortable CNR the shifter must climb onto FM's own ladders (f55 narrow,
-f108 wide) and deliver every byte."""
+FmSessionChannel). At a comfortable CNR the
+shifter must climb onto the movable bands and deliver every byte, whatever the radio and the cap."""
 
 import sys
 from pathlib import Path
 
 import pytest
 
-from data2g import config, modem
+from data2g import config
 
 pytestmark = pytest.mark.skipif(config.PROFILE != "fm", reason="FM profile only")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 
-@pytest.mark.parametrize("radio, cap, band", [("mic", 1, "f55"), ("flat", 2, "f108")])
-def test_fm_session_climbs_onto_its_ladder(monkeypatch, radio, cap, band):
+@pytest.mark.parametrize("radio, cap, band", [("mic", 1, "fm"), ("mic", 2, "fm"), ("flat", 2, "fm")])
+def test_fm_session_climbs_onto_its_ladder(radio, cap, band):
     import linksim as L
     import phy_session as PS
 
-    monkeypatch.setattr(modem, "TX_PATH", radio)
     ch = PS.FmSessionChannel("static", radio, 30.0, seed=3, horizon=90.0)
     phy = PS.RealPhy(ch)
     sent = []

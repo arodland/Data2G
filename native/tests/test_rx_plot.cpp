@@ -55,6 +55,36 @@ void test_cpm() {
     check::equal(inside, plot->symbols.size(), "every symbol inside the unit circle");
 }
 
+// FM: a burst on a movable band: its cells by its codewords, on their points.
+void test_movable() {
+    if (config::PROFILE != "fm") return;
+    check::current_step = "constellation: movable band";
+    const auto& m = arq::mode_at("fm-16qam-r41");
+    arq::TxBurst b;
+    b.submode = m.name;
+    for (int i = 0; i < 4; ++i) b.slots.push_back({{7, 0, i}, 0, arq::Bytes(static_cast<std::size_t>(arq::payload_bytes(m)), 0x55)});
+    std::vector<double> y(config::FS / 2, 0.0);
+    const auto x = arq::tx_audio(b);
+    y.insert(y.end(), x.begin(), x.end());
+    y.insert(y.end(), config::FS / 2, 0.0);
+    std::mt19937 rng(1);
+    std::normal_distribution<double> noise(0.0, 0.02);
+    for (double& v : y) v += noise(rng);
+    auto rx = receiver::receive_any(y, config::FS);
+    check::is_true(rx && std::holds_alternative<movable::Received>(*rx), "the movable burst received");
+    if (!rx) return;
+    arq::BurstHeard heard;
+    heard.submode = b.submode;
+    heard.heard = arq::heard_of(std::move(*rx));
+    check::equal(heard.heard.movable->cells.size(), static_cast<std::size_t>(4 * m.ofdm->coded_bits / m.ofdm->bits_per_cu), "every cell");
+    const auto plot = app::rx_constellation(heard);
+    check::is_true(plot && plot->points.size() == 16 && !plot->symbols.empty(), "a 16-QAM plot");
+    std::size_t clean = 0;
+    for (const auto& z : plot->symbols)
+        for (const auto& q : plot->points) clean += std::abs(z - q) < 0.2f;
+    check::is_true(clean > plot->symbols.size() * 9 / 10, "symbols on their points");
+}
+
 // Two equal static paths 1 ms apart: a notch every 1 kHz. The symbols on it weigh little and scatter the most.
 void test_weights() {
     check::current_step = "constellation: weights";
@@ -212,6 +242,7 @@ void test_visible() {
 
 int main() {
     test_cpm();
+    test_movable();
     test_weights();
     test_failed();
     test_single();

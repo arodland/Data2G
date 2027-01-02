@@ -136,7 +136,6 @@ QVariantMap settings_map(const Args& a) {
     m["rate_margin"] = a.rate_margin;
     m["channel_estimator"] = qs(a.channel_estimator);
     m["cw_id"] = qs(a.cw_id);
-    m["tx_path"] = qs(a.tx_path);
     m["cw_wpm"] = a.cw_wpm;
     m["nods"] = a.nods;
     m["drop_fronts"] = a.drop_fronts;
@@ -191,7 +190,6 @@ Args from_settings(const QVariantMap& m, Args a) {
     a.rate_margin = std::clamp(m.value("rate_margin", a.rate_margin).toInt(), 0, 2);
     a.channel_estimator = str("channel_estimator", a.channel_estimator);
     a.cw_id = str("cw_id", a.cw_id);
-    a.tx_path = str("tx_path", a.tx_path);
     a.cw_wpm = m.value("cw_wpm", a.cw_wpm).toDouble();
     a.nods = m.value("nods", a.nods).toBool();
     a.drop_fronts = m.value("drop_fronts", a.drop_fronts).toBool();
@@ -208,7 +206,7 @@ Args load_settings(QSettings& s, Args base) {
 
 const QStringList LIVE_SETTINGS = {"mycall",          "output_volume",  "ptt_on_delay_ms", "ptt_off_delay_ms", "live_constellation",
                                    "busy_sense",      "noise_rule",     "decoder_effort",  "cw_id",            "cw_wpm",
-                                   "record",          "record_dir",     "nods",            "tx_path",
+                                   "record",          "record_dir",     "nods",
                                    "drop_fronts",     "tx_const_env",   "tx_prebuffer_ms", "log_dir",        "log_max_kb",
                                    "single_carrier",  "channel_estimator", "rate_margin"};
 

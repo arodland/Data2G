@@ -25,20 +25,21 @@ from typing import NamedTuple
 
 import numpy as np
 
-from .. import codes, config, modem
+from .. import codes, config, modem, movable
 from .. import cpm
 from ..config import DEFAULT_SPREAD_HZ, PROFILE, data_path
 # the bandwidth and recommendation-code helpers are modes'; named here too,
 # where the shifter and its callers (and tests/native_subs/gear.py) find them
-from .modes import (CAP_HZ, MODES, burst_seconds, ctl_payload_bytes, decode, encode, is_cpm, max_ctl, min_cw,  # noqa: F401 (CAP_HZ, width_hz: re-exported as policy.CAP_HZ / policy.width_hz)
+from .modes import (CAP_HZ, MODES, burst_seconds, ctl_payload_bytes, decode, encode, is_cpm, is_movable, max_ctl, min_cw,  # noqa: F401 (CAP_HZ, width_hz: re-exported as policy.CAP_HZ / policy.width_hz)
                     width_hz)
 from . import frames as F
 from . import modes as MD
 from . import link as L
 from . import predictor as P
 from .session import LINK_LOST_S
-if PROFILE == "fm":
-    from . import place as PL
+from . import place as PL
+
+plain = PL.plain  # (kisslink, host: where FM's codes go in a burst that no receiver asked for)
 
 SIZE_S = (1.0, 3.0, 6.0, 12.05)  # size-hint airtime classes (s): 0 shortest (+0.05 s for scattered-pilot 12.016 s)
 TURN_S = 1.3  # a turnaround's dead time (decode + PTT + audio), for goodput
@@ -266,26 +267,17 @@ DROP = frozenset(filter(None, os.environ.get("DATA2G_DROP_MODES", "").split(",")
 assert DROP <= set(MODES), f"DATA2G_DROP_MODES: unknown {sorted(DROP - set(MODES))}"
 
 
-# DATA2G_MOVABLE=1 (FM): data on the band, tilt and level the receiver asks for (arq.place, issue #677). f108's modes are then codes of no band of their
-# own, and f55's are not used.
-MOVE = PROFILE == "fm" and os.environ.get("DATA2G_MOVABLE", "0") == "1"
+# FM: data on the band, tilt and level the receiver asks for (arq.place, issue #677)
+MOVE = PROFILE == "fm"
 SOUND_BYTES = 6000  # queued: 2 s of sounding for at least 6 s on the baseline band
 SOUND_AFTER = 2  # data bursts of the peer's with no sounding heard, after which I ask for one
 CUTS = 2  # bursts in a row with their start cut: one may be a fade
 MOVED_LOST = 2  # data bursts lost in a row after which the next one is asked for in an ordinary mode
-NARROW_TOP_HZ = 3150  # cap 1's highest top
 
 
 def allowed(cap: int) -> list:
     """The modes the shifter may pick within cap `cap` (modes.allowed less DROP)."""
-    if MOVE:
-        return [s for s in MD.allowed(2 if cap else 0) if s.name not in DROP and s.band != "f55"]
     return [s for s in MD.allowed(cap) if s.name not in DROP]
-
-
-def moved(spec) -> bool:
-    """Goes on a movable band."""
-    return MOVE and spec.name in PL.CODES
 
 
 def pep_db(submode: str, cap: int = 0) -> float:
@@ -319,7 +311,7 @@ def slots_for(spec, seconds: float, data: bool = True, dup: bool = False, front:
     if is_cpm(spec):
         seconds = min(seconds * CPM_SIZE_SCALE, CPM_MAX_S)
     n, lim = 1, MD.max_slots(spec)
-    while n < lim and (PL.seconds(place, spec.name, n + 1) if moved(spec) else burst_seconds(spec, n + 1, front=front)) <= seconds:
+    while n < lim and (PL.seconds(place, spec.name, n + 1) if is_movable(spec) else burst_seconds(spec, n + 1, front=front)) <= seconds:
         n += 1
     # both copies of a duplicated control, or they fill a short burst: 1 s of sc24-8-r1/2 is
     # two slots, and it went without its data until the peer asked for something else
@@ -448,10 +440,12 @@ class GearShifter(L.Policy):
     # FM's movable bands (MOVE): the path from my peer as I know it, what I ask of its data bursts, what it asks of mine
     path: object | None = None  # place.Path
     want: object | None = None  # place.Place
+    fixed: object | None = None  # the peer's bursts go here whatever I want (kisslink)
     mine: object | None = None
     sound_asked: bool = False  # the peer wants a sounding
     sound_first: int = 0  # the peer's data bursts since there was no sounding of its path
-    sounded_once: bool = False  # I have sent one in this session
+    sounded_once: bool = False  # the peer has mine, from this session or an earlier one
+    path_kept: bool = False  # path is from an earlier session with this peer, and no data have gone by it yet
     cut: int = 0  # the peer's bursts in a row read by their header copy alone: their starts were cut
     key_earlier: bool = False  # the peer says mine are
 
@@ -533,19 +527,19 @@ class GearShifter(L.Policy):
         """`dup`: a CPM burst's control twice (the second copy is a short
         control codeword, not a data one: an x10 burst is 30.4 s, not 32.6). As my link sends it: the
         universal front on OFDM bursts unless self.front is off (a CAP_NOFRONT peer)."""
-        if moved(MODES[m]):
+        if is_movable(MODES[m]):
             return PL.seconds(self.mine, m, n_cw)
         return burst_seconds(MODES[m], n_cw, dup, self.front)
 
     def peer_airtime(self, m, n_cw, dup=False):
         """A burst of my peer's: a moved one in the place its last was in or the one I ask for, the longer."""
-        if moved(MODES[m]):
+        if is_movable(MODES[m]):
             return max(PL.seconds(p, m, n_cw) for p in (self.want, self.path and self.path.used))
         return self.airtime(m, n_cw, dup)
 
     def seconds(self, s, n_cw, dup=False, front=True):
         """The peer's burst, in the place I ask for if it is a moved one."""
-        return PL.seconds(self.want, s.name, n_cw) if moved(s) else burst_seconds(s, n_cw, dup, front)
+        return PL.seconds(self.want, s.name, n_cw) if is_movable(s) else burst_seconds(s, n_cw, dup, front)
 
     # -- movable bands (FM; docs/fm-adaptive.md) ----------------------------------------
 
@@ -558,7 +552,7 @@ class GearShifter(L.Policy):
             return None
         sound = not self.path.sounded and self.sound_first >= SOUND_AFTER
         late = self.cut >= CUTS
-        return PL.pack(self.want, sound, late), sound or late
+        return PL.pack(self.want, sound, late, self.path.sounded), sound or late
 
     def heard_start(self, whole: bool):
         """An ordinary burst of the peer's was read from its start, or (not `whole`) by its header's copy alone."""
@@ -575,17 +569,24 @@ class GearShifter(L.Policy):
         """The peer's T_PLACE."""
         if not MOVE:
             return
-        place, sound, late = PL.unpack(b)
+        place, sound, late, known = PL.unpack(b)
         self.mine = place or self.mine
         self.sound_asked |= sound
         self.key_earlier |= late
+        self.sounded_once |= known
+
+    def keep_path(self, path):
+        """place.Path of an earlier session with this peer, its S/N moved to what I hear now."""
+        if self.path is not None:
+            path.ordinary(self.path.snr_w())
+        self.path, self.path_kept = path, path.sounded
 
     def place_for(self, submode: str):
-        return self.mine if moved(MODES[submode]) else None
+        return self.mine if is_movable(MODES[submode]) else None
 
     def sounded(self, analysis: dict):
         """The peer's sounding, measured (probe.analyse)."""
-        self.path, self.sound_first = PL.Path.heard(analysis), 0
+        self.path, self.path_kept, self.sound_first = PL.Path.heard(analysis), False, 0
 
     def _observe_moved(self, measured: dict, submode: str) -> dict:
         """The path learns from a peer burst. -> the measurements as a w burst's, which the ordinary modes' predictions read."""
@@ -647,9 +648,16 @@ class GearShifter(L.Policy):
                 return self.robust_mode(), 1
             return FALLBACK[cap], 2
         mode = decode(rec)
-        if mode is None or MODES[mode] not in allowed(cap) or (ce and not is_cpm(MODES[mode])) or moved(MODES[mode]) and self.mine is None:
+        if mode is None or MODES[mode] not in allowed(cap) or (ce and not is_cpm(MODES[mode])) or is_movable(MODES[mode]) and self.mine is None:
             return (self.robust_mode(), 1) if ce else (FALLBACK[cap], 2)
         return mode, slots_for(MODES[mode], SIZE_S[st.peer_size_hint], st.pending, st.peer_wants_dup, self.front, self.mine)
+
+    def shorten(self, submode: str, max_cw: int, queued: int) -> tuple[str, int]:
+        """choose's answer for a burst of `queued` new bytes and no resends."""
+        if not is_movable(MODES[submode]) or not queued:
+            return submode, max_cw
+        n = ctl_slots(MODES[submode]) + -(-queued // self.payload_bytes(submode))
+        return PL.short_step(self.mine, submode, n) if n < max_cw else submode, max_cw
 
     def next_capacity(self, station) -> int:
         """Payload bytes the next data burst will carry if it follows the
@@ -657,7 +665,7 @@ class GearShifter(L.Policy):
         st = view(station)
         ce = self.tx_const_env and PROFILE != "fm"
         mode = decode(st.peer_recommend) if st.peer_recommend is not None else None
-        if mode is None or MODES[mode] not in allowed(st.cap) or (ce and not is_cpm(MODES[mode])) or moved(MODES[mode]) and self.mine is None:
+        if mode is None or MODES[mode] not in allowed(st.cap) or (ce and not is_cpm(MODES[mode])) or is_movable(MODES[mode]) and self.mine is None:
             mode = self.robust_mode() if ce else FALLBACK[st.cap]
         spec = MODES[mode]
         n = slots_for(spec, SIZE_S[st.peer_size_hint], front=self.front, place=self.mine)
@@ -697,7 +705,7 @@ class GearShifter(L.Policy):
             measured = dict(measured, spread_est=self.last_spread)
         if self.measured is not None:
             self.prev = (self.measured, self.measured_band, self.measured_at)
-        self.measured, self.measured_band, self.measured_at = measured, "w" if moved(MODES[submode]) else MODES[submode].band, now
+        self.measured, self.measured_band, self.measured_at = measured, "w" if is_movable(MODES[submode]) else MODES[submode].band, now
         self.heard = submode
         self.nod_run, self.probe_next = 0, NOD_PROBE_AFTER
         self.spreads = (self.spreads + [float(measured.get("spread_est", 0.0))])[-P.GATE_HIST:]
@@ -765,7 +773,7 @@ class GearShifter(L.Policy):
         if usable is not None:
             self.turns = (self.turns + ["ok" if usable else "lost"])[-LINK_HIST:]
         if usable and sent:
-            self.start_bound = False
+            self.start_bound = self.path_kept = False
             self.data_lost, self.ladder_left = 0, False
             if self.ceiling is not None:  # climb a step
                 self.ceiling = tuple(c + LADDER_STEP_DB for c in self.ceiling)
@@ -872,9 +880,11 @@ class GearShifter(L.Policy):
         cands = [s for s in allowed(st.cap) if P.outcome_knows(s.name) and (self.single or not MD.is_single(s))
                  and (is_cpm(s) if pce else (not is_cpm(s) or self.use_cpm))]
         if MOVE:
-            self.want = self.path and self.path.choose(self.fading(), NARROW_TOP_HZ if st.cap == 1 else math.inf)
+            if self.path_kept and max(self.data_lost, st.misses) >= MOVED_LOST:  # not what it was: start again, and ask for a sounding
+                self.path, self.path_kept, self.sound_first = PL.Path.guess(self.path.snr_w() + PL.W_OVER_DB), False, SOUND_AFTER
+            self.want = self.path and (self.fixed or self.path.choose(self.fading(), movable.TOP_MOST[2 if st.cap == 2 else 1]))
             if self.want is None:
-                cands = [s for s in cands if not moved(s)]
+                cands = [s for s in cands if not is_movable(s)]
         m = dict(self.measured, link=self.link_now, energy=self.energy_features(), hist=self.hist_features())
         prev = None
         if self.prev is not None:
@@ -901,13 +911,17 @@ class GearShifter(L.Policy):
         shift = {}
         if NOISE_RULE is not None:
             shift = {s.band: P.noise_shift_db(m.get("noise"), self.measured_band, s.band, NOISE_RULE) for s in cands}
+        # a single carrier can't leave out the interference an OFDM burst read the SNR beside (phy.uneven_db): edge cells
+        # (interference.PRESETS) at 4 to 16 dB, 24 seeds x 600 s, +1.5 to +6%; mpg and mpp +10 without it ran the same to the bit
+        for b, db in m.get("uneven", {}).items():
+            shift[b] = max(shift.get(b, 0.0), db)
 
         def quantize_boost(b):
             return math.floor(b / HARQ_BOOST_STEP_DB + 0.5) * HARQ_BOOST_STEP_DB if b > 0.0 else 0.0
 
         def predicted(s, n_cw, boost_db=0.0):
             qb = quantize_boost(boost_db)
-            if moved(s):
+            if is_movable(s):
                 if (s.name, qb) not in omemo:
                     omemo[s.name, qb] = (self.path.odds(s.name, self.want, self.fading(), qb),) * 2
                 return omemo[s.name, qb]
@@ -939,7 +953,7 @@ class GearShifter(L.Policy):
         reply, reply_c, reply_p = None, float("inf"), 0.0
         probe, probe_c, probe_p = None, float("inf"), 0.0  # the cheapest reply the peer can't nod in
         for s in cands:
-            if moved(s):
+            if is_movable(s):
                 continue  # what carries no data goes where any radio passes it
             t = burst_seconds(s, 1, front=self.front)
             ok = q_burst(s, 1)  # sync, then its control codeword (reciprocal channel)
@@ -973,7 +987,7 @@ class GearShifter(L.Policy):
             # none that robust: the most robust there is (the lowest worst-case threshold)
             data_cands = data_cands or [min(cands, key=lambda s: max(MODE_THRESHOLDS[s.name]))]
         if MOVE and max(self.data_lost, st.misses) >= MOVED_LOST:
-            data_cands = [s for s in data_cands if not moved(s)] or data_cands
+            data_cands = [s for s in data_cands if not is_movable(s)] or data_cands
         if self.cpm_floor():
             data_cands = [s for s in data_cands if is_cpm(s)] or [s for s in cands if is_cpm(s)] or data_cands
         if self.start_bound and cands:
@@ -986,7 +1000,7 @@ class GearShifter(L.Policy):
         if not chat and cur and harq and any(s.name == cur for s in data_cands):
             s_cur = MODES[cur]
             ci = 0 if is_cpm(s_cur) else P.CONSTS.index(P.const_family(s_cur.constellation))
-            cur_mi = (self.path.mi(self.want) if moved(s_cur) else P.shifted(m, shift.get(s_cur.band, 0.0)))[f"mi_{P.CONSTS[ci]}"]
+            cur_mi = (self.path.mi(self.want) if is_movable(s_cur) else P.shifted(m, shift.get(s_cur.band, 0.0)))[f"mi_{P.CONSTS[ci]}"]
             bmemo = {}
             max_data = max(max(0, slots_for(s_cur, target, front=self.rx_front, place=self.want) - ctl_slots(s_cur)) for target in SIZE_S)
             boosts = []

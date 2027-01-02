@@ -315,7 +315,7 @@ void test_settings_mnemonics() {
     for (int i = 0; i < tabs->count(); ++i) check_mnemonics(tabs->widget(i), tab_keys, "tab " + tabs->tabText(i).toStdString());
 
     // settings a label can't explain carry visible help, not only a tooltip
-    for (const char* name : {"decoder_effort_hint", "channel_estimator_hint", "rate_margin_hint", "tx_path_hint", "noise_rule_hint", "nods_hint", "drop_fronts_hint", "single_carrier_hint", "tx_prebuffer_hint"}) {
+    for (const char* name : {"decoder_effort_hint", "channel_estimator_hint", "rate_margin_hint", "noise_rule_hint", "nods_hint", "drop_fronts_hint", "single_carrier_hint", "tx_prebuffer_hint"}) {
         const auto* h = d.findChild<QLabel*>(QLatin1String(name));
         check::is_true(h && !h->text().isEmpty(), std::string(name) + ": visible help");
     }
@@ -1395,13 +1395,6 @@ void test_burst_log_scroll(const QTemporaryDir& dir) {
 
 }  // namespace
 
-// The TX audio path is FM's: HF ignores it, so its row is hidden there.
-void test_tx_path_fm_only() {
-    gui::SettingsDialog d(app::Args{}, {}, {}, false);
-    auto* path = d.findChild<QComboBox*>(QStringLiteral("tx_path"));
-    check::is_true(path && path->isHidden() == (config::PROFILE != "fm"), "tx_path: shown on FM only");
-}
-
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");  // never on the user's display
     qputenv("QT_FORCE_STDERR_LOGGING", "1");   // Windows: a qFatal to stderr, not OutputDebugString
@@ -1422,7 +1415,6 @@ int main(int argc, char** argv) {
     test_rate_margin();
     test_settings_fit_small_screen();
     test_restart_warning();
-    test_tx_path_fm_only();
     test_waterfall_tx();
     test_sounding(dir);
 #ifdef DATA2G_HAVE_RIG

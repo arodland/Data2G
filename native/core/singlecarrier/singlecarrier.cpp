@@ -1297,7 +1297,7 @@ void Rx::find_words(const Seen* like) {  // _words, _word_model
         i = std::clamp<std::size_t>(i, 1, v.size() - 2);
         const double lo = v[i - 1].f.ev, mid = v[i].f.ev, hi = v[i + 1].f.ev, bend = lo - 2 * mid + hi;
         const double off = bend < 0 ? (lo - hi) / (2 * bend) : 0.0;
-        n0_read_ = v[i].n0 * density_ * std::pow(N0_STEPS[3], std::clamp(off, -1.5, 1.5));
+        n0_read_ = std::max(v[i].n0 * density_ * std::pow(N0_STEPS[3], std::clamp(off, -1.5, 1.5)), beside_);
     }
     spread_ = best.spread;
     n0_ = std::max(best.n0 * density_, beside_);

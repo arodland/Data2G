@@ -9,10 +9,6 @@
 
 namespace data2g::arq::ping {
 
-double tx_level(std::string_view tx_path) {
-    return tx_path == "mic" ? *std::min_element(config::FM_MIC_GAIN.begin(), config::FM_MIC_GAIN.end()) : 1.0;
-}
-
 Bytes ping_body(const std::string& frm, const std::string& to, const std::optional<Bytes>& report) {
     Bytes head = pack_call(frm);
     const Bytes t = pack_call(to);

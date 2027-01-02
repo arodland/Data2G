@@ -129,7 +129,6 @@ private:
     QComboBox* rate_margin_;  // rate margin: 0, 1, 2 (its item data)
     QComboBox* cw_id_;     // off, add, only (its item data)
     QSpinBox* cw_wpm_;
-    QComboBox* tx_path_;  // mic, flat (its item data): modem::set_tx_path
     QLabel* restart_note_;  // shown while OK would restart a running station
 };
 

@@ -92,13 +92,14 @@ std::vector<std::string> mode_lines(int cap, bool single) {
     const auto rx = arq::receive_accept();  // max codewords: what a receiver takes
     std::vector<std::string> out;
     for (const auto* m : ms) {
-        int n = m->is_single() ? arq::slots_for(*m, arq::MAX_BURST_S) : 1 + tables::CPM.max_data;
+        // (single carrier's and FM's movable ones have no max_cw)
+        int n = m->is_cpm() ? 1 + tables::CPM.max_data : arq::slots_for(*m, arq::MAX_BURST_S, true, false, true, arq::place::plain(cap));
         if (!m->is_cpm())
             for (const auto& [s, cw] : rx.max_cw)
                 if (s->name == m->name) n = cw;
         char buf[160];
         std::snprintf(buf, sizeof buf, "MODE %s %.0f %d %d %.2f %.2f", std::string(m->name).c_str(), arq::width_hz(*m),
-                      arq::payload_bytes(*m), n, arq::burst_seconds(*m, 1, false), arq::burst_seconds(*m, n, false));
+                      arq::payload_bytes(*m), n, arq::burst_seconds(*m, 1, false, true, cap), arq::burst_seconds(*m, n, false, true, cap));
         out.emplace_back(buf);
     }
     std::string ch = "CHANNELS";
@@ -122,7 +123,7 @@ std::optional<std::pair<int, int>> bitrate(std::string_view mode) {
         std::vector<std::pair<int, std::string>> by_rate;  // (bit/s, name): host.py's sort key
         for (const auto* m : arq::allowed(2)) {
             if (m->name.find("ack-") != std::string_view::npos) continue;
-            int n = m->is_single() ? arq::slots_for(*m, arq::MAX_BURST_S) : 1 + tables::CPM.max_data;
+            int n = m->is_cpm() ? 1 + tables::CPM.max_data : arq::slots_for(*m, arq::MAX_BURST_S, true, false, true, arq::place::plain(2));
             if (!m->is_cpm())
                 for (const auto& [s, cw] : rx.max_cw)
                     if (s->name == m->name) n = cw;
@@ -334,6 +335,7 @@ void Host::command(std::string_view line, std::string_view peer) {
         }
     } else if (auto c = bw_cap(cmd)) {
         cap = *c;
+        e.set_cap(cap);  // calls answered too, not only CONNECTs sent
     } else if (cmd == "CHAT" && (a0 == "ON" || a0 == "OFF")) {
         e.set_chat(a0 == "ON");
     } else if (cmd == "DATA2G" && (a0 == "ON" || a0 == "OFF")) {

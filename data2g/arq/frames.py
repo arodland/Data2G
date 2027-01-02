@@ -99,10 +99,9 @@ def inline_check(mask_id: tuple, payload: bytes) -> bytes:
 # session control subtypes (in a SESSION frame's first extension byte)
 CONNECT, CONNECT_ACK, CONNECT_NAK, DISC, DISC_ACK = range(1, 6)
 
-# sync bands, 2 bits. FM (plan M6, Q2): w and n10 as the floor and for ACKs,
-# f55 and f108 its own ladders; no w48 (f55 replaces it), n4 or CPM, so
-# every code names a band
-BANDS_CODE = {"w": 0, "n10": 1, "f55": 2, "f108": 3} if PROFILE == "fm" else {"w": 0, "n10": 1, "w48": 2}
+# sync bands, 2 bits. FM (plan M6, Q2): w and n10, the floor and ACKs; its other data go behind w's opening
+# (data2g.movable). No w48, n4 or CPM
+BANDS_CODE = {"w": 0, "n10": 1} if PROFILE == "fm" else {"w": 0, "n10": 1, "w48": 2}
 
 
 @dataclass

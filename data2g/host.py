@@ -139,9 +139,9 @@ def mode_lines(cap: int, single: bool = True) -> list[str]:
     ms = sorted((s for s in G.allowed(cap) if single or not is_single(s)), key=lambda s: (G.width_hz(s), s.name))
     out = []
     for s in ms:
-        n = 1 + cpm.MAX_DATA if is_cpm(s) else rx.get(s.name) or G.slots_for(s, MAX_BURST_S)  # (none: single carrier)
+        n = 1 + cpm.MAX_DATA if is_cpm(s) else rx.get(s.name) or G.slots_for(s, MAX_BURST_S, place=G.plain(cap))  # (none: single carrier, FM's movable bands)
         out.append(f"MODE {s.name} {G.width_hz(s):.0f} {codes.payload_bytes(s)} {n} "
-                   f"{burst_seconds(s, 1):.2f} {burst_seconds(s, n):.2f}")
+                   f"{burst_seconds(s, 1, cap=cap):.2f} {burst_seconds(s, n, cap=cap):.2f}")
     out.append("CHANNELS " + " ".join(G.MODE_CHANNELS))
     for s in ms:  # 99 in the file: never reached in the study
         out.append(f"THRESHOLD {s.name} " + " ".join("-" if t >= 99 else f"{t:g}" for t in G.MODE_THRESHOLDS[s.name]))
@@ -163,7 +163,7 @@ def bitrates() -> dict[str, tuple[int, int]]:
     bps = {}
     for s in G.allowed(max(modes.CAP_HZ)):
         if "ack-" not in s.name:
-            n = 1 + cpm.MAX_DATA if is_cpm(s) else rx.get(s.name) or G.slots_for(s, MAX_BURST_S)
+            n = 1 + cpm.MAX_DATA if is_cpm(s) else rx.get(s.name) or G.slots_for(s, MAX_BURST_S, place=G.plain(2))
             bps[s.name] = int(8 * codes.payload_bytes(s) * n / burst_seconds(s, n) + 0.5)
     return {name: (i + 1, bps[name]) for i, name in enumerate(sorted(bps, key=lambda k: (bps[k], k)))}
 
@@ -286,6 +286,7 @@ class Host:
             e.hand_cancel()  # a waiting Hand and any window stop (docs/arq.md §9): always OK
         elif cmd in BW:
             self.cap = BW[cmd]
+            e.set_cap(self.cap)  # calls answered too, not only CONNECTs sent
         elif cmd == "CHAT" and args and args[0].upper() in ("ON", "OFF"):
             e.set_chat(args[0].upper() == "ON")
         elif cmd == "DATA2G" and args and args[0].upper() in ("ON", "OFF"):
@@ -726,7 +727,6 @@ def serve(a, pa, stop: threading.Event | None = None):
     engine = Engine(a.mycall or "NOCALL", ptt_delay_s=a.ptt_on_delay_ms / 1000, record_dir=a.record_dir,
                     min_header_score=a.min_header_score, kiss=link, stats_interval_s=a.stats_interval)
     engine.cw_id, engine.cw_wpm = getattr(a, "cw_id", "off"), getattr(a, "cw_wpm", cwid.WPM)  # (a test's args may lack them)
-    modem.TX_PATH = getattr(a, "tx_path", modem.TX_PATH)  # the station's radio path (FM's transmit)
     engine.hand_round = getattr(a, "hand_decoder", "full")
     engine.channel_estimator = getattr(a, "channel_estimator", "lite")
     engine.pending = getattr(a, "pending", "all")
@@ -890,10 +890,6 @@ def main():
     ap.add_argument("--cw-id", choices=("off", "add", "only"), default="off",
                     help="CW ID (docs/arq.md §7b): off (ID frames only), add (with them), only (in their place)")
     ap.add_argument("--cw-wpm", type=float, default=20.0, help="CW ID speed, 15-40 wpm")
-    if PROFILE == "fm":  # HF ignores it
-        ap.add_argument("--tx-path", choices=modem.TX_PATHS, default="mic",
-                        help="the radio's TX audio path, mic (pre-emphasis and limiter; the default) or flat"
-                             " (a 9600 data port): sets the TX tilt, clipping and top-mode levels (config.FM_*)")
     ap.add_argument("--hand-decoder", choices=("full", "cheap"), default="full",
                     help="net control's Hand round: cheap, one fewer candidate and coarser grids, half the CPU"
                          " of a 40-channel round for 0.2-0.4 dB (docs/hand-burst.md)")

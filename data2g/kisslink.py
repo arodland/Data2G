@@ -79,7 +79,7 @@ from .arq import frames as F
 from .arq import phy as PHY
 from .arq import policy as G
 from .arq.burst import Slot, TxBurst, ctl_mask, data_mask
-from .arq.modes import MODES, ctl_payload_bytes, is_cpm, is_single, max_ctl, max_slots
+from .arq.modes import MODES, ctl_payload_bytes, is_cpm, is_movable, is_single, max_ctl, max_slots
 
 log = logging.getLogger("data2g.kiss")
 VERSION = 3
@@ -102,6 +102,9 @@ HEARD_MAX_S = 600.0  # stations reported on: heard this recently
 BROADCAST = {0: "n10-qpsk-r1/5", 2: "qpsk-r1/5"}
 BROADCAST_S = G.SIZE_S[-1]  # bursts in a port's own mode: at most the longest size class
 SLOT_S = 1.0  # the shortest p-persistence slot (KissLink.slot_s)
+# FM: where a frame goes in a mode that its station's reports asked for: a band that any radio passes, as no report says more of the path. In a
+# port's own mode, the cap's (WIDE is the operator's word that the radios pass it)
+SHIFTED = G.plain(1)
 MIN_SUCCESS = 0.9  # recommended modes: predicted first-transmission codeword success at least this
 
 
@@ -693,7 +696,8 @@ class KissLink:
         # its header can say
         limit = start + cpm.MAX_DATA if is_cpm(spec) else max_slots(spec)
         need = start + -(-len(_framed(first, 0, pb, first_cmd)) // pb)
-        n_max = min(limit, max(G.slots_for(spec, seconds), need))
+        place = (SHIFTED if mode != port.mode else G.plain(self.cap)) if is_movable(spec) else None
+        n_max = min(limit, max(G.slots_for(spec, seconds, place=place), need))
         room = (n_max - start) * pb
         taken, rest, size = [], [], 0
         for q in self.queue:
@@ -721,7 +725,7 @@ class KissLink:
         slots = [Slot(ctl_mask(0, i, key), rv, p) for i, p in enumerate(ctl) for rv in range(1 + port.dup)]
         slots += [Slot(data_start_mask(start + j, start, key), 0, p) for j, p in enumerate(data)]
         self.n_sent += 1
-        burst = TxBurst(mode, slots, self.n_sent, self.cap)
+        burst = TxBurst(mode, slots, self.n_sent, self.cap, place=place)
         self._inflight = (burst, [(n, q[2]) for q in taken if q[2] is not None])
         return burst
 
@@ -858,7 +862,7 @@ class KissLink:
         frame, cmd)] for the open ports it belongs to ([] for another group's), or
         None if it isn't a broadcast burst (an ARQ burst, or one lost whole).
         Statuses go to `events`; a shifting port learns from its sender."""
-        rx = rx or PHY.ModemRx(r, {}, PHY.DD_BUDGET_S)  # never DD unbounded
+        rx = rx or PHY.burst_rx(r, {}, PHY.DD_BUDGET_S)  # never DD unbounded
         now = self.clock()
         ctl = self.read_burst_control(rx, r["n_cw"])
         if ctl is not None:
@@ -921,7 +925,7 @@ class KissLink:
         if not sender or sender in self.me:
             return
         mode = r["spec"].name
-        peer = self.peers.setdefault(sender, Peer(G.GearShifter(use_cpm=True, min_success=MIN_SUCCESS), now))
+        peer = self.peers.setdefault(sender, Peer(G.GearShifter(use_cpm=True, min_success=MIN_SUCCESS, fixed=SHIFTED), now))
         peer.heard = now
         peer.shifter.outcome(mode, sum(ok), len(ok))
         m = PHY.measure(r)

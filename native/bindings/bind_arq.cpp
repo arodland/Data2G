@@ -121,8 +121,8 @@ void bind_arq(py::module_& m) {
         return out;
     });
     a.def("is_cpm", [](const std::string& n) { return amode(n).is_cpm(); });
-    a.def("burst_seconds", [](const std::string& n, int n_cw, bool dup, bool front) { return arq::burst_seconds(amode(n), n_cw, dup, front); },
-          py::arg("name"), py::arg("n_cw"), py::arg("dup") = false, py::arg("front") = true);
+    a.def("burst_seconds", [](const std::string& n, int n_cw, bool dup, bool front, int cap) { return arq::burst_seconds(amode(n), n_cw, dup, front, cap); },
+          py::arg("name"), py::arg("n_cw"), py::arg("dup") = false, py::arg("front") = true, py::arg("cap") = 2);
     a.def("payload_bytes", [](const std::string& n) { return arq::payload_bytes(amode(n)); });
     a.def("ctl_payload_bytes", [](const std::string& n) { return arq::ctl_payload_bytes(amode(n)); });
     a.def("max_ctl", [](const std::string& n) { return arq::max_ctl(amode(n)); });
@@ -212,9 +212,9 @@ void bind_arq(py::module_& m) {
     a.def("pep_db", [](const std::string& n, int cap) { return arq::pep_db(n, cap); }, py::arg("name"), py::arg("cap") = 0);
     a.def("max_slots", [](const std::string& n) { return arq::max_slots(amode(n)); });
     a.def("ctl_slots", [](const std::string& n) { return arq::ctl_slots(amode(n)); });
-    a.def("slots_for", [](const std::string& n, double seconds, bool data, bool dup, bool front) {
-        return arq::slots_for(amode(n), seconds, data, dup, front);
-    }, py::arg("name"), py::arg("seconds"), py::arg("data") = true, py::arg("dup") = false, py::arg("front") = true);
+    a.def("slots_for", [](const std::string& n, double seconds, bool data, bool dup, bool front, const py::object& place) {
+        return arq::slots_for(amode(n), seconds, data, dup, front, place_of(place));
+    }, py::arg("name"), py::arg("seconds"), py::arg("data") = true, py::arg("dup") = false, py::arg("front") = true, py::arg("place") = py::none());
 
     py::class_<Shifter>(a, "GearShifter")
         .def(py::init<>())
@@ -248,6 +248,31 @@ void bind_arq(py::module_& m) {
         .def_readwrite("energies", &Shifter::energies)
         .def_readwrite("snrs", &Shifter::snrs)
         .def_readwrite("cpm_floor_on", &Shifter::cpm_floor_on)
+        .def_property("path", [](const Shifter& s) { return s.path; }, [](Shifter& s, const py::object& o) { s.path = path_of(o); })
+        .def_property("want", [](const Shifter& s) { return place_py(s.want); }, [](Shifter& s, const py::object& o) { s.want = place_of(o); })
+        .def_property("fixed", [](const Shifter& s) { return place_py(s.fixed); }, [](Shifter& s, const py::object& o) { s.fixed = place_of(o); })
+        .def_property("mine", [](const Shifter& s) { return place_py(s.mine); }, [](Shifter& s, const py::object& o) { s.mine = place_of(o); })
+        .def_readwrite("sound_asked", &Shifter::sound_asked)
+        .def_readwrite("sound_first", &Shifter::sound_first)
+        .def_readwrite("sounded_once", &Shifter::sounded_once)
+        .def_readwrite("path_kept", &Shifter::path_kept)
+        .def_readwrite("cut", &Shifter::cut)
+        .def_readwrite("key_earlier", &Shifter::key_earlier)
+        .def("fading", &Shifter::fading)
+        .def("seconds", [](const Shifter& s, const std::string& n, int n_cw, bool dup, bool front) { return s.seconds(amode(n), n_cw, dup, front); })
+        .def("place_request", [](const Shifter& s) -> py::object {
+            const auto r = s.place_request();
+            return r ? py::object(py::make_tuple(pyb(r->first), r->second)) : py::none();
+        })
+        .def("sound_now", &Shifter::sound_now)
+        .def("take_place", [](Shifter& s, const py::bytes& b) { s.take_place(bytes_of(b)); })
+        .def("keep_path", [](Shifter& s, const py::object& p) { s.keep_path(*path_of(p)); })
+        .def("sounded", [](Shifter& s, const py::dict& a) { s.sounded(analysis_of(a)); })
+        .def("heard_start", &Shifter::heard_start)
+        .def("shorten", [](const Shifter& s, const std::string& n, int max_cw, std::int64_t queued) {
+            const auto [name, k] = s.shorten(n, max_cw, queued);
+            return py::make_tuple(std::string(name), k);
+        })
         .def("cpm_floor", &Shifter::cpm_floor)
         .def("observe_energy", &Shifter::observe_energy)
         .def("observe_nod", &Shifter::observe_nod)

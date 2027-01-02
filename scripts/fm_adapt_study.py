@@ -161,7 +161,7 @@ def job(seed: int) -> dict:
     tx, rx, cond = (str(rng.choice(c)) for c in (RADIOS, RADIOS, CONDS))
     off, cnr = rng.uniform(-LEVEL_DB, LEVEL_DB), rng.uniform(8, 32)
     r = replace(F.RADIOS[rx], if_bw_hz=rng.uniform(11_000, 18_000))
-    level = PG.tx_level("mic")
+    level = PR.LEVEL
     x = PR.waveform("mic", level)[int(PR.GAP_S * FS):]
     lead = int(HISS_S * FS)
     ch = Link(cond, tx, cnr, seed=seed, duration_s=6.0)
@@ -214,7 +214,7 @@ def main():
 
 
 # where the staircase's reference sits against each path's own top modes
-PG_LEVEL_DB = {t: 0.0 if t.startswith("mic") else 20 * np.log10(PG.tx_level("mic")) for t in RADIOS}
+PG_LEVEL_DB = {t: 0.0 if t.startswith("mic") else 20 * np.log10(0.55) for t in RADIOS}
 
 if __name__ == "__main__":
     main()

@@ -17,6 +17,7 @@
 #include "arq/link.hpp"
 #include "generated/config.hpp"
 #include "arq/modes.hpp"
+#include "arq/place.hpp"
 #include "arq/predictor.hpp"
 #include "arq/session.hpp"  // LINK_LOST_S
 
@@ -93,7 +94,9 @@ std::string_view connect_mode(int cap, int tries = 0, bool last = false, bool co
 int ctl_slots(const Mode& m);
 // a burst's SNR at its peak over its measured snr_est, dB (policy.py pep_db)
 double pep_db(std::string_view submode, int cap = 0);
-int slots_for(const Mode& m, double seconds, bool data = true, bool dup = false, bool front = true);
+// place: where a movable one goes
+int slots_for(const Mode& m, double seconds, bool data = true, bool dup = false, bool front = true,
+              const std::optional<place::Place>& place = std::nullopt);
 
 // What the shifter reads from its link.Station (policy.py StationView, which
 // also carries the timeouts its Python-only link history reads).
@@ -113,6 +116,12 @@ struct StationView {
     std::optional<std::string> rx_mode;  // submode of buffered / HARQ codewords (rx.submode)
     std::vector<std::vector<RxSide::HarqTx>> harq;  // per missing seq above rx.cum, its stored receptions
 };
+
+// FM's movable bands (policy.py; docs/fm-adaptive.md)
+inline constexpr std::int64_t SOUND_BYTES = 6000;  // queued: 2 s of sounding for at least 6 s on the baseline band
+inline constexpr int SOUND_AFTER = 2;  // data bursts of the peer's with no sounding heard, after which I ask for one
+inline constexpr int CUTS = 2;         // bursts in a row with their start cut: one may be a fade
+inline constexpr int MOVED_LOST = 2;   // data bursts lost in a row after which the next one is asked for in an ordinary mode
 
 struct GearRecommendation {  // link.hpp has Recommendation (the Policy's)
     int data, hint, reply;
@@ -172,6 +181,25 @@ public:
     bool start_bound = false;
     bool single = false;  // the peer and I both have the single-carrier modes (CAP_SINGLE; Policy::set_single)
     std::vector<LogEntry> log;
+    // FM's movable bands: the path from my peer as I know it, what I ask of its data bursts, what it asks of mine
+    std::optional<place::Path> path;
+    std::optional<place::Place> want, fixed, mine;  // fixed: the peer's bursts go here whatever I want (kisslink)
+    bool sound_asked = false;   // the peer wants a sounding
+    int sound_first = 0;        // the peer's data bursts since there was no sounding of its path
+    bool sounded_once = false;  // the peer has mine, from this session or an earlier one
+    bool path_kept = false;     // path is from an earlier session with this peer, and no data have gone by it yet
+    int cut = 0;                // the peer's bursts in a row read by their header copy alone: their starts were cut
+    bool key_earlier = false;   // the peer says mine are
+    bool fading() const;
+    // the peer's burst, in the place I ask for if it is a movable one
+    double seconds(const Mode& m, int n_cw, bool dup = false, bool front = true) const;
+    std::optional<std::pair<Bytes, bool>> place_request() const;  // T_PLACE, and whether it is to be said again though the peer has it
+    bool sound_now(std::int64_t queued);
+    void take_place(ByteView b);
+    void keep_path(place::Path p);
+    void sounded(const probe::Analysis& a);
+    void heard_start(bool whole) { cut = whole ? 0 : cut + 1; }
+    std::pair<std::string_view, int> shorten(std::string_view submode, int max_cw, std::int64_t queued) const;
     std::vector<double> spreads;  // the peer's last bursts' spread_est (tables::OUTCOME_GATE_HIST)
     std::vector<double> n0_spreads;  // the peer's last bursts' n0_spread_db (FM's regime input)
     std::vector<double> floor_spreads;  // as spreads, a CPM burst's FLOOR_CPM_SPREAD_HZ (cpm_floor; CPM_FLOOR_HIST)
@@ -207,6 +235,8 @@ public:
         return !(measured && measured->snr_est >= ROBUST_START_SNR_DB && !fast);
     }
     void observe_energy(double snr_db, double now);
+    // the path learns from a peer burst -> the measurements as a w burst's (policy.py _observe_moved)
+    Measured observe_moved(const Measured& m, std::string_view submode);
     // the energy inputs (mean dB in power, fill, 1); nullopt before any
     std::optional<std::array<double, 3>> energy_features() const;
     // the burst I asked the peer for last: its mode and seconds on air
@@ -239,6 +269,22 @@ public:
     std::optional<double> snr_est() override;
     std::string measured_extra() override;
     double airtime(const std::string& submode, int n_cw, bool dup) override;
+    double peer_airtime(const std::string& submode, int n_cw, bool dup) override;
+    std::pair<std::string, int> shorten(const std::string& submode, int max_cw, std::int64_t queued) override {
+        const auto [m, n] = shifter.shorten(submode, max_cw, queued);
+        return {std::string(m), n};
+    }
+    std::optional<std::pair<Bytes, bool>> place_request() override { return shifter.place_request(); }
+    void take_place(ByteView b) override { shifter.take_place(b); }
+    std::optional<place::Place> place_for(const std::string& submode) override {
+        return is_movable(mode_at(submode)) ? shifter.mine : std::nullopt;
+    }
+    bool sound_now(std::int64_t queued) override { return shifter.sound_now(queued); }
+    void sounded(const probe::Analysis& a) override { shifter.sounded(a); }
+    void heard_start(bool whole) override { shifter.heard_start(whole); }
+    bool take_key_earlier() override { return std::exchange(shifter.key_earlier, false); }
+    const place::Path* path() const override { return shifter.path ? &*shifter.path : nullptr; }
+    void keep_path(const place::Path& p) override { shifter.keep_path(p); }
     void set_front(bool on) override { shifter.front = on; }
     void set_rx_front(bool on) override { shifter.rx_front = on; }
     std::optional<bool> front() const override { return shifter.front; }

@@ -117,6 +117,7 @@ class Session:
     state: str = IDLE
     peer: str = ""
     cap: int = 2
+    own_cap: int = 2  # this station's bandwidth cap (Engine.set_cap): `cap` is the session's, at most this when called
     station: L.Station | None = None
     events: list = field(default_factory=list)  # host notifications, oldest first
     close_reason: str = ""
@@ -702,13 +703,15 @@ class Session:
                        sub: int | None = None) -> B.TxBurst:
         """`mode`: an answer goes in the mode its frame came in (a caller that
         needed the robust connect mode hears its answer in it), unless this
-        station is TX constant-envelope only and `mode` is OFDM (then its own
-        CPM connect mode: cross-mode CONNECT/CONNECT_ACK); otherwise the
-        policy's, more robust on retries."""
-        from .modes import MODES, is_cpm
+        station may not send it: it is TX constant-envelope only and `mode` is
+        OFDM, or `mode` is wider than its cap (a BW2300 caller's CONNECT at a
+        BW500 station). Then it goes in its own connect mode (cross-mode
+        CONNECT/CONNECT_ACK); otherwise the policy's, more robust on retries."""
+        from .modes import CAP_HZ, MODES, is_cpm, width_hz
 
         is_connect = sub == F.CONNECT
-        if mode and (self.local_req() & F.REQ_TX_CONST_ENV) and mode in MODES and not is_cpm(MODES[mode]):
+        if mode in MODES and (width_hz(MODES[mode]) > CAP_HZ[self.cap]
+                              or (self.local_req() & F.REQ_TX_CONST_ENV and not is_cpm(MODES[mode]))):
             mode = self.policy.connect_mode(self.cap, 0)
         mode = mode or self.policy.connect_mode(self.cap, self._tries,
                                                 last=is_connect and self._tries == self._connect_limit() - 1)
@@ -920,6 +923,7 @@ class Session:
                 # (recordings/20261002-232711)
                 self._close("PEER_RECONNECTED", now=now)
                 self.state, self._want_disc, self._sent_disc_ack, self._tries = LISTEN, False, False, 0
+                self.cap = self.own_cap  # not the old session's
             if self.state != LISTEN:
                 busy = self.state in (CONNECTING, CONNECTED, DISCONNECTING)
                 return self._refuse(c, f["mode"], NAK_BUSY if busy else NAK_NOT_LISTENING, now)

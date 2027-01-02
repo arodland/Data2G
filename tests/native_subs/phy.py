@@ -91,10 +91,12 @@ def substitutions(native):
         __doc__ = PHY.NeuralRx.__doc__
         python = PHY.NeuralRx
 
-    def tx_audio(burst, tx_path=None, level=None):
-        # tx_path None: Python's station setting (modem.TX_PATH), as the modulate substitution reads it
-        return (P.tx_audio(burst, tx_path or modem.TX_PATH, level) if burst.submode in modes.MODES
-                and config.CELL_ROTATE == rotate0 else py_tx(burst, tx_path=tx_path, level=level))
+    class MovableRx(ModemRx):  # and a movable band's
+        __doc__ = PHY.MovableRx.__doc__
+        python = PHY.MovableRx
+
+    def tx_audio(burst):
+        return P.tx_audio(burst) if burst.submode in modes.MODES and config.CELL_ROTATE == rotate0 else py_tx(burst)
 
     def full_scale(x, burst=None):
         return P.full_scale(x, burst) if burst is None or burst.submode in modes.MODES else py_full(x, burst)
@@ -126,6 +128,7 @@ def substitutions(native):
         (PHY, "data_mer"): lambda r, coded_bits, measured: P.data_mer(r, coded_bits, measured) if own(r["spec"]) else py_data_mer(r, coded_bits, measured),
         (PHY, "ModemRx"): ModemRx,
         (PHY, "NeuralRx"): NeuralRx,
+        (PHY, "MovableRx"): MovableRx,
         (kisslink, "parse_ax25"): parse_ax25,
         (kisslink, "station_hash"): K.station_hash,
         (kisslink, "cobs"): lambda frame: K.cobs(bytes(frame)),

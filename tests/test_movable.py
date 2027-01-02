@@ -37,7 +37,7 @@ def test_every_band_round_trips(lay):
 @pytest.mark.parametrize("symbol", ["fast", "slow"])
 @pytest.mark.parametrize("n_cw", [1, 2, 17, 64])
 def test_any_length(symbol, n_cw):
-    lay = mv.Layout(300, 5650, symbol, "f108-64l-r67")
+    lay = mv.Layout(300, 5650, symbol, "fm-64l-r67")
     sent, x = _burst(lay, n_cw)
     assert len(x) == round(mv.burst_seconds(lay, n_cw) * FS)
     cells = mv.deal(lay, n_cw)
@@ -45,7 +45,7 @@ def test_any_length(symbol, n_cw):
     assert mv.receive(_pad(x))["payloads"] == [(p, True) for p in sent]
 
 
-@pytest.mark.parametrize("radio,lo,hi,tilt,code", [("mic", 450, 2750, -3.0, "f108-64l-r50"), ("flat", 300, 5650, 3.0, "f108-64l-r67")])
+@pytest.mark.parametrize("radio,lo,hi,tilt,code", [("mic", 450, 2750, -3.0, "fm-64l-r50"), ("flat", 300, 5650, 3.0, "fm-64l-r67")])
 @pytest.mark.parametrize("symbol", ["fast", "slow"])
 @pytest.mark.parametrize("ppm", [-150.0, 0.0, 150.0])
 def test_through_radios_with_unlike_clocks(radio, lo, hi, tilt, code, symbol, ppm):
@@ -59,7 +59,7 @@ def test_through_radios_with_unlike_clocks(radio, lo, hi, tilt, code, symbol, pp
 
 def test_resent_codewords_combine():
     """Two copies at different redundancy versions, each too weak to read alone, read together."""
-    lay = mv.Layout(300, 3150, "fast", "f108-64l-r67")
+    lay = mv.Layout(300, 3150, "fast", "fm-64l-r67")
     rng = np.random.default_rng(5)
     sent = [rng.bytes(codes.payload_bytes(lay.spec)) for _ in range(4)]
     buf, alone = [None] * 4, 0
@@ -80,7 +80,7 @@ def test_an_ordinary_burst_is_not_one_and_the_other_way_round():
     x = _pad(modem.modulate([bytes(codes.payload_bytes(spec))] * 3, spec))
     with pytest.raises(SyncError):
         mv.receive(x)
-    y = _pad(_burst(mv.Layout(300, 3150, "slow", "f108-qpsk-r41"), 3)[1])
+    y = _pad(_burst(mv.Layout(300, 3150, "slow", "fm-qpsk-r41"), 3)[1])
     try:
         b = modem.demodulate(y)
     except SyncError:
@@ -98,14 +98,14 @@ def test_noise_is_not_one():
 
 
 def test_a_cut_burst_is_refused():
-    lay = mv.Layout(300, 3150, "slow", "f108-qpsk-r41")
+    lay = mv.Layout(300, 3150, "slow", "fm-qpsk-r41")
     with pytest.raises(SyncError):
         mv.receive(_burst(lay, 4)[1][: -FS // 2])
 
 
 def test_what_no_layout_has():
-    for bad in ((300, 3000, "slow", "f108-qpsk-r41"), (300, 3150, "medium", "f108-qpsk-r41"), (300, 3150, "slow", "qpsk-r1/2")):
+    for bad in ((300, 3000, "slow", "fm-qpsk-r41"), (300, 3150, "medium", "fm-qpsk-r41"), (300, 3150, "slow", "qpsk-r1/2")):
         with pytest.raises(ValueError):
             mv.Layout(*bad)
     with pytest.raises(ValueError):
-        mv.modulate([], mv.Layout(300, 3150, "slow", "f108-qpsk-r41"))
+        mv.modulate([], mv.Layout(300, 3150, "slow", "fm-qpsk-r41"))

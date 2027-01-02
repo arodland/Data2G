@@ -13,6 +13,9 @@ namespace data2g::kisslink {
 namespace {
 
 constexpr const char* LOG = "data2g.kiss";
+// FM: where a frame goes in a mode that its station's reports asked for: a band that any radio passes, as no report says more of the path.
+// In a port's own mode, the cap's (WIDE is the operator's word that the radios pass it)
+const arq::place::Place SHIFTED = arq::place::plain(1);
 
 std::string call_of(const std::uint8_t* b) {
     std::string call;
@@ -601,7 +604,8 @@ arq::TxBurstPtr KissLink::next_burst() {
         // frame, up to what its header can say
         const int limit = m.is_cpm() ? start + tables::CPM.max_data : arq::max_slots(m);
         const int need = start + ceil_div(framed(queue[0].frame, 0, pb, first_cmd).size(), pb);
-        const int n_max = std::min(limit, std::max(arq::slots_for(m, seconds), need));
+        const auto place = arq::is_movable(m) ? std::optional(mode != port.mode ? SHIFTED : arq::place::plain(cap)) : std::nullopt;
+        const int n_max = std::min(limit, std::max(arq::slots_for(m, seconds, true, false, true, place), need));
         const std::size_t room = static_cast<std::size_t>(n_max - start) * pb;
         std::vector<Queued> taken, rest;
         std::size_t size = 0;
@@ -646,6 +650,7 @@ arq::TxBurstPtr KissLink::next_burst() {
         const int key = port.key();
         auto b = std::make_shared<arq::TxBurst>();
         b->submode = mode;
+        b->place = place;
         for (int i = 0; i < n_ctl; ++i) {
             const auto at = ctl.begin() + static_cast<std::ptrdiff_t>(static_cast<std::size_t>(i) * ctl_pb);
             for (int rv = 0; rv <= static_cast<int>(port.dup); ++rv)
@@ -890,6 +895,7 @@ void KissLink::learn(const Bytes& rep, const std::vector<Frame>& frames, const a
         Peer fresh;
         fresh.shifter.use_cpm = true;
         fresh.shifter.min_success = MIN_SUCCESS;
+        fresh.shifter.fixed = SHIFTED;
         fresh.heard = now;
         peers.emplace_back(sender, std::move(fresh));
         p = &peers.back().second;

@@ -118,6 +118,7 @@ bool plot_visible(const RxConstellation& c) {
 std::optional<RxConstellation> rx_constellation(const arq::BurstHeard& b) {
     if (b.heard.ofdm) return ofdm_plot(b.submode, *b.heard.ofdm);
     if (b.heard.single) return single_plot(b.submode, b.heard.single->turbo);
+    if (b.heard.movable) return iq_plot<float>(b.submode, b.heard.movable->cells, b.heard.movable->layout->spec->constellation);
     if (b.heard.cpm) return tone_plot(b.submode, cpm::shares(b.heard.cpm->E));
     return std::nullopt;
 }
@@ -128,6 +129,11 @@ std::optional<RxConstellation> rx_constellation(const arq::ModemRx& rx) {
         std::vector<std::uint8_t> failed(single->turbo.x().size());
         for (std::size_t j = 0; j < failed.size(); ++j) failed[j] = rx.failed(static_cast<int>(j % static_cast<std::size_t>(single->n_cw)));
         return marked(single_plot(rx.submode(), single->turbo), rx, failed);
+    }
+    if (const auto& m = rx.heard().movable) {  // (the cells are its codewords', one's after another's)
+        std::vector<std::uint8_t> failed(m->cells.size());
+        for (std::size_t j = 0; j < failed.size(); ++j) failed[j] = rx.failed(static_cast<int>(j * static_cast<std::size_t>(m->n_cw) / failed.size()));
+        return marked(iq_plot<float>(rx.submode(), m->cells, m->layout->spec->constellation), rx, failed);
     }
     if (!rx.heard().ofdm) return std::nullopt;
     const auto& r = *rx.heard().ofdm;

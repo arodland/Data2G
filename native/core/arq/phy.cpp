@@ -175,7 +175,7 @@ std::vector<double> full_scale(std::vector<double> x, const TxBurst* burst) {
         for (double& v : x) v = std::clamp(v / config::FM_TX_PEAK, -1.0, 1.0);
         return x;
     }
-    if (!burst || burst->nod || burst->probe || burst->level != 1.0 || !waveform::tx_regrowth_db(burst->submode, burst->cap)) {
+    if (!burst || burst->nod || burst->probe || !waveform::tx_regrowth_db(burst->submode, burst->cap)) {
         // the envelope, not the samples: w48's crests fall up to 1.8 dB between samples
         const double peak = waveform::envelope_peak(x);
         for (double& v : x) v /= peak;
@@ -195,17 +195,41 @@ std::vector<double> full_scale(std::vector<double> x, const TxBurst* burst) {
     return x;
 }
 
-std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst) {
-    if (config::PROFILE != "hf" || burst.nod || burst.probe || burst.level != 1.0 ||
-        !waveform::tx_regrowth_db(burst.submode, burst.cap))
-        return nullptr;
+namespace {
+// A movable band's burst: where it goes, and its codewords as they are asked for
+struct Moving {
+    place::Place at;
+    movable::Layout lay;
+    movable::Encode encode;
+};
+Moving moving(const TxBurst& burst, const Mode& md) {
+    const auto at = burst.place.value_or(place::plain(burst.cap));
+    return {at, at.layout(md.name), [&burst, &s = codes::spec(*md.ofdm)](int i) {
+                const auto& q = burst.slots[static_cast<std::size_t>(i)];
+                return codes::encode(s, q.payload, q.rv, mask_value(q.mask_id), i);
+            }};
+}
+}  // namespace
+
+std::unique_ptr<waveform::BurstStream> tx_stream(const TxBurst& burst) {
+    constexpr bool fm = config::PROFILE == "fm";
+    if (burst.nod) return nullptr;
+    if (const Mode& md = mode_at(burst.submode); is_movable(md)) {
+        // (the burst is copied: the stream encodes it while it goes out)
+        auto own = std::make_shared<const TxBurst>(burst);
+        auto m = moving(*own, md);
+        return std::make_unique<movable::Stream>([own, e = std::move(m.encode)](int i) { return e(i); }, static_cast<int>(own->slots.size()), m.lay,
+                                                 m.at.tilt, m.at.level_db(), 1.0 / config::FM_TX_PEAK,
+                                                 burst.probe ? full_scale(probe::waveform()) : std::vector<double>{});
+    }
+    if (burst.probe || (!fm && !waveform::tx_regrowth_db(burst.submode, burst.cap))) return nullptr;
     const Mode& md = mode_at(burst.submode);
     const std::size_t n = burst.slots.size();
     // before any encoding: what modem/cpm::tx_stream would turn away (a burst too short to stream, by its
     // length without the front, which is never more than its audio's) is built whole by the caller anyway
     if (!waveform::TxStream::fits(static_cast<std::size_t>(burst_seconds(md, static_cast<int>(n), false, false) * config::FS)))
         return nullptr;
-    const double gain = 1.0 / full_level(burst);
+    const double gain = fm ? 1.0 / config::FM_TX_PEAK : 1.0 / full_level(burst);
     if (md.is_cpm()) {  // as tx_audio
         const auto n_ctl = std::count_if(burst.slots.begin(), burst.slots.end(),
                                          [](const Slot& s) { return s.mask_id.seq >= SEQ_MOD; });
@@ -255,7 +279,7 @@ double full_level(const TxBurst& burst) {
     return level;
 }
 
-std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std::optional<double> level) {
+std::vector<double> tx_audio(const TxBurst& burst) {
     if (burst.nod) {  // a nod (docs/arq.md §3b): its keyed sequence
         const auto& [meaning, key] = *burst.nod;
         return nod::waveform(nod::family(key).at(static_cast<std::size_t>(meaning)), burst.cap);
@@ -279,6 +303,16 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
                 ch = config::connect_hash(burst.connect_callee, info->bits);
         return cpm::tx_audio(*md.cpm, coded, n_ctl == 2, burst.cap, ch);
     }
+    const auto with_probe = [&](std::vector<double> x) {
+        if (!burst.probe) return x;
+        const auto p = probe::waveform();
+        x.insert(x.end(), p.begin(), p.end());
+        return x;
+    };
+    if (is_movable(md)) {
+        const auto m = moving(burst, md);
+        return with_probe(movable::modulate_coded(m.encode, static_cast<int>(n), m.lay, m.at.tilt, m.at.level_db()));
+    }
     const auto& s = arq::code(md);
     std::vector<std::uint8_t> bits;
     for (std::size_t i = 0; i < n; ++i) {
@@ -297,21 +331,13 @@ std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path, std
             ch = config::connect_hash(burst.connect_callee, info->bits);
     auto x = modem::modulate_bits(
         codes::spread<std::uint8_t>(bits, static_cast<int>(n), md.ofdm->bits_per_cu, modem::spread_group(*md.ofdm),
-                                    modem::spread_cells(*md.ofdm)), *md.ofdm,
-        tx_path, ch);
+                                    modem::spread_cells(*md.ofdm)), *md.ofdm, ch);
     if (burst.front) x = modem::with_front(std::move(x), *md.ofdm);
-    const double g = level.value_or(burst.level);
-    if (g != 1.0)
-        for (double& v : x) v *= g;
-    if (burst.probe) {
-        const auto p = probe::waveform(tx_path.empty() ? std::string_view(modem::tx_path()) : tx_path, g);
-        x.insert(x.end(), p.begin(), p.end());
-    }
-    return x;
+    return with_probe(std::move(x));
 }
 
-const Mode& Heard::mode() const { return mode_at(ofdm ? ofdm->spec->name : single ? single->mode->name : cpm->spec->name); }
-int Heard::n_cw() const { return ofdm ? ofdm->n_cw : single ? single->n_cw : static_cast<int>(cpm->soft.size()); }
+const Mode& Heard::mode() const { return mode_at(ofdm ? ofdm->spec->name : single ? single->mode->name : movable ? movable->layout->spec->name : cpm->spec->name); }
+int Heard::n_cw() const { return ofdm ? ofdm->n_cw : single ? single->n_cw : movable ? movable->n_cw : static_cast<int>(cpm->soft.size()); }
 
 Heard refined(Heard h, std::span<const double> audio, std::string_view setting) {
     if (!h.ofdm) return h;
@@ -332,7 +358,7 @@ std::shared_ptr<const SlotSoft> slots_of(const Mat<double>& soft) {
 
 std::shared_ptr<const SlotSoft> soft_bits(const Heard& r) {
     if (r.cpm) return std::make_shared<const SlotSoft>(r.cpm->soft);
-    return slots_of(r.single ? r.single->turbo.soft() : modem::burst_soft(*r.ofdm));
+    return slots_of(r.single ? r.single->turbo.soft() : r.movable ? r.movable->llr : modem::burst_soft(*r.ofdm));
 }
 
 namespace {
@@ -342,6 +368,45 @@ double n0_k_at(const modem::DataEstimate& est, std::size_t row, std::size_t k) {
 }
 
 }  // namespace
+
+// phy.py uneven_db (and noise_by_carrier)
+constexpr double UNEVEN_X = 1.5;
+constexpr std::size_t LINE_CARRIERS = 4;
+
+std::map<std::string, double, std::less<>> uneven_db(const modem::Received& R) {
+    const auto& est = R.est;
+    const auto nc = static_cast<std::size_t>(est.nc);
+    if (!nc || est.n0_k.empty()) return {};
+    std::vector<double> nk(nc, 0.0);
+    if (est.n0_k.size() == est.h.data.size()) {
+        const auto& cells = modem::sc_frame_cells(est.nc, R.kc && *R.kc == 0 ? 1 : 0);
+        for (std::size_t j = 0; j < cells.Dc.size(); ++j) nk[static_cast<std::size_t>(cells.Dc[j]) % nc] = est.n0_k[j];
+    } else {
+        for (std::size_t i = 0; i < est.n0_k.size(); ++i) nk[i % nc] += est.n0_k[i] / static_cast<double>(est.n0_k.size() / nc);
+    }
+    const double low = *std::min_element(nk.begin(), nk.end());
+    bool any = false;
+    for (std::size_t a = 0; a < nc;) {
+        std::size_t b = a;
+        while (b < nc && nk[b] > UNEVEN_X * low) ++b;
+        if (b > a && b - a <= LINE_CARRIERS) std::fill(nk.begin() + static_cast<std::ptrdiff_t>(a), nk.begin() + static_cast<std::ptrdiff_t>(b), low);
+        else if (b > a) any = true;
+        a = b + 1;
+    }
+    std::map<std::string, double, std::less<>> out;
+    if (!any) return out;
+    const auto& f = waveform::band(R.band).freqs;
+    for (const auto& m : modes()) {
+        if (!m.is_single() || out.count(m.band)) continue;
+        const auto [lo, hi] = band_span_hz(m.band);
+        double up = 0.0;
+        for (std::size_t k = 0; k < nc; ++k)
+            if (static_cast<double>(f[k]) >= lo && static_cast<double>(f[k]) <= hi) up += nk[k] / low - 1;
+        up *= static_cast<double>(f[1] - f[0]) / (hi - lo);
+        if (up > 0) out.emplace(m.band, 10 * std::log10(1 + up));
+    }
+    return out;
+}
 
 Measured measure(const Heard& r) {
     Measured out;
@@ -368,6 +433,33 @@ Measured measure(const Heard& r) {
         out.mi = effective_mi_all(m.snr, std::vector<double>(m.snr.size(), 1.0));
         return out;
     }
+    if (r.movable) {  // phy._measure_movable: its S/N is over noise and distortion both
+        const auto& b = *r.movable;
+        const double apart = static_cast<double>(config::FS) / movable::samples(b.layout->symbol);
+        double sum = 0.0;
+        for (const double v : b.snr) sum += v;
+        out.snr_est = 10 * std::log10(sum * apart / config::SNR_REF_BW_HZ);
+        out.spread_est = config::DEFAULT_SPREAD_HZ;
+        out.headroom = b.layout->spec->headroom;
+        out.frames = movable::burst_seconds(*b.layout, b.n_cw) * config::FS / config::FRAME_SAMPLES;
+        const auto window = static_cast<std::size_t>(std::nearbyint(1.056 * config::FS / (movable::samples(b.layout->symbol) + movable::CP)));
+        std::vector<double> db;
+        for (std::size_t a = 0; a + window <= b.symbol_noise.size(); a += window) {
+            double s = 0.0;
+            for (std::size_t i = a; i < a + window; ++i) s += b.symbol_noise[i];
+            db.push_back(10 * std::log10(s / static_cast<double>(window)));
+        }
+        if (db.size() > 1) {
+            double mean = 0.0, ss = 0.0;
+            for (const double v : db) mean += v / static_cast<double>(db.size());
+            for (const double v : db) ss += (v - mean) * (v - mean);
+            out.n0_spread_db = std::sqrt(ss / static_cast<double>(db.size()));
+        }
+        out.mi = effective_mi_all(b.snr, std::vector<double>(b.snr.size(), 1.0));
+        out.movable = Measured::Movable{*b.layout, {}};
+        for (const double v : b.snr) out.movable->snr_db.push_back(10 * std::log10(v));
+        return out;
+    }
     // effective MI against thermal noise and estimation error, not the
     // transmitter's clip noise (it belongs to the submode sent)
     const auto& R = *r.ofdm;
@@ -389,6 +481,7 @@ Measured measure(const Heard& r) {
     out.delay_est_ms = static_cast<double>(R.seen_support.second - R.seen_support.first) / config::FS * 1000;
     out.headroom = R.spec->headroom;
     out.frames = R.n_cw * R.spec->frames_per_cw;
+    out.uneven = uneven_db(R);
     std::vector<double> h2(est.h.data.size());
     for (std::size_t i = 0; i < h2.size(); ++i) h2[i] = std::norm(est.h.data[i]);
     out.mi = effective_mi_all(h2, var);
@@ -424,9 +517,7 @@ Measured data_mer(const modem::Received& r, const std::map<int, std::vector<std:
     const std::size_t M = pts.size();
     const double bw = 10.0 * std::log10(static_cast<double>(nc) * config::RS / config::SNR_REF_BW_HZ);
 
-    // FM f108 >= 16-QAM is a flat-only band transmitted unclipped (headroom 40).
-    const bool fm_noclip = config::PROFILE == "fm" && spec.band == "f108" && spec.bits_per_cu >= config::FM_FLAT_NOCLIP_BITS;
-    const double clip_r = fm_noclip ? 0.0 : est.clip_ratio;
+    const double clip_r = est.clip_ratio;
 
     std::vector<double> h2(N), base(N);
     double sig_sum = 0.0, base_sum = 0.0;
@@ -699,7 +790,7 @@ void ModemRx::make_soft(std::span<const int> slots) {
 }
 
 std::vector<int> ModemRx::advance(Heard r, std::optional<double> budget_s) {
-    if (!r.ofdm) throw std::invalid_argument("ModemRx::advance: an OFDM burst");
+    if (!r.ofdm && !r.movable) throw std::invalid_argument("ModemRx::advance: an OFDM burst");
     r_ = std::move(r);
     // the slots decoded already need no soft bits: the rest's as asked, a whole burst's included
     soft_.reset();
@@ -725,9 +816,11 @@ std::vector<int> ModemRx::advance(Heard r, std::optional<double> budget_s) {
     std::vector<int> fresh;
     // a slot that failed mid-burst waits for the whole burst (phy.py's advance: retried on each window,
     // a failing 256l x39 burst was 110-128 LDPC tries on a Pi)
-    const auto& rx = *r_.ofdm;
-    const bool whole = !rx.partial();
-    for (int s : modem::ready_slots(rx))
+    if (r_.movable) soft_ = soft_bits(r_);
+    const bool whole = r_.movable ? r_.movable->ready == n_cw_ : !r_.ofdm->partial();
+    std::vector<int> in(r_.movable ? static_cast<std::size_t>(r_.movable->ready) : 0);
+    std::iota(in.begin(), in.end(), 0);
+    for (int s : r_.movable ? in : modem::ready_slots(*r_.ofdm))
         if (!raw_.count(s) && (whole || !early_.count(s))) fresh.push_back(s);
     for (int s : fresh) decoded(s, spec(s));
     early_.insert(fresh.begin(), fresh.end());

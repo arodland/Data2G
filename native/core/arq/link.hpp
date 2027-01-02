@@ -25,6 +25,7 @@
 #include "arq/frames.hpp"
 #include "arq/measured.hpp"
 #include "arq/nod.hpp"
+#include "arq/place.hpp"
 
 namespace data2g::arq {
 
@@ -98,6 +99,21 @@ public:
     // session
     // as my link sends it (set_front: the universal front on its OFDM bursts)
     virtual double airtime(const std::string&, int /*n_cw*/, bool /*dup*/) { return 0.0; }
+    virtual double peer_airtime(const std::string& m, int n_cw, bool dup) { return airtime(m, n_cw, dup); }  // (FM: its data's band is not mine's)
+    // FM's movable bands (arq/place): choose()'s answer once more, for a burst of `queued` new bytes and no resends; T_PLACE for my next burst,
+    // and whether to repeat it though the peer has it; the peer's; where my burst goes (nullopt: an ordinary one); whether it has a sounding
+    // behind it; the peer's sounding; whether the start of a burst of its was heard, or its header's copy alone; whether it says mine are cut
+    // (once); the path I know of it, and one from an earlier session
+    virtual std::pair<std::string, int> shorten(const std::string& m, int max_cw, std::int64_t /*queued*/) { return {m, max_cw}; }
+    virtual std::optional<std::pair<Bytes, bool>> place_request() { return std::nullopt; }
+    virtual void take_place(ByteView) {}
+    virtual std::optional<place::Place> place_for(const std::string&) { return std::nullopt; }
+    virtual bool sound_now(std::int64_t /*queued*/) { return false; }
+    virtual void sounded(const probe::Analysis&) {}
+    virtual void heard_start(bool /*whole*/) {}
+    virtual bool take_key_earlier() { return false; }
+    virtual const place::Path* path() const { return nullptr; }
+    virtual void keep_path(const place::Path&) {}
     // my link's OFDM bursts carry the universal front (Session: off to a CAP_NOFRONT peer); has_front: the
     // policy keeps the flag (Session::airtime_of adjusts by it)
     virtual void set_front(bool) {}
@@ -260,6 +276,7 @@ public:
     std::optional<std::int64_t> peer_drained_at, drained_at;
     // the peer's queued data has all been delivered here (its T_DRAINED end reached)
     bool peer_drained() const { return peer_drained_at && rx.cum >= *peer_drained_at; }
+    bool sounding_due = false;  // the peer's burst just handled has a sounding behind it: measure it before I answer (Policy::sounded)
     bool sent_drained = false;  // my latest built carried data toward my drained end: the peer may hold its reply
     bool peer_wants_dup = false;
     bool peer_reply_lost = false;  // the peer's last burst said its previous reply was lost, or may have crossed mine
@@ -473,7 +490,8 @@ private:
     void watchdog(bool progress);
     std::optional<int> recommended(const Core& core, const Ext& ext) const;  // the mode number it recommends for data
     std::string mode(std::optional<int> rec);
-    std::string burst_desc(const std::string& submode, int n_cw, bool dup = false);
+    std::string burst_desc(const std::string& submode, int n_cw, bool dup = false, bool peer = false);
+    std::map<std::int64_t, Bytes> place_said_;  // my bn -> the T_PLACE it carried
     std::string snr();
     void refine_measured(RxBurst& rx);
     std::vector<std::pair<std::int64_t, int>> rx_failed_;

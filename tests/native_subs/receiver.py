@@ -29,6 +29,8 @@ def substitutions(native):
             return dict(d, spec=handcall.SPEC)
         if d.get("family") == "single":
             return dict(d, spec=singlecarrier.MODES[d["spec"]])
+        if d.get("family") == "movable":  # (its layout has the spec)
+            return dict(d, spec=d["layout"].spec)
         return dict(d, spec=(cpm.SPECS if d.get("family") == "cpm" else config.SUBMODES)[d["spec"]])
 
     def rx(d):
@@ -36,6 +38,8 @@ def substitutions(native):
             return None
         if d.get("family") == "cpm":
             return dict(d, spec=cpm.SPECS[d["spec"]])
+        if d.get("family") == "movable":
+            return dict(d, spec=d["layout"].spec)
         if d.get("family") == "single":
             r = dict(d, spec=singlecarrier.MODES[d["spec"]])
             return dict(r, turbo=Turbo(r, d["turbo"]))

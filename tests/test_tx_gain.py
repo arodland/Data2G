@@ -113,8 +113,8 @@ def test_nod_and_no_burst_keep_their_own_peak():
     x = np.cos(np.arange(4000) * 0.3) * 2.5
     assert abs(np.max(dsp.envelope(phy.full_scale(x))) - 1.0) < 1e-9
     b = burst("qpsk-r1/2", 2, 1)
-    b.level = 0.5  # an FM ping's level, here only to see the guard: its own peak
     x = phy.tx_audio(b)
+    b.probe = True  # an FM ping's, here only to see the guard: its own peak
     assert abs(np.max(dsp.envelope(phy.full_scale(x, b))) - 1.0) < 1e-9
 
 

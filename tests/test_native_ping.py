@@ -27,7 +27,6 @@ def test_wire_and_level(native, pure):
     x = np.random.default_rng(0).normal(0, 0.2, 5000)
     x[7] = 1.0
     assert native.ping.level(x) == pytest.approx(PG.level(x), rel=1e-12)
-    assert native.ping.tx_level("mic") == PG.tx_level("mic") and native.ping.tx_level("flat") == 1.0
 
 
 def test_report_and_verdict(native, pure):
@@ -40,22 +39,20 @@ def test_report_and_verdict(native, pure):
         assert {k: list(v) if isinstance(v, (list, tuple)) else v for k, v in got.items()} == want
         assert native.probe.fmt(want) == PR.fmt(want)
         assert native.probe.best_step(want) == PR.best_step(want)
-        for path in ("mic", "flat"):
-            assert native.probe.verdict(want, path) == PR.verdict(want, path)
+        assert native.probe.verdict(want) == PR.verdict(want)
 
 
-@pytest.mark.parametrize("path", ["mic", "flat"])
-def test_waveform(native, pure, path):
-    want = PR.waveform(path, PG.tx_level(path))
-    got = np.asarray(native.probe.waveform(path, PG.tx_level(path)))
+def test_waveform(native, pure):
+    want = PR.waveform()
+    got = np.asarray(native.probe.waveform())
     assert got.shape == want.shape
     np.testing.assert_allclose(got, want, atol=1e-9)
 
 
-@pytest.mark.parametrize("radio, path, hot", [("mic", "mic", 1.0), ("mic", "mic", 2.0), ("flat", "flat", 1.0)])
-def test_measure(native, pure, radio, path, hot):
-    x = np.concatenate([np.zeros(FS // 2), PR.waveform(path, 1.0), np.zeros(FS // 2)])
-    drive = {"mic": 1460.0, "flat": 2350.0}[radio] * hot * PG.tx_level(path)
+@pytest.mark.parametrize("radio, hot", [("mic", 1.0), ("mic", 2.0), ("flat", 1.0)])
+def test_measure(native, pure, radio, hot):
+    x = np.concatenate([np.zeros(FS // 2), PR.waveform(1.0), np.zeros(FS // 2)])
+    drive = {"mic": 1460.0, "flat": 2350.0}[radio] * hot * PR.LEVEL
     y = fmchannel.FmChannel("static", radio, 25, seed=1, duration_s=len(x) / FS + 2, drive_dev_hz=drive).apply(x)
     y = 0.1 * y[FS // 2:FS // 2 + PR.n_samples()]
     lvl = PG.level(y)
@@ -69,7 +66,7 @@ def test_measure(native, pure, radio, path, hot):
 
 @pytest.mark.parametrize("heard", [0.0, 0.5])
 def test_measure_exact_zeros(native, pure, heard):
-    y = PR.waveform("flat", 1.0) + np.random.default_rng(0).normal(0, 0.01, PR.n_samples())
+    y = PR.waveform(1.0) + np.random.default_rng(0).normal(0, 0.01, PR.n_samples())
     y[int(heard * len(y)):] = 0.0
     lvl = PG.level(0.1 * y)
     assert native.probe.pack_report(native.probe.measure(y, lvl)) == PR.pack_report(PR.summary(PR.analyse(y), lvl))

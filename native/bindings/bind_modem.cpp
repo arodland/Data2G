@@ -31,6 +31,7 @@ std::optional<modem::Accept> accept_of(const py::object& a) {
     }
     out.min_score = a.attr("min_score").cast<double>();
     out.single_s = a.attr("single_s").cast<double>();
+    out.movable_s = py::getattr(a, "movable_s", py::float_(0.0)).cast<double>();
     for (const auto& name : a.attr("single_bands").cast<std::vector<std::string>>())
         for (const auto& b : tables::SC_BANDS)
             if (b.name == name) out.single_bands.push_back(b.name);
@@ -343,21 +344,20 @@ void bind_modem(py::module_& m) {
 
     d.def("connect_hash", [](const std::string& call, int bits) { return config::connect_hash(call, bits); });
     d.def("connect_hash_of", [](int word, const std::string& band) { return mo::connect_hash_of(word, band); });
-    // tx_path "": the native setting (set_tx_path)
     d.def("modulate", [](const std::vector<py::bytes>& payloads, const py::object& s, const std::vector<int>& rvs,
-                         const std::string& tx_path, std::optional<int> connect_hash) {
+                         std::optional<int> connect_hash) {
         std::vector<std::vector<std::uint8_t>> p;
         for (const auto& b : payloads) {
             const auto v = bytes_view(b);
             p.emplace_back(v.begin(), v.end());
         }
-        return np(mo::modulate(p, spec_of(s), rvs, tx_path, connect_hash));
-    }, py::arg("payloads"), py::arg("submode"), py::arg("rvs") = std::vector<int>{}, py::arg("tx_path") = "",
+        return np(mo::modulate(p, spec_of(s), rvs, connect_hash));
+    }, py::arg("payloads"), py::arg("submode"), py::arg("rvs") = std::vector<int>{},
        py::arg("connect_hash") = py::none());
-    d.def("modulate_bits", [](const In<std::uint8_t>& bits, const py::object& s, const std::string& tx_path,
+    d.def("modulate_bits", [](const In<std::uint8_t>& bits, const py::object& s,
                               std::optional<int> connect_hash) {
-        return np(mo::modulate_bits(view(bits), spec_of(s), tx_path, connect_hash));
-    }, py::arg("bits"), py::arg("spec"), py::arg("tx_path") = "", py::arg("connect_hash") = py::none());
+        return np(mo::modulate_bits(view(bits), spec_of(s), connect_hash));
+    }, py::arg("bits"), py::arg("spec"), py::arg("connect_hash") = py::none());
     d.def("with_front", [](const In<double>& y, const py::object& s) { return np(mo::with_front(vec(y), spec_of(s))); });
     d.def("find_front", [](const In<double>& x, std::int64_t start, double cfo, const std::string& band) {
         return modem_lock_dict(mo::find_front(view(x), start, cfo, config::band(band).name));
@@ -365,8 +365,6 @@ void bind_modem(py::module_& m) {
     d.def("receive_front", [](const In<double>& x, std::int64_t start, double cfo, const std::string& band) {
         return modem_received_dict(mo::receive_front(view(x), start, cfo, config::band(band).name));
     });
-    d.def("tx_path", [] { return std::string(mo::tx_path()); });
-    d.def("set_tx_path", [](const std::string& p) { mo::set_tx_path(p); });
     d.def("burst_waveform", [](const In<cd>& data, const py::object& s, std::optional<int> connect_hash) {
         return np(mo::burst_waveform(mat2(data), spec_of(s), connect_hash));
     }, py::arg("data"), py::arg("spec"), py::arg("connect_hash") = py::none());

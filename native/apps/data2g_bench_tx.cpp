@@ -68,8 +68,8 @@ int main(int argc, char** argv) {
         } else {
             const auto it = std::find_if(accept.max_cw.begin(), accept.max_cw.end(),
                                          [&](const auto& p) { return p.first == m.ofdm; });
-            if (it == accept.max_cw.end()) continue;
-            n_data = it->second - 1;
+            if (it == accept.max_cw.end() && !is_movable(m)) continue;
+            n_data = (is_movable(m) ? max_slots(m) : it->second) - 1;
         }
         while (n_data > 0 && burst_seconds(m, n_ctl + n_data, n_ctl == 2) > MAX_AIR_S) --n_data;
         TxBurst b{std::string(m.name)};

@@ -1,6 +1,7 @@
 #include "arq/session.hpp"
 
 #include "arq/modes.hpp"
+#include "arq/probe.hpp"
 #include "config/config.hpp"
 
 #include <algorithm>
@@ -306,8 +307,8 @@ bool Session::disc_retry_fits(double end, double ack, const TxBurst& burst) cons
     return end + window + ack + next + window <= disc_from + tune.disc_budget_s;
 }
 
-double Session::airtime_of(const std::string& submode, int n_cw, bool dup, bool with_front) const {
-    const double t = policy->airtime(submode, n_cw, dup);
+double Session::airtime_of(const std::string& submode, int n_cw, bool dup, bool with_front, bool peer) const {
+    const double t = peer ? policy->peer_airtime(submode, n_cw, dup) : policy->airtime(submode, n_cw, dup);
     const auto own = policy->front();
     const arq::Mode* md = arq::mode(submode);
     if (!own || *own == with_front || !front::enabled() || !md || keeps_front(*md)) return t;  // (no flag: its own lengths)
@@ -315,7 +316,7 @@ double Session::airtime_of(const std::string& submode, int n_cw, bool dup, bool 
 }
 
 void Session::on_header(const std::string& submode, int n_cw, double now) {
-    const double end = now + airtime_of(submode, n_cw, false, true);  // (my peer's: with its front, the safe side)
+    const double end = now + airtime_of(submode, n_cw, false, true, true);  // (my peer's: with its front, the safe side)
     if (deadline) {
         // a peer's ID burst (one codeword in the connect mode) runs straight
         // into its reply, whose header must still be found (engine ID_INTERVAL_S)
@@ -369,6 +370,11 @@ void Session::on_rx(RxBurst& rx, double now) {
     const bool answer_due = st->rx.out.size() > undrained && st->peer_drained() && !st->tx.pending()
                             && pending_write.empty() && !recovery;  // REPLY_HOLD_S
     if (hold && !(answer_due || settled || recovery)) return;  // another burst while I hold a reply: the hold stands
+    if (st->sounding_due) {  // FM: the answer waits for what the sounding says (the engine measures it: Policy::sounded)
+        build_at = now + static_cast<double>(probe::n_samples()) / config::FS;
+        hold = false;
+        return;
+    }
     if (!master()) {
         if (settled || answer_due) {
             build_at = now + REPLY_HOLD_S;  // poll() builds it; write() brings it forward
@@ -616,8 +622,10 @@ void Session::on_timeout(double now) {
 
 TxBurstPtr Session::session_burst(int direction, int key, const Bytes& body, std::optional<std::string> mode, int sub) {
     const bool is_connect = sub == CONNECT;
-    if (mode && !mode->empty() && (local_req() & REQ_TX_CONST_ENV)) {
-        if (const Mode* md = arq::mode(*mode); md && !md->is_cpm()) mode = policy->connect_mode(cap, 0, false);
+    if (mode && !mode->empty()) {  // an answer in a mode this station may not send: its own connect mode (session.py)
+        const Mode* md = arq::mode(*mode);
+        if (md && (width_hz(*md) > cap_hz(cap) || ((local_req() & REQ_TX_CONST_ENV) && !md->is_cpm())))
+            mode = policy->connect_mode(cap, 0, false);
     }
     const std::string m = (mode && !mode->empty()) ? *mode : policy->connect_mode(cap, tries, is_connect && tries == tune.connect_tries - 1);
     const int cpb = policy->ctl_payload_bytes(m);
@@ -813,6 +821,7 @@ void Session::on_session_frame(const Frame& f, double now) {
             state = SessionState::LISTEN;
             want_disc = sent_disc_ack = false;
             tries = 0;
+            cap = own_cap;  // not the old session's
         }
         if (state != SessionState::LISTEN) {
             const bool busy = state == SessionState::CONNECTING || live(state);

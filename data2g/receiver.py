@@ -48,7 +48,7 @@ from collections import deque  # noqa: E402
 import numpy as np  # noqa: E402
 
 from . import audio, modem, singlecarrier  # noqa: E402
-from .config import BANDS, DECODE_EARLY, FRAME_SAMPLES, FS, SNR_REF_BW_HZ, SPREAD_WINDOW  # noqa: E402
+from .config import BANDS, DECODE_EARLY, FRAME_SAMPLES, FS, PROFILE, SNR_REF_BW_HZ, SPREAD_WINDOW  # noqa: E402
 from .waveform import dsp  # noqa: E402
 
 log = logging.getLogger("data2g.receiver")
@@ -98,6 +98,15 @@ def receive_any(y: np.ndarray, lead: int = 0, cpm_grids=None, band_search: bool 
         r = _receive_any_front(y, lead, cpm_grids)
         # band_search: a CAP_NOFRONT session's OFDM burst without its front, as below
         return r if r is not None or not band_search else _ofdm_search(y, lead)
+    if PROFILE == "fm":  # data on a movable band, behind w's opening
+        from . import movable
+
+        try:
+            q = movable.find(y[:lead + movable.opening_samples() + FS // 2])
+            if q is not None and q["layout"] is not None:
+                return movable.soft(y, q)
+        except modem.SyncError:
+            pass
     grids = tuple(cpm.GRIDS) if cpm_grids is None else tuple(cpm_grids)
     head = lead + search_span(tuple(BANDS), grids)
     try:

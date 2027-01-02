@@ -5,8 +5,13 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
+
+#include "movable/movable.hpp"
 
 namespace data2g::arq {
 
@@ -32,6 +37,15 @@ struct Measured {
     // Post-decode data-cell MER (dB, SNR_REF_BW_HZ convention; issue #290), nullopt before data_mer.
     std::optional<double> mer_db;
     std::optional<NoiseLevels> noise;  // the receiver's, with it (the gear shifter's noise rule)
+    // per single-carrier band, how much louder an OFDM burst found the noise over it than what snr_est is over, dB
+    // (phy.py uneven_db); none where it is even
+    std::map<std::string, double, std::less<>> uneven;
+    // a movable band's burst (FM): where it was, and each carrier's S/N, dB
+    struct Movable {
+        movable::Layout lay;
+        std::vector<double> snr_db;
+    };
+    std::optional<Movable> movable;
     // the energy inputs (GearShifter::energy_features: mean dB, fill, 1); nullopt: none yet
     std::optional<std::array<double, 3>> energy;
 };

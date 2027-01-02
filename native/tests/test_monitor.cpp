@@ -195,7 +195,7 @@ bool run(Engine& a, Engine& b, monitor::Monitor& m, std::vector<Dump>& dumps, do
     std::mt19937 rng(seed);
     std::normal_distribution<double> noise(0.0, std::sqrt((config::FS / 2.0) / config::SNR_REF_BW_HZ / std::pow(10.0, g_snr_db / 10)));
     std::vector<double> ao(BLOCK, 0.0), bo(BLOCK, 0.0), x(BLOCK), y(BLOCK);
-    for (int i = 0; i < static_cast<int>(seconds * 10); ++i) {
+    const auto overhear = [&] {  // the monitor: a block behind them
         for (int j = 0; j < BLOCK; ++j) y[j] = (g_deaf ? 0.0 : LINK_G * ((g_hear_a ? ao[j] : 0.0) + bo[j])) + noise(rng);
         if (g_feed && g_monitor_on)
             for (auto& dump : m.feed(y, [](double t) {
@@ -204,11 +204,14 @@ bool run(Engine& a, Engine& b, monitor::Monitor& m, std::vector<Dump>& dumps, do
                      return std::string(s);
                  }))
                 dumps.push_back(std::move(dump));
+    };
+    for (int i = 0; i < static_cast<int>(seconds * 10); ++i) {
+        overhear();
         for (int j = 0; j < BLOCK; ++j) x[j] = LINK_G * bo[j] + noise(rng);
         ao = a.step(x).audio;
         for (int j = 0; j < BLOCK; ++j) x[j] = LINK_G * ao[j] + noise(rng);
         bo = b.step(x).audio;
-        if (until()) return true;
+        if (until()) return overhear(), true;  // (the last of what they sent too)
     }
     return false;
 }

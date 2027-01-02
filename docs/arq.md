@@ -603,7 +603,7 @@ TLV type `0` begins zero padding. Types `1..127` are **ignorable**: a receiver t
 | rec_ext (22) | the recommended mode's number (1 or 2 B, big-endian; §4) | when `Core.recommend == 63` (`modes.REC_EXT`); unknown numbers ignored |
 | caps (23) | reserved for extended capability bitmaps when `CAP_EXT` (bit 15 of `caps`) is set | future |
 | id_side (24) | with `id`: the sender's side (1 B: 0 caller, 1 called), then the other station's packed callsign (8 B) if it fits (§7a) | every ID frame since 1.1 |
-| place (25) | FM with movable bands (`arq/place.py`, [fm-adaptive.md](fm-adaptive.md)), 2 B, most significant bit first: the band wanted for the peer's data (6 bits, 63 none), 40 ms symbols (1), tilt (2), back-off (3), send a sounding (1), your bursts' starts are cut (1), 2 spare | until the peer has acted on a burst that carried it, and when it changes |
+| place (25) | FM (`arq/place.py`, [fm-adaptive.md](fm-adaptive.md)), 2 B, most significant bit first: the band wanted for the peer's data (6 bits, 63 none), 40 ms symbols (1), tilt (2), back-off (3), send a sounding (1), your bursts' starts are cut (1), I have your sounding (1), 1 spare | until the peer has acted on a burst that carried it, and when it changes |
 | sounding (26) | empty: a sounding probe (`arq/probe.py`) follows this burst on the same PTT. Its receiver measures it before it answers | a station with enough queued, once a session, or when asked |
 
 Types 5 (`T_RESYNC`), 19 (`T_NODS`), and 20 (`T_KEEP`) were retired before 1.0 and remain unallocated.
@@ -833,6 +833,8 @@ type-1 control codeword; CQ, ID and ping frames keep 6-bit callsign packing (8 B
 Capability negotiation: unknown bits in `caps` are ignored; an unknown bit in `req` (`req & ~SUPPORTED_REQ`)
 is rejected immediately by the callee with `CONNECT_NAK` reason 5 (`NAK_CAPS`, detail = unsupported mask),
 and a caller that receives an unsupported `req` in `CONNECT_ACK` closes immediately (`refused: CAPS 0x<hex>`).
+A `CONNECT_ACK` or `CONNECT_NAK` goes in the mode its `CONNECT` came in, unless that is wider than the callee's
+own bandwidth cap: then in the callee's connect mode. So a 500 Hz station called at 2400 Hz never sends a wide burst.
 A callee whose `[MIN_VERSION, MAX_VERSION]` excludes the caller's version replies with `CONNECT_NAK` reason 1
 (`NAK_VERSION`, detail = `(MIN_VERSION << 4) | MAX_VERSION`).
 
@@ -1070,12 +1072,12 @@ As built (data2g/arq/policy.py):
   Gaussian-mixture EM (at most `MER_MAX_EM_CELLS = 1024` cells, `MER_EM_TOP_K = 12`
   nearest points, `MER_EM_ITERS = 6`) for undecoded slots. It attaches `mer_db`
   (2500 Hz reference bandwidth) and, when the data-cell variance exceeds the
-  pilot-predicted baseline (`n0_k + mse + clip_ratio * |h|^2`, with `clip_ratio = 0`
-  on FM `f108` ≥ 16-QAM, which transmits unclipped) past `MER_DEADBAND_RATIO = 1.35`
+  pilot-predicted baseline (`n0_k + mse + clip_ratio * |h|^2`) past `MER_DEADBAND_RATIO = 1.35`
   (or `1 + 3 / sqrt(N)` on short bursts), adds the excess `delta * |h|^2` into the
   shifter's `snr_est` and `mi_*` (via `GearShifter.update_measured`). Raw pilot
   `snr_est` for `SN`, `REF`, `BCAST HEARD`, `_energy` flooring and recordings is
-  unchanged. On FM (`predictor.fm_outcome`), same-band candidates also cap their
+  unchanged. FM's data on movable bands have none of this: their S/N, carrier by
+  carrier, is over noise and distortion both. On FM's other modes (`predictor.fm_outcome`), same-band candidates also cap their
   effective SNR by their constellation's MIESM equivalent SNR from `mi_*` plus
   `FM_MER_OFFSET_DB` (2.0 dB, matching the 15 kHz IF filter's offset in
   `mode_thresholds.json`), catching frequency-selective rolloff alongside
@@ -1112,9 +1114,15 @@ As built (data2g/arq/policy.py):
     +0.0% (no cell negative).
 
 - **Single carrier (issue #609).** In a session where both ends have them (`CAP_SINGLE`, §7) the single-carrier modes
-  are candidates like any other, `sc24` at 2400 Hz and `sc5` at 500 and 1200 (`modes.single_band`): the outcome model knows them, and nothing else treats them apart.
+  are candidates like any other, `sc24` at 2400 Hz and `sc5` at 500 and 1200 (`modes.single_band`): the outcome model knows them, and one rule below treats them apart.
   - A single-carrier burst's readings are kept as `w48-16qam-r1/2`'s sent at the same peak would be (`SINGLE_AS`), one
     scale for the shifter's rules. The model is told the band they came from (`s24`, `s5`).
+  - Interference over part of the band: OFDM leaves out the carriers it hits and reads its SNR on the others, a single
+    carrier has it on every symbol. An OFDM burst's readings say how much louder the noise is over each single-carrier band
+    than what its SNR is over (`phy.uneven_db`), and those modes are predicted at that much less. Runs of up to 4 loud
+    carriers don't count: a steady carrier, which a single-carrier receiver takes out. 400 Hz of noise at the band's edge,
+    5 s on and off, awgn, mpg, mpp and mpd at +4 to +16 dB: +1.5 to +6% (SE 1 to 3, seeds 83000+, 24 x 600 s). Without
+    interference nothing changes.
   - `sc24` measured (`scripts/loss_study.py`, native modem, `DATA2G_PEP_REF_DB=5`, `--dd-budget inf`, 12 paired seeds
     32000..32011 x 600 s that nothing was tuned on; delivered bps with the switch on against off, standard error in
     brackets):
@@ -1163,7 +1171,10 @@ As built (data2g/arq/policy.py):
 
     Those are k6s's. k7s, the one installed, is k6s with more rows about MPG +25: +1.6% there (SE 0.4, 36 seeds 56000+ to 57100+), level elsewhere (48
     cells, +0.6 and +0.9% on average). Over the 39 cells of the table above: +4.7% at 500 Hz, 0.0% at 2400. 500 Hz chat delay: no cell of 14 slower by more than 2 standard errors, two faster.
-  - How they were trained: `docs/outcome-training-data.md` (r4s of #609; k3s; k6s, k7s).
+    g3s, installed since, is k7s but for bursts read on `sc5`, whose SNR had read 2 to 8 dB high from 10 dB up. With the
+    rule above, against k7s and the old readings (seeds 84000+ and 85000+, 24 x 600 s a cell): 500 Hz +0.8% on average of 26
+    cells, awgn +18 +9.6% (0.6), nvis-d +20 +2.9% (1.3), mpg -8 -9.5% (2.8; 8 bps); 2400 Hz 0.0% of 37.
+  - How they were trained: `docs/outcome-training-data.md` (r4s of #609; k3s; k6s, k7s; g3s).
 - **Nod probe (`NOD_PROBE_AFTER`, issue #460).** A CPM reply recommendation the peer nods
   in brings back no measurement to revisit it. Measured in a CPM band, the shifter recommends
   the fsk32r62 reply where the same reading in an OFDM band gives ack-4f. One CPM data burst
@@ -1373,6 +1384,9 @@ ack-1f x2 (0.76 s) where the core alone is x1 (1.05 s, 0.43 s).
       listen; the window ends with `HAND END`. Always OK.
   - BW500 caps at 500 Hz. This one matters: it keeps a session inside a 500 Hz
     band-plan segment.
+  - The BW command holds for calls answered as well as calls made, from the next
+    session on (`Engine.set_cap`). The session gets the lower of the two stations'
+    caps.
   - BW2300 and BW2750 set no cap (2400 Hz, the widest band).
   - BW1200 is an extension, not in VARA; a minor feature.
   - **SN** answers `SN snr`: the pilot SNR (snr_est, dB, average power in 2500 Hz,

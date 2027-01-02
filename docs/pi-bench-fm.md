@@ -1,5 +1,7 @@
 # Pi 4 bench: the FM profile (FM plan M2b, 2026-11-15)
 
+> Measured on FM protocols 2 to 5. Protocol 7's movable bands ([fm-adaptive.md](fm-adaptive.md)) have not been on a Pi yet.
+
 TLDR: a Pi 4 keeps up with FM at good SNR. The burst closest to 25 kbit/s (256l-r5/8 ×39, 92 kbit of payload) arrives 0.38 to 0.44 s after its end, against 0.27 to 0.31 s on HF. Listening costs less on FM than on HF: 17% of a core against 21%. The risks are failing bursts, which spend the whole 1 s DD budget, and per-symbol noise's soft-bit cost of about 55 ms on a 256-point burst.
 
 Setup:

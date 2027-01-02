@@ -372,6 +372,8 @@ std::string ext_name(int t) {
         case T_REC_EXT: return "rec_ext";
         case T_CAPS: return "caps";
         case T_ID_SIDE: return "id_side";
+        case T_PLACE: return "place";
+        case T_SOUNDING: return "sounding";
         default: return "ext " + std::to_string(t);
     }
 }

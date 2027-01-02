@@ -429,7 +429,6 @@ bool Station::update(const Args& b) {
         e.channel_estimator = b.channel_estimator;
         e.cw_id = b.cw_id;
         e.cw_wpm = b.cw_wpm;
-        modem::set_tx_path(b.tx_path);  // process-wide, read at each burst's modulation
         e.set_nods(b.nods);
         e.set_nofront(b.drop_fronts);
         e.set_single(b.single_carrier);
@@ -650,7 +649,6 @@ void Station::start() {
         engine_ = std::make_unique<arq::Engine>(a_.mycall.value_or("NOCALL"), cfg);
         engine_->cw_id = a_.cw_id;
         engine_->cw_wpm = a_.cw_wpm;
-        modem::set_tx_path(a_.tx_path);  // process-wide: every burst this station modulates
         engine_->channel_estimator = a_.channel_estimator;
         engine_->hand_round = a_.hand_decoder;
         engine_->pending = a_.pending;

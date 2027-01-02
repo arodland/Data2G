@@ -28,9 +28,6 @@ inline constexpr bool SYMBOL_NOISE = false;
 inline constexpr int SPREAD_WINDOW = 0;
 inline constexpr int EST_WINDOW = 0;
 inline constexpr bool DECODE_EARLY = false;
-inline constexpr double FM_TX_TILT_DB_OCT = 3.0;
-inline constexpr int FM_FLAT_NOCLIP_BITS = 4;
-inline constexpr std::array<double, 9> FM_MIC_GAIN = {1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.7, 1.0, 0.55};
 inline constexpr double FM_TX_PEAK = 5.0;
 inline constexpr double DEFAULT_SPREAD_HZ = 2.0;
 inline constexpr int FIRST_PATH_SEARCH = 32;
@@ -62,6 +59,12 @@ inline constexpr std::array<int, 48> PILOT_W48 = {1021, 910, 952, 927, 968, 883,
 inline constexpr double PREAMBLE_THRESHOLD = 24.1;
 inline constexpr int cw_bits(std::string_view sync_band) { return sync_band == "n10" ? 5 : 6; }
 inline constexpr int max_codewords(std::string_view sync_band) { return 1 << cw_bits(sync_band); }
+// config.FM_TX_POWER (FM)
+struct FmTxPower {
+    std::string_view band;
+    double headroom, a, b;
+};
+inline constexpr std::array<FmTxPower, 4> FM_TX_POWER = {{{"w", 0.0, 0.5802, 0.04082}, {"n10", 0.0, 0.5711, 0.03662}, {"n10", 2.0, 0.74912, 0.05235}, {"n10", 3.0, 0.8204, 0.02438}}};
 
 struct Band {
     std::string_view name;

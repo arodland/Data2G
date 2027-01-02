@@ -126,16 +126,15 @@ def test_kiwi_like_recording(tmp_path):
     assert not rep["extra"]
 
 
-@pytest.mark.skipif(PROFILE != "fm", reason="FM's bands, TX path and simulator")
+@pytest.mark.skipif(PROFILE != "fm", reason="FM's modes and simulator")
 @pytest.mark.parametrize("radio", ["mic", "flat"])
-def test_fm_round_trip_through_the_simulator(radio, monkeypatch):
-    """FM: a sounding sent with the radio's TX path, through the FM simulator at
+def test_fm_round_trip_through_the_simulator(radio):
+    """FM: a sounding through the FM simulator at
     a station's level (static, CNR 35), decodes every codeword, and the report
     calls the path static (the policy's noise-spread regime)."""
-    from data2g import fmchannel, modem
+    from data2g import fmchannel
 
-    monkeypatch.setattr(modem, "TX_PATH", radio)
-    modes = ["f55-qpsk-r21", "f55-64l-r67", "f55-256l-r72"] + (["f108-256l-r87"] if radio == "flat" else [])
+    modes = ["qpsk-r1/3", "16qam-r1/2", "n10-16qam-r1/2"] + (["fm-64l-r67", "fm-256l-r75"] if radio == "flat" else [])
     x, bursts = S.sequence("W1AW", seed=1, reps=1, modes=modes)
     station = 1460.0 if radio == "mic" else 2350.0  # rms deviation of a unit-RMS burst (fork K's levels)
     ref = np.sqrt(np.mean(x[np.abs(x) > 0] ** 2))  # FmChannel scales the whole input by its rms
