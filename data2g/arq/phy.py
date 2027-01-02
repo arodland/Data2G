@@ -229,6 +229,12 @@ def tx_audio(burst, tx_path: str | None = None, level: float | None = None) -> n
             if info is not None:
                 ch = config.connect_hash(burst.connect_callee, info[2])
         return cpm.modulate(spec, coded, dup=n_ctl == 2, cap=burst.cap, connect_hash=ch)
+    if getattr(burst, "place", None) is not None:
+        from .. import movable
+
+        bits = np.stack([codes.encode(spec, s.payload, s.rv, mask_value(s.mask_id), i) for i, s in enumerate(burst.slots)])
+        x = movable.modulate_coded(bits, burst.place.layout(burst.submode), burst.place.tilt, burst.place.level_db)
+        return _with_sounding(x, burst)
     bits = np.stack([codes.encode(spec, s.payload, s.rv, mask_value(s.mask_id), i) for i, s in enumerate(burst.slots)])
     if is_single(spec):
         return singlecarrier.modulate_coded(bits, spec, has_front(burst))
@@ -246,7 +252,16 @@ def tx_audio(burst, tx_path: str | None = None, level: float | None = None) -> n
         from . import probe
 
         x = np.concatenate([x, probe.waveform(tx_path, g)])
-    return x
+    return _with_sounding(x, burst)
+
+
+def _with_sounding(x: np.ndarray, burst) -> np.ndarray:
+    """An FM burst's audio and, if it says so (T_SOUNDING), the probe behind it: a mic input's whatever the radio (arq.place)."""
+    if not getattr(burst, "sounding", False):
+        return x
+    from . import place, probe
+
+    return np.concatenate([x, probe.waveform("mic", place.PROBE_LEVEL)])
 
 
 def measure(r: dict) -> dict:
@@ -272,9 +287,12 @@ def _measure_movable(r: dict) -> dict:
 
     lay, snr = r["layout"], r["snr"]
     apart = modem.FS / movable.SYMBOLS[lay.symbol][0]  # Hz between carriers
-    g = 10 * np.log10(r["symbol_noise"])
+    a_window = round(1.056 * modem.FS / (movable.SYMBOLS[lay.symbol][0] + movable.CP))  # as n0_spread_db's: 8 frames of 20 ms symbols
+    noise = r["symbol_noise"]
+    noise = noise[: len(noise) // a_window * a_window].reshape(-1, a_window).mean(1)
     out = dict(snr_est=float(10 * np.log10(np.sum(snr) * apart / config.SNR_REF_BW_HZ)), spread_est=config.DEFAULT_SPREAD_HZ, delay_est_ms=0.0,
-               headroom=r["spec"].headroom, frames=movable.burst_seconds(lay, r["n_cw"]) * modem.FS / config.FRAME_SAMPLES, n0_spread_db=float(np.std(g)))
+               headroom=r["spec"].headroom, frames=movable.burst_seconds(lay, r["n_cw"]) * modem.FS / config.FRAME_SAMPLES, n0_spread_db=float(np.std(10 * np.log10(noise))) if len(noise) > 1 else 0.0,
+               movable=(lay, 10 * np.log10(snr)))
     for c in P.CONSTS:
         out[f"mi_{c}"] = P.effective_mi(np.sqrt(snr), np.ones_like(snr), c)
     return out

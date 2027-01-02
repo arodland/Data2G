@@ -58,8 +58,10 @@ level -8 to +2 dB off. The receiver has one sounding (`arq.probe`, 1.9 s), then 
 
 ## Format (FM protocol 7, approved 2027-01-01, issue #677)
 
-Built so far, in Python: the burst (`data2g/movable.py`), its reception by `receiver.Receiver` (`Accept.movable_s`) while it arrives, and
-the ARQ's decoder for it (`arq.phy.MovableRx`). No station asks for such bursts or sends them yet.
+Built so far, in Python: the burst (`data2g/movable.py`), its reception by `receiver.Receiver` (`Accept.movable_s`) while it arrives, the
+ARQ's decoder for it (`arq.phy.MovableRx`), and the receiver's choice, the request and the sounding (`arq/place.py`, `docs/arq.md` §5).
+Off unless `DATA2G_MOVABLE=1`, which both stations need. Still to come, with the native port: on by default, protocol 7, the end of `f55`, `f108`
+and `--tx-path` (item 7), and a path kept from one session with a peer to the next (item 6; now each session sounds again).
 
 1. **Opening.** Today's `w` preamble and header, 950 to 2100 Hz. `f55` and `f108` openings go, so a receiver listens for one wide band.
 2. **Header.** An ordinary `w` burst's is as it was. Two spare `w` submode numbers, 13 and 14, say that the data are on a movable band, in 20 or
@@ -71,7 +73,9 @@ the ARQ's decoder for it (`arq.phy.MovableRx`). No station asks for such bursts 
    more to say. So does everything after two data bursts running are lost.
 5. **The request.** The receiver asks for edges, symbol, tilt (-3, 0, +3 dB/octave) and back-off (0 to 8 dB): 2 bytes in a control extension, when they
    change. The code stays in the recommendation field. Each direction has its own.
-6. **The sounding.** Behind the first data burst each way, or the first after the far end asks. Kept for that peer until bursts disagree with it.
+   It is said until the peer has acted on a burst that carried it. The same 2 bytes ask for a sounding, or for a longer TX delay: a receiver
+   that reads two ordinary bursts running by their header copy alone asks, and the sender adds 100 ms, up to 500.
+6. **The sounding.** A station with 6000 bytes queued sends one behind its first burst that answers the peer. Behind the first data burst each way, or the first after the far end asks. Kept for that peer until bursts disagree with it.
 7. **Settings.** `--tx-path` goes. NARROW or WIDE becomes an upper limit on the top edge.
 
 Codewords still go over about 1 s of air, so that decoding starts while a burst arrives.
@@ -80,9 +84,51 @@ Codewords still go over about 1 s of air, so that decoding starts while a burst 
 
 - The `w` opening finds bursts at least as far down as the slowest data mode, and times a 6400 Hz band well enough. Passed, whole bursts
   and streamed (below).
-- Sessions on the 26 cells of `scripts/fm_compare.py` beat today's ladder, with no cell clearly worse, mobile ones above all.
+- Sessions on the 26 cells of `scripts/fm_compare.py` beat today's ladder, with no cell clearly worse, mobile ones above all. Passed (below).
 - A Pi CM4 keeps up with 6400 Hz at 40 ms.
 - Two real radios, one of them on a mic input.
+
+### Whole sessions (`scripts/fm_moved_study.py`)
+
+Bulk ARQ sessions of 120 s on the real modem, movable bands against today's ladder, paired seeds. Today's arm is given the right radio path and
+NARROW or WIDE. The movable arm is told nothing.
+
+- 26 cells, seeds 200 to 205: +25% on average, no cell slower.
+- 40 random radio pairs, seeds 500 to 539, each with its own audio corners and the operator's level 6 dB low to 2 dB high: +18 +- 3% over the best of
+  today's three set-ups for that pair. Under 90% of it on 4 pairs, two of them mobile.
+- On a fading path the model takes half of each burst's news. All of it, or more margin, did 7 to 8 points worse over the eight mobile cells (seeds 100 to
+  107; the seeds above are others).
+
+| radio | path | CNR | today, bps | moved | change | +-SE | lost sync, timeouts: today / moved |
+|---|---|---|---:|---:|---:|---:|---|
+| mic | static | 8 | 3879 | 4933 | +27% | 8% | 0, 0 / 0, 0 |
+| mic | static | 14 | 7418 | 9750 | +31% | 6% | 0, 0 / 0, 0 |
+| mic | static | 20 | 9843 | 10370 | +5% | 1% | 0, 0 / 0, 0 |
+| mic | static | 28 | 10461 | 10489 | +0% | 5% | 0, 0 / 0, 0 |
+| mic | flutter@440 | 8 | 3117 | 4072 | +31% | 9% | 0, 0 / 0, 0 |
+| mic | flutter@440 | 14 | 7522 | 7684 | +2% | 6% | 0, 0 / 0, 0 |
+| mic | flutter@440 | 20 | 7789 | 9183 | +18% | 7% | 0, 0 / 0, 0 |
+| mic | flutter@440 | 28 | 8069 | 9928 | +23% | 14% | 0, 0 / 0, 0 |
+| mic | mobile-rural | 8 | 482 | 887 | +84% | 43% | 8, 12 / 3, 9 |
+| mic | mobile-rural | 14 | 1612 | 1779 | +10% | 17% | 0, 3 / 0, 2 |
+| mic | mobile-rural | 20 | 2896 | 3918 | +35% | 17% | 0, 2 / 0, 0 |
+| mic | mobile-rural | 28 | 5568 | 6709 | +21% | 4% | 0, 0 / 0, 1 |
+| flat | static | 10 | 8571 | 10378 | +21% | 4% | 0, 0 / 0, 0 |
+| flat | static | 16 | 14467 | 17400 | +20% | 3% | 0, 0 / 0, 0 |
+| flat | static | 24 | 19173 | 21794 | +14% | 0% | 0, 0 / 0, 0 |
+| flat | static | 32 | 20853 | 22664 | +9% | 1% | 0, 0 / 0, 0 |
+| flat | flutter@440 | 10 | 7197 | 8820 | +23% | 6% | 0, 0 / 0, 0 |
+| flat | flutter@440 | 16 | 13705 | 15906 | +16% | 2% | 0, 0 / 0, 0 |
+| flat | flutter@440 | 24 | 19173 | 20714 | +8% | 3% | 0, 0 / 0, 0 |
+| flat | flutter@440 | 32 | 19465 | 21953 | +13% | 1% | 0, 0 / 0, 0 |
+| flat | mobile-rural | 10 | 983 | 1980 | +101% | 23% | 1, 9 / 2, 6 |
+| flat | mobile-rural | 16 | 2836 | 4122 | +45% | 8% | 0, 2 / 0, 2 |
+| flat | mobile-rural | 24 | 7200 | 9803 | +36% | 14% | 0, 0 / 0, 1 |
+| flat | mobile-rural | 32 | 12640 | 14481 | +15% | 10% | 0, 1 / 0, 1 |
+| mic | static | ramp | 6579 | 8081 | +23% | 10% | 0, 1 / 0, 0 |
+| flat | static | ramp | 10563 | 13342 | +26% | 10% | 0, 2 / 0, 2 |
+
+Simulated only. The simulator hands a sounding over with its burst; the live engine measures its own (`tests/test_fm_moved.py`).
 
 ### How far the opening reaches (`scripts/fm_opening_study.py`)
 

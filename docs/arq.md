@@ -603,6 +603,8 @@ TLV type `0` begins zero padding. Types `1..127` are **ignorable**: a receiver t
 | rec_ext (22) | the recommended mode's number (1 or 2 B, big-endian; §4) | when `Core.recommend == 63` (`modes.REC_EXT`); unknown numbers ignored |
 | caps (23) | reserved for extended capability bitmaps when `CAP_EXT` (bit 15 of `caps`) is set | future |
 | id_side (24) | with `id`: the sender's side (1 B: 0 caller, 1 called), then the other station's packed callsign (8 B) if it fits (§7a) | every ID frame since 1.1 |
+| place (25) | FM with movable bands (`arq/place.py`, [fm-adaptive.md](fm-adaptive.md)), 2 B, most significant bit first: the band wanted for the peer's data (6 bits, 63 none), 40 ms symbols (1), tilt (2), back-off (3), send a sounding (1), your bursts' starts are cut (1), 2 spare | until the peer has acted on a burst that carried it, and when it changes |
+| sounding (26) | empty: a sounding probe (`arq/probe.py`) follows this burst on the same PTT. Its receiver measures it before it answers | a station with enough queued, once a session, or when asked |
 
 Types 5 (`T_RESYNC`), 19 (`T_NODS`), and 20 (`T_KEEP`) were retired before 1.0 and remain unallocated.
 

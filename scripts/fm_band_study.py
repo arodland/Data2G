@@ -22,6 +22,7 @@ for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
 
 import argparse
 import functools
+import json
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -228,7 +229,18 @@ def main():
     ap.add_argument("--first", type=int, default=0, help="the first pair's seed")
     ap.add_argument("--whole", type=int, default=0, help="pairs tried in every format too")
     ap.add_argument("--workers", type=int, default=14)
+    ap.add_argument("--write", action="store_true", help="the offsets into data2g/codes_data/fm/movable_offsets.json, and no more")
     a = ap.parse_args()
+    if a.write:
+        from data2g import movable as mv
+
+        with ProcessPoolExecutor(a.workers) as ex:
+            off = offsets(ex)
+        rows = [[round(off[lo, hi, t][0], 2) for t in TILTS] for lo, hi in mv.BANDS]
+        (Path(data2g.__file__).parent / "codes_data" / "fm" / "movable_offsets.json").write_text(json.dumps(
+            {"note": "scripts/fm_band_study.py --write: dB a movable band's data go under a unit-rms 450..3150 Hz burst, so that no band is wider on the air "
+                     "than that one, on a mic or a flat transmitter; a row per movable.BANDS, a column per tilt", "tilts": TILTS, "db": rows}, indent=0) + "\n")
+        return
     tables()
     with ProcessPoolExecutor(a.workers) as ex:
         off = offsets(ex)
