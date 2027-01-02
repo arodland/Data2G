@@ -75,17 +75,18 @@ def descriptor(name: str, bands=None) -> list:
 
 
 class CNP(torch.nn.Module):
-    def __init__(self, n_in, n_desc, mean, std, enc=512, z=256, head=256):
+    def __init__(self, n_in, n_desc, mean, std, enc=512, z=256, head=256, outs=2):
         super().__init__()
         self.register_buffer("mean", torch.tensor(mean, dtype=torch.float32))
         self.register_buffer("std", torch.tensor(std, dtype=torch.float32))
         self.enc = torch.nn.Sequential(torch.nn.Linear(n_in, enc), torch.nn.Tanh(), torch.nn.Linear(enc, enc),
                                        torch.nn.Tanh(), torch.nn.Linear(enc, z), torch.nn.Tanh())
         self.head = torch.nn.Sequential(torch.nn.Linear(z + n_desc + 1, head), torch.nn.Tanh(),
-                                        torch.nn.Linear(head, head), torch.nn.Tanh(), torch.nn.Linear(head, 2))
+                                        torch.nn.Linear(head, head), torch.nn.Tanh(), torch.nn.Linear(head, outs))
 
     def forward(self, x, secs, desc):
-        """x (B, n_in) without the burst length, secs (B,) log2 seconds, desc (M, n_desc) -> (B, M, 2) logits."""
+        """x (B, n_in) without the burst length, secs (B,) log2 seconds, desc (M, n_desc) -> (B, M, outs): logits, and with outs 4 their
+        deviations before the softplus (predictor.OutcomeCNP.stats)."""
         z = self.enc((x - self.mean) / self.std)
         B, M = len(x), len(desc)
         q = torch.cat([z[:, None].expand(B, M, -1), desc[None].expand(B, M, -1), secs[:, None, None].expand(B, M, 1)], -1)
@@ -171,9 +172,13 @@ def train_labels(a):
     Tt = lambda v, dt=torch.float32: torch.tensor(v, dtype=dt, device=dev)  # noqa: E731
     D = Tt((desc - dmean) / dstd)
     torch.manual_seed(a.seed)
-    net = CNP(xe.shape[1], desc.shape[1], mean, std, a.enc, a.z, a.head).to(dev)
+    net = CNP(xe.shape[1], desc.shape[1], mean, std, a.enc, a.z, a.head, 4 if a.sigma else 2).to(dev)
     if init is not None:
-        net.load_state_dict({k[2:]: torch.tensor(v) for k, v in init.items() if k.startswith("p_")})
+        sd = {k[2:]: torch.tensor(v) for k, v in init.items() if k.startswith("p_")}
+        if a.sigma and len(sd["head.4.bias"]) == 2:  # its logits for the means; the deviations from SIGMA_START everywhere
+            sd["head.4.weight"] = torch.cat([sd["head.4.weight"], torch.zeros_like(sd["head.4.weight"])])
+            sd["head.4.bias"] = torch.cat([sd["head.4.bias"], torch.full((2,), float(np.log(np.expm1(SIGMA_START))))])
+        net.load_state_dict(sd)
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, weight_decay=1e-4)
 
     def loss(sel_t):
@@ -292,6 +297,22 @@ def extend(src: str, out: str, modes: bool):
     np.savez(out, **d)
 
 
+SIGMA_START = 0.3  # a deviation head's first answer
+SIGMA_K = 2.0  # the bounds it is taught to get right: mean - k * deviation, k up to this
+SIGMA_LOG = 0.01  # the weight of the deviations' own logs, for where P is 0 or 1 whatever k
+
+
+def sigma_loss(out: torch.Tensor, want: torch.Tensor) -> torch.Tensor:
+    """--sigma's: the cross-entropy of the mean's P and of the lower bound's at a k drawn for each row, and a little of the log
+    deviations' squared error. out, want: (B, M, 4), want's deviations as they are, out's before the softplus."""
+    bce = torch.nn.functional.binary_cross_entropy_with_logits
+    sd = torch.nn.functional.softplus(out[..., 2:])
+    k = SIGMA_K * torch.rand(len(out), 1, 1, device=out.device)
+    logs = (sd + 1e-3).log() - (want[..., 2:] + 1e-3).log()
+    return (bce(out[..., :2], want[..., :2].sigmoid()) + bce(out[..., :2] - k * sd, (want[..., :2] - k * want[..., 2:]).sigmoid())
+            + SIGMA_LOG * logs.square().mean())
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("data", nargs="?")
@@ -314,6 +335,9 @@ def main():
                          "under -10 dB slow fading can read SPREAD_MAX_HZ on CPM")
     ap.add_argument("--only-band", default="", help="the teacher's targets only on rows this band read, or read the burst before "
                     "(predictor.BANDS' names, s24, s5); --init's own on the rest, which so stays as it was")
+    ap.add_argument("--rest", default="", help="--only-band: this model's targets on the rest, not --init's")
+    ap.add_argument("--sigma", action="store_true", help="the teachers are ensembles: learn their mean and their members' "
+                    "deviation apart (predictor.QUERY_LCB is taken at the query, DATA2G_OUTCOME_LCB not here)")
     ap.add_argument("--init",default="", help="start from this CNP's weights (--labels: see train_labels)")
     ap.add_argument("--lr", type=float, default=1e-3, help="learning rate (distillation, --labels)")
     ap.add_argument("--hold", default="", help="modes left out of training (zero-shot test)")
@@ -344,9 +368,15 @@ def main():
     x_t = legacy_cpm_spread(x, rows) if a.legacy_cpm_spread else x  # what the teachers see
     if a.legacy_cpm_spread:
         print(f"legacy CPM spread: {np.mean(np.any(x_t != x, axis=1)):.1%} of rows changed for the teachers")
-    # (DATA2G_OUTCOME_LCB applies.) TEACHER_THREADS at once, each with its own BLAS threads (OPENBLAS_NUM_THREADS=1)
-    with ThreadPoolExecutor(TEACHER_THREADS) as ex:
-        z_t = np.concatenate(list(ex.map(teach, (x_t[i:i + 4096] for i in range(0, len(x), 4096)))))
+    def ask(model, x):
+        """Its logits (DATA2G_OUTCOME_LCB applies), or --sigma, its means and deviations side by side. TEACHER_THREADS at
+        once, each with its own BLAS threads (OPENBLAS_NUM_THREADS=1)."""
+        f = (lambda v: np.concatenate(model.stats(v), -1).astype(np.float32)) if a.sigma else model
+        with ThreadPoolExecutor(TEACHER_THREADS) as ex:
+            return np.concatenate(list(ex.map(f, (x[i:i + 4096] for i in range(0, len(x), 4096)))))
+
+    assert not (a.sigma and (a.teacher_cpm or a.teacher_fast or a.cond or a.hold)), "--sigma: not with these"
+    z_t = ask(teach, x_t)
     n = len(T.MODES)
     if a.teacher_cpm:  # the CPM modes' columns from another teacher; the rest stay the main teacher's
         tc = P.outcome_model(a.teacher_cpm)
@@ -376,8 +406,7 @@ def main():
         print(f"fast teacher {a.teacher_fast}: weight mean {w.mean():.3f}, full on {np.mean(w == 1):.1%} of rows")
     if a.only_band:
         other = np.array([a.only_band not in (r["band"], r["prev_band"]) for r in rows])
-        own = P.outcome_model(a.init)
-        z_t[other] = np.concatenate([own(v) for v in np.array_split(x[other], max(1, other.sum() // 4096))])
+        z_t[other] = ask(P.outcome_model(a.rest or a.init), x[other])
         print(f"{a.only_band}: the teacher's on {1 - other.mean():.1%} of rows")
     if a.cond:  # the shifter's conditional offsets (policy.COND_OFFSETS), on each row's own spread_est
         spread = np.array([float(r["spread_est"]) for r in rows])
@@ -410,20 +439,27 @@ def main():
     Tt = lambda v: torch.tensor(v, dtype=torch.float32, device=dev)  # noqa: E731
     X, S = Tt(xe[trn]), Tt(secs[trn])
     # targets (B, M, 2): P(usable), P(codeword) per mode
-    Y = Tt(np.stack([1 / (1 + np.exp(-z_t[trn, :n])), 1 / (1 + np.exp(-z_t[trn, n:]))], -1))
+    if a.sigma:  # the targets themselves, (B, M, 4): both logits' means, both deviations
+        Yk = Tt(np.stack(np.split(z_t[trn], 4, -1), -1))
+    else:
+        Yk = Tt(np.stack([1 / (1 + np.exp(-z_t[trn, :n])), 1 / (1 + np.exp(-z_t[trn, n:]))], -1)[:, keep])
     Dk = Tt(descn[keep])
-    Yk = Y[:, torch.tensor(np.flatnonzero(keep), device=dev)]
     torch.manual_seed(1)
-    net = CNP(xe.shape[1], desc.shape[1], mean, std, a.enc, a.z, a.head).to(dev)
+    net = CNP(xe.shape[1], desc.shape[1], mean, std, a.enc, a.z, a.head, 4 if a.sigma else 2).to(dev)
     if init is not None:
-        net.load_state_dict({k[2:]: torch.tensor(v) for k, v in init.items() if k.startswith("p_")})
+        sd = {k[2:]: torch.tensor(v) for k, v in init.items() if k.startswith("p_")}
+        if a.sigma and len(sd["head.4.bias"]) == 2:  # its logits for the means; the deviations from SIGMA_START everywhere
+            sd["head.4.weight"] = torch.cat([sd["head.4.weight"], torch.zeros_like(sd["head.4.weight"])])
+            sd["head.4.bias"] = torch.cat([sd["head.4.bias"], torch.full((2,), float(np.log(np.expm1(SIGMA_START))))])
+        net.load_state_dict(sd)
     opt = torch.optim.Adam(net.parameters(), lr=a.lr)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.epochs)
     for ep in range(a.epochs):
         perm = torch.randperm(len(X), device=dev)
         for i in range(0, len(perm), 512):
             b = perm[i:i + 512]
-            loss = torch.nn.functional.binary_cross_entropy_with_logits(net(X[b], S[b], Dk), Yk[b])
+            out = net(X[b], S[b], Dk)
+            loss = sigma_loss(out, Yk[b]) if a.sigma else torch.nn.functional.binary_cross_entropy_with_logits(out, Yk[b])
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -437,6 +473,17 @@ def main():
     with torch.no_grad():  # (in small pieces: 4096 rows at once ran past the memory cap above, before the model was saved)
         xt, st, dt = xe[te], secs[te], Tt(descn)
         zs = torch.cat([net(Tt(xt[i:i + 512]), Tt(st[i:i + 512]), dt).cpu() for i in range(0, len(xt), 512)]).numpy()
+    if a.sigma:
+        sd_t, sd_s = z_t[te, 2 * n:], np.logaddexp(0, zs[..., 2:])
+        sd_s = np.concatenate([sd_s[..., 0], sd_s[..., 1]], -1)
+        mu_s = np.concatenate([zs[..., 0], zs[..., 1]], -1)
+        edge = np.abs(z_t[te, :2 * n]) < 3  # where P is in 0.05..0.95, and a deviation moves it
+        ls, lt = np.log(sd_s[edge]), np.log(sd_t[edge])
+        print(f"deviations where P is 0.05..0.95: median {np.exp(np.median(lt)):.3f}, R2 of their log {1 - np.var(ls - lt) / np.var(lt):.3f}")
+        for k in (0, 0.5, 1, 2):
+            d = np.abs(1 / (1 + np.exp(k * sd_s - mu_s)) - 1 / (1 + np.exp(k * sd_t - z_t[te, :2 * n])))
+            print(f"  at k {k}: mean |dP| {d.mean():.4f}, {d[edge].mean():.4f} there")
+        z_t, zs = z_t[:, :2 * n] - P.QUERY_LCB * z_t[:, 2 * n:], np.stack(np.split(mu_s - P.QUERY_LCB * sd_s, 2, -1), -1)
     pt = 1 / (1 + np.exp(-z_t[te]))
     ps = 1 / (1 + np.exp(-zs))
     pj_t, pj_s = pt[:, :n] * pt[:, n:], ps[..., 0] * ps[..., 1]

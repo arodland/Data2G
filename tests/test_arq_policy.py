@@ -440,6 +440,15 @@ def test_cnp_outcome_model_takes_one_input_or_many(tmp_path):
     batch = m(x)
     assert batch.shape == (4, 2 * n_modes)
     np.testing.assert_allclose(m(x[1]), batch[1], rtol=1e-6)
+    assert m.stats(x)[1] is None
+    # two more outputs a mode: the logits' deviations, and the logits their lower bounds
+    p["head.4.weight"] = np.concatenate([p["head.4.weight"], rng.normal(size=(2, h)).astype(np.float32)])
+    p["head.4.bias"] = np.concatenate([p["head.4.bias"], rng.normal(size=2).astype(np.float32)])
+    mu, sd = m.stats(x)
+    np.testing.assert_allclose(mu, batch, rtol=1e-6)
+    assert sd.shape == mu.shape and (sd > 0).all()
+    np.testing.assert_allclose(m(x), mu - P.QUERY_LCB * sd)
+    np.testing.assert_allclose(m.stats(x[1])[1], sd[1], rtol=1e-6)
 
 
 def test_expected_reply_follows_what_the_peer_sent_last():

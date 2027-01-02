@@ -296,7 +296,11 @@ class OutcomeMlp:
 class OutcomeCNP:
     """An encoder of the measured conditions and a query head per mode
     (scripts/cnp_outcome.py): a mode's logits from its descriptor row and the
-    burst's length. Outputs in `modes` order, as OutcomeMlp's."""
+    burst's length. Outputs in `modes` order, as OutcomeMlp's.
+
+    With four outputs a mode (cnp_outcome --sigma) the head gives each logit's
+    mean and standard deviation over the ensemble it was distilled from, and
+    the logits are mean - QUERY_LCB * deviation, taken here."""
     p: dict  # torch state dict as float32 arrays: enc.{0,2,4}, head.{0,2,4} (weight, bias), mean, std
     desc: np.ndarray  # (modes, n_desc), normalized
     secs_col: int
@@ -308,8 +312,14 @@ class OutcomeCNP:
     hist: bool = False
 
     def __call__(self, x: np.ndarray) -> np.ndarray:
+        mu, sd = self.stats(x)
+        return mu if sd is None else mu - QUERY_LCB * sd
+
+    def stats(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray | None]:
+        """(the logits' means, their standard deviations), as __call__'s logits; None: a model without them."""
         if x.ndim == 1:  # one input, as OutcomeMlp takes it: one row of logits back
-            return self(x[None])[0]
+            mu, sd = self.stats(x[None])
+            return mu[0], None if sd is None else sd[0]
         secs = x[:, self.secs_col].astype(np.float32)
         h = ((np.delete(x, self.secs_col, axis=1) - self.p["mean"]) / self.p["std"]).astype(np.float32)
         for i in (0, 2, 4):
@@ -321,7 +331,9 @@ class OutcomeCNP:
             q = q @ self.p[f"head.{i}.weight"].T + self.p[f"head.{i}.bias"]
             if i < 4:
                 q = np.tanh(q)
-        return np.concatenate([q[..., 0], q[..., 1]], -1).astype(np.float64)
+        q = q.astype(np.float64)
+        sd = np.log1p(np.exp(q[..., 2:])) if q.shape[-1] == 4 else None  # softplus: positive
+        return np.concatenate([q[..., 0], q[..., 1]], -1), None if sd is None else np.concatenate([sd[..., 0], sd[..., 1]], -1)
 
 
 @lru_cache(maxsize=None)
@@ -379,6 +391,8 @@ def _mlp(d: dict) -> OutcomeMlp:
 # it is not); this discounts where the members disagree, in any channel,
 # instead of per-mode constants (LOGIT_OFFSETS).
 LCB = float(os.environ.get("DATA2G_OUTCOME_LCB") or 0)
+# The same for a model that gives the deviation itself (OutcomeCNP.stats): what the ensembles were distilled at, taken at the query.
+QUERY_LCB = float(os.environ.get("DATA2G_OUTCOME_LCB") or 0.5)
 
 
 @dataclass
@@ -413,12 +427,14 @@ class OutcomeEnsemble:
         return self.members[0].hist
 
     def __call__(self, x: np.ndarray) -> np.ndarray:
+        mu, sd = self.stats(x)
+        return mu - LCB * sd if LCB else mu
+
+    def stats(self, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(the mean probabilities' logits, the members' logits' standard deviations)."""
         z = np.array([np.clip(m(x), -40, 40) for m in self.members])
         p = np.clip(np.mean(1 / (1 + np.exp(-z)), axis=0), 1e-9, 1 - 1e-9)
-        out = np.log(p / (1 - p))
-        if LCB:
-            out = out - LCB * np.std(z, axis=0)
-        return out
+        return np.log(p / (1 - p)), np.std(z, axis=0)
 
 
 # FM (plan M6): no outcome model has seen an FM channel, so the FM gear

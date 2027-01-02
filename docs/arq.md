@@ -1172,7 +1172,8 @@ As built (data2g/arq/policy.py):
     g3s, installed since, is k7s but for bursts read on `sc5`, whose SNR had read 2 to 8 dB high from 10 dB up. With the
     rule above, against k7s and the old readings (seeds 84000+ and 85000+, 24 x 600 s a cell): 500 Hz +0.8% on average of 26
     cells, awgn +18 +9.6% (0.6), nvis-d +20 +2.9% (1.3), mpg -8 -9.5% (2.8; 8 bps); 2400 Hz 0.0% of 37.
-  - How they were trained: `docs/outcome-training-data.md` (r4s of #609; k3s; k6s, k7s; g3s).
+    ms1, installed now, is taught by the same ensembles and gives their mean and deviation apart; level with g3s.
+  - How they were trained: `docs/outcome-training-data.md` (r4s of #609; k3s; k6s, k7s; g3s; ms1).
 - **Nod probe (`NOD_PROBE_AFTER`, issue #460).** A CPM reply recommendation the peer nods
   in brings back no measurement to revisit it. Measured in a CPM band, the shifter recommends
   the fsk32r62 reply where the same reading in an OFDM band gives ack-4f. One CPM data burst

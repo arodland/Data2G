@@ -360,7 +360,7 @@ std::vector<float> cnp_encode_batch(const tables::CnpModel& C, std::span<const s
     return h;
 }
 
-// Head logits (P(usable), P(codeword)) per (mode, log2 seconds) query from one encoding.
+// Head logits (P(usable), P(codeword); QUERY_LCB's lower bounds from a head that gives deviations) per (mode, log2 seconds) query from one encoding.
 // Hoists z @ W_head0[0:nz, :] once per encoding instead of repeating it B times, and splits
 // large query batches across the thread pool (each row is independent -> bit-exact).
 std::vector<std::array<double, 2>> cnp_heads(const tables::CnpModel& C, const float* z, std::size_t nz,
@@ -391,7 +391,12 @@ std::vector<std::array<double, 2>> cnp_heads(const tables::CnpModel& C, const fl
         dense_accum(L0.W.data() + nz * out0, h_q.data(), h.data(), bc, nq, out0);
         bias_act(h.data(), L0.b.data(), bc, out0, C.head.size() > 1);
         for (std::size_t l = 1; l < C.head.size(); ++l) h = dense(C.head[l], h, bc, l + 1 < C.head.size());
-        for (std::size_t b = 0; b < bc; ++b) out[b0 + b] = {h[2 * b], h[2 * b + 1]};
+        const std::size_t w = h.size() / bc;  // 2: the logits; 4: their means, then their deviations before the softplus
+        for (std::size_t b = 0; b < bc; ++b)
+            for (std::size_t j = 0; j < 2; ++j) {
+                const float* r = h.data() + b * w;
+                out[b0 + b][j] = w == 4 ? r[j] - QUERY_LCB * std::log1p(std::exp(static_cast<double>(r[2 + j]))) : r[j];
+            }
     };
     if (n_chunks == 1) run_chunk(0);
     else pool::parallel_for(n_chunks, run_chunk);

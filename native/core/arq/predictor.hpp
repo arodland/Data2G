@@ -67,6 +67,10 @@ std::vector<double> outcome_inputs(const Measured& m, std::string_view band, dou
                                    const Prev* prev = nullptr,
                                    std::span<const std::string_view> bands = tables::OUTCOME_BANDS,
                                    bool energy = false);
+// A model whose head gives each logit's mean and standard deviation (tables::CnpModel, 4 outputs a mode): its logits are
+// mean - QUERY_LCB * deviation (predictor.py QUERY_LCB).
+inline constexpr double QUERY_LCB = 0.5;
+
 // The ensemble's logits (mean member probability), LOGIT_OFFSETS not applied.
 // `model`: which model (GearShifter::gate's): 0 the installed one, 1 the gate's
 // (tables::OUTCOME_GATE_MEMBERS), 2 the fast region's (tables::OUTCOME_FAST_MEMBERS).

@@ -562,7 +562,17 @@ sent at the same moment; one row per candidate.
     on: +56.0% (seeds 30000+), +55.6% (31000+), +55.2% (32000+, untouched). Switch off: -0.1% on all three.
     `mpp` -8 -7.0% (SE 1.9) and `mpg` -8 -5.0% (2.4) over 60 seeds with the switch on; the table is in docs/arq.md §8.
     The FM profile's predictor holds the same weights and was not judged.
-- **g3 (g3s installed; `runs/gear/`, drivers `train1.sh`, `student3.sh`):** `sc5`'s noise reading put right
+- **ms1 (installed; `runs/gear/student_ms.sh`):** g3s's rows and teachers (g2le12 on the rows `sc5` read, or read the burst
+  before, k7le12 on the rest), its head giving each logit's mean and standard deviation over the members
+  (`cnp_outcome --sigma --rest`), started from g3s, 20 epochs. The LCB is taken at the query (`predictor.QUERY_LCB` 0.5,
+  `DATA2G_OUTCOME_LCB` another) and not trained in.
+  - Against the teachers on held-out rows: mean |dP| 0.0036 at k 0, 0.0039 at 0.5, 0.0056 at 1, 0.0109 at 2; where P is
+    0.05 to 0.95, R2 0.81 of the log deviations (median 0.57).
+  - Against g3s (seeds 84000+ and 85000+, 24 x 600 s a cell): -0.07% (SE 0.16) over 81 cells; 2400 Hz -0.20% (0.26) of 37,
+    500 Hz +0.03% (0.29) of 26. mpd 0 at 2400 Hz -4.0% (1.7), and -3.8% (1.7) on seeds 86000+; five other weak cells
+    there level.
+  - The deviation is the members' disagreement, where the rows are thin. It is not how much a path varies.
+- **g3 (g3s; `runs/gear/`, drivers `train1.sh`, `student3.sh`):** `sc5`'s noise reading put right
   (`singlecarrier.Rx.n0_read`), which k7s had learned to make up for: the reading alone lost up to 20% at 500 Hz (mpd +12).
   The `s5` to `s7` sets less every row read, or with the burst before it read, on `sc5`, and the `g1` sets in their place;
   the rest of k7's mix. k7's twelve members continued on it (g2le12). The student is k7s with g2le12's answers (LCB 0.5) only
