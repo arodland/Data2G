@@ -252,7 +252,7 @@ def test_front_tx_audio(native, reference):
     for name in ("ack-1f", "n4-ack-2f", "w48-qpsk-r1/2"):
         spec = config.SUBMODES[name]
         pl = [rng.bytes(_payload(spec))]
-        np.testing.assert_allclose(native.modem.modulate(pl, name, [], "", None),
+        np.testing.assert_allclose(native.modem.modulate(pl, name, [], None),
                                    reference(modem, "modulate")(pl, spec), rtol=0, atol=1e-9)
 
 

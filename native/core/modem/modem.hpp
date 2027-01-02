@@ -54,6 +54,7 @@ struct Accept {
     double min_score = 0.0;
     double single_s = 0.0;  // the longest single-carrier burst taken, seconds (singlecarrier::; 0: none)
     std::vector<std::string_view> single_bands;  // ... of these bands of its; empty: of any (literals)
+    double movable_s = 0.0;  // the longest burst on a movable band taken, seconds (movable::, FM; 0: none)
 
     // names empty: every submode. A submode that can't fit one codeword in max_secs is left out.
     static Accept of(std::span<const std::string_view> names = {}, std::optional<double> max_secs = {},
@@ -100,17 +101,9 @@ Header decode_header(std::span<const double> soft, std::string_view band = "w", 
 
 // --- transmit -------------------------------------------------------------
 
-// The station's radio path on the FM profile (modem.py TX_PATH; config FM_*): "mic"
-// (the default) or "flat". What the transmitter sends; the receiver never needs it.
-// HF ignores it. An empty tx_path argument below means this setting.
-std::string_view tx_path();
-void set_tx_path(std::string_view path);  // throws std::invalid_argument unless "mic" or "flat"
-
-// Codeword payloads -> unit-RMS audio (FM mic path: the top modes quieter,
-// config::FM_MIC_GAIN). rvs empty: all 0.
+// Codeword payloads -> unit-RMS audio. rvs empty: all 0. Not FM's codes of no band: movable::modulate_coded.
 std::vector<double> modulate(std::span<const std::vector<std::uint8_t>> payloads, const Spec& spec,
-                             std::span<const int> rvs = {}, std::string_view tx_path = {},
-                             std::optional<int> connect_hash = std::nullopt);
+                             std::span<const int> rvs = {}, std::optional<int> connect_hash = std::nullopt);
 // modem.with_front: under the universal front (front::enabled(), HF) the sync band's front ahead of the lead-in,
 // at a typical burst's peak (front_level). modulate adds it; modulate_bits stays front-free (_sc_cal reads it at fixed offsets).
 std::vector<double> with_front(std::vector<double> y, const Spec& spec);
@@ -119,14 +112,14 @@ std::vector<double> with_front(std::vector<double> y, const Spec& spec);
 double full_level(const Spec& spec);
 // modem.front_level: a front's envelope peak in the same units, a typical burst's peak.
 double front_level(const Spec& spec);
-// The sound card's audio of modulate_bits (HF, mic path) with its front, scaled by `gain` (arq::full_scale's)
-// and built a piece at a time (waveform::TxStream, streaming TX #412); nullptr where it can't stream (FM,
-// or a short burst): build it whole.
+// The sound card's audio of modulate_bits with its front (HF), scaled by `gain` (arq::full_scale's)
+// and built a piece at a time (waveform::TxStream, streaming TX #412, #589); nullptr where it can't stream (a short
+// burst, a mode FM never sends): build it whole.
 std::unique_ptr<waveform::TxStream> tx_stream(std::span<const std::uint8_t> bits, const Spec& spec,
                                               std::optional<int> connect_hash, bool front, double gain);
 // Coded bits in burst order (codes::spread) -> unit-RMS audio.
 std::vector<double> modulate_bits(std::span<const std::uint8_t> bits, const Spec& spec,
-                                  std::string_view tx_path = {}, std::optional<int> connect_hash = std::nullopt);
+                                  std::optional<int> connect_hash = std::nullopt);
 // (n_f * 5, nc) data symbols -> the unclipped burst waveform.
 std::vector<double> burst_waveform(const Mat<cd>& data, const Spec& spec,
                                    std::optional<int> connect_hash = std::nullopt);

@@ -26,6 +26,9 @@ namespace {
 
 constexpr const char* LOG = "data2g.engine";
 constexpr int DEBUG = 10, INFO = 20, WARNING = 30;
+// what a peer that hears my starts cut (place::pack) has me add to the PTT delay each time it says so, and the most I go to
+constexpr double TX_DELAY_STEP_S = 0.1, TX_DELAY_MAX_S = 0.5;
+constexpr double PATH_KEPT_S = 3600.0;  // FM: what a sounding said of a peer's path serves another session this much later: radios get moved and turned up
 
 std::string upper(std::string s) {
     for (auto& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -42,6 +45,7 @@ Heard heard_of(receiver::Rx&& rx) {
     Heard h;
     if (auto* o = std::get_if<modem::Received>(&rx)) h.ofdm = std::make_shared<const modem::Received>(std::move(*o));
     else if (auto* s = std::get_if<singlecarrier::Received>(&rx)) h.single = std::make_shared<const singlecarrier::Received>(std::move(*s));
+    else if (auto* m = std::get_if<movable::Received>(&rx)) h.movable = std::make_shared<const movable::Received>(std::move(*m));
     else h.cpm = std::make_shared<const cpm::Received>(std::move(std::get<cpm::Received>(rx)));
     return h;
 }
@@ -293,7 +297,7 @@ void Recorder::event(std::string_view kind, const std::vector<std::pair<std::str
 
 // How a lock was made (preamble search, the header copy mid-burst, or CPM's), for the log and the recording:
 // a burst received from the wrong lock reads as noise (2026-11-23, FM: two 256l bursts locked ~5 ms early).
-static const char* lock_kind(const receiver::Pending& h) { return h.is_cpm() ? "cpm" : h.is_single() ? "single" : h.copy() ? "copy" : "preamble"; }
+static const char* lock_kind(const receiver::Pending& h) { return h.is_cpm() ? "cpm" : h.is_single() ? "single" : h.is_movable() ? "movable" : h.copy() ? "copy" : "preamble"; }
 
 std::string Recorder::rx(double t, std::span<const double> audio, const receiver::Pending& header, bool lost,
                          const std::optional<Measured>& meas, const std::optional<receiver::NoiseSnapshot>& noise,
@@ -329,7 +333,7 @@ modem::Accept receive_accept(double min_header_score) {
     std::vector<std::string_view> names;
     if (config::PROFILE == "fm")
         for (const auto& s : config::SUBMODES)
-            if (std::any_of(modes().begin(), modes().end(), [&](const Mode& m) { return m.ofdm && selectable(m) && m.ofdm->sync_band == s.sync_band; }))
+            if (s.sync_band != "fm" && std::any_of(modes().begin(), modes().end(), [&](const Mode& m) { return m.ofdm && selectable(m) && m.ofdm->sync_band == s.sync_band; }))
                 names.push_back(s.name);
     auto a = modem::Accept::of(names, MAX_BURST_S, min_header_score);
     for (auto& [s, cw] : a.max_cw) {
@@ -344,6 +348,7 @@ modem::Accept receive_accept(double min_header_score) {
     for (const auto& m : modes())  // only the bands a session has modes in: a lock on a mode it cannot name would end it
         if (m.is_single() && std::find(a.single_bands.begin(), a.single_bands.end(), m.band) == a.single_bands.end())
             a.single_bands.push_back(m.band);
+    a.movable_s = config::PROFILE == "fm" ? MAX_BURST_S : 0.0;
     return a;
 }
 
@@ -497,6 +502,7 @@ void Engine::abort() {
     nod_watch_.reset();
     inc_.reset();  // header starts count from the reset: a later burst's could match
     span_.reset();
+    sounding_.reset();  // the old session's peer's
     heard_span_.reset();
     request_reset();
     new_session();
@@ -590,7 +596,7 @@ void Engine::cancel_sounding() {
     request_reset();
 }
 
-// A ping (or, with report, a reply): its identity burst at the top modes' level, the probe behind it.
+// A ping (or, with report, a reply): its identity burst, the probe behind it.
 TxBurstPtr Engine::ping_burst(const std::string& to, const std::optional<Bytes>& report) const {
     const int pb = session_->policy->payload_bytes(ping::PING_MODE);
     Control ctl{Core{.ftype = SESSION}, {{T_PING, ping::ping_body(call_, to, report)}}};
@@ -598,7 +604,6 @@ TxBurstPtr Engine::ping_burst(const std::string& to, const std::optional<Bytes>&
     auto b = std::make_shared<TxBurst>();
     b->submode = ping::PING_MODE;
     b->cap = 1;
-    b->level = ping::tx_level(modem::tx_path());
     b->probe = true;
     for (std::size_t i = 0; i < payloads.size(); ++i) b->slots.push_back({ctl_mask(0, static_cast<int>(i), 0), 0, payloads[i]});
     return b;
@@ -613,14 +618,41 @@ void Engine::on_ping(ByteView body, const receiver::BurstEvent* ev) {
     if (!ev || ev->header.end() <= ev->header.start()) return;
     // the burst's end in n_'s basis: its BurstEvent can come blocks after its audio (the decode worker), so
     // not from how much audio the event holds
-    probes_.push_back({frm, to, report, ev->header.end() + rx_to_n_});
+    probes_.push_back({frm, to, report, ev->header.end() + rx_to_n_ + config::LEADOUT_SAMPLES});
+}
+
+std::vector<double> Engine::heard_at(std::int64_t first, std::int64_t n) const {
+    const auto H = static_cast<std::int64_t>(hist_.size());
+    if (first < fed_ - H) return {};
+    std::vector<double> y(static_cast<std::size_t>(n));
+    for (std::int64_t i = 0; i < n; ++i) y[static_cast<std::size_t>(i)] = hist_[static_cast<std::size_t>((first + i) % H)];
+    return y;
+}
+
+// The peer's sounding, once it is all in: to the shifter, before my answer is built.
+void Engine::sounding_check() {
+    const auto n = static_cast<std::int64_t>(probe::n_samples());
+    if (fed_ < *sounding_ + n) return;
+    const auto y = heard_at(*sounding_, n);
+    sounding_.reset();
+    if (y.empty()) return;
+    session_->policy->sounded(probe::analyse(y));
+    const auto* path = session_->policy->path();
+    log_write(LOG, INFO, "RX sounding: " + (path ? path->str() : "-"));
+}
+
+// FM: a session's path (arq/place) kept for the next one with that peer; `fresh`: this session is, and takes the last one's.
+void Engine::keep_path(bool fresh, double t) {
+    auto& policy = *session_->policy;
+    const auto it = paths_.find(session_->peer);
+    if (fresh && it != paths_.end() && t - it->second.second <= PATH_KEPT_S) policy.keep_path(it->second.first);
+    if (const auto* p = policy.path(); p && p->sounded) paths_[session_->peer] = {*p, t};
 }
 
 // engine.py _probe_check: probes now wholly heard: measure them; a ping: PING, and a reply when free (once per
 // caller per REPLY_HOLDOFF_S); a reply to ours: PINGACK and PINGVERDICT lines (probe::verdict).
 void Engine::probe_check(double t) {
     const auto n = static_cast<std::int64_t>(probe::n_samples());
-    const auto H = static_cast<std::int64_t>(hist_.size());
     for (auto it = probes_.begin(); it != probes_.end();) {
         if (fed_ < it->first + n) {
             ++it;
@@ -628,9 +660,8 @@ void Engine::probe_check(double t) {
         }
         const PendingProbe p = *it;
         it = probes_.erase(it);
-        if (p.first < fed_ - H) continue;
-        std::vector<double> y(static_cast<std::size_t>(n));
-        for (std::int64_t i = 0; i < n; ++i) y[static_cast<std::size_t>(i)] = hist_[static_cast<std::size_t>((p.first + i) % H)];
+        const auto y = heard_at(p.first, n);
+        if (y.empty()) continue;
         const auto m = probe::measure(y, ping::level(y));
         if (!p.report) {
             log_write(LOG, INFO, format("RX PING from %s: %s", p.frm.c_str(), probe::fmt(m).c_str()));
@@ -648,7 +679,7 @@ void Engine::probe_check(double t) {
         log_write(LOG, INFO, format("RX PINGACK from %s: far %s, near %s", p.frm.c_str(), probe::fmt(far).c_str(), probe::fmt(m).c_str()));
         events_.push_back("PINGACK " + p.frm + " far " + probe::fmt(far) + " near " + probe::fmt(m));
         if (ping_sent_.erase(p.frm))
-            for (const auto& v : probe::verdict(far, modem::tx_path())) events_.push_back("PINGVERDICT " + p.frm + " " + v);
+            for (const auto& v : probe::verdict(far)) events_.push_back("PINGVERDICT " + p.frm + " " + v);
     }
 }
 
@@ -1025,6 +1056,7 @@ Engine::Done Engine::process(Block& b) {
         nod_collect(b.x, t);
         if (fresh) hear(b.items, t);
         if (!probes_.empty()) probe_check(t);
+        if (sounding_) sounding_check();
         hand_collect(b.x);
         call_window_check(n_ + k);
         const double hand_hold = std::max(hand_hold_, call_hold_);
@@ -1032,7 +1064,7 @@ Engine::Done Engine::process(Block& b) {
         if (cw) cw_hold(t);
         cw_heard_ = cw;
         id_check(t);
-        const bool busy = (fresh && b.busy) || cw;
+        const bool busy = (fresh && b.busy) || cw || sounding_;
         // the peer's trailing ID runs past ID_GUARD_S: its CW after its ID frame (cw_id
         // "add"), which CwSense needs ~1 s to hear, so a gap opened there (engine.py)
         if (busy && id_pending_) id_pending_t_ = std::max(id_pending_t_, t + ID_GUARD_S);
@@ -1199,7 +1231,7 @@ void Engine::preview_dropped() {
 // handed on. A new lock (a new burst, or a superseding one) starts over.
 void Engine::preview() {
     const auto& p = receiver_.pending();
-    if (!p || p->call()) return;  // (a Hand call has no codewords to show)
+    if (!p || p->call() || p->is_movable()) return;  // (a Hand call has no codewords to show; a movable band's: hear_partial)
     if (preview_.start != p->start()) {
         preview_ = {};
         preview_.start = p->start();
@@ -1308,12 +1340,15 @@ void Engine::hear(std::vector<receiver::Receiver::Item>& items, double t) {
                 head ? t - static_cast<double>(h->stream_end - *head) / config::FS
                      : t - static_cast<double>(h->stream_end - h->header.start() + config::LEADIN_SAMPLES) / config::FS;
             double secs = m ? burst_seconds(*m, h->header.n_cw(), h->header.dup(), h->header.with_front()) : 0.0;
-            if (m && front::enabled() && !head && !m->is_cpm())
+            if (h->header.is_movable())  // its mode's name says nothing of its length
+                secs = static_cast<double>(h->header.end() - h->header.start() + config::LEADIN_SAMPLES) / config::FS;
+            else if (m && front::enabled() && !head && !m->is_cpm())
                 secs -= static_cast<double>(front::ofdm_samples()) / config::FS;
             noise_.mark(start, start + (m ? secs : MAX_BURST_S));
             // the energy span from the burst behind an OFDM front (phy peak_db's burst), to its end (engine.py)
             const double lead = head && m && !m->is_cpm() ? static_cast<double>(front::ofdm_samples()) / config::FS : 0.0;
-            span_ = m ? std::optional(Span{start + lead, start + secs, std::string(m->name)}) : std::nullopt;
+            // (a movable band is not its mode's, whose energy these inputs are read in)
+            span_ = m && !h->header.is_movable() ? std::optional(Span{start + lead, start + secs, std::string(m->name)}) : std::nullopt;
             pending_resolve();  // a superseded header's
             // PENDING on a CONNECT header whose callee hash matches a registered call (docs/pending-header.md)
             if (m && !pend_ && session_->state == SessionState::LISTEN && pending != "off") {
@@ -1382,7 +1417,7 @@ void Engine::carrier_hold(double t) {
     // the end of the reply I asked for (engine.py _carrier_hold)
     auto& s = *session_;
     const auto exp = s.policy->expected_reply();
-    if (!s.deadline || t < *s.deadline || !tx_end_ || !exp) return;
+    if (!s.deadline || t < *s.deadline || !tx_end_ || !exp || is_movable(mode_at(exp->first))) return;
     const double start = *tx_end_ + EXPECT_REPLY_S;
     const double until = start + exp->second + s.peer_turn();  // the reply's end, as on_header waits for one heard
     if (until <= t) return;
@@ -1697,9 +1732,15 @@ void Engine::nod_collect(std::span<const double> x, double t) {
 void Engine::hear_partial(const receiver::PartialRequest& q) {
     auto r = receiver::receive_partial(q, accept_);
     if (!r) return;
-    const double share = std::min(1.0, static_cast<double>(config::SPREAD_WINDOW) / r->n_frames());
-    Heard h;
-    h.ofdm = std::make_shared<const modem::Received>(std::move(*r));
+    Heard h = heard_of(std::move(*r));
+    const double share = std::min(1.0, static_cast<double>(config::SPREAD_WINDOW) / (h.n_cw() * h.mode().ofdm->frames_per_cw));
+    if (h.movable && preview_on_ && on_preview_) {
+        BurstPreview p;
+        p.submode = spec_name(q.header);
+        p.ofdm = h.mode().ofdm;
+        p.iq.assign(h.movable->cells.begin(), h.movable->cells.end());
+        on_preview_(p);
+    }
     if (!inc_ || inc_->start != q.header.start())
         inc_ = Inc{q.header.start(), std::make_shared<ModemRx>(h, &store_, cfg_.dd_budget_s, nullptr, cfg_.dd)};
     inc_->rx->advance(std::move(h), cfg_.dd_budget_s ? std::optional(*cfg_.dd_budget_s * share) : std::nullopt);
@@ -1772,7 +1813,7 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     std::optional<Measured> meas;
     std::shared_ptr<const SlotSoft> soft;
     std::shared_ptr<ModemRx> inc;  // this burst's decoder, decoding since its first groups arrived
-    if (inc_ && inc_->start == ev.header.start() && ev.rx && std::holds_alternative<modem::Received>(*ev.rx))
+    if (inc_ && inc_->start == ev.header.start() && ev.rx && (ev.header.is_ofdm() || ev.header.is_movable()))
         inc = std::move(inc_->rx);
     inc_.reset();
     if (ev.rx) {
@@ -1820,7 +1861,7 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     {  // every burst heard is a Hand reference (docs/arq.md §9); one whose header was heard but not its
        // data (the bursts behind BUSY and BCAST * MISSED) is LOST, its snr from power alone
         const double end = span ? span->end : t;
-        const double cfo = !r ? ev.header.cfo() : r->cpm ? r->cpm->cfo : r->ofdm ? r->ofdm->cfo : r->single->cfo;
+        const double cfo = !r ? ev.header.cfo() : r->cpm ? r->cpm->cfo : r->ofdm ? r->ofdm->cfo : r->movable ? r->movable->cfo : r->single->cfo;
         const double snr_ = meas ? meas->snr_est : span ? span_snr(*span).value_or(NAN) : NAN;
         add_ref(end, cfo, snr_, !r);
         if (meas) {
@@ -1854,7 +1895,7 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     // its decode comes first either way)
     const bool ours = session_->claims(rx);
     if (!ours && aborted_disc(rx, t)) return;
-    const double cfo = r->cpm ? r->cpm->cfo : r->ofdm ? r->ofdm->cfo : r->single->turbo.cfo();
+    const double cfo = r->cpm ? r->cpm->cfo : r->ofdm ? r->ofdm->cfo : r->movable ? r->movable->cfo : r->single->turbo.cfo();
     const void* const station = session_->station.get();
     if (ours) {
         session_snr_ = meas->snr_est;
@@ -1885,7 +1926,17 @@ void Engine::hear_burst(receiver::BurstEvent& ev, double t) {
     if (const auto s = noise_.snapshot()) m.noise = NoiseLevels{s->db, s->tail_db, s->impulses_per_min};
     session_->policy->observe(m, rx.submode(), t);
     timing.mark("observe");
+    constexpr bool fm = config::PROFILE == "fm";
+    if (fm && !r->movable) session_->policy->heard_start(!ev.header.copy());  // (a movable one has no copy of its header: cut, it is lost)
     session_->on_rx(rx, t);
+    if (auto* st = session_->station.get(); fm && st) {
+        if (std::exchange(st->sounding_due, false)) {
+            sounding_ = ev.header.end() + rx_to_n_ + config::LEADOUT_SAMPLES;
+            const double from = now() + static_cast<double>(*sounding_ - n_) / config::FS;
+            noise_.mark(from, from + static_cast<double>(probe::n_samples()) / config::FS);
+        }
+        keep_path(st != station, t);
+    }
     if (session_->station.get() != station) peer_cfo_ = cfo;  // its CONNECT or CONNECT_ACK, under no session key (engine.py)
 }
 
@@ -2024,8 +2075,12 @@ bool Engine::cq(ModemRx& rx, const receiver::BurstEvent* ev) {
 void Engine::start_tx(const std::vector<TxBurstPtr>& bursts, double t, const TxBurstPtr& main) {
     // The PTT delay and the bursts ahead of the first that streams are built now; that one and all after it
     // on the TxBuffer's thread, from the first's start (streaming TX, #412: the engine keys once enough is).
+    if (session_->policy->take_key_earlier() && static_cast<double>(ptt_delay_) < TX_DELAY_MAX_S * config::FS) {
+        ptt_delay_ = std::min(ptt_delay_ + static_cast<std::int64_t>(TX_DELAY_STEP_S * config::FS), static_cast<std::int64_t>(TX_DELAY_MAX_S * config::FS));
+        log_write(LOG, INFO, format("the peer hears my bursts with their start cut: PTT delay now %.0f ms", 1000.0 * static_cast<double>(ptt_delay_) / config::FS));
+    }
     struct Part {
-        std::unique_ptr<waveform::TxStream> stream;
+        std::unique_ptr<waveform::BurstStream> stream;
         std::vector<double> whole;
     };
     auto parts = std::make_shared<std::vector<Part>>();
@@ -2109,11 +2164,13 @@ void Engine::start_tx(const std::vector<TxBurstPtr>& bursts, double t, const TxB
             }
             const double seconds =
                 static_cast<double>(lens[j] + (j == 0 ? static_cast<std::size_t>(ptt_delay_) : 0)) / config::FS;
-            rec_->event("tx", {{"t", json_num(rec_->t(t))},
+            std::vector<std::pair<std::string, std::string>> ev = {{"t", json_num(rec_->t(t))},
                                {"submode", json_str(burst->submode)},
                                {"burst_seq", std::to_string(burst->burst_seq)},
                                {"slots", slots + "]"},
-                               {"seconds", json_num(seconds)}});
+                               {"seconds", json_num(seconds)}};
+            if (burst->place) ev.emplace_back("place", json_str(burst->place->str()));
+            rec_->event("tx", ev);
             t += seconds;
         }
     }

@@ -6,7 +6,7 @@ bandwidth each occupies, and the recommendation code that names a mode
 on air (the core word's 6-bit recommend, docs/arq.md §4, §8).
 Native: arq/modes.hpp."""
 
-from .. import codes, cpm, modem, singlecarrier
+from .. import codes, cpm, modem, movable, singlecarrier
 from .. import front as _front
 from ..config import PROFILE, SUBMODES, max_codewords
 from .frames import BANDS_CODE, MAX_CTL
@@ -41,16 +41,24 @@ def max_slots(spec) -> int:
     return 64 if is_cpm(spec) else max_codewords(spec.sync_band)
 
 
-# What the ARQ may choose and name on air. FM (plan M6, Q2): its bands with a
-# code (frames.BANDS_CODE: w, n10, f55, f108), indices under 16 (n10's past 15
+def is_movable(spec) -> bool:
+    """One of FM's codes, whose data go on a band of the receiver's or the sender's choice (data2g.movable)."""
+    return FM and spec.band == "fm"
+
+
+# What the ARQ may choose and name on air. FM (plan M6, Q2): the movable bands' codes, and the bands with a
+# code (frames.BANDS_CODE: w, n10), indices under 16 (n10's past 15
 # take CPM's code on HF); no w48, no CPM: compiled, never chosen.
-SELECTABLE = frozenset(n for n, s in MODES.items() if not is_cpm(s) and s.sync_band in BANDS_CODE and s.index < 16
+SELECTABLE = frozenset(n for n, s in MODES.items() if not is_cpm(s) and (is_movable(s) or s.sync_band in BANDS_CODE and s.index < 16)
                        ) if FM else frozenset(MODES)
 
 
-def burst_seconds(spec, n_cw: int, dup: bool = False, front: bool = True) -> float:
+def burst_seconds(spec, n_cw: int, dup: bool = False, front: bool = True, cap: int = 2) -> float:
     """On air, n_cw slots (control included; `dup`: a CPM burst's control twice). `front`: an OFDM burst
-    carries the universal front (data2g.front), as it does but in a CAP_NOFRONT session."""
+    carries the universal front (data2g.front), as it does but in a CAP_NOFRONT session. A movable one: on the band of cap `cap` that no receiver asked for
+    (movable.plain); in a session, place.seconds."""
+    if is_movable(spec):
+        return movable.burst_seconds(movable.plain(cap, spec.name), n_cw)
     if is_cpm(spec):
         return cpm.burst_seconds(spec, n_cw, dup)
     if is_single(spec):
@@ -83,12 +91,10 @@ def min_cw(spec, data: bool) -> int:
 # --- bandwidth --------------------------------------------------------------------
 
 # bandwidth cap codes (a session's, KISS's) and their names (VARA HF: BW2300).
-# FM: 500 Hz (the n10 floor), narrow (w and f55: 450..3150 Hz) and wide
-# (f108: 300..5650 Hz), named as VARA FM's NARROW / WIDE; the per-direction
-# capability that replaces one cap per session is later M6 work
+# FM: 500 Hz (the n10 floor), and how high a movable band may reach (movable.TOP_MOST), as VARA FM's NARROW / WIDE
 CAP_HZ = {0: 500, 1: 2700, 2: 5350} if FM else {0: 500, 1: 1200, 2: 2400}
 BW_NAME = {0: "500", 1: "NARROW", 2: "WIDE"} if FM else {0: "500", 1: "1200", 2: "2300"}
-WIDTH_HZ = {"n4": 200, "n10": 500, "w": 1200, "w48": 2400, "f55": 2700, "f108": 5350, "s24": 2400, "s5": 500}
+WIDTH_HZ = {"n4": 200, "n10": 500, "w": 1200, "w48": 2400, "fm": 2700, "s24": 2400, "s5": 500}
 
 
 def single_band(cap: int) -> str:
@@ -145,15 +151,11 @@ FM_RECOMMEND = (
     "n10-qpsk-r3/4", "n10-16qam-r1/2", "n10-16qam-r2/3", "n10-16qam-r3/4",
     # 8..13: w data
     "qpsk-r1/5", "qpsk-r1/3", "qpsk-r1/2", "16qam-r1/3", "qpsk-r3/4", "16qam-r1/2",
-    # 14..27: f55 data
-    "f55-qpsk-r21", "f55-qpsk-r40", "f55-qpsk-r60", "f55-16qam-r47",
-    "f55-64l-r50", "f55-64l-r67", "f55-64l-r75", "f55-64l-r80", "f55-64l-r83",
-    "f55-256l-r67", "f55-256l-r72", "f55-256l-r80", "f55-256l-r83", "f55-256l-r88",
-    # 28..41: f108 data
-    "f108-qpsk-r21", "f108-qpsk-r41", "f108-qpsk-r60", "f108-16qam-r41",
-    "f108-64l-r40", "f108-64l-r50", "f108-64l-r59", "f108-64l-r67", "f108-64l-r75", "f108-64l-r80",
-    "f108-256l-r67", "f108-256l-r75", "f108-256l-r80", "f108-256l-r87",
-    # 42..47: polar & ACK-only
+    # 14..27: the movable bands' codes
+    "fm-qpsk-r21", "fm-qpsk-r41", "fm-qpsk-r60", "fm-16qam-r41",
+    "fm-64l-r40", "fm-64l-r50", "fm-64l-r59", "fm-64l-r67", "fm-64l-r75", "fm-64l-r80",
+    "fm-256l-r67", "fm-256l-r75", "fm-256l-r80", "fm-256l-r87",
+    # 28..33: polar & ACK-only
     "polar-k96-f8", "polar-k96-f4", "polar-k192-f8",
     "ack-4f", "ack-1f", "n10-ack-4f",
 )

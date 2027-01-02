@@ -75,9 +75,10 @@ int main() {
     const auto acc = modem::Accept::of({}, 4.0);
     check::equal(acc.max_cw[0].second, 6, "Accept.of(None, 4): ack-4f cap");
     check::equal(acc.max_cw[1].second, 3, "Accept.of(None, 4): polar-k96-f8 cap");
-    // every submode's sync band, sorted (HF: n10, w, w48; FM adds f108, f55)
+    // every submode's sync band, sorted (HF: n10, w, w48), but FM's codes of none
     std::vector<std::string_view> sync_bands;
-    for (const auto& s : config::SUBMODES) sync_bands.push_back(s.sync_band);
+    for (const auto& s : config::SUBMODES)
+        if (s.sync_band != "fm") sync_bands.push_back(s.sync_band);
     std::sort(sync_bands.begin(), sync_bands.end());
     sync_bands.erase(std::unique(sync_bands.begin(), sync_bands.end()), sync_bands.end());
     check::is_true(acc.bands() == sync_bands, "Accept bands sorted");
@@ -149,6 +150,7 @@ int main() {
         std::normal_distribution<double> g;
         int threw = 0, n = 0;
         for (const auto& s : config::SUBMODES) {
+            if (s.sync_band == "fm") continue;  // (a movable band is shown by its groups)
             for (int i = 0; i < 40; ++i, ++n) {
                 std::vector<double> x(modem::PREVIEW_SAMPLES);
                 for (auto& v : x) v = g(rng);

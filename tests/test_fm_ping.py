@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy import signal
 
-from data2g import config, fmchannel
+from data2g import codes, config, fmchannel
 from data2g.arq import frames as F
 from data2g.arq import ping as PG
 from data2g.arq import probe as PR
@@ -22,7 +22,7 @@ def test_wire_round_trip_and_quantisation():
     rep = PR.pack_report(M)
     assert len(rep) == PR.REPORT_BYTES
     body = PG.ping_body("N0CALL", "W1AW", rep)
-    pb = 55  # f55-qpsk-r21: the identity and its report in one codeword
+    pb = codes.payload_bytes(config.SUBMODES[PG.PING_MODE])  # the identity and its report in one codeword
     assert len(F.Control(F.Core(ftype=F.SESSION), {F.T_PING: body}).pack(pb)) == 1
     frm, to, got = PG.unpack_ping(body)
     assert (frm, to) == ("N0CALL", "W1AW")
@@ -35,39 +35,35 @@ def test_wire_round_trip_and_quantisation():
 
 def test_probe_fits_the_sound_card():
     """At the ping's level the probe's peaks stay under full scale (config.FM_TX_PEAK)."""
-    for path in ("mic", "flat"):
-        assert np.abs(PR.waveform(path, PG.tx_level(path))).max() < config.FM_TX_PEAK
+    assert np.abs(PR.waveform()).max() < config.FM_TX_PEAK
 
 
-def _report(radio, path, hot=1.0, cnr=30.0, seed=1):
-    x = np.concatenate([np.zeros(FS // 2), PR.waveform(path, 1.0), np.zeros(FS // 2)])
-    drive = {"mic": 1460.0, "flat": 2350.0}[radio] * hot * PG.tx_level(path)
+def _report(radio, hot=1.0, cnr=30.0, seed=1):
+    x = np.concatenate([np.zeros(FS // 2), PR.waveform(1.0), np.zeros(FS // 2)])
+    drive = {"mic": 1460.0, "flat": 2350.0}[radio] * hot * PR.LEVEL
     y = fmchannel.FmChannel("static", radio, cnr, seed=seed, duration_s=len(x) / FS + 2, drive_dev_hz=drive).apply(x)
     return PR.unpack_report(PR.pack_report(PR.summary(PR.analyse(y[FS // 2:]), PG.level(0.1 * y))))
 
 
-@pytest.mark.parametrize("radio, path, hot, cnr, want", [
-    ("mic", "mic", 1.0, 30, ["NARROW only", "level OK"]),
-    ("mic", "mic", 0.5, 30, ["NARROW only", "level OK"]),
-    ("mic", "mic", 1.0, 12, ["NARROW only", "level OK"]),
-    ("mic", "mic", 2.0, 30, ["NARROW only", "lower the TX level about 6 dB"]),
-    ("mic", "mic", 4.0, 30, ["NARROW only", "lower the TX level about 12 dB"]),
-    ("mic", "flat", 1.0, 30, ["NARROW only", "set tx_path mic"]),  # a mic radio set flat
-    ("flat", "flat", 1.0, 30, ["WIDE works", "level OK"]),
-    ("flat", "flat", 0.3, 30, ["WIDE works", "level OK"]),
-    ("flat", "flat", 1.0, 12, ["WIDE works", "level OK"]),
-    ("flat", "flat", 2.0, 30, ["WIDE works", "lower the TX level about 6 dB"]),
-    ("flat", "mic", 1.0, 30, ["set tx_path flat", "level OK"]),  # a 9600 port set mic: untilted
+@pytest.mark.parametrize("radio, hot, cnr, want", [
+    ("mic", 1.0, 30, ["NARROW only", "level OK"]),
+    ("mic", 0.5, 30, ["NARROW only", "level OK"]),
+    ("mic", 1.0, 12, ["NARROW only", "level OK"]),
+    ("mic", 2.0, 30, ["NARROW only", "lower the TX level about 6 dB"]),
+    ("mic", 4.0, 30, ["NARROW only", "lower the TX level about 12 dB"]),
+    ("flat", 1.0, 30, ["WIDE works", "level OK"]),
+    ("flat", 0.3, 30, ["WIDE works", "level OK"]),
+    ("flat", 1.0, 12, ["level OK"]),
 ])
-def test_verdicts_on_the_simulator(radio, path, hot, cnr, want):
-    v = PR.verdict(_report(radio, path, hot, cnr), path)
+def test_verdicts_on_the_simulator(radio, hot, cnr, want):
+    v = PR.verdict(_report(radio, hot, cnr))
     for w in want:
         assert any(w in s for s in v), (w, v)
 
 
 def test_varied_link():
     """The reference step and its repeat apart: no level advice from this probe."""
-    v = PR.verdict(dict(M, sinad=[14.5, 22.0, 35.0, 28.0, 22.5, 27.0]), "mic")
+    v = PR.verdict(dict(M, sinad=[14.5, 22.0, 35.0, 28.0, 22.5, 27.0]))
     assert any("varied" in s for s in v) and not any(w in s for s in v for w in ("level OK", "lower", "raise")), v
 
 
@@ -129,21 +125,21 @@ def test_hf_ignores_t_ping(monkeypatch):
 
 
 def test_host_ping_command():
-    """PING call [NARROW|WIDE]: OK and a ping queued (f55 identity, probe behind); a callsign that won't pack is WRONG."""
+    """PING call [NARROW|WIDE]: OK and a ping queued (its identity, a probe behind); a callsign that won't pack is WRONG."""
     from data2g import host
 
     h = host.Host(Engine("W1AW", seed=1))
     h.command("PING K2XYZ WIDE")
     h.command("PING BAD!CALL")
     assert h.out_cmd == ["OK", "WRONG"]
-    assert [(b.submode, b.probe) for b in h.engine._extra] == [("f55-qpsk-r21", True)]
+    assert [(b.submode, b.probe) for b in h.engine._extra] == [(PG.PING_MODE, True)]
 
 
 @pytest.mark.parametrize("up, down", [(1001, 1000), (999, 1000)])
 def test_probe_survives_sample_clock_offset(up, down):
     """+-1000 ppm between the two sound cards (a USB card's 100-300 ppm flattened the staircase on air before
     probe._periods took the slip out): the staircase still steps."""
-    x = np.concatenate([PR.waveform("flat", 1.0), np.zeros(800)])
+    x = np.concatenate([PR.waveform(1.0), np.zeros(800)])
     y = signal.resample_poly(x, up, down)
     y = y + np.random.default_rng(0).normal(0, 0.01, len(y))
     m = PR.summary(PR.analyse(y), PG.level(0.1 * y))
@@ -155,7 +151,7 @@ def test_exact_zeros_in_the_window_still_report(heard):
     """A digital squelch, a dropped block or the history's gap over our own
     transmission puts exact zeros in the probe's window: 0 dB there, a
     report that packs (0/0 stopped the host)."""
-    y = PR.waveform("flat", 1.0) + np.random.default_rng(0).normal(0, 0.01, PR.n_samples())
+    y = PR.waveform(1.0) + np.random.default_rng(0).normal(0, 0.01, PR.n_samples())
     y[int(heard * len(y)):] = 0.0
     m = PR.summary(PR.analyse(y), PG.level(0.1 * y))
     assert np.isfinite([m[k] for k in ("snr_nb", "snr_top", "snr_tilt", "noise_tilt")] + m["snr"] + m["sinad"]).all(), m
@@ -174,5 +170,5 @@ def test_the_probe_is_read_where_it_is_whatever_the_block_phase(lead):
     y += np.random.default_rng(0).normal(0, 0.02, len(y))
     for i in range(0, len(y) - 1600, 1600):
         b.step(y[i:i + 1600])
-    line = next(e for e in b._events if e.startswith("PING "))
+    line = next(e for e in b.events() if e.startswith("PING "))
     assert float(line.split(" snr=")[1].split()[0]) > 20, line

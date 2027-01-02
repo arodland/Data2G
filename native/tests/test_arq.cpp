@@ -48,7 +48,7 @@ int main() {
         check::equal(arq::encode("n10-256l-r3/4"), 39, "encode n10-256l-r3/4 (contiguous n10 ladder)");
     } else {
         check::equal(arq::encode("qpsk-r1/2"), 10, "encode qpsk-r1/2 (FM flat table)");
-        check::equal(arq::encode("f108-qpsk-r21"), 28, "encode f108-qpsk-r21 (FM flat table)");
+        check::equal(arq::encode("fm-16qam-r41"), 17, "encode fm-16qam-r41 (FM flat table)");
     }
     for (const auto& m : arq::modes())  // what the ARQ may name on air (every mode on HF)
         if (arq::selectable(m)) check::is_true(arq::decode(arq::encode(m.name)) == &m, std::string(m.name) + " roundtrip");
@@ -66,7 +66,7 @@ int main() {
     check::equal(arq::capacity(100.0, "c64-w48-r12"), 1.0, "capacity clamps");
     const auto lo = arq::predict_outcome(clean(-2, 24), "w", 2.5, 6.0);
     const auto hi = arq::predict_outcome(clean(12, 24), "w", 2.5, 6.0);
-    for (const char* name : {"qpsk-r1/2", "16qam-r1/2", config::PROFILE == "fm" ? "f55-64l-r50" : "w48-16qam-r2/3"}) {
+    for (const char* name : {"qpsk-r1/2", "16qam-r1/2", config::PROFILE == "fm" ? "qpsk-r1/3" : "w48-16qam-r2/3"}) {
         const int i = arq::outcome_index(name);
         check::is_true(hi[i].burst * hi[i].cw > lo[i].burst * lo[i].cw, std::string(name) + " monotone in SNR");
     }

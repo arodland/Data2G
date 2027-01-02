@@ -479,7 +479,7 @@ protected:
     }
     virtual std::vector<double> tx_audio(const TxBurst& b) { return arq::tx_audio(b); }
     // full_scale(tx_audio(b)) a piece at a time, nullptr to build it whole (a Python tx_audio seam's engine).
-    virtual std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& b) { return arq::tx_stream(b); }
+    virtual std::unique_ptr<waveform::BurstStream> tx_stream(const TxBurst& b) { return arq::tx_stream(b); }
     virtual void hear_burst(receiver::BurstEvent& ev, double t);
     std::optional<double> dd_budget(double end, double t) const;
     // Wall seconds since the block being processed came in (dd_budget's; a seam so tests needn't race the clock).
@@ -566,6 +566,11 @@ private:
         std::optional<Bytes> report;
         std::int64_t first;  // the probe's first sample, an n_ value
     };
+    std::optional<std::int64_t> sounding_;  // the first sample (an n_ value) of the peer's sounding (arq/place) still arriving behind its burst: my reply waits for it
+    std::map<std::string, std::pair<place::Path, double>> paths_;  // peer -> its path, and when it was last heard (keep_path)
+    void sounding_check();
+    void keep_path(bool fresh, double t);
+    std::vector<double> heard_at(std::int64_t first, std::int64_t n) const;  // hist_'s
     std::vector<PendingProbe> probes_;  // pings heard whose probe is still arriving
     std::int64_t fed_ = 0;              // stream samples heard, this block's included (n_'s basis)
     std::int64_t rx_to_n_ = 0;          // n_ minus the receiver's stream index, as of this block

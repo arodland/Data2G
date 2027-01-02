@@ -214,8 +214,7 @@ void streamed_tx() {
     };
     const auto [batch, ignored] = send(0.0);
     const auto [stream, streams] = send(0.2);
-    if (check::hf_only("FM builds every burst whole (one fixed scale over its output RMS)"))
-        check::is_true(streams, "the CQ burst takes the streaming path");
+    check::is_true(streams, "the CQ burst takes the streaming path");
     check::equal(stream.size(), batch.size(), "the same length");
     double worst = 0.0;
     for (std::size_t i = 0; i < std::min(stream.size(), batch.size()); ++i) worst = std::max(worst, std::abs(stream[i] - batch[i]));

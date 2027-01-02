@@ -25,6 +25,7 @@
 #include "front/front.hpp"
 #include "hand/handcall.hpp"
 #include "modem/modem.hpp"
+#include "movable/movable.hpp"
 #include "singlecarrier/singlecarrier.hpp"
 #include "waveform/sync.hpp"
 
@@ -35,8 +36,8 @@ inline constexpr double SILENCE_RMS = 1e-4;  // -80 dBFS: digital silence, no se
 // Samples holding a whole preamble and header (every copy) of any of these.
 std::int64_t search_span(std::span<const std::string_view> bands, std::span<const std::string_view> cpm_grids = {});
 
-// What a burst's receive gives: OFDM up to soft bits, CPM's soft bits, or a single-carrier burst's first look.
-using Rx = std::variant<modem::Received, cpm::Received, singlecarrier::Received>;
+// What a burst's receive gives: OFDM up to soft bits, CPM's soft bits, a single-carrier burst's first look, or a movable band's soft bits (FM).
+using Rx = std::variant<modem::Received, cpm::Received, singlecarrier::Received, movable::Received>;
 
 // receiver.receive_any: one burst starting within `lead` samples of y's start,
 // OFDM first; nullopt if none. cpm_grids nullopt: every grid. Under the universal front
@@ -51,15 +52,17 @@ std::optional<Rx> receive_any(std::span<const double> y, std::int64_t lead = 0,
 // lock or a single-carrier one. A CPM lock's header_end stays the buffer index it was found at (as
 // Python's dict(p, start=..., end=...) leaves it).
 struct Pending {
-    std::variant<modem::Lock, cpm::Lock, singlecarrier::Lock> lock;
+    std::variant<modem::Lock, cpm::Lock, singlecarrier::Lock, movable::Lock> lock;
 
     bool is_ofdm() const { return lock.index() == 0; }
     bool is_cpm() const { return lock.index() == 1; }
     bool is_single() const { return lock.index() == 2; }
+    bool is_movable() const { return lock.index() == 3; }
     bool with_front() const { return !is_single() || std::get<2>(lock).with_front; }  // false: found by its words
     const modem::Lock& ofdm() const { return std::get<0>(lock); }
     const cpm::Lock& cpm() const { return std::get<1>(lock); }
     const singlecarrier::Lock& single() const { return std::get<2>(lock); }
+    const movable::Lock& movable() const { return std::get<3>(lock); }
     std::string_view mode() const;  // its name
     std::int64_t start() const;
     std::int64_t end() const;
@@ -74,7 +77,7 @@ struct Pending {
     std::optional<int> call() const { return is_cpm() ? cpm().call : std::nullopt; }  // a Hand call: its format
     // a universal front's lock: its transmission's first sample (front.hpp)
     std::optional<std::int64_t> head() const {
-        return is_cpm() ? cpm().head : is_ofdm() ? ofdm().head : std::optional(single().start);
+        return is_cpm() ? cpm().head : is_ofdm() ? ofdm().head : is_single() ? std::optional(single().start) : std::nullopt;
     }
     void shift(std::int64_t d);  // every position (but a CPM header_end) by d
 };
@@ -91,10 +94,10 @@ struct BurstEvent {
     std::optional<handcall::Received> call{};  // header.call()'s: what it read, nullopt: lost
 };
 // Decoding while the burst arrives (receiver.Receiver._partial): a pending OFDM burst's frames so far
-// (modem::receive's partial), with codeword groups newly complete (modem::ready_slots). Its BurstEvent follows.
+// (modem::receive's partial; movable::soft's), with codeword groups newly complete (modem::ready_slots). Its BurstEvent follows.
 struct PartialEvent {
     Pending header;
-    modem::Received rx;
+    Rx rx;
 };
 using Event = std::variant<HeaderEvent, BurstEvent, PartialEvent>;
 
@@ -107,8 +110,8 @@ struct PartialRequest {
     std::int64_t head = 0;    // the preamble and header lie in seg[:head]
     int ready_before = 0;     // slots ready at the last look (feed() reports only a gain)
 };
-// modem::receive's partial on req; nullopt: no whole frame yet, or no sync.
-std::optional<modem::Received> receive_partial(const PartialRequest& req, const modem::Accept& accept);
+// modem::receive's partial on req, or movable::soft's; nullopt: no whole frame yet, or no sync.
+std::optional<Rx> receive_partial(const PartialRequest& req, const modem::Accept& accept);
 
 // A complete burst's audio and how to receive it: what the receiver hands
 // to a decode step (in line from feed(); feed_deferred() hands it back for
@@ -277,6 +280,8 @@ private:
     Stats stats(std::int64_t w0 = 0);
     void searched();
     bool supersede(std::vector<Item>& out, bool whole = false);
+    // p, or a movable band's burst in buf[w0:] that reads better (receiver.Receiver._find_movable), buffer indices; second: one's opening is still arriving
+    std::pair<std::optional<Pending>, bool> find_movable(std::optional<Pending> p, std::span<const modem::BandStat> stats, std::int64_t w0 = 0);
     bool release(std::vector<Item>& out);
     bool unconfirmed(std::vector<Item>& out);
     std::optional<modem::Lock> find_copy();  // (extends the detectors' pair products)
@@ -315,6 +320,10 @@ private:
     bool pilots_ok_ = false, confirmed_ = false;
     int dark_ = 0;  // the pending lock's latest pilot checks in a row with its pilots measurably absent
     bool looked_ = false;  // the pending CPM lock's second look is done (unconfirmed)
+    struct MovableSeen {  // the pending movable burst's: pilots looked at, the stream index they were last there, groups handed on
+        std::int64_t start = -1, seen = 0;
+        int pilots = 0, groups = 0;
+    } movable_;
     std::deque<double> powers_;  // in-band power of 0.1 s blocks
     std::deque<double> gate_powers_;  // the same, kept across resets (sense_gate: the floor before our own burst)
     std::deque<double> gate_core_;    // ... and their GATE_CORE_HZ band's

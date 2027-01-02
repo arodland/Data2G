@@ -273,16 +273,6 @@ SettingsDialog::SettingsDialog(const app::Args& a, const QStringList& inputs, co
     cw_row->addWidget(cw_id_, 1);
     cw_row->addWidget(cw_wpm_);
     station->addRow(tr("CW ID"), cw_row);
-    tx_path_ = new QComboBox;
-    tx_path_->setObjectName(QStringLiteral("tx_path"));
-    tx_path_->addItem(tr("Mic input"), QStringLiteral("mic"));
-    tx_path_->addItem(tr("Flat (9600 port)"), QStringLiteral("flat"));
-    tx_path_->setCurrentIndex(std::max(0, tx_path_->findData(qs(a.tx_path))));
-    tx_path_->setToolTip(tr("The radio's TX audio path, on the FM profile. Mic: the mic input (pre-emphasis and the radio's limiter); the top modes go out quieter. Flat: a 9600 data port; a fixed tilt and no clipping. Mic is safe on either; flat on a mic input overdrives the limiter."));
-    station->addRow(tr("TX audio path"), tx_path_);
-    auto* tx_path_hint = hint("tx_path_hint", tr("Flat for a 9600 or data port, Mic for a microphone input."));
-    station->addRow(QString(), tx_path_hint);
-    for (QWidget* w : {static_cast<QWidget*>(tx_path_), static_cast<QWidget*>(tx_path_hint)}) set_row_visible(station, w, config::PROFILE == "fm");  // HF ignores it
     announce_ = new QComboBox;  // Announce, in order; the GUI's own, so last in the group
     announce_->setObjectName(QStringLiteral("announce"));
     announce_->addItems({tr("Off"), tr("Session and errors"), tr("Session, errors, BUSY and TX")});
@@ -995,7 +985,6 @@ void SettingsDialog::apply_to(app::Args& a) const {
     a.channel_estimator = estimator_->currentData().toString().toStdString();
     a.rate_margin = rate_margin_->currentData().toInt();
     a.cw_id = cw_id_->currentData().toString().toStdString();
-    a.tx_path = tx_path_->currentData().toString().toStdString();
     if (cw_wpm_->value() != static_cast<int>(std::lround(base_.cw_wpm))) a.cw_wpm = cw_wpm_->value();
     // left where it opened: the value it came with (a command line may set more than the slider's top)
     const int shown = static_cast<int>(std::lround(std::min(base_.noise_rule, NOISE_RULE_MAX / 100.0) * 100));

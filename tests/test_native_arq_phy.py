@@ -435,7 +435,7 @@ def test_data_mer_and_measure_data_match(native, pure):
     clean (all decoded), distorted (0 decoded -> blind EM), and partial (semi-blind EM)."""
     from data2g.arq import policy as G
 
-    name = "f108-256l-r87" if config.PROFILE == "fm" else "w48-256l-r5/8"
+    name = "16qam-r1/2" if config.PROFILE == "fm" else "w48-256l-r5/8"
     b, pl = ofdm_burst(name, 6, seed=9)
     x = PHY.tx_audio(b)
     pad = np.zeros(2400)

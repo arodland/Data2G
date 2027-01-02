@@ -30,11 +30,11 @@ bool TxStream::fits(std::size_t n) { return n >= static_cast<std::size_t>(config
 
 TxStream::TxStream(std::vector<double> x, double clip_headroom_db, std::vector<double> overshoot, std::size_t active_lo,
                    std::size_t active_hi, std::pair<double, double> bandpass, std::vector<double> front, double gain,
-                   double power_ref)
+                   double power_ref, bool limit)
     : x_(std::move(x)), front_(std::move(front)), n_(x_.size()), taps_(0) {
     for (double& v : front_) v *= gain;
     out_.assign(front_.size() + n_, 0.0);
-    lim_.emplace(out_.size());
+    if (limit) lim_.emplace(out_.size());
     env_.resize(KEEP);
     seg_.resize(SEG);  // the limiter reads it even for silence
     active_hi = std::min(active_hi, n_);
@@ -75,6 +75,14 @@ bool TxStream::advance(std::size_t pass) {
     if (pass == passes_.size()) {  // the limiter, over front and burst: a block's envelope into LimiterGain, out what it finished
         const std::size_t m = out_.size(), j = limiter_blocks_;
         if (j * KEEP >= m) return false;
+        if (!lim_) {  // FM
+            const std::size_t to = std::min(m, (j + 1) * KEEP), last = to > front_.size() ? to - front_.size() : 0;
+            while (!passes_.empty() && passes_.back().done < last) advance(pass - 1);
+            for (std::size_t i = ready_; i < to; ++i) out_[i] = std::clamp(limiter_in(i), -1.0, 1.0);
+            ++limiter_blocks_;
+            ready_ = to;
+            return true;
+        }
         const std::size_t need = std::min(n_, (j + 1) * KEEP + M > front_.size() ? (j + 1) * KEEP + M - front_.size() : 0);
         while (!passes_.empty() && passes_.back().done < need) advance(pass - 1);
         for (std::size_t t = 0; t < SEG; ++t) {

@@ -25,10 +25,9 @@ TILTS = (-3.0, 0.0, 3.0)  # dB an octave
 BACKOFFS = (0.0, 1.5, 3.0, 5.0, 8.0)  # dB
 BANDS_NONE = 63  # a request with no place in it
 OFFSETS = np.array(json.loads(data_path("movable_offsets.json").read_text())["db"]) if config.PROFILE == "fm" else None
-CODES = mv.CODES  # the modes that go in a place: f108's names, whatever the band
+CODES = mv.CODES  # the modes that go in a place
 GUESSED_LOW_HZ, GUESSED_TOP_HZ = 450, 2750  # the bands asked for before a sounding: what any radio passes
 GUESSED_DISTORTION = 0.01  # over the signal: a mic radio's limiter at the operator's full level. Taken for none, 256-point bursts were lost whole
-PROBE_LEVEL = 0.55  # a sounding's level in a session, against a burst's rms: ping.tx_level's for a mic input
 
 
 @dataclass(frozen=True)
@@ -39,6 +38,9 @@ class Place:
     tilt: float = 0.0
     back: float = 0.0  # dB under the band's own level
 
+    def __str__(self) -> str:
+        return f"{self.low}-{self.top} Hz {self.symbol}, tilt {self.tilt:+.0f} dB/oct, {self.back:.1f} dB back"
+
     def layout(self, code: str) -> mv.Layout:
         return mv.Layout(self.low, self.top, self.symbol, code)
 
@@ -48,16 +50,22 @@ class Place:
         return float(OFFSETS[mv.BANDS.index((self.low, self.top)), TILTS.index(self.tilt)]) - self.back
 
 
-def pack(place: Place | None, sound: bool = False, late: bool = False) -> bytes:
-    """T_PLACE: band (6 bits), symbol (1), tilt (2), back-off (3), send a sounding (1), the start of your bursts is cut: key up earlier (1), 2 spare."""
+def plain(cap: int) -> Place:
+    """Where a burst goes that no receiver asked for (movable.PLAIN). WIDE's is tilted for a flat receiver's f^2 noise: a mic radio passes no band as wide."""
+    return Place(*mv.PLAIN[2 if cap == 2 else 1], "fast", 3.0 if cap == 2 else 0.0)
+
+
+def pack(place: Place | None, sound: bool = False, late: bool = False, known: bool = False) -> bytes:
+    """T_PLACE: band (6 bits), symbol (1), tilt (2), back-off (3), send a sounding (1), the start of your bursts is cut: key up earlier (1), I have your
+    sounding: send none unasked (1), 1 spare."""
     v = BANDS_NONE << 6
     if place is not None:
         v = mv.BANDS.index((place.low, place.top)) << 6 | (place.symbol == "slow") << 5 | TILTS.index(place.tilt) << 3 | BACKOFFS.index(place.back)
-    return (v << 4 | sound << 3 | late << 2).to_bytes(2, "big")
+    return (v << 4 | sound << 3 | late << 2 | known << 1).to_bytes(2, "big")
 
 
-def unpack(b: bytes) -> tuple[Place | None, bool, bool]:
-    """-> (the place asked for, if any, a sounding wanted, my starts are cut). A value no version has: no place."""
+def unpack(b: bytes) -> tuple[Place | None, bool, bool, bool]:
+    """-> (the place asked for, if any, a sounding wanted, my starts are cut, my path is known). A value no version has: no place."""
     if len(b) < 2:
         raise ValueError(f"T_PLACE of {len(b)} B")
     v = int.from_bytes(b[:2], "big")
@@ -65,16 +73,25 @@ def unpack(b: bytes) -> tuple[Place | None, bool, bool]:
     place = None
     if band < len(mv.BANDS) and tilt < len(TILTS) and back < len(BACKOFFS):
         place = Place(*mv.BANDS[band], "slow" if slow else "fast", TILTS[tilt], BACKOFFS[back])
-    return place, bool(v >> 3 & 1), bool(v >> 2 & 1)
+    return place, bool(v >> 3 & 1), bool(v >> 2 & 1), bool(v >> 1 & 1)
 
 
 def seconds(place: Place | None, code: str, n_cw: int) -> float:
     return mv.burst_seconds((place or Place()).layout(code), n_cw)
 
 
+def short_step(place: Place, code: str, n_cw: int) -> str:
+    """The code to send n_cw codewords in there when the receiver asked for `code`: the next slower if they make a short burst, which costs it
+    0.1 s or so. Only its sender knows that it will be short."""
+    i = CODES.index(code)
+    return CODES[i - 1] if i and len(mv.shape(place.layout(code), n_cw)) < SHORT_SYMBOLS else code
+
+
 # --- what a path carries --------------------------------------------------------------------
 
 NEED = 0.03  # of information over a code's rate that it takes to read 9 in 10
+LATE_DB = 0.6  # and how much later than that they are 9 in 10 in a burst of 60 symbols or more, its channel estimated (r.41 QPSK 0.5 dB, r.50 64 points 0.7)
+SHORT_SYMBOLS = 20  # under it a burst takes 0.5 to 1.1 dB more: too few cells to estimate the channel on
 SLOPE = {False: 1.5, True: 0.51}  # logits a dB of margin: steady, fading (predictor.FM_SLOPE_*)
 FADING_DB = 3.17  # a fading path's 9 in 10 above a steady one's (codes_data/fm/mode_thresholds.json)
 FADING_TAKE = 0.5  # of a burst's news, on a fading path (scripts/fm_moved_study.py, mobile cells, 8 seeds: +8% on average over all of it)
@@ -82,6 +99,7 @@ FADING_SPREAD_DB = 1.0  # n0_spread_db from which a path is taken to fade
 BACK_DB = 1.0  # in hand when places are compared
 STAY = 1.05  # a place has to promise this much more than the one in use
 MISSED = 0.9  # of the rate promised: less, on a new wide place, is its distortion
+W_OVER_DB = 1.2  # a w burst's snr_est over its power's: it is read off the pilots, which the clipper leaves alone (white noise, 0 to 16 dB)
 W_MOST_DB = 20.0  # a w burst's snr_est over it says only that the path is good: it stops rising near 27
 RATES = (0.2, 0.875)
 SHORTLIST = 12  # places that the codes there are decide between
@@ -135,10 +153,10 @@ class Path:
     def guess(cls, snr_est: float) -> "Path":
         """From one burst's S/N (dB in SNR_REF_BW_HZ)."""
         f = PR.tone_hz()
-        return cls(np.full(len(f), snr_est + 10 * np.log10(SNR_REF_BW_HZ)), np.array([-30.0, 0.0]), np.full(2, GUESSED_DISTORTION))
+        return cls(np.full(len(f), snr_est - W_OVER_DB + 10 * np.log10(SNR_REF_BW_HZ)), np.array([-30.0, 0.0]), np.full(2, GUESSED_DISTORTION))
 
     @classmethod
-    def heard(cls, a: dict, level: float = PROBE_LEVEL) -> "Path":
+    def heard(cls, a: dict, level: float = PR.LEVEL) -> "Path":
         """From probe.analyse's result of a sounding sent for a mic input at `level`."""
         f, sd, st = PR.tone_hz(), a["sound"], a["steps"][PR.REF]
         sent = np.abs(np.fft.rfft(PR._period(PR.TONES)))[PR.TONES] ** 2
@@ -147,7 +165,7 @@ class Path:
         gain = np.where(ok, sd["sig"], 1e-12 * sent) / sent
         # a tone not heard at SOUND_DB may be in the staircase, 12 dB louder
         mine = np.isin(PR.TONES, PR.stair_tones())
-        loud = np.abs(np.fft.rfft(PR._stair_period("mic")))[PR.stair_tones()] ** 2
+        loud = np.abs(np.fft.rfft(PR._stair_period()))[PR.stair_tones()] ** 2
         loud = loud / loud.sum() * level**2
         gain[mine] = np.where(ok[mine], gain[mine], np.where(st["sig"] > 4 * st["noise"] / PR.MEAS, st["sig"] / loud, 1e-12))
         density = 10 * np.log10(np.maximum(gain / np.maximum(sd["noise"], 1e-30) * PR.BIN_HZ, 1e-6))
@@ -157,6 +175,10 @@ class Path:
             dist.append(max(np.mean(s["hole"]) - np.mean(s["noise"]), 0.0) * len(s["sig"]) / max(s["sig"].sum(), 1e-30))
         o = np.argsort(levels)
         return cls(density, np.array(levels)[o], np.maximum(np.array(dist)[o], 1e-5), sounded=True)
+
+    def __str__(self) -> str:
+        return (f"{'sounded' if self.sounded else 'guessed'}, S/N {self.snr_w():.1f} dB in w, "
+                f"distortion {10 * np.log10(self.distortion[-1] * self.worse):.1f} dB at full level")
 
     def snr_db(self, place: Place) -> np.ndarray:
         """Each carrier's S/N, noise and distortion both."""
@@ -225,7 +247,8 @@ class Path:
         self.shift = float(np.clip(self.shift + db * (1.0 if steady else FADING_TAKE), -40, 20))
 
     def ordinary(self, snr_est: float, steady: bool = True):
-        """A w burst came, its S/N snr_est."""
+        """A w burst came, its S/N snr_est. (Against a sounding the FM channel's own ceiling hides W_OVER_DB: 0 +- 0.4 dB at 17 dB.)"""
+        snr_est -= 0.0 if self.sounded else W_OVER_DB
         if snr_est < W_MOST_DB or self.snr_w() < snr_est:
             self._move(snr_est - self.snr_w(), steady)
 
@@ -236,7 +259,7 @@ class Path:
         down = np.arange(-20.0, 30.5, 0.5)  # dB the carriers may all lose
         mi = P.capacity((snr[None] - down[:, None]).ravel(), spec.constellation).reshape(len(down), -1).mean(1)
         margin = float(np.interp(-need, -mi, down))  # (falling)
-        z = np.log(9.0) + SLOPE[fading] * (margin + boost_db - FADING_DB * fading)
+        z = np.log(9.0) + SLOPE[fading] * (margin - LATE_DB + boost_db - FADING_DB * fading)
         return float(1 / (1 + np.exp(-np.clip(z, -40, 40))))
 
     def mi(self, place: Place) -> dict:

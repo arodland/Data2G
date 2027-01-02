@@ -1,5 +1,5 @@
-"""FM bursts whose data go on a band the receiver chose (issue #677, docs/fm-adaptive.md; FM protocol 7). Python only so far.
-receiver.Receiver takes them if its Accept.movable_s asks for them, and arq.phy.MovableRx decodes them; no station sends any yet.
+"""FM bursts whose data go on a band the receiver chose (issue #677, docs/fm-adaptive.md; FM protocol 7).
+receiver.Receiver takes them if its Accept.movable_s asks for them, arq.phy.MovableRx decodes them and arq.place chooses. Native: movable/movable.hpp.
 
 On air:
 
@@ -43,12 +43,12 @@ BANDS = tuple((lo, hi) for lo in LOWS for hi in TOPS)  # its place here is its n
 SYMBOLS = {"fast": (320, 6), "slow": (640, 24)}
 CP = NCP  # samples of prefix, either symbol: 2 ms
 HEADERS = {13: "fast", 14: "slow"}  # the opening's header submode -> the data's symbol
-# One ladder for every band: f108's codes and constellations, slowest first
-CODES = tuple(n for n, s in sorted(SUBMODES.items(), key=lambda q: q[1].index) if s.band == "f108")
+# One ladder for every band, slowest first
+CODES = tuple(n for n, s in sorted(SUBMODES.items(), key=lambda q: q[1].index) if s.band == "fm")
 # The second word's last two codes, not sent yet: 1024 points at r.80 and r.87 of 4320 bits, worth up to 25% between clean radios
 # (scripts/fm_dense_study.py). A burst that names one is a movable burst that this version cannot read.
 RESERVED = ("1024-r80", "1024-r87")
-assert len(CODES) + len(RESERVED) == 16
+assert config.PROFILE != "fm" or len(CODES) + len(RESERVED) == 16
 GROUP_S = 1.0
 GOLDEN = (math.sqrt(5) - 1) / 2
 TILT_REF_HZ = 1000.0
@@ -56,7 +56,7 @@ ROUNDS = 4
 EVEN = 9  # carriers the first channel estimate is averaged over: of 1, 3, 5 and 9 the best at the slowest code (0.5 to 1 dB) and level at the fastest
 CLOCK_PPM, CLOCK_STEP_PPM = 200.0, 2.0  # offsets looked at: two sound cards were 100 to 300 ppm apart on air, most are under 100
 FINE = 16  # the resampler's table: straight lines between samples this much closer are 50 dB down at 6 kHz
-OPENING_HEADROOM_DB = 2.0  # as the w and f55 QPSK modes are clipped
+OPENING_HEADROOM_DB = 2.0  # as QPSK data are
 
 
 @dataclass(frozen=True)
@@ -86,6 +86,14 @@ class Layout:
         """Numbers on its symbol's grid, FS / samples Hz apart."""
         n = SYMBOLS[self.symbol][0]
         return np.arange(-(-self.low * n // FS), self.top * n // FS + 1)
+
+
+TOP_MOST = {1: 3150, 2: 6400}  # Hz, by bandwidth cap code (arq.modes.CAP_HZ): NARROW, WIDE
+PLAIN = {1: (450, 3150), 2: (300, 5650)}  # by the same, a burst's band when no receiver has asked: broadcasts, KISS, bulk
+
+
+def plain(cap: int, code: str) -> Layout:
+    return Layout(*PLAIN[2 if cap == 2 else 1], "fast", code)
 
 
 @lru_cache(maxsize=None)
@@ -313,7 +321,8 @@ def _clock(Y: np.ndarray, lay: Layout, data: np.ndarray) -> float:
     p = np.array([np.sum(np.abs((H * np.exp(2j * np.pi * q * np.outer(t, lay.carriers) / size)).sum(0)) ** 2) for q in tried])
     i = int(np.clip(np.argmax(p), 1, len(p) - 2))
     a, b, c = p[i - 1 : i + 2]
-    return float(tried[i] + (0.5 * (a - c) / (a - 2 * b + c) * CLOCK_STEP_PPM * 1e-6 if a - 2 * b + c < 0 else 0.0))
+    # (never past the neighbours: a peak at the edge, of a burst cut short, has no top to fit)
+    return float(tried[i] + (np.clip(0.5 * (a - c) / (a - 2 * b + c), -1, 1) * CLOCK_STEP_PPM * 1e-6 if a - 2 * b + c < 0 else 0.0))
 
 
 def _smooth(v: np.ndarray, n: int) -> np.ndarray:

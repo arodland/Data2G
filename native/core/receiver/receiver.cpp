@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 
 #include "dsp/dsp.hpp"
 #include "dsp/fft.hpp"
@@ -149,6 +150,13 @@ std::optional<Rx> receive_any(std::span<const double> y, int64_t lead,
         // band_search: a CAP_NOFRONT session's OFDM burst without its front
         return r || !band_search ? std::move(r) : ofdm_search(y, lead);
     }
+    if constexpr (config::PROFILE == "fm") {  // data on a movable band, behind w's opening
+        const auto n = std::min(y.size(), static_cast<std::size_t>(lead + movable::opening_samples() + config::FS / 2));
+        try {
+            if (const auto q = movable::find(y.first(n)); q && q->layout) return Rx(movable::soft(y, *q));
+        } catch (const modem::SyncError&) {
+        }
+    }
     std::vector<std::string_view> all_bands;
     for (const auto& b : config::BANDS) all_bands.push_back(b.name);
     const int64_t head = lead + search_span(all_bands, grids);
@@ -196,17 +204,21 @@ int64_t Pending::start() const { return std::visit([](const auto& l) { return l.
 int64_t Pending::end() const { return std::visit([](const auto& l) { return l.end; }, lock); }
 double Pending::score() const { return std::visit([](const auto& l) -> double { return l.score; }, lock); }
 double Pending::cfo() const { return std::visit([](const auto& l) -> double { return l.cfo; }, lock); }
-int Pending::n_cw() const { return is_cpm() ? 1 + cpm().dup + cpm().n_data : is_ofdm() ? ofdm().n_cw : single().n_cw; }
+int Pending::n_cw() const { return is_cpm() ? 1 + cpm().dup + cpm().n_data : is_ofdm() ? ofdm().n_cw : is_single() ? single().n_cw : movable().n_cw; }
 std::string_view Pending::mode() const {
-    return is_cpm() ? cpm().spec->name : is_ofdm() ? ofdm().spec->name : single().mode->name;
+    return is_cpm() ? cpm().spec->name : is_ofdm() ? ofdm().spec->name : is_single() ? single().mode->name : movable().layout->spec->name;
 }
 
 void Pending::shift(int64_t d) {
-    if (is_single()) {
-        auto& l = std::get<2>(lock);
+    const auto by = [d](auto& l) {
         l.start += d;
         l.end += d;
         l.at += d;
+    };
+    if (is_single()) {
+        by(std::get<2>(lock));
+    } else if (is_movable()) {
+        by(std::get<3>(lock));
     } else if (is_cpm()) {
         auto& l = std::get<1>(lock);
         l.start += d;
@@ -235,7 +247,9 @@ BurstEvent decode(DecodeRequest req, const modem::Accept& accept) {
         ev.rx = req.single->finish(req.seg.size());
     } else {
         try {
-            if (p.copy()) {
+            if (p.is_movable()) {
+                ev.rx = movable::soft(req.seg, p.movable());
+            } else if (p.copy()) {
                 ev.rx = modem::receive(req.seg, {}, &accept, std::nullopt, &p.ofdm());
             } else {
                 const std::string_view band[] = {p.ofdm().band};
@@ -256,9 +270,14 @@ void run(StreamFeed& f) {
     if (f.single) f.single->feed(f.audio);
 }
 
-std::optional<modem::Received> receive_partial(const PartialRequest& req, const modem::Accept& accept) {
-    const std::string_view band[] = {req.header.ofdm().band};
+std::optional<Rx> receive_partial(const PartialRequest& req, const modem::Accept& accept) {
     try {
+        if (req.header.is_movable()) {
+            Pending p = req.header;
+            p.shift(-req.at);
+            return movable::soft(req.seg, p.movable(), true);
+        }
+        const std::string_view band[] = {req.header.ofdm().band};
         return modem::receive(req.seg, band, &accept, std::min<int64_t>(req.head, static_cast<int64_t>(req.seg.size())),
                               nullptr, true);
     } catch (const modem::SyncError&) {
@@ -271,6 +290,19 @@ std::optional<modem::Received> receive_partial(const PartialRequest& req, const 
 // A single-carrier burst: its stream, which every feed goes to from then on.
 void Receiver::partial(std::vector<Item>& out, const Pending& p) {
     if (p.is_single()) open_single(out, p);
+    if (p.is_movable()) {
+        const auto& l = p.movable();
+        const auto groups = movable::ready(*l.layout, l.n_cw);
+        const int64_t step = movable::samples(l.layout->symbol) + movable::CP;
+        int n = 0;  // (the last group is the burst's end: its DecodeRequest's)
+        for (std::size_t g = 0; g + 1 < groups.size(); ++g) n += l.at + groups[g].second * step + movable::CP <= off_ + len();
+        if (n > movable_.groups) {
+            movable_.groups = n;
+            const int64_t s0 = std::max<int64_t>(0, p.start() - MARGIN - off_);
+            out.push_back(PartialRequest{p, std::vector<double>(buf_.begin() + s0, buf_.end()), off_ + s0, 0, 0});
+        }
+        return;
+    }
     if (!decode_early || !config::SPREAD_WINDOW || !p.is_ofdm() || p.copy()) return;
     const int64_t now = off_ + len();
     if (!inc_ || inc_->start != p.start()) {
@@ -637,6 +669,18 @@ int64_t Receiver::decided(std::string_view key) const {
 
 void Receiver::check_pilots() {
     const Pending& p = *pending_;
+    if (p.is_movable()) {
+        auto l = p.movable();
+        l.at -= off_;
+        const auto [n, like] = movable::pilots_there(buf_, l);
+        if (n > movable_.pilots) {  // a new one: there are 1 to 8 a second
+            movable_.pilots = n;
+            pilots_ok_ = like > movable::PILOTS_MIN;
+            if (pilots_ok_) movable_.seen = off_ + len();
+            confirmed_ = pilots_ok_ && p.score() >= SUSPECT_SCORE;
+        }
+        return;
+    }
     if (!p.is_ofdm()) return;
     modem::Lock l = p.ofdm();
     l.p0 -= off_;  // only p0, as Python's dict(p, p0=...)
@@ -1101,7 +1145,7 @@ std::optional<Pending> Receiver::find_light_mid() {
 bool Receiver::supersede(std::vector<Item>& out, bool whole) {
     fresh_ %= HOP;  // searches on the stream's HOP grid (receiver.py's fresh)
     const Pending p = *pending_;
-    if (!p.is_ofdm()) return false;  // scores aren't comparable across families
+    if (!p.is_ofdm() && !p.is_movable()) return false;  // scores aren't comparable across families
     std::optional<Pending> q;
     const bool suspect = p.copy() || p.score() < SUSPECT_SCORE;
     if (front::enabled()) {
@@ -1126,17 +1170,19 @@ bool Receiver::supersede(std::vector<Item>& out, bool whole) {
         }
     }
     if (!q) {
-        const auto band = p.ofdm().band;
-        const int64_t hdr_end = p.start() + config::preamble_samples(config::band(band)) + modem::header_samples(band) - off_;
+        const auto band = p.is_movable() ? movable::OPENING : p.ofdm().band;
+        const int64_t hdr_end = (p.is_movable() ? p.movable().at
+                                                : p.start() + config::preamble_samples(config::band(band)) + modem::header_samples(band)) - off_;
         const int64_t w0 = whole ? hdr_end : std::max(hdr_end, len() - keep_);
         if (len() - w0 < keep_ / 2) return false;
+        const auto st = stats(w0);
         try {
-            const auto st = stats(w0);
-            auto l = modem::find_burst(std::span<const double>(buf_).subspan(static_cast<std::size_t>(w0)), bands_, &accept_, st.v);
-            q = Pending{l};
-            q->shift(w0 + off_);
+            q = Pending{modem::find_burst(std::span<const double>(buf_).subspan(static_cast<std::size_t>(w0)), bands_, &accept_, st.v)};
+            q->shift(w0);
         } catch (const modem::SyncError&) {
         }
+        q = find_movable(std::move(q), st.v, w0).first;
+        if (q) q->shift(off_);
         searched();
         if (p.copy() && (!q || q->score() < p.score() + SUPERSEDE_MARGIN)) {
             // a copy lock can be a copy read off the wrong frame, taken before
@@ -1154,6 +1200,7 @@ bool Receiver::supersede(std::vector<Item>& out, bool whole) {
         out.push_back(BurstEvent{p, std::nullopt, std::vector<double>(buf_.begin() + a, buf_.begin() + std::max(a, b))});
     }
     pending_ = q;
+    if (q->is_movable()) movable_ = {q->start(), q->movable().at, 0, 0};
     present_ = false;
     pilots_ok_ = !q->is_ofdm() || q->copy() || q->score() >= SUSPECT_SCORE;
     confirmed_ = false;
@@ -1163,12 +1210,31 @@ bool Receiver::supersede(std::vector<Item>& out, bool whole) {
     return true;
 }
 
+std::pair<std::optional<Pending>, bool> Receiver::find_movable(std::optional<Pending> p, std::span<const modem::BandStat> stats, int64_t w0) {
+    if (!(accept_.movable_s > 0)) return {std::move(p), false};
+    std::optional<movable::Lock> q;
+    try {
+        q = movable::find(std::span<const double>(buf_).subspan(static_cast<std::size_t>(w0)), stats);
+    } catch (const modem::SyncError&) {
+        return {std::move(p), false};
+    }
+    if (!q) return {std::nullopt, true};
+    if (p && p->score() >= q->score) return {std::move(p), false};
+    if (!q->layout || static_cast<double>(q->end - q->start) > accept_.movable_s * config::FS)
+        return {std::nullopt, true};  // a later version's code, or too long: nothing else is to be read from its opening
+    Pending out{*q};
+    out.shift(w0);
+    return {std::move(out), false};
+}
+
 bool Receiver::release(std::vector<Item>& out) {
     const Pending& p = *pending_;
     // (a single-carrier burst's known words, as of what its stream has been through: the decode step's pace)
-    const double dark = single_ ? single_->dark_s() : static_cast<double>(dark_) * HOP / config::FS;
+    const double dark = p.is_movable() ? (pilots_ok_ ? 0.0 : static_cast<double>(off_ + len() - movable_.seen) / config::FS)
+                        : single_      ? single_->dark_s()
+                                       : static_cast<double>(dark_) * HOP / config::FS;
     if (release_s <= 0 || p.is_cpm() || dark < release_s ||
-        (p.is_ofdm() && p.score() >= (p.copy() ? modem::COPY_COMMIT_SCORE : SUSPECT_SCORE)))
+        (!p.is_single() && p.score() >= (p.copy() ? modem::COPY_COMMIT_SCORE : SUSPECT_SCORE)))
         return false;
     const auto a = static_cast<std::size_t>(std::clamp<int64_t>(p.start() - off_, 0, len()));
     out.push_back(BurstEvent{p, std::nullopt, std::vector<double>(buf_.begin() + a, buf_.end())});
@@ -1215,7 +1281,8 @@ std::vector<Event> Receiver::feed(std::span<const double> x) {
         else if (auto* q = std::get_if<PartialRequest>(&it)) {
             auto r = receive_partial(*q, accept_);
             if (!r) continue;
-            const int ready = static_cast<int>(modem::ready_slots(*r).size());
+            const auto* ofdm = std::get_if<modem::Received>(&*r);
+            const int ready = ofdm ? static_cast<int>(modem::ready_slots(*ofdm).size()) : std::get<movable::Received>(*r).ready;
             if (inc_ && inc_->start == q->header.start()) inc_->ready = std::max(inc_->ready, ready);
             if (ready > q->ready_before) out.emplace_back(PartialEvent{q->header, std::move(*r)});  // groups newly complete
         } else out.emplace_back(std::move(std::get<BurstEvent>(it)));
@@ -1294,16 +1361,18 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
                         if (auto c = find_copy()) p = Pending{*c};  // the preamble faded: pilots and header copy
                 }
             } else {
+                const auto st = stats();
                 try {
-                    const auto st = stats();
                     p = Pending{modem::find_burst(buf_, bands_, &accept_, st.v)};
                     if (p->score() < SUSPECT_SCORE)
                         if (auto c = find_cpm()) p = Pending{*c};  // a strong CPM burst read as a weak OFDM header
                 } catch (const modem::SyncError&) {
                     if (auto c = find_cpm()) p = Pending{*c};
                 }
+                bool coming = false;
+                std::tie(p, coming) = find_movable(std::move(p), st.v);
                 searched();
-                if (!p)
+                if (!p && !coming)
                     if (auto c = find_copy()) p = Pending{*c};  // the preamble faded: the frame pilots and header copy
             }
             if (!p && expected_)
@@ -1319,6 +1388,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             expected_.reset();
             p->shift(off_);
             pending_ = p;
+            if (p->is_movable()) movable_ = {p->start(), p->movable().at, 0, 0};
             present_ = false;
             // BUSY at once on a clear header (or a copy lock: its pilots
             // passed already); a suspect one waits for its pilots
@@ -1379,7 +1449,7 @@ std::vector<Receiver::Item> Receiver::feed_deferred(std::span<const double> x_in
             pending_.reset();
             continue;
         }
-        req.head = p.start() - off_ - s0 + modem::receive_head(p.ofdm().band);
+        if (p.is_ofdm()) req.head = p.start() - off_ - s0 + modem::receive_head(p.ofdm().band);
         out.push_back(std::move(req));
         last_start_ = p.start();
         heard_to_ = p.end();

@@ -4,15 +4,14 @@ import numpy as np
 import pytest
 
 from data2g import codes, config, fmchannel, modem
+from data2g.config import FS
 
-pytestmark = [pytest.mark.skipif(config.PROFILE != "fm", reason="movable bursts exist under DATA2G_PROFILE=fm only"),
-              pytest.mark.python_only("no native port yet (#677)")]
+pytestmark = pytest.mark.skipif(config.PROFILE != "fm", reason="movable bursts exist under DATA2G_PROFILE=fm only")
 if config.PROFILE == "fm":
     from data2g import movable as mv, receiver
     from data2g.arq import phy
-    from data2g.config import FS
 
-    ACCEPT = modem.Accept.of([n for n, s in config.SUBMODES.items() if s.sync_band in ("w", "f55")])
+    ACCEPT = modem.Accept.of([n for n, s in config.SUBMODES.items() if s.sync_band in ("w", "n10")])
     TAKES = modem.Accept(ACCEPT.max_cw, movable_s=12.0)
 MASK = (7, 0, 3)  # key, direction, sequence number
 
@@ -41,7 +40,7 @@ def _stream(*parts, seed=0):
 @pytest.mark.parametrize("symbol", ["fast", "slow"])
 @pytest.mark.parametrize("step", [160, 1600, 7001])
 def test_found_and_read_whatever_the_chunks(symbol, step):
-    lay = mv.Layout(300, 5650, symbol, "f108-64l-r67")
+    lay = mv.Layout(300, 5650, symbol, "fm-64l-r67")
     sent = _sent(lay, 40)
     y = _stream(mv.modulate(sent, lay))
     ev = _feed(receiver.Receiver(TAKES), y, step)
@@ -53,7 +52,7 @@ def test_found_and_read_whatever_the_chunks(symbol, step):
 
 @pytest.mark.parametrize("symbol", ["fast", "slow"])
 def test_groups_are_read_while_the_burst_arrives(symbol):
-    lay = mv.Layout(300, 5650, symbol, "f108-64l-r67")
+    lay = mv.Layout(300, 5650, symbol, "fm-64l-r67")
     sent = _sent(lay, 40)
     y = _stream(mv.modulate(sent, lay))
     y = fmchannel.FmChannel("static", "flat", 25.0, seed=2, duration_s=12.0, drive_dev_hz=2000.0, ppm=80.0).apply(y)
@@ -74,7 +73,7 @@ def test_groups_are_read_while_the_burst_arrives(symbol):
 
 def test_a_codeword_sent_again_on_another_band_combines():
     """Neither copy reads alone; the second goes in the other symbol on a narrower band, at the next redundancy version."""
-    first, again = mv.Layout(300, 5650, "slow", "f108-64l-r67"), mv.Layout(450, 2750, "fast", "f108-64l-r67")
+    first, again = mv.Layout(300, 5650, "slow", "fm-64l-r67"), mv.Layout(450, 2750, "fast", "fm-64l-r67")
     sent, store, rng, key = _sent(first, 4), {}, np.random.default_rng(3), lambda i: ("k", i)
     mask = phy.mask_value(MASK)
     got = []
@@ -101,25 +100,25 @@ def _masked(sent, lay, rv, mask):
 
 
 def test_ordinary_bursts_before_and_after():
-    w, f55, lay = config.SUBMODES["qpsk-r1/2"], config.SUBMODES["f55-64l-r67"], mv.Layout(450, 3700, "slow", "f108-64l-r67")
-    a, b, c = [[np.random.default_rng(i).bytes(codes.payload_bytes(s)) for _ in range(3)] for i, s in enumerate((w, f55, w))]
+    w, n10, lay = config.SUBMODES["qpsk-r1/2"], config.SUBMODES["n10-16qam-r1/2"], mv.Layout(450, 3700, "slow", "fm-64l-r67")
+    a, b, c = [[np.random.default_rng(i).bytes(codes.payload_bytes(s)) for _ in range(3)] for i, s in enumerate((w, n10, w))]
     sent = _sent(lay, 9)
-    y = _stream(modem.modulate(a, w), mv.modulate(sent, lay), modem.modulate(b, f55), modem.modulate(c, w))
+    y = _stream(modem.modulate(a, w), mv.modulate(sent, lay), modem.modulate(b, n10), modem.modulate(c, w))
     bursts = [e for k, e, _ in _feed(receiver.Receiver(TAKES), y) if k == "burst"]
-    assert [e["header"]["spec"].name for e in bursts] == [w.name, lay.code, f55.name, w.name]
+    assert [e["header"]["spec"].name for e in bursts] == [w.name, lay.code, n10.name, w.name]
     assert codes.decode_many(lay.spec, bursts[1]["rx"]["llr"]) == [(p, True) for p in sent]
     assert all(modem.decode_received(bursts[i]["rx"]).payloads == p for i, p in ((0, a), (2, b), (3, c)))
 
 
 def test_taken_only_if_asked_for_and_short_enough():
-    lay = mv.Layout(450, 2750, "fast", "f108-qpsk-r41")
+    lay = mv.Layout(450, 2750, "fast", "fm-qpsk-r41")
     y = _stream(mv.modulate(_sent(lay, 6), lay))
     for accept in (ACCEPT, modem.Accept(ACCEPT.max_cw, movable_s=1.0)):
         assert not [e for k, e, _ in _feed(receiver.Receiver(accept), y) if k == "burst" and e["header"].get("family") == "movable"]
 
 
 def test_a_later_versions_code_is_left_alone(monkeypatch):
-    lay = mv.Layout(300, 5650, "slow", "f108-64l-r67")
+    lay = mv.Layout(300, 5650, "slow", "fm-64l-r67")
     v = (len(mv.CODES) + 1) << 6 | mv.BANDS.index((300, 5650))
     monkeypatch.setattr(mv, "second_word", lambda _: v << 6 | modem.crc6(v))
     y = _stream(mv.modulate(_sent(lay, 3), lay))
@@ -128,21 +127,22 @@ def test_a_later_versions_code_is_left_alone(monkeypatch):
     assert not [e for k, e, _ in _feed(receiver.Receiver(TAKES), y) if k == "burst" and e["header"].get("family") == "movable"]
 
 
-def test_a_burst_that_stops_is_let_go(monkeypatch):
+@pytest.mark.parametrize("seed", [0, 9, 10])
+def test_a_burst_that_stops_is_let_go(seed):
     """A lock whose header is not sure (a false one's score) and whose pilots are not there is given up long before the end it claims."""
-    lay = mv.Layout(450, 2750, "fast", "f108-qpsk-r21")
+    lay = mv.Layout(450, 2750, "fast", "fm-qpsk-r21")
     x = mv.modulate(_sent(lay, 12), lay)
     cut = config.LEADIN_SAMPLES + mv.opening_samples()
     y = np.concatenate([np.zeros(2 * FS), x[:cut], np.zeros(len(x) - cut + FS)])
-    y += _noise(len(y))
-    monkeypatch.setattr(receiver.Receiver, "SUSPECT_SCORE", 2.0)  # (a clean header made suspect)
+    y += _noise(len(y), seed, 4.0)
+    assert mv.find(y[2 * FS - 4000 : 2 * FS + cut + 2000])["score"] < receiver.Receiver.SUSPECT_SCORE  # (that noise, that seed)
     rx = receiver.Receiver(TAKES)
     lost = [at for k, e, at in _feed(rx, y) if k == "burst" and e["rx"] is None]
     assert lost and lost[0] < 2 * FS + cut + 4.5 * FS < 2 * FS + len(x)
 
 
 def test_measured_as_the_shifter_reads_it():
-    lay = mv.Layout(300, 3150, "slow", "f108-64l-r67")
+    lay = mv.Layout(300, 3150, "slow", "fm-64l-r67")
     y = _stream(mv.modulate(_sent(lay, 9), lay))
     r = [e["rx"] for k, e, _ in _feed(receiver.Receiver(TAKES), y) if k == "burst"][0]
     m, want = phy.measure(r), 10 * np.log10(1 / (1e-4 * 2500 / (FS / 2)))

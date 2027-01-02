@@ -17,15 +17,29 @@ inline constexpr std::array<double, 6> STEPS_DB = {4.0, 0.0, -6.0, -12.0, -18.0,
 inline constexpr int REF = 1;
 inline constexpr double CAP_DB = 28.0, TIE_DB = 1.5, EDGE_DB = 10.0, WIDE_HZ = 5400.0, VARIED_DB = 2.0;
 inline constexpr int REPORT_BYTES = 21;
-inline const std::string STAIR_BAND = "f55";
+inline constexpr double STAIR_LO_HZ = 450.0, STAIR_HI_HZ = 3150.0, STAIR_HEADROOM_DB = 6.0;
+inline constexpr double TOP_LO_HZ = 300.0, TOP_HI_HZ = 5650.0;  // probe.TOP_HZ
+inline constexpr double LEVEL = 0.55;  // the staircase's step 0 against a burst's rms
 
 int period();  // samples: 50 Hz bins
 double bin_hz();
 const std::vector<int>& tones();
 const std::vector<int>& holes();
 std::size_t n_samples();
-// The probe (silence GAP_S, the sounding, the staircase), unit rms x `level` at STEPS_DB 0, through the TX path.
-std::vector<double> waveform(std::string_view tx_path, double level);
+const std::vector<int>& stair_tones();
+std::vector<double> stair_shares();  // the staircase's power by its tones, 1 in all
+// The probe (silence GAP_S, the sounding, the staircase), unit rms x `level` at STEPS_DB 0.
+std::vector<double> waveform(double level = LEVEL);
+
+// probe.analyse: a stretch's signal and noise per tone, and power per empty odd bin
+struct Stretch {
+    std::vector<double> sig, noise, hole;
+};
+struct Analysis {
+    Stretch sound;
+    std::array<Stretch, STEPS_DB.size()> steps;
+};
+Analysis analyse(std::span<const double> y);
 
 struct Report {
     double lo_hz = 0, hi_hz = 0, snr_nb = 0, snr_top = 0, snr_tilt = 0, noise_tilt = 0;
@@ -39,5 +53,5 @@ Bytes pack_report(const Report& m);
 Report unpack_report(ByteView b);  // throws std::invalid_argument if short
 std::string fmt(const Report& m);
 double best_step(const Report& m);
-std::vector<std::string> verdict(const Report& m, std::string_view tx_path);
+std::vector<std::string> verdict(const Report& m);
 }  // namespace data2g::arq::probe

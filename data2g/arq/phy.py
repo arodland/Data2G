@@ -16,13 +16,13 @@ from functools import lru_cache
 
 import numpy as np
 
-from .. import codes, config, constellation, cpm, equalizer, modem, singlecarrier
-from ..config import FM_FLAT_NOCLIP_BITS, FM_TX_PEAK, FS, M, PROFILE, RS, SNR_REF_BW_HZ, SYMS_PER_FRAME
+from .. import codes, config, constellation, cpm, equalizer, modem, movable, singlecarrier
+from ..config import FM_TX_PEAK, FS, M, PROFILE, RS, SNR_REF_BW_HZ, SYMS_PER_FRAME
 from ..waveform import dsp, ofdm
 from . import predictor as P
 from .burst import COMPACT_CONNECT
 from .frames import MAX_CTL, SEQ_MOD
-from .modes import MODES, ctl_spec, is_cpm, is_single, keeps_front
+from .modes import MODES, ctl_spec, is_cpm, is_movable, is_single, keeps_front
 
 log = logging.getLogger(__name__)
 
@@ -156,13 +156,13 @@ def full_scale(x: np.ndarray, burst=None) -> np.ndarray:
     10th-percentile regrowth, so most bursts have a few peaks trimmed by a
     few tenths of a dB (scripts/tx_limiter_study.py: w48 +0.5..0.75 dB of
     average power at equal PEP against the highest regrowth, distortion
-    under -54 dB). Without `burst`, a nod, a probe or level (tx_audio's
+    under -54 dB). Without `burst`, a nod, a probe (tx_audio's
     additions past the clipper), or a mode not measured (config.tx_regrowth_db):
     its own envelope peak."""
     if PROFILE == "fm":
         return np.clip(x / FM_TX_PEAK, -1.0, 1.0)
     if burst is None or getattr(burst, "nod", None) is not None or getattr(burst, "probe", False) or \
-            getattr(burst, "level", 1.0) != 1.0 or config.tx_regrowth_db(burst.submode, burst.cap) is None:
+            config.tx_regrowth_db(burst.submode, burst.cap) is None:
         return x / np.max(dsp.envelope(x))
     y = x / full_level(burst)
     return np.clip(y * dsp.limiter_gain(dsp.envelope(y)), -1.0, 1.0)
@@ -204,13 +204,12 @@ def tone_scale(x: np.ndarray) -> np.ndarray:
     return x * (2 ** 0.5 / FM_TX_PEAK) if PROFILE == "fm" else x
 
 
-def tx_audio(burst, tx_path: str | None = None, level: float | None = None) -> np.ndarray:
+def tx_audio(burst) -> np.ndarray:
     """A link.TxBurst -> unit-RMS audio (a CPM burst filtered for its cap:
-    cpm.TX_FILTERS), times burst.level (an FM ping: its top modes' level,
-    arq.ping) or `level`, then the sounding probe if burst.probe (arq.probe). Codewords scramble by burst position alone
+    cpm.TX_FILTERS), then the sounding probe if burst.probe (arq.probe). Codewords scramble by burst position alone
     (codes.scramble_seed: no key on air); a resend in another slot still
-    combines (codes.flip). A nod (burst.nod): its keyed sequence. `tx_path`:
-    FM's (modem.modulate's; default modem.TX_PATH)."""
+    combines (codes.flip). A nod (burst.nod): its keyed sequence. FM's codes go in
+    burst.place, or the cap's that no receiver asked for (place.plain)."""
     if getattr(burst, "nod", None) is not None:
         from . import nod
 
@@ -229,39 +228,27 @@ def tx_audio(burst, tx_path: str | None = None, level: float | None = None) -> n
             if info is not None:
                 ch = config.connect_hash(burst.connect_callee, info[2])
         return cpm.modulate(spec, coded, dup=n_ctl == 2, cap=burst.cap, connect_hash=ch)
-    if getattr(burst, "place", None) is not None:
-        from .. import movable
-
-        bits = np.stack([codes.encode(spec, s.payload, s.rv, mask_value(s.mask_id), i) for i, s in enumerate(burst.slots)])
-        x = movable.modulate_coded(bits, burst.place.layout(burst.submode), burst.place.tilt, burst.place.level_db)
-        return _with_sounding(x, burst)
     bits = np.stack([codes.encode(spec, s.payload, s.rv, mask_value(s.mask_id), i) for i, s in enumerate(burst.slots)])
-    if is_single(spec):
+    if is_movable(spec):
+        from . import place
+
+        at = burst.place or place.plain(burst.cap)
+        x = movable.modulate_coded(bits, at.layout(burst.submode), at.tilt, at.level_db)
+    elif is_single(spec):
         return singlecarrier.modulate_coded(bits, spec, has_front(burst))
-    ch = None
-    if getattr(burst, "connect_callee", "") and len(burst.slots) == 1:
-        info = modem.connect_header_for(spec.name)
-        if info is not None:
-            ch = config.connect_hash(burst.connect_callee, info[2])
-    x = modem.modulate_bits(codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec), codes.spread_cells(spec)), spec,
-                            tx_path, connect_hash=ch)
-    x = modem.with_front(x, spec) if getattr(burst, "front", True) else x
-    g = getattr(burst, "level", 1.0) if level is None else level
-    x = x if g == 1.0 else x * g
+    else:
+        ch = None
+        if getattr(burst, "connect_callee", "") and len(burst.slots) == 1:
+            info = modem.connect_header_for(spec.name)
+            if info is not None:
+                ch = config.connect_hash(burst.connect_callee, info[2])
+        x = modem.modulate_bits(codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec), codes.spread_cells(spec)), spec, connect_hash=ch)
+        x = modem.with_front(x, spec) if getattr(burst, "front", True) else x
     if getattr(burst, "probe", False):
         from . import probe
 
-        x = np.concatenate([x, probe.waveform(tx_path, g)])
-    return _with_sounding(x, burst)
-
-
-def _with_sounding(x: np.ndarray, burst) -> np.ndarray:
-    """An FM burst's audio and, if it says so (T_SOUNDING), the probe behind it: a mic input's whatever the radio (arq.place)."""
-    if not getattr(burst, "sounding", False):
-        return x
-    from . import place, probe
-
-    return np.concatenate([x, probe.waveform("mic", place.PROBE_LEVEL)])
+        x = np.concatenate([x, probe.waveform()])
+    return x
 
 
 def measure(r: dict) -> dict:
@@ -283,8 +270,6 @@ def measure(r: dict) -> dict:
 
 def _measure_movable(r: dict) -> dict:
     """The same from a movable band's burst (movable.soft): its S/N is over noise and distortion both. Not fitted to any outcome model yet."""
-    from .. import movable
-
     lay, snr = r["layout"], r["snr"]
     apart = modem.FS / movable.SYMBOLS[lay.symbol][0]  # Hz between carriers
     a_window = round(1.056 * modem.FS / (movable.SYMBOLS[lay.symbol][0] + movable.CP))  # as n0_spread_db's: 8 frames of 20 ms symbols
@@ -398,11 +383,7 @@ def data_mer(r: modem.Received, coded_bits: dict[int, np.ndarray], measured: dic
 
     n0_k = np.broadcast_to(np.asarray(est.get("n0_k", est["n0"]), dtype=float), h.shape).reshape(-1)
     mse = np.asarray(est["mse"], dtype=float).reshape(-1)
-    # FM f108 >= 16-QAM is a flat-only band transmitted unclipped (headroom 40);
-    # subtracting spec.clip.ratio (-24.6 dB) would hide real distortion there.
-    fm_noclip = PROFILE == "fm" and spec.band == "f108" and spec.bits_per_cu >= FM_FLAT_NOCLIP_BITS
-    clip_r = 0.0 if fm_noclip else float(est["clip_ratio"])
-    base = n0_k + mse + clip_r * h2
+    base = n0_k + mse + float(est["clip_ratio"]) * h2
     base_mean = float(np.mean(base))
 
     ex_m = np.zeros(N, dtype=bool)

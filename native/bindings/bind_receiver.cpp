@@ -1,6 +1,7 @@
 // data2g.receiver: search_span, receive_any, NoiseProfile and the streaming
 // Receiver. Results are Python's dicts with submodes / CPM specs by name
 // (tests/native_subs/receiver.py restores the spec objects); events are (kind, dict).
+#include "arq_convert.hpp"
 #include "convert.hpp"
 #include "modem_dicts.hpp"
 #include "receiver/noise_profile.hpp"
@@ -72,6 +73,7 @@ py::dict single_dict(const singlecarrier::Mode& m, int n_cw, std::int64_t at, do
 }
 
 py::dict pending_dict(const receiver::Pending& p) {
+    if (p.is_movable()) return movable_lock_dict(p.movable());
     if (!p.is_single()) return p.is_cpm() ? cpm_lock_dict(p.cpm()) : modem_lock_dict(p.ofdm());
     const auto& l = p.single();
     py::dict d = single_dict(*l.mode, l.n_cw, l.at, l.cfo, l.score);
@@ -91,6 +93,7 @@ py::dict rx_dict(const receiver::Rx& rx) {
         d["turbo"] = py::cast(std::make_unique<singlecarrier::Turbo>(s->turbo));
         return d;
     }
+    if (const auto* m = std::get_if<movable::Received>(&rx)) return movable_received_dict(*m);
     const auto& r = std::get<cpm::Received>(rx);
     py::dict d;
     d["family"] = "cpm";
@@ -131,7 +134,7 @@ py::list events(const std::vector<receiver::Event>& evs) {
         if (const auto* q = std::get_if<receiver::PartialEvent>(&e)) {
             py::dict d;
             d["header"] = pending_dict(q->header);
-            d["rx"] = rx_dict(receiver::Rx(q->rx));
+            d["rx"] = rx_dict(q->rx);
             out.append(py::make_tuple("partial", d));
             continue;
         }

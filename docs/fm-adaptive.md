@@ -1,10 +1,10 @@
-# An FM modem that sets itself up (proposal)
+# An FM modem that sets itself up
 
 > TLDR: OFDM bursts that open in one narrow band every radio passes, and whose data go on whatever band, tilt and level the receiver
 > asks for. Static paths get long symbols with few pilots, mobile ones today's short symbols. In simulation the receiver's own choice
 > averages 17.3 kbit/s over 600 random radio pairs, where the best of today's three set-ups averages 15.8 and the baseline band 12.9.
 > The long symbols add about 18% on top. It stays at 16 kHz sampling and within today's 15 kHz (26 dB down), and nobody needs to know
-> a deviation in Hz. Simulation only. The on-air format below needs approval before it is built.
+> a deviation in Hz. Built, in Python and C++, as FM protocol 7. Simulation only: no radio and no Pi has run it yet.
 
 ## The step (scope set 2027-01-01)
 
@@ -58,10 +58,9 @@ level -8 to +2 dB off. The receiver has one sounding (`arq.probe`, 1.9 s), then 
 
 ## Format (FM protocol 7, approved 2027-01-01, issue #677)
 
-Built so far, in Python: the burst (`data2g/movable.py`), its reception by `receiver.Receiver` (`Accept.movable_s`) while it arrives, the
-ARQ's decoder for it (`arq.phy.MovableRx`), and the receiver's choice, the request and the sounding (`arq/place.py`, `docs/arq.md` §5).
-Off unless `DATA2G_MOVABLE=1`, which both stations need. Still to come, with the native port: on by default, protocol 7, the end of `f55`, `f108`
-and `--tx-path` (item 7), and a path kept from one session with a peer to the next (item 6; now each session sounds again).
+The burst is `data2g/movable.py`, its reception `receiver.Receiver` (`Accept.movable_s`), the receiver's choice, the request and the sounding
+`arq/place.py` and `docs/arq.md` §5; the same names in `native/core`. Studies that name `f55`, `f108` or a TX path run at v1.1, and
+`scripts/fm_moved_study.py`'s "today" arm at commit 1b03835, the last with both ladders.
 
 1. **Opening.** Today's `w` preamble and header, 950 to 2100 Hz. `f55` and `f108` openings go, so a receiver listens for one wide band.
 2. **Header.** An ordinary `w` burst's is as it was. Two spare `w` submode numbers, 13 and 14, say that the data are on a movable band, in 20 or
@@ -75,12 +74,16 @@ and `--tx-path` (item 7), and a path kept from one session with a peer to the ne
    change. The code stays in the recommendation field. Each direction has its own.
    It is said until the peer has acted on a burst that carried it. The same 2 bytes ask for a sounding, or for a longer TX delay: a receiver
    that reads two ordinary bursts running by their header copy alone asks, and the sender adds 100 ms, up to 500.
-6. **The sounding.** A station with 6000 bytes queued sends one behind its first burst that answers the peer. Behind the first data burst each way, or the first after the far end asks. Kept for that peer until bursts disagree with it.
-7. **Settings.** `--tx-path` goes. NARROW or WIDE becomes an upper limit on the top edge.
+6. **The sounding.** A station with 6000 bytes queued sends one behind its first burst that answers the peer. Behind the first data burst each way, or the first after the far end asks. Kept for that peer for an hour after it was last heard,
+   also into another session; the peer is told it is known, and two data bursts lost running drop it.
+7. **Settings.** No `--tx-path`. NARROW or WIDE is an upper limit on the top edge. A burst nobody asked for a place for (KISS, bulk) goes on
+   450 to 3150 Hz under NARROW, 300 to 5650 tilted +3 dB/octave under WIDE, in 20 ms symbols.
+8. **Level.** One fixed gain per band and headroom (`config.FM_TX_POWER`, fitted by `scripts/fm_tx_power.py`), so that a burst can be sent
+   while it is being built.
 
 Codewords still go over about 1 s of air, so that decoding starts while a burst arrives.
 
-## Gates before the native port
+## Gates
 
 - The `w` opening finds bursts at least as far down as the slowest data mode, and times a 6400 Hz band well enough. Passed, whole bursts
   and streamed (below).
@@ -90,43 +93,44 @@ Codewords still go over about 1 s of air, so that decoding starts while a burst 
 
 ### Whole sessions (`scripts/fm_moved_study.py`)
 
-Bulk ARQ sessions of 120 s on the real modem, movable bands against today's ladder, paired seeds. Today's arm is given the right radio path and
-NARROW or WIDE. The movable arm is told nothing.
+Bulk ARQ sessions of 120 s on the real modem, movable bands against today's ladder, paired seeds. Today's arm (protocol 6) is given the right radio path and
+NARROW or WIDE. The movable arm is told nothing. It is protocol 7 as built, on the C++ core (`tools/with_native.py`); before its margins for late
+clicks and short bursts it read +25% and +18%.
 
-- 26 cells, seeds 200 to 205: +25% on average, no cell slower.
-- 40 random radio pairs, seeds 500 to 539, each with its own audio corners and the operator's level 6 dB low to 2 dB high: +18 +- 3% over the best of
+- 26 cells, seeds 200 to 205: +22% on average; one cell slower, by 4 +- 6% (mic, static, 28 dB).
+- 40 random radio pairs, seeds 500 to 539, each with its own audio corners and the operator's level 6 dB low to 2 dB high: +15 +- 3% over the best of
   today's three set-ups for that pair. Under 90% of it on 4 pairs, two of them mobile.
 - On a fading path the model takes half of each burst's news. All of it, or more margin, did 7 to 8 points worse over the eight mobile cells (seeds 100 to
   107; the seeds above are others).
 
 | radio | path | CNR | today, bps | moved | change | +-SE | lost sync, timeouts: today / moved |
 |---|---|---|---:|---:|---:|---:|---|
-| mic | static | 8 | 3879 | 4933 | +27% | 8% | 0, 0 / 0, 0 |
-| mic | static | 14 | 7418 | 9750 | +31% | 6% | 0, 0 / 0, 0 |
-| mic | static | 20 | 9843 | 10370 | +5% | 1% | 0, 0 / 0, 0 |
-| mic | static | 28 | 10461 | 10489 | +0% | 5% | 0, 0 / 0, 0 |
-| mic | flutter@440 | 8 | 3117 | 4072 | +31% | 9% | 0, 0 / 0, 0 |
-| mic | flutter@440 | 14 | 7522 | 7684 | +2% | 6% | 0, 0 / 0, 0 |
-| mic | flutter@440 | 20 | 7789 | 9183 | +18% | 7% | 0, 0 / 0, 0 |
-| mic | flutter@440 | 28 | 8069 | 9928 | +23% | 14% | 0, 0 / 0, 0 |
-| mic | mobile-rural | 8 | 482 | 887 | +84% | 43% | 8, 12 / 3, 9 |
-| mic | mobile-rural | 14 | 1612 | 1779 | +10% | 17% | 0, 3 / 0, 2 |
-| mic | mobile-rural | 20 | 2896 | 3918 | +35% | 17% | 0, 2 / 0, 0 |
-| mic | mobile-rural | 28 | 5568 | 6709 | +21% | 4% | 0, 0 / 0, 1 |
-| flat | static | 10 | 8571 | 10378 | +21% | 4% | 0, 0 / 0, 0 |
-| flat | static | 16 | 14467 | 17400 | +20% | 3% | 0, 0 / 0, 0 |
+| mic | static | 8 | 3879 | 5137 | +32% | 9% | 0, 0 / 0, 0 |
+| mic | static | 14 | 7418 | 9990 | +35% | 3% | 0, 0 / 0, 0 |
+| mic | static | 20 | 9843 | 10350 | +5% | 1% | 0, 0 / 0, 0 |
+| mic | static | 28 | 10461 | 10081 | -4% | 6% | 0, 0 / 0, 0 |
+| mic | flutter@440 | 8 | 3117 | 4335 | +39% | 12% | 0, 0 / 0, 0 |
+| mic | flutter@440 | 14 | 7522 | 8149 | +8% | 7% | 0, 0 / 0, 0 |
+| mic | flutter@440 | 20 | 7789 | 9276 | +19% | 6% | 0, 0 / 0, 0 |
+| mic | flutter@440 | 28 | 8069 | 9834 | +22% | 11% | 0, 0 / 0, 0 |
+| mic | mobile-rural | 8 | 482 | 561 | +16% | 29% | 8, 12 / 3, 7 |
+| mic | mobile-rural | 14 | 1612 | 1660 | +3% | 17% | 0, 3 / 0, 5 |
+| mic | mobile-rural | 20 | 2896 | 3950 | +36% | 10% | 0, 2 / 0, 0 |
+| mic | mobile-rural | 28 | 5568 | 6749 | +21% | 8% | 0, 0 / 0, 0 |
+| flat | static | 10 | 8571 | 10291 | +20% | 4% | 0, 0 / 0, 0 |
+| flat | static | 16 | 14467 | 16204 | +12% | 0% | 0, 0 / 0, 0 |
 | flat | static | 24 | 19173 | 21794 | +14% | 0% | 0, 0 / 0, 0 |
-| flat | static | 32 | 20853 | 22664 | +9% | 1% | 0, 0 / 0, 0 |
-| flat | flutter@440 | 10 | 7197 | 8820 | +23% | 6% | 0, 0 / 0, 0 |
-| flat | flutter@440 | 16 | 13705 | 15906 | +16% | 2% | 0, 0 / 0, 0 |
-| flat | flutter@440 | 24 | 19173 | 20714 | +8% | 3% | 0, 0 / 0, 0 |
-| flat | flutter@440 | 32 | 19465 | 21953 | +13% | 1% | 0, 0 / 0, 0 |
-| flat | mobile-rural | 10 | 983 | 1980 | +101% | 23% | 1, 9 / 2, 6 |
-| flat | mobile-rural | 16 | 2836 | 4122 | +45% | 8% | 0, 2 / 0, 2 |
-| flat | mobile-rural | 24 | 7200 | 9803 | +36% | 14% | 0, 0 / 0, 1 |
-| flat | mobile-rural | 32 | 12640 | 14481 | +15% | 10% | 0, 1 / 0, 1 |
-| mic | static | ramp | 6579 | 8081 | +23% | 10% | 0, 1 / 0, 0 |
-| flat | static | ramp | 10563 | 13342 | +26% | 10% | 0, 2 / 0, 2 |
+| flat | static | 32 | 20853 | 22032 | +6% | 0% | 0, 0 / 0, 0 |
+| flat | flutter@440 | 10 | 7197 | 8440 | +17% | 5% | 0, 0 / 0, 0 |
+| flat | flutter@440 | 16 | 13705 | 15464 | +13% | 2% | 0, 0 / 0, 0 |
+| flat | flutter@440 | 24 | 19173 | 19966 | +4% | 2% | 0, 0 / 0, 0 |
+| flat | flutter@440 | 32 | 19465 | 21304 | +9% | 1% | 0, 0 / 0, 0 |
+| flat | mobile-rural | 10 | 983 | 1638 | +67% | 42% | 1, 9 / 2, 8 |
+| flat | mobile-rural | 16 | 2836 | 4851 | +71% | 10% | 0, 2 / 0, 1 |
+| flat | mobile-rural | 24 | 7200 | 9798 | +36% | 13% | 0, 0 / 0, 0 |
+| flat | mobile-rural | 32 | 12640 | 14929 | +18% | 8% | 0, 1 / 0, 0 |
+| mic | static | ramp | 6579 | 8681 | +32% | 8% | 0, 1 / 0, 1 |
+| flat | static | ramp | 10563 | 13356 | +26% | 11% | 0, 2 / 0, 1 |
 
 Simulated only. The simulator hands a sounding over with its burst; the live engine measures its own (`tests/test_fm_moved.py`).
 
@@ -229,9 +233,9 @@ to 10 dB off; IF filters 11 to 18 kHz; static, flutter and mobile paths.
 - With the squelch closed there is no hiss. The path then comes from S/N times f squared: 1 to 3% wrong on static and flutter,
   24% on mobile. The level falls back to the staircase, which one step leaves up to 14 dB off.
 
-## Proposed behaviour
+## Proposed with the hiss reading (not built; the list under Format is what is)
 
-1. `--tx-path auto` becomes the default; `mic` and `flat` stay as overrides. What is learned belongs to the station and its radio,
+1. What is learned belongs to the station and its radio,
    so it is kept between sessions. It is not relearned for each peer.
 2. A new station starts as mic, untilted and quiet. CONNECT goes in a mode that decodes near 0 dB CNR, so it has the margin.
 3. Each receiver reports the sender's level (0.5 dB steps) and slope in CONNECT_ACK, then again when it has changed.
@@ -241,8 +245,6 @@ to 10 dB off; IF filters 11 to 18 kHz; static, flutter and mobile paths.
    hear WIDE.
 6. Each direction gets its own cap: WIDE where the sender's transmit path and the receiver's receive path both carry it. The
    operator's NARROW or WIDE becomes an upper limit.
-
-The report and the probe's place are on-air changes to the FM profile (FM protocol 7). FM is not released, so nothing is broken.
 
 ## Where this could go later
 

@@ -638,11 +638,8 @@ def test_buffer_credit_caps_or_disables_the_next_burst_allowance():
         assert f"BUFFER {expect}" in h.out_cmd
 
 
-# "arrives" on FM: 16 dB. FM's predictor moves a reading across bands by
-# offsets measured on the FM channel (discriminator noise: an n10 burst reads
-# 3.9 dB under f55's, predictor.FM_BAND_OFFSET_DB); on this flat AWGN audio
-# they read alike, so the first f55 burst after an n10 connect is 3.9 dB
-# optimistic and did not arrive at 12. tests/test_fm_session.py runs the FM channel.
+# "arrives" on FM: 16 dB. Its offsets between bands are an FM channel's (predictor.FM_BAND_OFFSET_DB); on this flat noise the first
+# data burst after an n10 connect is picked 3.9 dB too fast, and did not arrive at 12. tests/test_fm_session.py runs the FM channel.
 @pytest.mark.parametrize("data2g", [False, True])
 @pytest.mark.parametrize("snr", [12 if PROFILE == "hf" else 16, 6])
 def test_cleantxbuffer_mid_burst(data2g, snr):
@@ -1337,7 +1334,8 @@ def test_a_reply_whose_header_is_missed_is_not_polled_over(caplog):
     assert link(a, b, 10, 60, lambda: a.session.state == S.CONNECTED and b.session.state == S.CONNECTED)
     b.session.write(np.random.default_rng(23).bytes(20000))
     got = bytearray()
-    assert link(a, b, 10, 120, lambda: got.extend(a.session.read()) or (len(got) > 0 and b.tx is not None), seed=24)
+    assert link(a, b, 10, 120, lambda: got.extend(a.session.read()) or (
+        len(got) > 0 and b.tx is not None and getattr(a, "_sounding", None) is None), seed=24)  # (not FM's sounding behind the first)
     if a.receiver is None:
         pytest.skip("the C++ engine's receiver can't be made deaf (span_z parity: test_noise_profile)")
     a.receiver.feed = lambda x: []  # deaf to headers; the noise profile still hears the audio

@@ -49,7 +49,10 @@ inline constexpr int T_PAD = 0, T_NEW = 1, T_ABANDON = 2, T_RV = 3, T_BITMAP = 4
                      T_CAPS = 23,     // extended capability/constraint TLV reserved for CAP_EXT
                      // with T_ID: the sender's side (0 the caller, 1 the called), then the other's packed callsign
                      // where the codeword has room; for whoever listens, no station acts on it (docs/arq.md §7a)
-                     T_ID_SIDE = 24;
+                     T_ID_SIDE = 24,
+                     // FM (arq/place, docs/fm-adaptive.md): what my data bursts to you show I want of yours, 2 bytes; and, empty, "a
+                     // sounding probe (arq/probe) follows this burst on the same PTT"
+                     T_PLACE = 25, T_SOUNDING = 26;
 inline constexpr int TLV_CRITICAL = 128;  // 1..127 ignorable if unknown; 128..255 must-understand
 
 // Capability / constraint bitmasks exchanged in CONNECT and CONNECT_ACK (wire 1.0).

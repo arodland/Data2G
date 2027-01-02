@@ -497,7 +497,7 @@ def test_a_256_byte_frame_burst_is_one_receivers_accept():
     codewords), on every mode but the ACK modes."""
     from data2g import cpm
     from data2g.arq.engine import MAX_BURST_S, receive_accept
-    from data2g.arq.modes import burst_seconds, is_cpm, is_single
+    from data2g.arq.modes import burst_seconds, is_cpm, is_movable, is_single
 
     cap = dict(receive_accept().max_cw)
     for spec in G.allowed(len(G.CAP_HZ) - 1):
@@ -519,6 +519,8 @@ def test_a_256_byte_frame_burst_is_one_receivers_accept():
                 if is_cpm(spec):
                     assert n_ctl == 1 + dup and len(burst.slots) - n_ctl <= cpm.MAX_DATA, (spec.name, dup, cmd)
                 elif is_single(spec):
+                    assert burst_seconds(spec, len(burst.slots)) <= MAX_BURST_S, (spec.name, dup, cmd)
+                elif is_movable(spec):
                     assert burst_seconds(spec, len(burst.slots)) <= MAX_BURST_S, (spec.name, dup, cmd)
                 else:
                     assert len(burst.slots) <= cap[spec.name], (spec.name, dup, cmd)

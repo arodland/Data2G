@@ -122,7 +122,7 @@ def test_decode_header_matches(native, py, band):
 
 # --- transmit -----------------------------------------------------------------
 
-@pytest.mark.parametrize("name", list(SUBMODES))
+@pytest.mark.parametrize("name", [n for n, s in SUBMODES.items() if s.sync_band != "fm"])  # (those: test_native_movable.py)
 def test_modulate_matches(native, py, name):
     spec = SUBMODES[name]
     pl = _payloads(spec, 2, spec.index + 1)
@@ -131,29 +131,6 @@ def test_modulate_matches(native, py, name):
     n_f = 2 * spec.frames_per_cw
     win, full = py.ace_cells(spec, n_f)
     np.testing.assert_array_equal(native.modem.ace_cells(name, n_f), full)
-
-
-@pytest.mark.parametrize("tx_path", ["mic", "flat"])
-def test_modulate_tx_path_matches(native, py, tx_path):
-    """modem.TX_PATH: the FM transmit per radio path (flat: the tilt and no
-    clipping from 16-QAM up; mic: the top modes' gain), every mode family;
-    on HF both paths send the same."""
-    for name, spec in SUBMODES.items():
-        if spec.code != "ldpc" or spec.index % 3:  # every family, a third of the modes
-            continue
-        pl = _payloads(spec, 1, spec.index + 7)
-        close(native.modem.modulate(pl, name, [0], tx_path), py.modulate(pl, spec, [0], tx_path), 1e-9)
-    old = native.modem.tx_path()
-    try:
-        native.modem.set_tx_path(tx_path)
-        assert native.modem.tx_path() == tx_path
-        spec = next(s for s in SUBMODES.values() if s.code == "ldpc")
-        pl = _payloads(spec, 1, 3)
-        close(native.modem.modulate(pl, spec.name), py.modulate(pl, spec, None, tx_path), 1e-9)
-        with pytest.raises(ValueError):
-            native.modem.set_tx_path("loud")
-    finally:
-        native.modem.set_tx_path(old)
 
 
 def test_burst_waveform_matches(native, py):
@@ -173,9 +150,6 @@ RX_CASES = [("ack-1f", 1, 10.0, None), ("qpsk-r1/2", 2, 6.0, "mpp"), ("n4-ack-2f
             ("n10-qpsk-r1/3", 1, 4.0, "mpp"), ("w48-16qam-r1/2", 3, 14.0, None), ("w48-64l-r1/2", 2, 20.0, "mpd"),
             ("polar-k96-f4", 3, -3.0, "mpd")]
 RX_CASES = [c for c in RX_CASES if c[0] in SUBMODES]  # FM has no n4
-if "f55" in BANDS:  # FM's own bands (FM profile)
-    RX_CASES += [("f55-16qam-r47", 3, 16.0, None), ("f55-qpsk-r40", 2, 4.0, "mpp"), ("f108-64l-r67", 2, 22.0, None),
-                 ("f108-qpsk-r21", 3, 0.0, "mpd")]
 
 
 def same_received(n, r):
@@ -507,7 +481,7 @@ def test_connect_header_parity(native, py):
         h = config.connect_hash("K2XYZ-10", bits)
         payload = [rng.bytes(codes.payload_bytes(spec))]
         x_py = py.modulate(payload, spec, connect_hash=h)
-        x_nat = native.modem.modulate(payload, mode, [], modem.TX_PATH, h)
+        x_nat = native.modem.modulate(payload, mode, [], h)
         close(x_nat, x_py)
         y = np.concatenate([np.zeros(2000), x_py, np.zeros(2000)])
         l_py = py.find_burst(y)
@@ -526,7 +500,7 @@ def test_connect_header_parity(native, py):
             assert c_py["connect_hash"] == c_nat["connect_hash"] == h
 
 
-@pytest.mark.parametrize("band", ["w48", "w", "n10", "n4"] if config.PROFILE == "hf" else ["f55", "f108"])
+@pytest.mark.parametrize("band", ["w48", "w", "n10", "n4"] if config.PROFILE == "hf" else ["w", "n10"])
 def test_header_wiener_matches(native, py, monkeypatch, band):
     """read_header with HEADER_WIENER on, from slow fading to 10 Hz and noise alone: the same word, score and
     verdict; and not simply the switch-off result (the scores move)."""

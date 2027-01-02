@@ -8,7 +8,7 @@
 //
 // The input before the clipper (OFDM symbols, CPM tones, a universal front inside it) is cheap and is
 // given whole: its active power sets the clip threshold. Long signals only (>= config::ANALYTIC_MIN
-// samples, where analytic is blocked); FM's output-RMS scale needs the whole burst. ACE's
+// samples, where analytic is blocked). ACE's
 // shaping is done on the symbols before this (modem's bb_ace_shape, #565).
 
 #include <complex>
@@ -23,22 +23,32 @@
 
 namespace data2g::waveform {
 
-class TxStream {
+// A burst's audio built a piece at a time, for the sound card: what arq::Engine puts on the air.
+class BurstStream {
+public:
+    virtual ~BurstStream() = default;
+    virtual std::size_t size() const = 0;
+    virtual std::size_t ready() const = 0;
+    // Build until at least `want` output samples are ready (or all of them); returns ready().
+    virtual std::size_t produce(std::size_t want) = 0;
+    // All size() samples; those below ready() are final.
+    virtual std::span<const double> output() const = 0;
+};
+
+class TxStream : public BurstStream {
 public:
     // x, clip_headroom_db, overshoot, active, bandpass: as tx_condition(..., by_input=true). front: audio
     // to go ahead of the conditioned burst, in the same units (front::tones_ahead). gain: full_scale's,
     // 1 / full_level. The output is front then burst, times gain, through the limiter (arq::full_scale's).
-    // power_ref: as tx_condition's.
+    // power_ref: as tx_condition's. limit false (FM): no limiter, a clip at full scale alone.
     TxStream(std::vector<double> x, double clip_headroom_db, std::vector<double> overshoot, std::size_t active_lo,
              std::size_t active_hi, std::pair<double, double> bandpass, std::vector<double> front, double gain,
-             double power_ref = 0.0);
+             double power_ref = 0.0, bool limit = true);
 
-    std::size_t size() const { return out_.size(); }
-    std::size_t ready() const { return ready_; }
-    // Build until at least `want` output samples are ready (or all of them); returns ready().
-    std::size_t produce(std::size_t want);
-    // All size() samples; those below ready() are final.
-    std::span<const double> output() const { return out_; }
+    std::size_t size() const override { return out_.size(); }
+    std::size_t ready() const override { return ready_; }
+    std::size_t produce(std::size_t want) override;
+    std::span<const double> output() const override { return out_; }
 
     static bool fits(std::size_t n);  // long enough to stream (the blocked analytic signal)
 
@@ -58,7 +68,7 @@ private:
     std::vector<double> seg_, buf_;  // an analytic block's input, a chunk's FIR input (scratch)
     std::vector<Pass> passes_;
     std::vector<double> out_;
-    std::optional<LimiterGain> lim_;  // over out_: front and burst
+    std::optional<LimiterGain> lim_;  // over out_: front and burst; none: a clip alone
     std::vector<double> env_;         // a block's envelope (scratch)
     std::size_t n_, taps_, limiter_blocks_ = 0, ready_ = 0;
     double thresh_ = 0.0, scale_ = 1.0;  // the clip threshold; 1 / sqrt(input power) times gain

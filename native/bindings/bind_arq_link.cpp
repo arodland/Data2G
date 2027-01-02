@@ -71,6 +71,48 @@ public:
     double airtime(const std::string& m, int n_cw, bool dup) override {
         return (dup ? obj.attr("airtime")(m, n_cw, true) : obj.attr("airtime")(m, n_cw)).cast<double>();
     }
+    double peer_airtime(const std::string& m, int n_cw, bool dup) override {
+        if (!overrides("peer_airtime")) return airtime(m, n_cw, dup);
+        return (dup ? obj.attr("peer_airtime")(m, n_cw, true) : obj.attr("peer_airtime")(m, n_cw)).cast<double>();
+    }
+    // FM's movable bands
+    std::pair<std::string, int> shorten(const std::string& m, int max_cw, std::int64_t queued) override {
+        if (!overrides("shorten")) return {m, max_cw};
+        return obj.attr("shorten")(m, max_cw, queued).cast<std::pair<std::string, int>>();
+    }
+    std::optional<std::pair<Bytes, bool>> place_request() override {
+        if (!overrides("place_request")) return std::nullopt;
+        const py::object r = obj.attr("place_request")();
+        if (r.is_none()) return std::nullopt;
+        const auto t = r.cast<py::tuple>();
+        return std::pair{bytes_of(t[0]), t[1].cast<bool>()};
+    }
+    void take_place(ByteView b) override {
+        if (overrides("take_place")) obj.attr("take_place")(pyb(Bytes(b.begin(), b.end())));
+    }
+    std::optional<place::Place> place_for(const std::string& m) override {
+        return overrides("place_for") ? place_of(obj.attr("place_for")(m)) : std::nullopt;
+    }
+    bool sound_now(std::int64_t queued) override { return overrides("sound_now") && obj.attr("sound_now")(queued).cast<bool>(); }
+    void sounded(const probe::Analysis& a) override {
+        if (overrides("sounded")) obj.attr("sounded")(analysis_py(a));
+    }
+    void heard_start(bool whole) override {
+        if (overrides("heard_start")) obj.attr("heard_start")(whole);
+    }
+    bool take_key_earlier() override {
+        if (!py::getattr(obj, "key_earlier", py::bool_(false)).cast<bool>()) return false;
+        obj.attr("key_earlier") = false;
+        return true;
+    }
+    const place::Path* path() const override {
+        path_ = path_of(py::getattr(obj, "path", py::none()));
+        return path_ ? &*path_ : nullptr;
+    }
+    void keep_path(const place::Path& p) override {
+        if (overrides("keep_path")) obj.attr("keep_path")(p);
+    }
+    mutable std::optional<place::Path> path_;  // path()'s
     void set_front(bool on) override {
         if (py::hasattr(obj, "front")) obj.attr("front") = on;
     }
@@ -192,6 +234,11 @@ public:
     }
     int n_ctl_slots() const override { return py::getattr(obj, "n_ctl_slots", py::int_(0)).cast<int>(); }
     // link.py asks getattr(rx, "nod", False)
+    const probe::Analysis* sounding() const override {
+        if (!sounding_ && py::hasattr(obj, "sounding")) sounding_ = analysis_of(obj.attr("sounding"));
+        return sounding_ ? &*sounding_ : nullptr;
+    }
+    mutable std::optional<probe::Analysis> sounding_;
     bool is_nod() const override { return py::getattr(obj, "nod", py::bool_(false)).cast<bool>(); }
     std::optional<Measured> measure_data(const Measured& m) override {
         if (!py::hasattr(obj, "measure_data")) return std::nullopt;
@@ -612,6 +659,7 @@ void bind_arq_link(py::module_& m) {
         .def_readonly("peer_queued", &Station::peer_queued)
         .def_property_readonly("peer_drained", &Station::peer_drained)
         .def_readonly("sent_drained", &Station::sent_drained)
+        .def_readwrite("sounding_due", &Station::sounding_due)
         .def_readonly("peer_wants_dup", &Station::peer_wants_dup)
         .def_readonly("peer_reply_lost", &Station::peer_reply_lost)
         .def_readonly("peer_abandon", &Station::peer_abandon)

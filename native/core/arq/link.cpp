@@ -288,7 +288,7 @@ bool env_on(const char* name) {
     return !(v && std::strcmp(v, "0") == 0);
 }
 
-constexpr int OPTIONAL_TLVS[] = {T_BUFFER, T_CHAT, T_REPLY, T_DUPCTL};
+constexpr int OPTIONAL_TLVS[] = {T_BUFFER, T_CHAT, T_REPLY, T_DUPCTL, T_PLACE};
 
 // Control bytes with T_RV, T_NEW and a T_COMP covering the first zk data
 // slots, as they will be packed.
@@ -349,9 +349,9 @@ std::optional<int> Station::recommended(const Core& core, const Ext& ext) const 
 
 std::string Station::mode(std::optional<int> rec) { return rec ? policy->mode_name(*rec) : "-"; }
 
-std::string Station::burst_desc(const std::string& submode, int n_cw, bool dup) {
+std::string Station::burst_desc(const std::string& submode, int n_cw, bool dup, bool peer) {
     std::string out = submode + " x" + str(n_cw);
-    if (policy->has_airtime()) out += format(" %.1fs", policy->airtime(submode, n_cw, dup));
+    if (policy->has_airtime()) out += format(" %.1fs", peer ? policy->peer_airtime(submode, n_cw, dup) : policy->airtime(submode, n_cw, dup));
     return out;
 }
 
@@ -390,6 +390,7 @@ TxBurstPtr Station::build(bool fresh, bool nod_ok) {
     const std::int64_t bn = latest + 1;
     const int esc = sent_esc_ = escalation();
     auto [submode, max_cw] = policy->choose(*this, esc);
+    if (fresh && !esc && tx.cws.empty()) std::tie(submode, max_cw) = policy->shorten(submode, max_cw, new_available());
     if (!data_allowed(fresh, submode)) max_cw = 0;  // control only
     const std::vector<std::int64_t> missing = fresh ? tx.missing() : std::vector<std::int64_t>{};
     tx_end = est_tx_end(submode, max_cw, missing.size(), fresh);
@@ -404,6 +405,8 @@ TxBurstPtr Station::build(bool fresh, bool nod_ok) {
         else
             ext[T_REC_EXT] = Bytes{static_cast<std::uint8_t>(rec >> 8), static_cast<std::uint8_t>(rec & 0xFF)};
     }
+    const bool sounding = fresh && !esc && policy->sound_now(new_available());
+    if (sounding) ext[T_SOUNDING] = Bytes{};
     Core core;
     core.ftype = fresh ? ARQ : PROBE;
     core.burst_seq = static_cast<int>(pmod(bn, BURST_MOD));
@@ -498,6 +501,13 @@ TxBurstPtr Station::build(bool fresh, bool nod_ok) {
     burst->burst_seq = bursts_sent;
     burst->cap = cap;
     if (const Mode* md = arq::mode(submode); nofront_peer && md && !md->is_cpm()) burst->front = false;
+    burst->place = policy->place_for(submode);
+    burst->probe = sounding;
+    if (const auto p = ext.find(T_PLACE); p != ext.end()) {
+        place_said_[bn] = p->second;
+        // (the newest the peer acted on is what it has)
+        if (const auto has = place_said_.upper_bound(confirmed); has != place_said_.begin()) place_said_.erase(place_said_.begin(), std::prev(has));
+    }
     add_slots(*burst, ctl, dup, resend, rvs, fresh_cws);
     std::vector<const Codeword*> carried = fresh_cws;
     if (inl) carried.push_back(inl);
@@ -617,6 +627,10 @@ std::pair<Ext, bool> Station::control_tlvs(std::int64_t bn, std::optional<int> r
     }
     if (chat) ext[T_CHAT] = {};
     if (policy->want_dup()) ext[T_DUPCTL] = {};
+    if (const auto ask = policy->place_request()) {
+        const auto had = place_said_.upper_bound(confirmed);
+        if (ask->second || had == place_said_.begin() || std::prev(had)->second != ask->first) ext[T_PLACE] = ask->first;
+    }
     if (chat || peer_chat) {
         const std::int64_t queued = new_available();
         if (queued > CHAT_LINE_BYTES) {
@@ -888,7 +902,7 @@ bool Station::handle(RxBurst& rx_) {
     if (!ok) {
         refine_measured(rx_);
         if (log_enabled(LOG, INFO))
-            log_write(LOG, INFO, "RX " + burst_desc(rx_.submode(), rx_.n_cw()) + snr() + " | control lost, discarded");
+            log_write(LOG, INFO, "RX " + burst_desc(rx_.submode(), rx_.n_cw(), false, true) + snr() + " | control lost, discarded");
     }
     return ok;
 }
@@ -919,6 +933,12 @@ bool Station::handle_inner(RxBurst& rxb) {
     }
     if (rx_new_end_)  // new data: its end is the peer's drained end if it said so
         peer_drained_at = ext.count(T_DRAINED) ? rx_new_end_ : std::nullopt;
+    if (const auto p = ext.find(T_PLACE); p != ext.end() && p->second.size() >= 2) policy->take_place(p->second);
+    sounding_due = ext.count(T_SOUNDING) > 0;
+    if (const auto* a = sounding_due ? rxb.sounding() : nullptr) {  // (a simulated session's: all of it is there already)
+        policy->sounded(*a);
+        sounding_due = false;
+    }
     nod_fate(core.burst_seq, acted);
     refine_measured(rxb);
     note_harq(rxb.submode(), !data.slots.empty() || ext.count(T_INLINE));
@@ -1454,7 +1474,7 @@ void Station::log_rx(RxBurst& rxb, const Core& core, int dup, const DataTaken& d
                      std::int64_t cum0, const PeerAsk& was, bool repeat, bool abandoned) {
     const auto& slots = data.slots;
     const char* kind = !slots.empty() ? "data" : (core.ftype == PROBE ? "poll" : "ack");
-    std::vector<std::string> parts{std::string(kind) + " " + burst_desc(rxb.submode(), rxb.n_cw(), dup == 2) + snr()};
+    std::vector<std::string> parts{std::string(kind) + " " + burst_desc(rxb.submode(), rxb.n_cw(), dup == 2, true) + snr()};
     if (!slots.empty())
         parts.push_back("resend " + str(core.k) + " + new " + str(static_cast<int>(slots.size()) - core.k) + ", decoded " +
                         str(data.n_dec) + "/" + str(static_cast<int>(slots.size()) - data.n_old) +

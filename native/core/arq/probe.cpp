@@ -32,11 +32,6 @@ double hash01(int k, std::uint32_t salt) {
     return static_cast<double>(h) / 4294967296.0;
 }
 
-std::pair<double, double> band_hz(const std::string& name) {
-    const auto& f = waveform::band(name).freqs;
-    return {static_cast<double>(f.front()), static_cast<double>(f.back())};
-}
-
 // probe.py _db: each floored, so a stretch of exact zeros is 0 dB, not 0/0
 double db(double s, double n = 1.0) { return 10.0 * std::log10(std::max(s, 1e-30) / std::max(n, 1e-30)); }
 
@@ -62,7 +57,7 @@ const Lists& lists() {
         const int lo = static_cast<int>(std::ceil(TONE_LO_HZ / bin)), hi = static_cast<int>(TONE_HI_HZ / bin);
         for (int k = lo; k <= hi; ++k)
             if (k % 2 == 1) (hash01(k, 7919) < 0.25 ? l.holes : l.tones).push_back(k);
-        const auto [a, b] = band_hz(STAIR_BAND);
+        constexpr double a = STAIR_LO_HZ, b = STAIR_HI_HZ;
         for (int k : l.tones)
             if (k * bin >= a && k * bin <= b) l.stair_tones.push_back(k);
         for (int k : l.holes)
@@ -72,28 +67,18 @@ const Lists& lists() {
     return L;
 }
 
-std::vector<double> tilt_gain(const std::vector<int>& bins) {
-    const auto [lo, hi] = band_hz("f108");
-    std::vector<double> g;
-    for (int k : bins)
-        g.push_back(std::pow(std::clamp(k * bin_hz(), lo, hi) / std::sqrt(lo * hi),
-                             config::FM_TX_TILT_DB_OCT / (20.0 * std::log10(2.0))));
-    return g;
-}
-
 double rms(std::span<const double> x) {
     double s = 0;
     for (double v : x) s += v * v;
     return std::sqrt(s / static_cast<double>(x.size()));
 }
 
-// probe.py _period: one period of these tones (hash phases), unit rms; `tilt`: the flat path's
-std::vector<double> one_period(const std::vector<int>& tn, bool tilt) {
+// probe.py _period: one period of these tones (hash phases), unit rms
+std::vector<double> one_period(const std::vector<int>& tn) {
     const int P = period();
     std::vector<cd> X(static_cast<std::size_t>(P), cd{});
-    const auto g = tilt ? tilt_gain(tn) : std::vector<double>(tn.size(), 1.0);
     for (std::size_t i = 0; i < tn.size(); ++i) {
-        const cd v = std::polar(g[i], 2.0 * std::numbers::pi * hash01(tn[i], 104729));
+        const cd v = std::polar(1.0, 2.0 * std::numbers::pi * hash01(tn[i], 104729));
         X[static_cast<std::size_t>(tn[i])] = v;
         X[static_cast<std::size_t>(P - tn[i])] = std::conj(v);  // Hermitian: np.fft.irfft
     }
@@ -105,30 +90,18 @@ std::vector<double> one_period(const std::vector<int>& tn, bool tilt) {
     return x;
 }
 
-std::vector<double> stair_period(std::string_view tx_path) {
+std::vector<double> stair_period() {
     const int P = period();
-    std::vector<double> p;
-    if (tx_path == "flat") {
-        const double c = config::FM_TX_PEAK * std::pow(10.0, -*std::max_element(STEPS_DB.begin(), STEPS_DB.end()) / 20.0);
-        p = one_period(lists().stair_tones, true);
-        for (double& v : p) v = std::clamp(v, -c, c);
-    } else {
-        const auto base = one_period(lists().stair_tones, false);
-        std::vector<double> t;
-        for (int r = 0; r < 8; ++r) t.insert(t.end(), base.begin(), base.end());
-        const double head = config::submode(STAIR_BAND + "-256l-r88")->headroom;
-        const auto x = waveform::tx_condition(t, head, config::CLIP_OVERSHOOT, 0, std::numeric_limits<std::size_t>::max(),
-                                              waveform::band(STAIR_BAND).tx_bandpass());
-        p.assign(x.begin() + 4 * P, x.begin() + 5 * P);  // steady state: periodic again
-    }
+    const auto base = one_period(lists().stair_tones);
+    std::vector<double> t;
+    for (int r = 0; r < 8; ++r) t.insert(t.end(), base.begin(), base.end());
+    const auto x = waveform::tx_condition(t, STAIR_HEADROOM_DB, config::CLIP_OVERSHOOT, 0, std::numeric_limits<std::size_t>::max(),
+                                          {STAIR_LO_HZ - 75, STAIR_HI_HZ + 75});
+    std::vector<double> p(x.begin() + 4 * P, x.begin() + 5 * P);  // steady state: periodic again
     const double r = rms(p);
     for (double& v : p) v /= r;
     return p;
 }
-
-struct Stretch {
-    std::vector<double> sig, noise, hole;
-};
 
 // probe.py _periods: every period's spectrum from the probe's start, the sample clocks' offset taken out
 // (tau fitted on the sounding, each period turned back by its index)
@@ -207,9 +180,24 @@ std::size_t n_samples() {
            static_cast<std::size_t>((SETTLE + SOUND_MEAS + static_cast<int>(STEPS_DB.size()) * (SETTLE + MEAS)) * period());
 }
 
-std::vector<double> waveform(std::string_view tx_path, double level) {
-    const auto snd = one_period(lists().tones, tx_path == "flat");
-    const auto st = stair_period(tx_path);
+const std::vector<int>& stair_tones() { return lists().stair_tones; }
+
+std::vector<double> stair_shares() {
+    static const auto share = [] {
+        const auto x = stair_period();
+        const auto F = dsp::fft(std::vector<cd>(x.begin(), x.end()), true);
+        std::vector<double> v;
+        for (const int k : lists().stair_tones) v.push_back(std::norm(F[static_cast<std::size_t>(k)]));
+        const double all = sum(v);
+        for (double& p : v) p /= all;
+        return v;
+    }();
+    return share;
+}
+
+std::vector<double> waveform(double level) {
+    const auto snd = one_period(lists().tones);
+    const auto st = stair_period();
     std::vector<double> x(static_cast<std::size_t>(std::lround(GAP_S * config::FS)), 0.0);
     const double gs = std::pow(10.0, SOUND_DB / 20.0);
     for (int r = 0; r < SETTLE + SOUND_MEAS; ++r)
@@ -222,17 +210,27 @@ std::vector<double> waveform(std::string_view tx_path, double level) {
     return x;
 }
 
-Report measure(std::span<const double> y, const ping::Level& lvl) {
+Analysis analyse(std::span<const double> y) {
     const auto& L = lists();
     const auto F = periods(y);
-    const Stretch sd = stretch(F, SETTLE - GUARD, SOUND_MEAS, L.tones, L.holes);
-    Report m;
+    Analysis a{stretch(F, SETTLE - GUARD, SOUND_MEAS, L.tones, L.holes), {}};
     int r = SETTLE + SOUND_MEAS;
+    for (auto& s : a.steps) {
+        s = stretch(F, r + SETTLE - GUARD, MEAS, L.stair_tones, L.stair_holes);
+        r += SETTLE + MEAS;
+    }
+    return a;
+}
+
+Report measure(std::span<const double> y, const ping::Level& lvl) {
+    const auto& L = lists();
+    const auto a = analyse(y);
+    const Stretch& sd = a.sound;
+    Report m;
     for (std::size_t i = 0; i < STEPS_DB.size(); ++i) {
-        const Stretch s = stretch(F, r + SETTLE - GUARD, MEAS, L.stair_tones, L.stair_holes);
+        const Stretch& s = a.steps[i];
         m.snr[i] = db(sum(s.sig), sum(s.noise));
         m.sinad[i] = sinad_db(s);
-        r += SETTLE + MEAS;
     }
     const std::size_t nt = L.tones.size();
     std::vector<double> f(nt), snr(nt);
@@ -240,7 +238,7 @@ Report measure(std::span<const double> y, const ping::Level& lvl) {
         f[i] = L.tones[i] * bin_hz();
         snr[i] = db(sd.sig[i], sd.noise[i]);
     }
-    const auto [lo, hi] = band_hz(STAIR_BAND);
+    constexpr double lo = STAIR_LO_HZ, hi = STAIR_HI_HZ;
     std::vector<std::size_t> nb;
     for (std::size_t i = 0; i < nt; ++i)
         if (f[i] >= lo && f[i] <= hi) nb.push_back(i);
@@ -264,7 +262,7 @@ Report measure(std::span<const double> y, const ping::Level& lvl) {
     while (b_ < nt - 1 && ok[b_ + 1]) ++b_;
     m.lo_hz = ok[i0] ? f[a_] : 0.0;
     m.hi_hz = ok[i0] ? f[b_] : 0.0;
-    const auto [w_lo, w_hi] = band_hz("f108");
+    constexpr double w_lo = TOP_LO_HZ, w_hi = TOP_HI_HZ;
     double ts = 0, tn = 0, ns = 0, nn = 0;
     for (std::size_t i = 0; i < nt; ++i)
         if (f[i] >= w_hi - (w_hi - w_lo) / 3 && f[i] <= w_hi) ts += sd.sig[i], tn += sd.noise[i];
@@ -342,7 +340,7 @@ double best_step(const Report& m) {
     return best;
 }
 
-std::vector<std::string> verdict(const Report& m, std::string_view tx_path) {
+std::vector<std::string> verdict(const Report& m) {
     std::vector<std::string> out;
     if (m.clip_permille || m.peak_dbfs >= -0.1) out.push_back("the far end's sound card clipped: it should lower its input level");
     if (m.hi_hz <= 0) {
@@ -351,19 +349,13 @@ std::vector<std::string> verdict(const Report& m, std::string_view tx_path) {
     }
     const bool wide = m.hi_hz >= WIDE_HZ;
     out.push_back("passband " + f0(m.lo_hz) + "-" + f0(m.hi_hz) + " Hz: " + (wide ? "WIDE works" : "NARROW only"));
-    if (tx_path == "mic" && m.snr_tilt >= 1.0 && m.noise_tilt >= 1.5)
-        out.push_back("top of the data band " + f0(m.snr_tilt) +
-                      " dB under the bottom (a flat 9600 path's noise): set tx_path flat if this is a data port");
     if (std::abs(std::min(m.sinad[REF], CAP_DB) - std::min(m.sinad.back(), CAP_DB)) >= VARIED_DB) {
         out.push_back("S/N varied during the probe: ping again before changing the level");
         return out;
     }
     const double d = best_step(m);
     if (d < 0)
-        out.push_back("your audio drives the radio's limiter: lower the TX level about " + f0(-d) + " dB" +
-                      (tx_path == "flat" ? ", or set tx_path mic on a mic/speaker radio" : ""));
-    else if (d > 0)
-        out.push_back("more level helps: raise the TX level about " + f0(d) + " dB if the radio's data input has headroom");
+        out.push_back("your audio drives the radio's limiter: lower the TX level about " + f0(-d) + " dB");
     else
         out.push_back("level OK (SINAD " + f0(m.sinad[REF]) + " dB)");
     return out;

@@ -136,7 +136,7 @@ public:
     // In a session where I advertised CAP_NOFRONT: my receiver also runs its band searches.
     // session._airtime: policy->airtime for a burst with or without the universal front (an OFDM burst's
     // front added or taken off against the policy's own, Policy::front)
-    double airtime_of(const std::string& submode, int n_cw, bool dup, bool with_front) const;
+    double airtime_of(const std::string& submode, int n_cw, bool dup, bool with_front, bool peer = false) const;
     bool band_search() const {
         return (state == SessionState::CONNECTED || state == SessionState::DISCONNECTING) &&
                (local_caps() & CAP_NOFRONT);

@@ -29,13 +29,10 @@ from pathlib import Path
 import numpy as np
 
 from data2g import agc as AGC
-from data2g import front, hfchannel, modem, neural, singlecarrier
+from data2g import front, hfchannel, modem, movable, neural, singlecarrier
 from data2g import interference as INTF
 from data2g.arq import phy as PHY
-from data2g.arq.policy import MOVE
 from data2g.config import BANDS, FS, LEADIN_SAMPLES, SNR_REF_BW_HZ, SUBMODES
-if MOVE:
-    from data2g import movable
 from data2g.receiver import NoiseProfile, ReplySlot, receive_any
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -57,6 +54,8 @@ def header_time(r: dict, t0: float) -> float:
         return t0 + (r["header_end"] - int(PAD_S * FS)) / FS
     if r.get("family") == "single":
         return t0 + (front.ofdm_samples() * r.get("front", True) + r["spec"].air.samples(2 * singlecarrier.SPAN + singlecarrier.NU + singlecarrier.HDR)) / FS
+    if r.get("family") == "movable":
+        return t0 + (LEADIN_SAMPLES + movable.opening_samples()) / FS
     sb = BANDS[r["spec"].sync_band]
     return t0 + (LEADIN_SAMPLES + sb.preamble_samples + modem.header_samples(r["spec"].sync_band)) / FS
 CFO_HZ = 4.5  # the two rigs' frequency offset, both directions
@@ -378,12 +377,6 @@ class RealPhy:
             kw = dict(band_search=s.band_search()) if s is not None else {}
             lead = int(PAD_S * FS) + FS // 2
             r = None
-            if MOVE:  # as the engine's receiver: movable bursts beside the ordinary
-                try:
-                    q = movable.find(y[: lead + movable.opening_samples() + FS // 2])
-                    r = movable.soft(y, q) if q is not None and q["layout"] is not None else None
-                except modem.SyncError:
-                    pass
             if kw.get("band_search") and s.policy.single:  # as the engine: fronts, then words, then the bands' searches
                 r = receive_any(y, lead=lead)
                 if r is None:
@@ -511,7 +504,7 @@ class RealPhy:
             t1 = time.perf_counter()
             rx = PHY.burst_rx(soft_r, store)
             self.decode_s.append(time.perf_counter() - t1)
-            if burst.sounding:  # its probe, which the engine waits for
+            if burst.probe:  # its probe, which the engine waits for
                 from data2g.arq import probe
 
                 n = probe.n_samples()

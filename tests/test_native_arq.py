@@ -44,6 +44,8 @@ def test_timing(native, pure):
         for n_f in range(12):
             assert T.copy_frame(band, n_f) == modem.copy_frame(band, n_f)
     for s in config.SUBMODES.values():
+        if s.sync_band not in config.BANDS:  # FM's movable bands': tests/test_native_movable.py
+            continue
         for n in range(config.MAX_CODEWORDS + 1):
             assert T.frames_on_air(s.name, n) == modem.frames_on_air(s, n)
             assert T.burst_end(1234, s.name, n) == modem.burst_end(1234, s, n)

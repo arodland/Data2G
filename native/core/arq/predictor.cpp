@@ -105,7 +105,7 @@ std::array<double, 2> band_span_hz(std::string_view band) {
             return {b.fc - half, b.fc + half};
         }
     if (const auto* g = cpm::grid(band)) return {g->f0 - g->bp, g->f0 + (g->m - 1) * g->rate + g->bp};
-    auto f = waveform::band(band).freqs;
+    auto f = waveform::band(band == "fm" ? "w" : band).freqs;  // FM's codes of no band of their own: their opening's
     std::sort(f.begin(), f.end());
     const double half = f.size() > 1 ? (f[1] - f[0]) / 2.0 : 25.0;
     return {static_cast<double>(f.front()) - half, static_cast<double>(f.back()) + half};
@@ -471,14 +471,8 @@ constexpr bool FM_THRESHOLD = config::PROFILE == "fm";
 constexpr double FM_SLOPE_STEADY = 1.50, FM_SLOPE_FADING = 0.51;  // the calibration's fit (predictor.py)
 constexpr double FM_FADING_SPREAD_DB = 1.0;  // predictor.py: flutter reaches 0.7
 
-double fm_band_offset_db(std::string_view band) {  // snr_est against f55's, same channel (predictor.py)
-    if (band == "w") return 0.8;
-    if (band == "n10" || band == "f108") return -3.9;
-    return 0.0;
-}
-
-// on steady noise, a reading on another band moved this much more for a mode on it (predictor.py)
-double fm_steady_offset_db(std::string_view band) { return band == "f108" ? -1.0 : 0.0; }
+// snr_est on the same channel, against the 450..3150 Hz band's that FM once had (predictor.py)
+double fm_band_offset_db(std::string_view band) { return band == "w" ? 0.8 : band == "n10" ? -3.9 : 0.0; }
 
 Outcome fm_outcome(const Measured& meas, int mode, std::string_view measured_band) {
     const auto& row = tables::MODE_THRESHOLDS[static_cast<std::size_t>(mode)];
@@ -495,10 +489,7 @@ Outcome fm_outcome(const Measured& meas, int mode, std::string_view measured_ban
             }
         }
     }
-    if (m && !measured_band.empty()) {
-        snr += fm_band_offset_db(m->band) - fm_band_offset_db(measured_band);
-        if (m->band != measured_band && !fading) snr += fm_steady_offset_db(m->band);
-    }
+    if (m && !measured_band.empty()) snr += fm_band_offset_db(m->band) - fm_band_offset_db(measured_band);
     const double k = fading ? FM_SLOPE_FADING : FM_SLOPE_STEADY;
     const double p = sigmoid(std::clamp(std::log(9.0) + k * (snr - row.db[fading ? 2 : 0]), -40.0, 40.0));
     return {p, p};

@@ -67,6 +67,10 @@ Heard heard_of(const py::dict& r) {
             r["at"].cast<std::int64_t>(), vec(audio), t});
         return h;
     }
+    if (r.contains("family") && r["family"].cast<std::string>() == "movable") {
+        h.movable = std::make_shared<const movable::Received>(movable_received_of(r));
+        return h;
+    }
     auto o = std::make_shared<modem::Received>();
     o->spec = &spec(name_of(r["spec"]));
     o->n_cw = r["n_cw"].cast<int>();
@@ -308,7 +312,6 @@ void bind_arq_ping(py::module_& m) {
     namespace pg = arq::ping;
     namespace pr = arq::probe;
     auto g = m.def_submodule("ping", "data2g.arq.ping");
-    g.def("tx_level", [](const std::string& path) { return pg::tx_level(path); });
     g.def("ping_body", [](const std::string& frm, const std::string& to, const py::object& report) {
         return pyb(pg::ping_body(frm, to, report.is_none() ? std::nullopt : std::optional<Bytes>(bytes_of(report))));
     });
@@ -333,7 +336,8 @@ void bind_arq_ping(py::module_& m) {
     q.def("n_samples", [] { return pr::n_samples(); });
     q.def("tones", [] { return pr::tones(); });
     q.def("holes", [] { return pr::holes(); });
-    q.def("waveform", [](const std::string& path, double level) { return pr::waveform(path, level); });
+    q.def("waveform", [](double level) { return pr::waveform(level); }, py::arg("level") = pr::LEVEL);
+    q.def("analyse", [](const In<double>& y) { return analysis_py(pr::analyse(vec(y))); });
     q.def("measure", [](const In<double>& y, const py::dict& lvl) {
         const auto v = vec(y);
         const auto l = level_of(lvl);
@@ -354,7 +358,7 @@ void bind_arq_ping(py::module_& m) {
     });
     q.def("fmt", [](const py::dict& d) { return pr::fmt(report_of(d)); });
     q.def("best_step", [](const py::dict& d) { return pr::best_step(report_of(d)); });
-    q.def("verdict", [](const py::dict& d, const std::string& path) { return pr::verdict(report_of(d), path); });
+    q.def("verdict", [](const py::dict& d) { return pr::verdict(report_of(d)); });
 }
 
 void bind_arq_phy(py::module_& m) {
@@ -364,17 +368,15 @@ void bind_arq_phy(py::module_& m) {
     p.attr("DD_BUDGET_S") = DD_BUDGET_S;
     p.def("dd_default", &dd_default);
     p.def("mask_value", [](const py::handle& t) { return mask_value(mask_of(t)); });
-    p.def("tx_audio", [](const py::handle& burst, const py::object& tx_path, const py::object& level) {
+    p.def("tx_audio", [](const py::handle& burst) {
         const auto b = burst_cpp(burst);
-        const std::string path = tx_path.is_none() ? std::string() : tx_path.cast<std::string>();
-        const std::optional<double> g = level.is_none() ? std::nullopt : std::optional<double>(level.cast<double>());
         std::vector<double> x;
         {
             py::gil_scoped_release nogil;
-            x = tx_audio(*b, path, g);
+            x = tx_audio(*b);
         }
         return np(x);
-    }, py::arg("burst"), py::arg("tx_path") = py::none(), py::arg("level") = py::none());
+    }, py::arg("burst"));
     p.def("full_scale", [](const In<double>& x, const py::object& burst) {
         const auto b = burst.is_none() ? nullptr : burst_cpp(burst);
         return np(full_scale(vec(x), b.get()));

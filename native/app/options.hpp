@@ -61,7 +61,6 @@ struct Args {
     int decoder_effort = 25;  // the LDPC decoder's iteration cap (codes::set_ldpc_iters), >= 1
     int rate_margin = 1;      // arq::Engine::set_rate_margin (issue #668): 0 off, 1 normal (default), 2 more
     std::string cw_id = "off";  // arq::Engine::cw_id: off, add, only
-    std::string tx_path = "mic";  // modem::set_tx_path: the radio's TX audio path on FM (mic, flat)
     double cw_wpm = 20.0;
     std::string channel_estimator = "lite";  // arq::Engine::channel_estimator: off, lite, full
     std::string hand_decoder = "full";  // "full" or "cheap": net control's Hand round grids

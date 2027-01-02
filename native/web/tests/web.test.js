@@ -121,7 +121,6 @@ test("settings come in the guidelines' four parts, with visible help", async () 
   assert.deepEqual(parts, ["Station", "Radio", "Modem", "Computer"]);
   const legends = await page.locator("#part-computer ~ .groups legend").allTextContents();
   assert.deepEqual(legends, ["Main window", "Ports", "Recording", "Log"]);
-  assert.ok(!await page.isVisible("#tx_path") && !await page.isVisible("#tx_path-hint"), "the TX audio path is FM's");
   const modem = await page.locator("#part-modem ~ .groups legend").allTextContents();
   assert.deepEqual(modem, ["Session", "Decoding"]);
   for (const id of ["decoder_effort", "channel_estimator", "rate_margin", "noise_rule", "nods", "drop_fronts", "single_carrier", "tx_prebuffer_ms", "announce"]) {

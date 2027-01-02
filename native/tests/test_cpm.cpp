@@ -105,7 +105,7 @@ int main() {
             check::equal(cpm::layout(*w8, cpm::stream_symbols(*w8, 0, false)).n, 166, "c8w50 control-only rows");
             check::equal(cpm::hdr_span(*w8, 1), 8960 * sc, "c8w50 hdr_span 1");
             check::equal(cpm::hdr_span(*w8, 2), 34560 * sc, "c8w50 hdr_span 2");
-            const std::vector<int> h8{0, 7, 5, 1, 0, 2, 2, 7, 3, 1, 0, 3};  // value 64: mode index 1, no data (FM)
+            const std::vector<int> h8{3, 0, 7, 0, 3, 4, 1, 6, 3, 0, 2, 5};  // value 64: mode index 1, no data (FM)
             const auto t8 = cpm::header_symbols(*w8, 64);
             check::is_true(std::equal(h8.begin(), h8.end(), t8.begin(), t8.end()), "c8w50 header tones of 64");
             check::equal(cpm::burst_seconds(*cpm::spec("fsk8w50-r1/2"), 3), 32.260000000000005, "fsk8w50-r1/2 3 slots");

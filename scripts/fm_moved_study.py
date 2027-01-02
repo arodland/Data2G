@@ -1,11 +1,12 @@
-"""FM sessions with data on movable bands (DATA2G_MOVABLE=1, issue #677) against today's ladder, paired seeds: whole ARQ sessions on the real
-modem, bulk, scripts/fm_session_study.py's 26 cells or radio pairs drawn at random.
+"""FM sessions on movable bands against today's ladder before protocol 7 (f55 and f108), paired seeds: whole ARQ sessions on the real modem, bulk,
+scripts/fm_session_study.py's 26 cells or radio pairs drawn at random. The "today" arm runs only at commit 1b03835, which has both ladders; its rows
+(runs/fm_moved/*-today.csv) serve any later "moved" arm on the same seeds (--only moved).
 
-Today's arm is told what it cannot know: the radio's path (modem.TX_PATH) and NARROW or WIDE, right for the pair. The moved arm is told nothing: a mic
-input's shaping, WIDE asked for. In the 26 cells both radios are alike; --pairs draws them apart, each with its own corners (fm_band_study's), and the operator's
-level up to 6 dB low or 2 high. Today's then gets the best of its set-ups for the sender, tried on the same seed.
+Today's arm is told what it cannot know: the radio's path and NARROW or WIDE, right for the pair. The moved arm is told nothing: WIDE asked for. In
+the 26 cells both radios are alike; --pairs draws them apart, each with its own corners (fm_band_study's), and the operator's level up to 6 dB low or 2
+high. Today's then gets the best of its set-ups for the sender, tried on the same seed.
 
-    python scripts/fm_moved_study.py cells --seeds 6 | pairs --pairs 40 | report
+    python scripts/fm_moved_study.py cells --seeds 6 | pairs --pairs 40
 """
 
 import os
@@ -40,6 +41,7 @@ def session(tx, rx, cond, cnr, seed, path, cap, level_db=0.0, phase=0.0):
     from data2g import modem
 
     assert ROOT in Path(data2g.__file__).resolve().parents
+    assert path == "mic" and cap or hasattr(modem, "TX_PATH"), "the today arm: at commit 1b03835"
     modem.TX_PATH = path
     name, mhz = (cond.split("@") + ["146"])[:2]
     at = (lambda t: 6.0 + 24.0 * abs(1.0 - 2.0 * ((max(t, 0.0) / HORIZON + phase) % 1.0))) if cnr == "ramp" else float(cnr)  # 30 dB to 6 and back
@@ -49,7 +51,7 @@ def session(tx, rx, cond, cnr, seed, path, cap, level_db=0.0, phase=0.0):
     was = GearShifter.outcome
 
     def outcome(self, submode, decoded, sent, usable=None):  # predicted against read, for the odds' calibration
-        if (p := self.predicted.get(submode)) and submode.startswith("f108") and sent:
+        if (p := self.predicted.get(submode)) and submode.startswith("fm-") and sent:
             ODDS.append((submode, round(p[1], 3), decoded, sent, int(self.fading())))
         return was(self, submode, decoded, sent, usable)
 

@@ -133,7 +133,6 @@ COPY_COMMIT_SCORE = 0.45
 # top out at 0.248 (3000 measured), its reads off w bursts at 0.243 (-8..+30
 # dB); true w48 headers score 0.35 median at -6 dB (0.30 had cut ~20% there).
 HEADER_MIN_SCORE = {"w": 0.33, "n10": 0.30, "w48": 0.26}
-# FM's f55 and f108 (FM profile): set below with the pilot constants
 # Handicap on the header score of every hypothesis but acquisition's own
 # (its runner-ups, and the +-1, +-2 repeat alignments): near -8 dB wide a
 # true header scores ~0.26 and noise read at some other hypothesis beat
@@ -513,7 +512,7 @@ class Accept:
         a burst of at most `max_secs` on air holds (a submode that can't
         fit one is left out)."""
         out = []
-        for n in names or SUBMODES:
+        for n in names or (s.name for s in BY_INDEX.values()):
             s = SUBMODES[n]
             cw = max_codewords(s.sync_band)
             if max_secs is not None:
@@ -608,35 +607,11 @@ def decode_header(soft: np.ndarray, band: str = "w",
 
 # --- transmit ---------------------------------------------------------------
 
-# The station's radio path on the FM profile (config.FM_*): "mic" (the default:
-# its quieter top modes are safe on a flat radio, where flat's settings would
-# overdrive a mic radio's limiter) or "flat" (a 9600 port). Set by the station
-# (data2g-host --tx-path); what the transmitter sends, never what it receives.
-TX_PATHS = ("mic", "flat")
-TX_PATH = "mic"
-
-
-@lru_cache(maxsize=None)
-def tx_tilt_fir(band: str) -> np.ndarray:
-    """The flat path's TX tilt (config.FM_TX_TILT_DB_OCT): linear-phase FIR,
-    amplitude (f / fc)^(dB per octave / 6.02) over the band (fc its geometric
-    centre), held flat outside it (scripts/fm_tilt_study.py's, measured with it)."""
-    from scipy import signal
-
-    b = BANDS[band]
-    lo = config.CARRIER0 + RS * b.k0
-    hi = lo + RS * (b.nc - 1)
-    f = np.linspace(0, FS / 2, 513)
-    g = (np.clip(f, lo, hi) / np.sqrt(lo * hi)) ** (config.FM_TX_TILT_DB_OCT / (20 * np.log10(2)))
-    return signal.firwin2(255, f, g, fs=FS)
-
-
-def modulate(payloads: list[bytes], submode: str | SubmodeSpec, rvs=None, tx_path: str | None = None,
-             connect_hash: int | None = None) -> np.ndarray:
+def modulate(payloads: list[bytes], submode: str | SubmodeSpec, rvs=None, connect_hash: int | None = None) -> np.ndarray:
     """Codeword payloads (each exactly codes.payload_bytes long) -> unit-RMS
-    audio (FM, mic path: the top modes quieter, config.FM_MIC_GAIN). `rvs`:
+    audio. `rvs`:
     each codeword's redundancy version (codes.rv_positions), all 0 by
-    default. `tx_path`: FM's radio path (default TX_PATH)."""
+    default. Not FM's codes of no band: data2g.movable.modulate."""
     if isinstance(submode, singlecarrier.Spec) or singlecarrier.HF and submode in singlecarrier.MODES:
         return singlecarrier.modulate(payloads, singlecarrier.MODES.get(submode, submode), rvs)
     spec = SUBMODES[submode] if isinstance(submode, str) else submode
@@ -644,7 +619,7 @@ def modulate(payloads: list[bytes], submode: str | SubmodeSpec, rvs=None, tx_pat
         raise ValueError(f"1..{max_codewords(spec.sync_band)} codewords per burst, got {len(payloads)}")
     bits = np.stack([codes.encode(spec, p, rv, index=i) for i, (p, rv) in enumerate(zip(payloads, rvs or [0] * len(payloads)))])
     burst = codes.spread(bits, spec.bits_per_cu, codes.spread_group(spec), codes.spread_cells(spec))
-    return with_front(modulate_bits(burst, spec, tx_path, connect_hash=connect_hash), spec)
+    return with_front(modulate_bits(burst, spec, connect_hash=connect_hash), spec)
 
 
 def with_front(y: np.ndarray, spec: SubmodeSpec) -> np.ndarray:
@@ -702,43 +677,32 @@ def bb_ace_shape(X: np.ndarray, dirs: np.ndarray, b: ofdm.Band, headroom: float,
     return X_cur
 
 
-def modulate_bits(bits: np.ndarray, spec: SubmodeSpec, tx_path: str | None = None,
+def modulate_bits(bits: np.ndarray, spec: SubmodeSpec,
                   connect_hash: int | None = None) -> np.ndarray:
     """Coded bits in burst order (whole codewords, after `codes.spread`)
     -> audio: HF at unit RMS before the clipper (~2.5 dB under after it and the TX filter;
-    its clip level fixed: full_level), FM unit RMS. The codec-free half of `modulate`, for
+    its clip level fixed: full_level), FM unit RMS (within 0.2 dB, config.fm_tx_gain). The codec-free half of `modulate`, for
     measurements that send raw bits."""
     b = ofdm.band(spec.band)
     pts = constellation.load(spec.constellation)
     m = constellation.bits_per_symbol(pts)
     data = constellation.modulate(bits, pts).reshape(-1, DATA_SYMS_PER_FRAME, b.nc)
-    path = TX_PATH if tx_path is None else tx_path
-    if path not in TX_PATHS:
-        raise ValueError(f"tx_path: {path!r}, not one of {TX_PATHS}")
     fm = config.PROFILE == "fm"
-    # FM flat path: sent unclipped from 16-QAM up (a headroom no burst reaches)
-    headroom = 40.0 if fm and path == "flat" and m >= config.FM_FLAT_NOCLIP_BITS else spec.headroom
     ace_dirs = None
     if spec.ace and not fm:  # FM: no ACE (the only modes with it, w48's, are never chosen there: arq.modes)
         idx = (bits.reshape(-1, m) @ (1 << np.arange(m - 1, -1, -1))).reshape(data.shape)
         ace_dirs = constellation.ace_dirs(spec.constellation)[idx]
-    x = burst_waveform(data, spec, connect_hash=connect_hash, ace_dirs=ace_dirs, headroom=headroom, bits_per_sym=m)
+    x = burst_waveform(data, spec, connect_hash=connect_hash, ace_dirs=ace_dirs, headroom=spec.headroom, bits_per_sym=m)
     # Baseband ACE (#565): data frames already shaped per symbol; TxStream runs only the
     # closing passes (spec.ace) at the unshaped burst's analytical active power (0.5 * nc).
     ov = spec.ace if ace_dirs is not None else b.spec.clip_overshoot
     p_ref = 0.5 * b.nc if ace_dirs is not None else None
-    y = dsp.tx_condition(
-        x, headroom, ov,
-        active=slice(LEADIN_SAMPLES, len(x) - LEADOUT_SAMPLES), bandpass=BANDS[spec.sync_band].tx_bandpass,
-        by_input=not fm, power_ref=p_ref,
-    )
+    act = slice(LEADIN_SAMPLES, len(x) - LEADOUT_SAMPLES)
+    y = dsp.tx_condition(x, spec.headroom, ov, active=act, bandpass=BANDS[spec.sync_band].tx_bandpass, by_input=True, power_ref=p_ref)
     if not fm:
         return y
-    if path == "mic":
-        return y * config.FM_MIC_GAIN[m]
-    act = slice(LEADIN_SAMPLES, len(y) - LEADOUT_SAMPLES)
-    t = np.convolve(y, tx_tilt_fir(spec.sync_band), "same")
-    return t * np.sqrt(np.mean(y[act] ** 2) / np.mean(t[act] ** 2))  # rms kept (the tilt studies')
+    gain = config.fm_tx_gain(spec.band, spec.headroom, (act.stop - act.start) / FS)
+    return y * (gain if gain is not None else np.mean(y[act] ** 2) ** -0.5)  # (none: a mode FM never sends, a study's)
 
 
 def ace_cells(spec: SubmodeSpec, n_f: int) -> tuple[np.ndarray, np.ndarray]:
@@ -1190,23 +1154,6 @@ def find_burst(x: np.ndarray, bands=None, accept: Accept | None = None, stats: d
 PILOT_PAIRS = 4
 PILOT_NOISE = {"w": 0.24, "n10": 0.38, "n4": 0.59, "w48": 0.18}
 PILOT_PATTERN = {"w": 0.318, "n10": 0.504, "n4": 0.876, "w48": 0.226}
-# FM's bands, measured as the others were (scripts/band_consts.py, 3000 reads each,
-# 2026-11-17): pilot pattern 90% / coherence 99% on white noise f55 0.208 / 0.191,
-# f108 0.148 / 0.142; header reads on noise top out at 0.222 (f55) and 0.153 (f108),
-# off other bands' bursts 0.218 and 0.153 (the longer codes read lower).
-# Header floors re-measured on what an FM receiver hands the modem
-# (scripts/fm_header_floor.py, 2026-11-17, blanked: 12000 reads per band over
-# mic and flat hiss and idle carriers at 8 dB, plus 12348 off other bands'
-# bursts): FM audio reads higher than white noise, max f55 0.276 (flat, idle
-# carrier), f108 0.175, so white noise's 0.23 / 0.16 let noise through. The
-# floors sit just over those maxima, as w48's does. True headers (lowest rung,
-# 60 trials, genie start): none lost at +2 dB static on either path; f55 mic
-# static at 0 dB loses 43% (0.23: 5%), under that rung's 1.25 dB 10% knee;
-# near the mobile knees (8 dB up) no change.
-if "f55" in BANDS:
-    HEADER_MIN_SCORE.update({"f55": 0.28, "f108": 0.18})
-    PILOT_NOISE.update({"f55": 0.19, "f108": 0.14})
-    PILOT_PATTERN.update({"f55": 0.208, "f108": 0.148})
 
 
 def pilot_coherence(x: np.ndarray, lock: Lock, n_max: int = 8, latest: bool = False, pattern: bool = False):

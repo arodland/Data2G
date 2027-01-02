@@ -2,6 +2,10 @@
 
 TLDR: four radios, five pairings, one procedure per pairing: ping to set levels and check the TX path, a bandwidth check, a recorded sounding sweep at two or three RF levels, then ARQ sessions. Everything is recorded for offline replay. Tooling is ready: soundings on FM, an IF-recording analyser, and a run log (below).
 
+> Written for FM protocol 6. Since protocol 7 ([fm-adaptive.md](fm-adaptive.md)) there are no `f55` and `f108` bands and no `--tx-path`: a
+> sounding sends FM's codes on the cap's own band, and sessions choose theirs. Leave out the settings that name them. What such a test should add
+> now: does each direction of a session settle on a band its radios really pass (`RX sounding` and `place` in the log and the recorder's `tx` events)?
+
 ## What the results decide
 
 | measurement | decides |

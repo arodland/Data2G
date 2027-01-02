@@ -29,6 +29,18 @@ py::object soft_py(const arq::Heard& h, const arq::SlotSoft& s);
 std::shared_ptr<const arq::SlotSoft> cached_soft(py::dict r, const arq::Heard& h);
 std::function<double()> clock_of(const py::object& c);
 
+// FM's movable bands (bind_movable.cpp)
+movable::Layout layout_of(const py::handle& o);
+py::object layout_py(const movable::Layout& l);
+py::dict movable_lock_dict(const movable::Lock& l);
+py::dict movable_received_dict(const movable::Received& r);
+movable::Received movable_received_of(const py::dict& d);
+std::optional<arq::place::Place> place_of(const py::handle& o);
+py::object place_py(const std::optional<arq::place::Place>& p);
+arq::probe::Analysis analysis_of(const py::dict& d);
+py::dict analysis_py(const arq::probe::Analysis& a);
+std::optional<arq::place::Path> path_of(const py::handle& o);
+
 using arq::Bytes;
 using arq::MaskId;
 using arq::TxBurst;
@@ -57,7 +69,7 @@ inline py::object burst_py(const TxBurstPtr& b) {
     py::list slots;
     for (const auto& s : b->slots) slots.append(Slot(mask_tuple(s.mask_id), s.rv, pyb(s.payload)));
     py::object out = link_attr("TxBurst")(b->submode, slots, b->burst_seq, b->cap);
-    out.attr("level") = b->level;
+    out.attr("place") = place_py(b->place);
     out.attr("probe") = b->probe;
     out.attr("connect_callee") = b->connect_callee;
     out.attr("front") = b->front;
@@ -75,7 +87,7 @@ inline TxBurstPtr burst_cpp(const py::handle& o) {
     for (auto s : o.attr("slots")) b->slots.push_back({mask_of(s.attr("mask_id")), s.attr("rv").cast<int>(), bytes_of(s.attr("payload"))});
     b->burst_seq = o.attr("burst_seq").cast<std::int64_t>();
     b->cap = o.attr("cap").cast<int>();
-    b->level = py::getattr(o, "level", py::float_(1.0)).cast<double>();
+    b->place = place_of(py::getattr(o, "place", py::none()));
     b->probe = py::getattr(o, "probe", py::bool_(false)).cast<bool>();
     b->connect_callee = py::getattr(o, "connect_callee", py::str("")).cast<std::string>();
     b->front = py::getattr(o, "front", py::bool_(true)).cast<bool>();
@@ -101,6 +113,12 @@ inline arq::Measured measured(const py::dict& d) {
     if (d.contains("frames")) m.frames = d["frames"].cast<double>();
     if (d.contains("n0_spread_db")) m.n0_spread_db = d["n0_spread_db"].cast<double>();
     if (d.contains("mer_db") && !d["mer_db"].is_none()) m.mer_db = d["mer_db"].cast<double>();
+    if (d.contains("movable") && !d["movable"].is_none()) {
+        const auto t = d["movable"].cast<py::tuple>();
+        m.movable = arq::Measured::Movable{layout_of(t[0]), {}};
+        const auto v = t[1].cast<In<double>>();
+        m.movable->snr_db.assign(v.data(), v.data() + v.size());
+    }
     if (d.contains("noise") && !d["noise"].is_none()) {
         const auto n = d["noise"].cast<py::dict>();
         arq::NoiseLevels l;
@@ -141,6 +159,7 @@ inline py::dict to_dict(const arq::Measured& m) {
         for (const auto& [band, db] : m.uneven) u[py::str(band)] = db;
         d["uneven"] = u;
     }
+    if (m.movable) d["movable"] = py::make_tuple(layout_py(m.movable->lay), np(m.movable->snr_db));
     if (m.energy) d["energy"] = std::vector<double>(m.energy->begin(), m.energy->end());
     return d;
 }

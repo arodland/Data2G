@@ -603,7 +603,7 @@ TLV type `0` begins zero padding. Types `1..127` are **ignorable**: a receiver t
 | rec_ext (22) | the recommended mode's number (1 or 2 B, big-endian; §4) | when `Core.recommend == 63` (`modes.REC_EXT`); unknown numbers ignored |
 | caps (23) | reserved for extended capability bitmaps when `CAP_EXT` (bit 15 of `caps`) is set | future |
 | id_side (24) | with `id`: the sender's side (1 B: 0 caller, 1 called), then the other station's packed callsign (8 B) if it fits (§7a) | every ID frame since 1.1 |
-| place (25) | FM with movable bands (`arq/place.py`, [fm-adaptive.md](fm-adaptive.md)), 2 B, most significant bit first: the band wanted for the peer's data (6 bits, 63 none), 40 ms symbols (1), tilt (2), back-off (3), send a sounding (1), your bursts' starts are cut (1), 2 spare | until the peer has acted on a burst that carried it, and when it changes |
+| place (25) | FM (`arq/place.py`, [fm-adaptive.md](fm-adaptive.md)), 2 B, most significant bit first: the band wanted for the peer's data (6 bits, 63 none), 40 ms symbols (1), tilt (2), back-off (3), send a sounding (1), your bursts' starts are cut (1), I have your sounding (1), 1 spare | until the peer has acted on a burst that carried it, and when it changes |
 | sounding (26) | empty: a sounding probe (`arq/probe.py`) follows this burst on the same PTT. Its receiver measures it before it answers | a station with enough queued, once a session, or when asked |
 
 Types 5 (`T_RESYNC`), 19 (`T_NODS`), and 20 (`T_KEEP`) were retired before 1.0 and remain unallocated.
@@ -1072,12 +1072,12 @@ As built (data2g/arq/policy.py):
   Gaussian-mixture EM (at most `MER_MAX_EM_CELLS = 1024` cells, `MER_EM_TOP_K = 12`
   nearest points, `MER_EM_ITERS = 6`) for undecoded slots. It attaches `mer_db`
   (2500 Hz reference bandwidth) and, when the data-cell variance exceeds the
-  pilot-predicted baseline (`n0_k + mse + clip_ratio * |h|^2`, with `clip_ratio = 0`
-  on FM `f108` ≥ 16-QAM, which transmits unclipped) past `MER_DEADBAND_RATIO = 1.35`
+  pilot-predicted baseline (`n0_k + mse + clip_ratio * |h|^2`) past `MER_DEADBAND_RATIO = 1.35`
   (or `1 + 3 / sqrt(N)` on short bursts), adds the excess `delta * |h|^2` into the
   shifter's `snr_est` and `mi_*` (via `GearShifter.update_measured`). Raw pilot
   `snr_est` for `SN`, `REF`, `BCAST HEARD`, `_energy` flooring and recordings is
-  unchanged. On FM (`predictor.fm_outcome`), same-band candidates also cap their
+  unchanged. FM's data on movable bands have none of this: their S/N, carrier by
+  carrier, is over noise and distortion both. On FM's other modes (`predictor.fm_outcome`), same-band candidates also cap their
   effective SNR by their constellation's MIESM equivalent SNR from `mi_*` plus
   `FM_MER_OFFSET_DB` (2.0 dB, matching the 15 kHz IF filter's offset in
   `mode_thresholds.json`), catching frequency-selective rolloff alongside

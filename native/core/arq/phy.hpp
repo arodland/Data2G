@@ -27,6 +27,7 @@
 #include "codes/codes.hpp"
 #include "cpm/cpm.hpp"
 #include "modem/modem.hpp"
+#include "movable/movable.hpp"
 #include "singlecarrier/singlecarrier.hpp"
 
 namespace data2g::arq {
@@ -76,13 +77,12 @@ inline constexpr int PRIMED_PATHS = 4;
 std::uint32_t mask_value(const MaskId& m);
 
 // A TxBurst -> unit-RMS audio. Throws std::out_of_range for an unknown mode.
-// times burst.level (or `level`), then the sounding probe if burst.probe (arq/probe); tx_path: FM's
-// (modem::modulate's; default modem's)
-std::vector<double> tx_audio(const TxBurst& burst, std::string_view tx_path = {}, std::optional<double> level = {});
+// Then the sounding probe if burst.probe (arq/probe). FM's codes go in burst.place, or the cap's own (place::plain).
+std::vector<double> tx_audio(const TxBurst& burst);
 // A burst's audio (tx_audio) for the sound card (phy.py full_scale). FM: one fixed scale
 // (config::FM_TX_PEAK) so modes keep their levels. HF (PEP limited): a data burst's full_level at
 // full scale, a gain known before the burst is built (streaming TX, #412), then the smooth limiter
-// (waveform::LimiterGain) and a sample clip at full scale; without `burst`, a nod, a probe or level, or a
+// (waveform::LimiterGain) and a sample clip at full scale; without `burst`, a nod, a probe, or a
 // mode not measured, its own envelope peak.
 std::vector<double> full_scale(std::vector<double> x, const TxBurst* burst = nullptr);
 // phy.py full_level: HF, the envelope level of tx_audio(burst) that full_scale sends at full scale; with
@@ -92,18 +92,20 @@ double full_level(const TxBurst& burst);
 // a CPM burst on a LIGHT_GRIDS grid).
 bool has_front(const TxBurst& burst);
 // full_scale(tx_audio(burst), &burst) built a piece at a time (waveform::TxStream, streaming TX #412);
-// nullptr for a burst to build whole (FM, a nod, a probe or level, an unmeasured mode, a short burst).
-std::unique_ptr<waveform::TxStream> tx_stream(const TxBurst& burst);
+// nullptr for a burst to build whole (a nod, a probe behind an ordinary burst, an unmeasured mode, a short burst). A movable band's is always built so.
+std::unique_ptr<waveform::BurstStream> tx_stream(const TxBurst& burst);
 // A constant-envelope signal built at peak 1.0 (a CW ID, a Hand) for the sound card
 // (phy.py tone_scale): HF as built; FM, a burst's RMS.
 std::vector<double> tone_scale(std::vector<double> x);
 
-// A received burst: modem::receive's (OFDM), cpm.receive's or a single-carrier one.
+// A received burst: modem::receive's (OFDM), cpm.receive's, a single-carrier one or a movable band's (phy.MovableRx: soft bits all made by its
+// receiver, kept under its code's name, so a codeword resent on another band combines; no DD).
 struct Heard {
     std::shared_ptr<const modem::Received> ofdm{};
     std::shared_ptr<const cpm::Received> cpm{};  // reads spec, dup, soft, E
     std::shared_ptr<const modem::Received> lmmse{};  // `ofdm` with a neural estimate (refined()): the burst without it
     std::shared_ptr<const singlecarrier::Received> single{};
+    std::shared_ptr<const movable::Received> movable{};
     const Mode& mode() const;
     int n_cw() const;
 };

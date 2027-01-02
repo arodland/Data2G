@@ -37,9 +37,8 @@ def _if(x, radio, drive, filt, seed=0):
 
 
 @pytest.mark.parametrize("radio,drive", [("mic", 1460.0), ("flat", 2350.0)])
-def test_deviation_width_and_filter(radio, drive, monkeypatch):
-    monkeypatch.setattr(modem, "TX_PATH", radio)
-    mode = "f55-256l-r72" if radio == "mic" else "f108-256l-r87"
+def test_deviation_width_and_filter(radio, drive):
+    mode = "16qam-r1/2" if radio == "mic" else "fm-256l-r87"
     x = S.sequence("W1AW", seed=1, reps=1, modes=[mode])[1][0]["audio"]  # the burst alone
     y, dev = _if(x, radio, drive, False)
     rep, _ = A.analyse(y, RF, tx_path=radio)
@@ -53,10 +52,9 @@ def test_deviation_width_and_filter(radio, drive, monkeypatch):
 
 
 @pytest.mark.parametrize("radio", ["mic", "flat"])
-def test_demodulated_audio_decodes(radio, monkeypatch):
+def test_demodulated_audio_decodes(radio):
     """Our own discriminator's audio, through the radio-like IF filter, decodes as a sounding."""
-    monkeypatch.setattr(modem, "TX_PATH", radio)
-    modes = ["f55-qpsk-r21", "f55-64l-r67"]
+    modes = ["qpsk-r1/3", "16qam-r1/2"]
     x, _ = S.sequence("W1AW", seed=1, reps=1, modes=modes)
     y, _ = _if(x, radio, 1460.0 if radio == "mic" else 2350.0, True)
     _, audio = A.analyse(y, RF, tx_path=radio)

@@ -111,9 +111,6 @@ PREAMBLE_THRESHOLDS = {8: 24.1}
 # below where data fails), so the threshold buys idle CPU, not range.
 if PROFILE == "fm":
     PREAMBLE_THRESHOLDS = {8: 28.7}
-# FM's f55 and f108 under it too (scripts/mf_detect_study.py noise, 600 s per source,
-# blanked, 2026-11-17): largest peaks f55 17.7 white, 23.6 mic hiss, 21.5 / 24.1 idle
-# carrier at 8 dB (mic / flat); f108 21.8, 25.8, 20.6, 21.3. 1.1 x 25.8 = 28.4.
 # Frequency-offset search, +-Hz. SSTVAE searched +-625 Hz because it cost
 # nothing there; here it cost ~5x the detector's CPU against +-150 Hz, and
 # noise-only peaks ran 5-10% higher (2026-09-24). A mode up to 2400 Hz
@@ -150,23 +147,24 @@ EST_WINDOW = int(os.environ.get("DATA2G_EST_WINDOW", {"hf": 0, "fm": 8}[PROFILE]
 # Decoding while the burst arrives (receiver.Receiver "partial" events, ModemRx.advance):
 # FM on (its windows let codeword groups complete early); HF has no windows. DATA2G_DECODE_EARLY: studies.
 DECODE_EARLY = bool(int(os.environ.get("DATA2G_DECODE_EARLY", {"hf": 0, "fm": 1}[PROFILE])))
-# FM transmit, per station's radio path (modem.TX_PATH, "mic" or "flat"); HF ignores
-# these. Flat (a 9600 port: no pre-emphasis, no limiter, f^2 discriminator noise):
-# a fixed +3 dB/octave tilt on the whole burst (1.4-2.9 dB on f108, 0.9-1.6 dB on f55,
-# scripts/fm_tilt_study.py) and no TX clipping from 16-QAM up (clipping buys no
-# deviation on FM, the width being set by rms; 1.2-1.4 dB on 64/256-point,
-# scripts/fm_clip_study.py). Mic (pre-emphasis and the radio's 5 kHz limiter): the
-# top modes sent quieter so the limiter rarely acts (under 1%): gain per bits per
-# cell, 64-point 0.70, 256-point 0.55 (fm_clip_study; more than doubles their BMI).
-FM_TX_TILT_DB_OCT = 3.0
-FM_FLAT_NOCLIP_BITS = 4
-FM_MIC_GAIN = (1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.70, 1.0, 0.55)  # by bits per cell
-# FM: every burst at one scale, the modem's unit-RMS audio over this peak (rms about -14 dBFS),
-# the rare crest above it clipped. HF's per-burst envelope-peak normalisation (an SSB
-# transmitter is PEP limited) would undo FM_MIC_GAIN and send unclipped flat-path bursts
-# (peaks near 5) about 6 dB under QPSK's (peaks near 2.5); FM deviation, and so the 15 kHz
-# width and every FM study, go by rms. 5.0: the largest crest of the unclipped flat modes.
+# FM: every burst at one scale, the modem's unit-RMS audio over this peak (rms about -14 dBFS), the rare crest above it
+# clipped. HF's per-burst envelope-peak normalisation (an SSB transmitter is PEP limited) would send unclipped bursts (peaks
+# near 5) about 6 dB under QPSK's (peaks near 2.5); FM deviation, and so the 15 kHz width and every FM study, go by rms. 5.0:
+# the largest crest of an unclipped burst (data2g.movable's data).
 FM_TX_PEAK = 5.0
+# FM: a burst's power after the clipper and the TX filter, its input's being 1, by band and clip headroom: [0] + [1] / its seconds (the
+# preamble, header and pilots lose less than data). Its gain to unit rms is then known before it is built, which lets it be sent while it is
+# built (native TxStream). scripts/fm_tx_power.py: every burst it measured is within 0.2 dB.
+FM_TX_POWER = {("w", 0.0): (0.58020, 0.04082), ("n10", 0.0): (0.57110, 0.03662), ("n10", 2.0): (0.74912, 0.05235),
+               ("n10", 3.0): (0.82040, 0.02438)}
+
+
+def fm_tx_gain(band: str, headroom: float, seconds: float) -> float | None:
+    """What takes dsp.tx_condition(by_input)'s burst, `seconds` long without its silences, to unit rms; None: not measured."""
+    p = FM_TX_POWER.get((band, float(headroom)))
+    return None if p is None else (p[0] + p[1] / seconds) ** -0.5
+
+
 # The Doppler spread the equalizer assumes for a burst too short to measure one
 # (equalizer.measure_spread: under 8 pilots). HF: 2.0, what MPD measures. FM:
 # the audio channel is the radios' fixed response, RF Doppler reaching it as
@@ -203,9 +201,10 @@ CELL_ROTATE = True
 # f108's measured ladders (14 modes each, runs/fm_ladder/final_proposal.md); 5: no n4 (its
 # header indices on n10's sync band unused) and FM's ARQ band codes w, n10, f55, f108 (no w48,
 # no CPM); 6: `next` compatibility-break line (wire-extensibility-1.0 and scattered pilots on w; open until
-# v1.0.0, CELL_ROTATE #474 too, within each spread window).
+# v1.0.0, CELL_ROTATE #474 too, within each spread window); 7: data on movable bands (data2g.movable, arq.place, #677) behind
+# w's opening: no f55, f108 or their openings (2027-01).
 # FM's ARQ session VERSION is HF's: PROFILE_TAG and this keep the profiles apart.
-PROTOCOL_VERSION = {"hf": 16, "fm": 6}[PROFILE]  # HF: 10: first frozen submode table; n4 on n10 sync (2026-09-23); 11: header copy;
+PROTOCOL_VERSION = {"hf": 16, "fm": 7}[PROFILE]  # HF: 10: first frozen submode table; n4 on n10 sync (2026-09-23); 11: header copy;
 # 12: polar codewords carry CRC-24 (k + 8, payloads kept); n10's header 5 | 5 (CW_BITS, 2026-10-06,
 # in place: development, one operator); 13: a non-periodic c8r50 front (2026-10-24: the tiled
 # Costas array matched one period off, sync 0.76, and its header read as another word); 14: the CPM
@@ -221,7 +220,7 @@ PROTOCOL_VERSION = {"hf": 16, "fm": 6}[PROFILE]  # HF: 10: first frozen submode 
 # bursts a cell): w48 MPP -1 dB header loss 8.5% -> 2.4%, MPD -1 14.5% ->
 # 3.8%; w wrong headers accepted at MPD -3 dB 10.2% -> 4.0%. Spaced beat
 # contiguous (an 8-symbol header: w48 MPP -1 4.8%); 1-4 frames later alike.
-HEADER_COPY_BANDS = ("w", "w48") + (("f55", "f108") if PROFILE == "fm" else ())  # FM's bands: 4-symbol headers too
+HEADER_COPY_BANDS = ("w", "w48")
 HEADER_COPY_AFTER = 2
 MAX_CODEWORDS = 64  # the header carries n_cw - 1 in 6 bits (CW_BITS: fewer on n10)
 # The header word's 10 bits split per sync band: submode | n_cw - 1, 6 bits
@@ -395,6 +394,24 @@ class SubmodeSpec:
         return self.cu_per_frame * self.frames_per_cw * self.bits_per_cu
 
 
+@dataclass(frozen=True)
+class MovableSpec(SubmodeSpec):
+    """One of FM's codes, on no band of its own ("fm" is not in BANDS): data2g.movable puts it on the one the receiver asks for, behind w's
+    opening. Its codewords have the size they had on 108 carriers of their own: 540 cells a frame of frames_per_cw."""
+
+    @property
+    def cu_per_frame(self) -> int:
+        return 108 * DATA_SYMS_PER_FRAME
+
+    @property
+    def sync_band(self) -> str:
+        return self.band
+
+    @property
+    def headroom(self) -> float:
+        return self.clip_headroom_db
+
+
 # Narrow-band pilots from scripts/design_pilot.py (PAPR by its metric,
 # which gives SSTVAE's wide pilot 0.98 dB).
 PILOT_N4 = (518, 821, 829, 542)  # 1.83 dB
@@ -424,18 +441,6 @@ BANDS = {
     # the whole of its 3 dB worse sync floor; runs/w48_sync_diag.log)
     "w48": BandSpec("w48", -12, 48, PILOT_W48, 4),
 }
-# FM's narrow and wide bands (FM plan M4, M5; FM profile only): 450..3150 Hz
-# and 300..5650 Hz on the same 50 Hz grid. Band edges are the plan's, from
-# VARA FM and VardeFM, until real radios are measured (M0, Q7). 4 header
-# symbols each, no longer in time than w48's (the code is longer, its rate
-# lower). Pilots: scripts/design_pilot.py.
-if PROFILE == "fm":
-    PILOT_F55 = (520, 990, 205, 328, 843, 26, 497, 464, 602, 400, 937, 155, 864, 270, 513, 550, 246, 421, 718, 656, 973, 727, 144, 460, 694, 547, 717, 342, 845, 108, 670, 823, 696, 928, 898, 290, 0, 661, 363, 73, 569, 917, 541, 544, 530, 557, 789, 535, 422, 332, 121, 875, 418, 162, 17)  # 0.98 dB
-    PILOT_F108 = (162, 22, 839, 645, 743, 304, 220, 961, 911, 679, 404, 272, 796, 1019, 730, 913, 783, 992, 1, 16, 210, 1002, 204, 399, 392, 192, 528, 55, 474, 746, 859, 976, 178, 325, 664, 161, 871, 422, 895, 404, 151, 644, 35, 403, 324, 391, 686, 209, 552, 81, 756, 989, 405, 425, 555, 647, 562, 839, 55, 221, 614, 282, 88, 320, 803, 882, 1, 1023, 606, 488, 309, 697, 76, 193, 558, 68, 373, 663, 499, 185, 159, 666, 232, 918, 717, 718, 263, 730, 564, 426, 820, 207, 438, 698, 318, 964, 619, 309, 172, 551, 366, 232, 273, 44, 103, 301, 999, 1021)  # 1.45 dB: best of ~500 starts (1.45-1.51); 108 carriers sit higher than 55's 0.98
-    BANDS["f55"] = BandSpec("f55", -10, 55, PILOT_F55, 4)
-    BANDS["f108"] = BandSpec("f108", -13, 108, PILOT_F108, 4)
-
-
 # What the clipper does to data symbols, as seen by a receiver whose
 # channel estimate comes from the pilots, per band and headroom:
 # codes_data/clip_constants.json, measured through channel_torch on a
@@ -648,50 +653,35 @@ SUBMODES = dict([
     _m(13, "w48-64l-r3/4", "ldpc", "c64-w48-r34", 2, 2160, band="w48", headroom=4, ace=(1.0, 1.0)),  # 7389 bps
     _m(14, "w48-256l-r5/8", "ldpc", "c256-w48-r58", 2, 2400, band="w48", headroom=6),  # 8222 bps
 ])
-# FM's narrow (f55) and wide (f108) ladders (FM plan M4/M5), measured on FM
-# channels: runs/fm_ladder/final_proposal.md (scripts/fm_ladder_study.py, 30
-# paired trials, streamed receiver; 10% knee CNR, static: f55 mic / flat,
-# f108 flat). One f55 ladder serves mic and flat radios; the transmit differs
-# by station (modem.TX_PATH). Constellations: the existing learned sets, one
-# per family (runs/fm_const/report.txt). Indices 14 and 15 free. Approved
-# 2026-11-17, subject to on-air testing. Not in the ARQ's modes yet (M6).
+# FM's ladder for every movable band (data2g.movable), first measured at 300..5650 Hz: runs/fm_ladder/final_proposal.md
+# (scripts/fm_ladder_study.py at v1.1, 30 paired trials; the 10% knee's CNR there, static flat). Constellations: the learned
+# HF sets, one per family (runs/fm_const/report.txt). The comments' rates are of that band at 20 ms symbols.
 if PROFILE == "fm":
+    def _c(*a, band, headroom, **kw):
+        return a[1], MovableSpec(*a, band=band, clip_headroom_db=headroom, **kw)
+
     SUBMODES.update(dict([
-        _m(0, "f55-qpsk-r21", "ldpc", "gray-qam4", 4, 456, band="f55", headroom=2),  # 730 bps; 1.25 / 0.25 dB
-        _m(1, "f55-qpsk-r40", "ldpc", "gray-qam4", 4, 888, band="f55", headroom=2),  # 1421; 2.75 / 2.0
-        _m(2, "f55-qpsk-r60", "ldpc", "gray-qam4", 4, 1320, band="f55", headroom=2),  # 2138; 4.0 / 3.25
-        _m(3, "f55-16qam-r47", "ldpc", "gray-qam16", 2, 1040, band="f55", headroom=3),  # 3379; 5.25 / 4.5
-        _m(4, "f55-64l-r50", "ldpc", "c64-w48-r12", 2, 1648, band="f55", headroom=6),  # 5417; 7.0 / 6.25
-        _m(5, "f55-64l-r67", "ldpc", "c64-w48-r12", 2, 2216, band="f55", headroom=6),  # 7321; 8.5 / 7.5
-        _m(6, "f55-64l-r75", "ldpc", "c64-w48-r23", 2, 2472, band="f55", headroom=6),  # 8179; 9.75 / 8.25
-        _m(7, "f55-64l-r80", "ldpc", "c64-w48-r23", 2, 2640, band="f55", headroom=6),  # 8743; 10.5 / 9.0
-        _m(8, "f55-64l-r83", "ldpc", "c64-w48-r23", 2, 2752, band="f55", headroom=6),  # 9118; 11.25 / 9.25
-        _m(9, "f55-256l-r67", "ldpc", "c256-w48-r12", 1, 1480, band="f55", headroom=6),  # 9708; 14.25 / 10.0
-        _m(10, "f55-256l-r72", "ldpc", "c256-w48-r12", 1, 1584, band="f55", headroom=6),  # 10405; 15.75 / 11.0
-        _m(11, "f55-256l-r80", "ldpc", "c256-w48-r58", 1, 1760, band="f55", headroom=6),  # 11585; 19.25 / 13.25
-        _m(12, "f55-256l-r83", "ldpc", "c256-w48-r58", 1, 1832, band="f55", headroom=6),  # 12068; 21.25 / 14.0
-        _m(13, "f55-256l-r88", "ldpc", "c256-w48-r58", 1, 1928, band="f55", headroom=6),  # 12712; 27.25 / 15.75
-        _m(0, "f108-qpsk-r21", "ldpc", "gray-qam4", 2, 456, band="f108", headroom=2),  # 1475; 2.25
-        _m(1, "f108-qpsk-r41", "ldpc", "gray-qam4", 2, 888, band="f108", headroom=2),  # 2870; 4.0
-        _m(2, "f108-qpsk-r60", "ldpc", "gray-qam4", 2, 1296, band="f108", headroom=2),  # 4237; 5.5
-        _m(3, "f108-16qam-r41", "ldpc", "gray-qam16", 1, 888, band="f108", headroom=6),  # 5739; 6.5
-        _m(4, "f108-64l-r40", "ldpc", "c64-w48-r12", 1, 1296, band="f108", headroom=6),  # 8474; 8.5
-        _m(5, "f108-64l-r50", "ldpc", "c64-w48-r12", 1, 1616, band="f108", headroom=6),  # 10620; 10.0
-        _m(6, "f108-64l-r59", "ldpc", "c64-w48-r12", 1, 1920, band="f108", headroom=6),  # 12658; 11.5
-        _m(7, "f108-64l-r67", "ldpc", "c64-w48-r23", 1, 2176, band="f108", headroom=6),  # 14374; 13.0
-        _m(8, "f108-64l-r75", "ldpc", "c64-w48-r23", 1, 2432, band="f108", headroom=6),  # 16091; 14.75
-        _m(9, "f108-64l-r80", "ldpc", "c64-w48-r23", 1, 2592, band="f108", headroom=6),  # 17163; 15.75
-        _m(10, "f108-256l-r67", "ldpc", "c256-w48-r12", 1, 2896, band="f108", headroom=6),  # 19202; 17.5
-        _m(11, "f108-256l-r75", "ldpc", "c256-w48-r58", 1, 3240, band="f108", headroom=6),  # 21508; 19.75
-        _m(12, "f108-256l-r80", "ldpc", "c256-w48-r58", 1, 3456, band="f108", headroom=6),  # 22956; 21.25
-        _m(13, "f108-256l-r87", "ldpc", "c256-w48-r58", 1, 3776, band="f108", headroom=6),  # 25102; 23.75
+        _c(0, "fm-qpsk-r21", "ldpc", "gray-qam4", 2, 456, band="fm", headroom=2),  # 1475; 2.25
+        _c(1, "fm-qpsk-r41", "ldpc", "gray-qam4", 2, 888, band="fm", headroom=2),  # 2870; 4.0
+        _c(2, "fm-qpsk-r60", "ldpc", "gray-qam4", 2, 1296, band="fm", headroom=2),  # 4237; 5.5
+        _c(3, "fm-16qam-r41", "ldpc", "gray-qam16", 1, 888, band="fm", headroom=6),  # 5739; 6.5
+        _c(4, "fm-64l-r40", "ldpc", "c64-w48-r12", 1, 1296, band="fm", headroom=6),  # 8474; 8.5
+        _c(5, "fm-64l-r50", "ldpc", "c64-w48-r12", 1, 1616, band="fm", headroom=6),  # 10620; 10.0
+        _c(6, "fm-64l-r59", "ldpc", "c64-w48-r12", 1, 1920, band="fm", headroom=6),  # 12658; 11.5
+        _c(7, "fm-64l-r67", "ldpc", "c64-w48-r23", 1, 2176, band="fm", headroom=6),  # 14374; 13.0
+        _c(8, "fm-64l-r75", "ldpc", "c64-w48-r23", 1, 2432, band="fm", headroom=6),  # 16091; 14.75
+        _c(9, "fm-64l-r80", "ldpc", "c64-w48-r23", 1, 2592, band="fm", headroom=6),  # 17163; 15.75
+        _c(10, "fm-256l-r67", "ldpc", "c256-w48-r12", 1, 2896, band="fm", headroom=6),  # 19202; 17.5
+        _c(11, "fm-256l-r75", "ldpc", "c256-w48-r58", 1, 3240, band="fm", headroom=6),  # 21508; 19.75
+        _c(12, "fm-256l-r80", "ldpc", "c256-w48-r58", 1, 3456, band="fm", headroom=6),  # 22956; 21.25
+        _c(13, "fm-256l-r87", "ldpc", "c256-w48-r58", 1, 3776, band="fm", headroom=6),  # 25102; 23.75
     ]))
     # FM has no n4 (plan Q2): its header indices on n10's sync band stay unused,
     # n10's keep their numbers and its 5 | 5 header split (no format re-freeze)
     SUBMODES = {n: s for n, s in SUBMODES.items() if s.band != "n4"}
 # (sync band, header index) -> submode: what a header's index means
 # (native config::by_index)
-BY_INDEX = {(s.sync_band, s.index): s for s in SUBMODES.values()}
+BY_INDEX = {(s.sync_band, s.index): s for s in SUBMODES.values() if not isinstance(s, MovableSpec)}
 
 
 def connect_hash(call: str, bits: int) -> int:

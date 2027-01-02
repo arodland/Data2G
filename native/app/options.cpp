@@ -51,8 +51,6 @@ const char* USAGE =
     "                   [--tx-const-env | --no-tx-const-env]\n"
     "                   [--dd-budget S] [--decoder-effort N] [--rate-margin {0,1,2}] [--cw-id {off,add,only}] [--cw-wpm WPM]\n"
     "                   [--channel-estimator {off,lite,full}] [--hand-decoder {full,cheap}]";
-// FM only (HF ignores it): between USAGE and USAGE_TAIL.
-const char* USAGE_FM = " [--tx-path {mic,flat}]";
 const char* USAGE_TAIL =
     "\n"
     "                   [--rig | --no-rig] [--list-rigs] [--rig-model N] [--rig-device DEVICE] [--rig-baud BAUD]\n"
@@ -180,10 +178,6 @@ const char* HELP =
     "                        desktop) for 0.2-0.4 dB (docs/hand-burst.md). Only a station running a HAND\n"
     "                        LISTEN round pays it (default full)\n"
     ;
-// FM only: between HELP and HELP_TAIL.
-const char* HELP_FM =
-    "  --tx-path {mic,flat}  the radio's TX audio path, mic (pre-emphasis and limiter) or flat\n"
-    "                        (a 9600 data port): sets the TX tilt, clipping and top-mode levels (default mic)\n";
 const char* HELP_TAIL =
     "\nrig control (Hamlib, linked in):\n"
     "  --rig, --no-rig       rig control at all; --no-rig: no PTT (default: on)\n"
@@ -230,9 +224,7 @@ T number(const std::string& opt, const std::string& v, const char* prog) {
     usage_error("argument " + opt + ": invalid " + (std::is_same_v<T, int> ? "int" : "float") + " value: '" + v + "'", prog);
 }
 
-constexpr bool FM = config::PROFILE == "fm";
-
-std::string usage() { return std::string(USAGE) + (FM ? USAGE_FM : "") + USAGE_TAIL; }
+std::string usage() { return std::string(USAGE) + USAGE_TAIL; }
 
 // A program path with a space in it, given unquoted, arrives split over the
 // first arguments: RMS Trimode starts VARA that way. Windows finds the
@@ -329,7 +321,6 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--decoder-effort", [&](auto& o, auto& v) { a.decoder_effort = i_(o, v); }},
         {"--rate-margin", [&](auto& o, auto& v) { a.rate_margin = i_(o, v); }},
         {"--cw-id", [&](auto&, auto& v) { a.cw_id = v; }},
-        {"--tx-path", [&](auto&, auto& v) { a.tx_path = v; }},
         {"--cw-wpm", [&](auto& o, auto& v) { a.cw_wpm = d_(o, v); }},
         {"--channel-estimator", [&](auto&, auto& v) { a.channel_estimator = v; }},
         {"--hand-decoder", [&](auto&, auto& v) { a.hand_decoder = v; }},
@@ -354,7 +345,6 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
         {"--rig-retries", [&](auto& o, auto& v) { a.rig_retries = i_(o, v); }},
         {"--rig-poll-interval", [&](auto& o, auto& v) { a.rig_poll_interval = d_(o, v); }},
     };
-    if (!FM) valued.erase("--tx-path");  // HF ignores it
     // The flags on this command line that others depend on (value: the last one given).
     std::map<std::string, std::string> given;
     static const std::set<std::string> tracked = {"--rig-model", "--rig-device", "--no-rig", "--ptt-device", "--cm108-device", "--ptt-gpio",
@@ -366,7 +356,7 @@ Args parse(int argc, char** argv, Args a, const char* prog, const char* extra_he
     for (int i = first_argument(argc, argv); i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "-h" || arg == "--help") {
-            std::printf("usage: %-11s %s%s%s%s%s", prog, usage().c_str(), HELP, FM ? HELP_FM : "", HELP_TAIL, extra_help);
+            std::printf("usage: %-11s %s%s%s%s", prog, usage().c_str(), HELP, HELP_TAIL, extra_help);
             std::exit(0);
         }
         std::optional<std::string> inline_value;
@@ -538,8 +528,6 @@ std::optional<std::string> check(const Args& a) {
         if (a.sample_rate != 8000 && a.sample_rate != 24000 && a.sample_rate != 48000)
             return "--tci: --sample-rate must be 8000, 24000 or 48000 (TCI's rates that are multiples of 8000)";
     }
-    if (a.tx_path != "mic" && a.tx_path != "flat")
-        return "--tx-path: invalid choice: '" + a.tx_path + "' (choose from mic, flat)";
     if (a.cw_id != "off" && a.cw_id != "add" && a.cw_id != "only")
         return "--cw-id: invalid choice: '" + a.cw_id + "' (choose from off, add, only)";
     if (a.pending != "off" && a.pending != "fsk" && a.pending != "ofdm" && a.pending != "all")

@@ -46,15 +46,13 @@ class TxBurst:
     # sent as a nod (docs/arq.md §3b): (meaning, family key (session key,
     # direction, burst seq, acted-on)); the slots hold the control it stands for
     nod: tuple | None = None
-    level: float = 1.0  # audio level against the mode's own (an FM ping goes at its top modes': arq.ping)
-    probe: bool = False  # FM: the sounding probe follows on the same PTT (arq.probe; a ping)
+    probe: bool = False  # FM: the sounding probe follows on the same PTT (arq.probe): a ping, or a session's burst whose control says so (T_SOUNDING)
     # CONNECT burst: callee callsign for the header's callee hash (docs/pending-header.md); empty for all other bursts
     connect_callee: str = ""
     # the universal front ahead of an OFDM burst (data2g.front): False to a CAP_NOFRONT peer in a session
     front: bool = True
-    # FM: the band, tilt and back-off a movable band's data go at (arq.place.Place); None: an ordinary burst
+    # FM: the band, tilt and back-off a movable band's data go at (arq.place.Place); None: an ordinary burst, or the cap's own band (place.plain)
     place: object | None = None
-    sounding: bool = False  # FM: a sounding probe follows on the same PTT, and the control says so (T_SOUNDING)
 
 
 def dup_ctl(burst) -> bool:

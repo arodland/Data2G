@@ -9,6 +9,9 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
+
+#include "movable/movable.hpp"
 
 namespace data2g::arq {
 
@@ -37,6 +40,12 @@ struct Measured {
     // per single-carrier band, how much louder an OFDM burst found the noise over it than what snr_est is over, dB
     // (phy.py uneven_db); none where it is even
     std::map<std::string, double, std::less<>> uneven;
+    // a movable band's burst (FM): where it was, and each carrier's S/N, dB
+    struct Movable {
+        movable::Layout lay;
+        std::vector<double> snr_db;
+    };
+    std::optional<Movable> movable;
     // the energy inputs (GearShifter::energy_features: mean dB, fill, 1); nullopt: none yet
     std::optional<std::array<double, 3>> energy;
 };

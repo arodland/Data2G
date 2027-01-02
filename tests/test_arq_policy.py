@@ -451,7 +451,7 @@ def test_expected_reply_follows_what_the_peer_sent_last():
     g.observe(measured(10.0, 0.5), "qpsk-r1/2", 0.0)
     data, hint, reply = g.recommend(G.StationView(cap=2, last_rx_data=True))
     mode, secs = g.expected_reply()
-    assert mode == G.decode(data) and secs == G.burst_seconds(G.MODES[mode], G.slots_for(G.MODES[mode], G.SIZE_S[hint]))
+    assert mode == G.decode(data) and secs == g.seconds(G.MODES[mode], G.slots_for(G.MODES[mode], G.SIZE_S[hint], place=g.want))
     data, hint, reply = g.recommend(G.StationView(cap=2, last_rx_data=False))
     mode, secs = g.expected_reply()
     assert mode == G.decode(reply) and secs == G.burst_seconds(G.MODES[mode], G.ctl_slots(G.MODES[mode]))
