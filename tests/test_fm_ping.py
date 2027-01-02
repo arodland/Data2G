@@ -160,3 +160,19 @@ def test_exact_zeros_in_the_window_still_report(heard):
     m = PR.summary(PR.analyse(y), PG.level(0.1 * y))
     assert np.isfinite([m[k] for k in ("snr_nb", "snr_top", "snr_tilt", "noise_tilt")] + m["snr"] + m["sinad"]).all(), m
     assert m["snr"][-1] == 0.0 and len(PR.pack_report(m)) == PR.REPORT_BYTES
+
+
+@pytest.mark.parametrize("lead", range(0, 1600, 400))
+def test_the_probe_is_read_where_it_is_whatever_the_block_phase(lead):
+    """The engine steps in 100 ms blocks: a ping's S/N must not depend on where in one its burst ends (it read -2 to 22 dB)."""
+    a, b = Engine("N0CALL", seed=1), Engine("W1AW", seed=2)
+    a.send_ping("W1AW", 2)
+    tx = []
+    while len(tx) < 2 or a.tx is not None:
+        tx.append(a.step(np.zeros(1600))[0])
+    y = np.concatenate([np.zeros(FS + lead), *tx, np.zeros(FS)]) * config.FM_TX_PEAK
+    y += np.random.default_rng(0).normal(0, 0.02, len(y))
+    for i in range(0, len(y) - 1600, 1600):
+        b.step(y[i:i + 1600])
+    line = next(e for e in b._events if e.startswith("PING "))
+    assert float(line.split(" snr=")[1].split()[0]) > 20, line

@@ -810,9 +810,8 @@ class Engine:
         frm, to, report = PG.unpack_ping(body)
         if to not in (self.call, *self.aliases) or not ev or "end" not in ev["header"]:
             return
-        h = ev["header"]
-        after = len(ev["audio"]) - (h["end"] - h["start"])  # heard since the burst's end
-        self._probes.append([frm, to, report, self._fed - after])
+        # (not by the audio's length, which the receiver cuts short of this block's end: up to 50 ms out, and a strong signal's S/N read -2 to 22 dB)
+        self._probes.append([frm, to, report, self._burst_end + LEADOUT_SAMPLES])
 
     def _sounding_check(self):
         """The peer's sounding, once it is all in: to the shifter, before my answer is built."""
